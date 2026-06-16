@@ -1,0 +1,9 @@
+# Local tool settings (per-machine)
+.local-tools/settings.local.json
+
+# Go build artifacts
+/bin/
+/dist/
+*.exe
+*.test
+*.out
