@@ -1,0 +1,218 @@
+// Package submodel implements mirror.SourceAdapter for the BaSyx submodel
+// service MongoDB backend.
+//
+// The submodel service is a single-entity service backed by its own MongoDB
+// collection of submodel documents. From a change-stream perspective it is
+// identical to a repository (a collection of submodel documents), so the
+// adapter is collection-agnostic and mirrors the AAS repository adapter,
+// emitting event.SubmodelEvent instead of event.AasEvent.
+//
+// The adapter opens a change stream on the configured collection, decodes
+// each change event to an event.SubmodelEvent, and emits it on a channel
+// together with the MongoDB resume token as the StreamItem.Checkpoint.
+//
+// Lifecycle mapping (see task #57):
+//
+//   - insert  → SmCreated
+//   - delete  → SmDeleted
+//   - update  → SmUpdated
+//   - replace → SmUpdated
+//   - other (drop, invalidate, dropDatabase, rename) → ignored
+//
+// SubmodelElement-level differential events (SME_CREATED / SME_UPDATED /
+// SME_DELETED) are not yet emitted; they require pre-image diffing against
+// the BaSyx MongoDB document schema and are deferred (cf. #49).
+package submodel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+)
+
+// DefaultDatabaseName is the MongoDB database used by the BaSyx submodel
+// service when configured with the MongoDB backend (cf. the submodel-service
+// profile in deploy/compose/docker-compose.yml).
+const DefaultDatabaseName = "aas-env"
+
+// DefaultCollectionName is the submodel service collection.
+//
+// This matches the submodel-service compose profile's collection. If a
+// deployment overrides the collection name, pass the matching name via
+// Config.CollectionName.
+const DefaultCollectionName = "submodel-service"
+
+// SourceName is returned by Adapter.Name() for logging and metrics.
+const SourceName = "mongodb-submodel-service"
+
+// Config configures the MongoDB submodel source adapter.
+type Config struct {
+	// URI is the MongoDB connection string (e.g.
+	// "mongodb://user:pass@host:27017/db?authSource=admin"). Required.
+	URI string
+	// DatabaseName defaults to DefaultDatabaseName when empty.
+	DatabaseName string
+	// CollectionName defaults to DefaultCollectionName when empty.
+	CollectionName string
+	// Logger receives warnings for change-stream events that could not be
+	// decoded or mapped. Defaults to slog.Default() when nil.
+	Logger *slog.Logger
+}
+
+// Adapter implements mirror.SourceAdapter for the BaSyx submodel service
+// collection in MongoDB.
+//
+// Use New to construct an Adapter; Close releases the underlying client.
+type Adapter struct {
+	client *mongo.Client
+	coll   *mongo.Collection
+	log    *slog.Logger
+}
+
+// Compile-time assertion that Adapter satisfies mirror.SourceAdapter.
+var _ mirror.SourceAdapter = (*Adapter)(nil)
+
+// New connects to MongoDB, pings it, and returns an Adapter over the
+// configured submodel collection.
+func New(ctx context.Context, cfg Config) (*Adapter, error) {
+	if cfg.URI == "" {
+		return nil, errors.New("mongo/submodel: Config.URI is required")
+	}
+	if cfg.DatabaseName == "" {
+		cfg.DatabaseName = DefaultDatabaseName
+	}
+	if cfg.CollectionName == "" {
+		cfg.CollectionName = DefaultCollectionName
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	client, err := mongo.Connect(options.Client().ApplyURI(cfg.URI))
+	if err != nil {
+		return nil, fmt.Errorf("mongo/submodel: connect: %w", err)
+	}
+	if err := client.Ping(ctx, nil); err != nil {
+		_ = client.Disconnect(ctx)
+		return nil, fmt.Errorf("mongo/submodel: ping: %w", err)
+	}
+
+	return &Adapter{
+		client: client,
+		coll:   client.Database(cfg.DatabaseName).Collection(cfg.CollectionName),
+		log:    logger,
+	}, nil
+}
+
+// Name implements mirror.SourceAdapter.
+func (a *Adapter) Name() string { return SourceName }
+
+// Start implements mirror.SourceAdapter.
+//
+// It opens a change stream on the submodel collection and emits one StreamItem
+// per observed change. The MongoDB resume token is carried as
+// StreamItem.Checkpoint (raw bson.Raw bytes).
+//
+// When from is non-empty, the change stream resumes after that token
+// (ResumeAfter). When from is empty, the stream starts at the current
+// position (live tail; no backfill of pre-existing data).
+//
+// The returned channel is closed when ctx is cancelled or the underlying
+// change stream terminates irrecoverably.
+func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
+	opts := options.ChangeStream().SetFullDocument(options.UpdateLookup)
+	if len(from) > 0 {
+		var tok any
+		if err := bson.Unmarshal(from, &tok); err != nil {
+			return nil, fmt.Errorf("mongo/submodel: invalid resume token: %w", err)
+		}
+		opts = opts.SetResumeAfter(tok)
+	}
+
+	stream, err := a.coll.Watch(ctx, mongo.Pipeline{}, opts)
+	if err != nil {
+		return nil, fmt.Errorf("mongo/submodel: open change stream: %w", err)
+	}
+
+	ch := make(chan mirror.StreamItem)
+	go a.pump(ctx, stream, ch)
+	return ch, nil
+}
+
+// Close releases the underlying MongoDB client. It is safe to call multiple
+// times.
+func (a *Adapter) Close() error {
+	if a.client == nil {
+		return nil
+	}
+	err := a.client.Disconnect(context.Background())
+	a.client = nil
+	return err
+}
+
+// pump drains the change stream and forwards decoded events to ch. It
+// closes both ch and stream on exit.
+//
+// TODO(#49): classify resumable vs fatal errors and resume the change
+// stream with the last resume token on transient failures instead of
+// terminating. For now any error from stream.Err() is treated as terminal.
+func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<- mirror.StreamItem) {
+	defer close(ch)
+	defer stream.Close(context.Background())
+
+	for {
+		// Honor ctx cancellation between Next calls; Next also takes
+		// ctx but a non-blocking select here avoids a race when ctx is
+		// cancelled during a long-running Next.
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+
+		if !stream.Next(ctx) {
+			if err := stream.Err(); err != nil {
+				a.log.Error("mongo/submodel: change stream terminated", "error", err)
+				return
+			}
+			continue
+		}
+
+		var raw bson.Raw
+		if err := stream.Decode(&raw); err != nil {
+			// Skip unparseable events rather than killing the stream, but log
+			// so the loss isn't silent: this event is gone for good once a
+			// later event's checkpoint is stored.
+			a.log.Error("mongo/submodel: failed to decode change-stream event, dropping it", "error", err)
+			continue
+		}
+
+		ev, err := mapChangeEvent(raw)
+		if err != nil {
+			a.log.Error("mongo/submodel: failed to map change-stream event, dropping it", "error", err)
+			continue
+		}
+		if ev == nil {
+			continue
+		}
+
+		resumeToken := stream.ResumeToken()
+		item := mirror.StreamItem{
+			Event:      ev,
+			Checkpoint: mirror.Checkpoint(resumeToken),
+		}
+		select {
+		case ch <- item:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
