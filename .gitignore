@@ -1,9 +1,6 @@
 # Local tool settings (per-machine)
 .local-tools/settings.local.json
 
-# Docker Compose local env (copy of .env.example)
-.env
-
 # Go build artifacts
 /bin/
 /dist/
