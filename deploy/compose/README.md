@@ -84,6 +84,7 @@ collisions (Java `8xxx`, Go `809x`, Python `807x`, infra `27017/5432/5984`).
 |                     | AAS Registry             | 8083  | http://localhost:8083                            |
 |                     | Submodel Registry        | 8082  | http://localhost:8082                            |
 |                     | AAS Discovery            | 9100  | http://localhost:9100                            |
+|                     | Submodel Service         | 8087  | http://localhost:8087                            |
 |                     | MongoDB                  | 27017 | mongo-express → http://localhost:8084            |
 | `aas-go-postgres`   | AAS Environment (Go)     | 8091  | http://localhost:8091                            |
 |                     | PostgreSQL               | 5432  | Adminer → http://localhost:8085                   |
@@ -115,6 +116,14 @@ into the BaSyx Java AAS Environment (`aas-java-mongo` profile) and loaded on
 startup. The Go and Python profiles do not yet consume this directory — see
 task #52 for the Python profile and the BaSyx Go `GENERAL_AAS_PRECONFIG_PATHS`
 environment variable for manual Go-side preconfiguration.
+
+## Submodel Service
+
+Unlike the repository services, `submodel-service` (`aas-java-mongo` profile)
+hosts exactly **one** fixed submodel, loaded on startup from
+[`submodels/submodel.json`](submodels/submodel.json) and persisted to the
+`submodel-service` MongoDB collection. There is no equivalent `aas-service`
+profile — BaSyx ships no off-the-shelf Docker image for it (see story #53).
 
 ## Adapter Status
 

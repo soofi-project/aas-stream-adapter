@@ -182,6 +182,45 @@ services:
     networks:
       - aas-network
 
+  ########### BaSyx Java V2 — Standalone Submodel Service (MongoDB) ###################
+  #
+  # Single-entity service hosting exactly one submodel loaded from a mounted JSON
+  # file (basyx.submodelservice.submodel.file) — not bulk-populated like
+  # aas-environment/the repository services. See ./submodels/submodel.json for the
+  # sample submodel loaded here.
+  #
+
+  submodel-service:
+    image: eclipsebasyx/submodel-service:${BASYX_VERSION}
+    hostname: submodel-service
+    container_name: submodel-service
+    restart: unless-stopped
+    profiles:
+      - aas-java-mongo
+    ports:
+      - "8087:8081"
+    environment:
+      BASYX_BACKEND: MongoDB
+      SPRING_DATA_MONGODB_URI: ${MONGODB_URI}
+      SPRING_DATA_MONGODB_DATABASE: aas-env
+      BASYX_SUBMODELSERVICE_MONGODB_COLLECTIONNAME: submodel-service
+      BASYX_SUBMODELSERVICE_SUBMODEL_FILE: /application/submodel.json
+      BASYX_CORS_ALLOWED_ORIGINS: "*"
+      BASYX_CORS_ALLOWED_METHODS: GET,POST,PATCH,DELETE,PUT,OPTIONS,HEAD
+    volumes:
+      - ./submodels/submodel.json:/application/submodel.json:ro
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8081/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - aas-network
+
   ########### BaSyx Go Components (PostgreSQL) #########################################
   #
   # BaSyx Go Components v1.0.0-rc6 — single AAS Environment service with

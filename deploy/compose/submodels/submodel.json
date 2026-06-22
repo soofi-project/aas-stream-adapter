@@ -1,0 +1,21 @@
+{
+	"modelType": "Submodel",
+	"id": "https://aas-stream-adapter.example/submodels/sample-submodel",
+	"idShort": "SampleSubmodel",
+	"kind": "Instance",
+	"category": "Sample",
+	"description": [
+		{
+			"language": "en",
+			"text": "Sample submodel loaded by the BaSyx standalone submodel-service, used to exercise the MongoDB change-stream adapter for single-entity services."
+		}
+	],
+	"submodelElements": [
+		{
+			"modelType": "Property",
+			"idShort": "Status",
+			"valueType": "xs:string",
+			"value": "ready"
+		}
+	]
+}
