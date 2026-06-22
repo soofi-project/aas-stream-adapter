@@ -180,7 +180,7 @@ services:
 
   # docker compose --profile nats up
   nats:
-    image: nats:${NATS_VERSION:-latest}
+    image: nats:${NATS_VERSION:-2.10-alpine}
     hostname: nats
     container_name: aas-nats
     restart: unless-stopped
@@ -191,7 +191,7 @@ services:
       - "8222:8222"
     command: ["-js", "-m", "8222"]
     healthcheck:
-      test: ["CMD", "nats", "server", "ping", "--server", "nats://localhost:4222"]
+      test: ["CMD-SHELL", "nc -z localhost 4222 || exit 1"]
       interval: 10s
       timeout: 5s
       start_period: 5s
@@ -253,7 +253,7 @@ services:
       KAFKA_REPLICA_FETCH_MAX_BYTES: 10485760
       KAFKA_SOCKET_REQUEST_MAX_BYTES: 10485760
     healthcheck:
-      test: ["CMD", "bash", "-c", "echo > /dev/tcp/kafka/9092"]
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/localhost/9092"]
       interval: 10s
       timeout: 10s
       retries: 10
