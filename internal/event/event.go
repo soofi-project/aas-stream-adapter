@@ -8,7 +8,6 @@
 package event
 
 import (
-	"context"
 	"time"
 )
 
@@ -32,25 +31,3 @@ var (
 	_ Event = (*SubmodelEvent)(nil)
 	_ Event = (*ConceptDescriptionEvent)(nil)
 )
-
-// SourceAdapter watches an AAS backend database for changes and emits Events.
-//
-// Implementations must honor ctx: when ctx is cancelled they must stop
-// emitting, drain and close the returned channel, and release all underlying
-// resources (cursors, connections). Once the channel is closed, the consumer
-// knows the adapter has fully shut down.
-type SourceAdapter interface {
-	// Name returns a human-readable identifier for this source, e.g.
-	// "mongodb-aas-repo" or "couchdb-submodel-repo". The value is used for
-	// logging and metrics only.
-	Name() string
-
-	// Start begins emitting Events on the returned channel.
-	//
-	// A non-nil error means the source could not be initialised at all; in
-	// that case no channel is returned. After a successful Start the adapter
-	// owns the channel: it emits zero or more Events, then closes the channel
-	// exactly once when ctx is cancelled or when the underlying change stream
-	// terminates irrecoverably.
-	Start(ctx context.Context) (<-chan Event, error)
-}

@@ -1,7 +1,6 @@
 package event
 
 import (
-	"context"
 	"testing"
 	"time"
 )
@@ -87,53 +86,5 @@ func TestEventInterfaceMethods(t *testing.T) {
 				t.Errorf("%s.OccurredAt() = %v, want %v", c.name, got, c.wantOccTime)
 			}
 		})
-	}
-}
-
-// stubSourceAdapter is a minimal implementation used to verify the
-// SourceAdapter interface contract at compile time and in tests.
-type stubSourceAdapter struct {
-	name string
-}
-
-func (s *stubSourceAdapter) Name() string { return s.name }
-func (s *stubSourceAdapter) Start(ctx context.Context) (<-chan Event, error) {
-	ch := make(chan Event)
-	go func() {
-		defer close(ch)
-		<-ctx.Done()
-	}()
-	return ch, nil
-}
-
-// Compile-time assertion that stubSourceAdapter satisfies SourceAdapter.
-var _ SourceAdapter = (*stubSourceAdapter)(nil)
-
-func TestSourceAdapterContract(t *testing.T) {
-	// Smoke test: Start must return a channel that closes when ctx is cancelled.
-	s := &stubSourceAdapter{name: "stub"}
-	if s.Name() != "stub" {
-		t.Fatalf("Name() = %q, want %q", s.Name(), "stub")
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	ch, err := s.Start(ctx)
-	if err != nil {
-		t.Fatalf("Start() returned error: %v", err)
-	}
-	if ch == nil {
-		t.Fatal("Start() returned nil channel")
-	}
-
-	cancel()
-	select {
-	case _, ok := <-ch:
-		if ok {
-			t.Fatal("channel not closed after ctx cancel")
-		}
-	case <-time.After(time.Second):
-		t.Fatal("channel did not close within 1s after ctx cancel")
 	}
 }
