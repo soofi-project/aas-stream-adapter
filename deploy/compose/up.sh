@@ -78,3 +78,42 @@ echo ""
 
 set -x
 docker compose -f "$COMPOSE_FILE" "${PROFILES[@]}" up -d
+set +x
+
+echo ""
+echo "Stack is up. Endpoints:"
+for profile in "${SOURCES[@]}" "${SINKS[@]}"; do
+  case "$profile" in
+    mongo)
+      echo "  MongoDB:             localhost:27017"
+      echo "  mongo-express UI:    http://localhost:8084"
+      ;;
+    aas-java-mongo)
+      echo "  AAS Environment:     http://localhost:8081"
+      echo "  AAS Registry:        http://localhost:8083"
+      echo "  Submodel Registry:   http://localhost:8082"
+      echo "  AAS Discovery:       http://localhost:9100"
+      echo "  MongoDB:             localhost:27017"
+      echo "  mongo-express UI:    http://localhost:8084"
+      ;;
+    couchdb)
+      echo "  CouchDB Fauxton UI:  http://localhost:5984/_utils"
+      ;;
+    postgresql)
+      echo "  PostgreSQL:          localhost:5432"
+      echo "  Adminer UI:          http://localhost:8085"
+      ;;
+    nats)
+      echo "  NATS:                localhost:4222"
+      echo "  NATS monitoring:     http://localhost:8222"
+      ;;
+    mqtt)
+      echo "  MQTT:                localhost:1883"
+      echo "  MQTT WebSocket:      localhost:9001"
+      ;;
+    kafka)
+      echo "  Kafka:               localhost:9093"
+      echo "  AKHQ UI:             http://localhost:8086"
+      ;;
+  esac
+done
