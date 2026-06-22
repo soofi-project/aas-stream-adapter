@@ -24,6 +24,8 @@ This enables downstream consumers — such as a Neo4j graph mirror — to mainta
 | CouchDB    | `_changes` feed            | BaSyx Python        |
 | PostgreSQL | Logical replication (WAL)  | BaSyx Go services   |
 
+BaSyx .NET ([eclipse-basyx/basyx-dotnet](https://github.com/eclipse-basyx/basyx-dotnet)) is intentionally not supported: it only implements AAS API v1 (one major version behind the v3 stack used everywhere else in this project) and ships no MongoDB-backed persistence, so there is no change stream for an adapter to listen to.
+
 ## Supported Sinks
 
 | Sink  | Notes                        |
