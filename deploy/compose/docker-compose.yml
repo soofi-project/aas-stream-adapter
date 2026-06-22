@@ -20,15 +20,15 @@ services:
   #
 
   mongo:
-    image: mongo:${MONGODB_VERSION:-7.0}
+    image: mongo:${MONGODB_VERSION}
     hostname: mongo
     container_name: aas-mongo
     restart: unless-stopped
     profiles:
       - aas-java-mongo
     environment:
-      MONGO_INITDB_ROOT_USERNAME: ${MONGODB_ROOT_USER:-mongoAdmin}
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGODB_ROOT_PASSWORD:-mongoPassword}
+      MONGO_INITDB_ROOT_USERNAME: ${MONGODB_ROOT_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGODB_ROOT_PASSWORD}
     ports:
       - "27017:27017"
     healthcheck:
@@ -36,7 +36,7 @@ services:
         [
           "CMD",
           "mongosh",
-          "mongodb://${MONGODB_ROOT_USER:-mongoAdmin}:${MONGODB_ROOT_PASSWORD:-mongoPassword}@localhost:27017/admin",
+          "mongodb://${MONGODB_ROOT_USER}:${MONGODB_ROOT_PASSWORD}@localhost:27017/admin",
           "--eval",
           "db.adminCommand('ping')",
         ]
@@ -48,15 +48,15 @@ services:
       - aas-network
 
   couchdb:
-    image: couchdb:${COUCHDB_VERSION:-3.4}
+    image: couchdb:${COUCHDB_VERSION}
     hostname: couchdb
     container_name: aas-couchdb
     restart: unless-stopped
     profiles:
       - aas-python-couchdb
     environment:
-      COUCHDB_USER: ${COUCHDB_USER:-admin}
-      COUCHDB_PASSWORD: ${COUCHDB_PASSWORD:-couchPassword}
+      COUCHDB_USER: ${COUCHDB_USER}
+      COUCHDB_PASSWORD: ${COUCHDB_PASSWORD}
     ports:
       - "5984:5984"
     healthcheck:
@@ -69,20 +69,20 @@ services:
       - aas-network
 
   postgresql:
-    image: postgres:${POSTGRESQL_VERSION:-16}
+    image: postgres:${POSTGRESQL_VERSION}
     hostname: postgresql
     container_name: aas-postgresql
     restart: unless-stopped
     profiles:
       - aas-go-postgres
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgresPassword}
-      POSTGRES_DB: ${POSTGRES_DB:-aas-env}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
     ports:
       - "5432:5432"
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER:-postgres}"]
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER}"]
       interval: 10s
       timeout: 5s
       start_period: 10s
@@ -93,7 +93,7 @@ services:
   ########### BaSyx Java V2 (MongoDB) ##################################################
 
   aas-environment:
-    image: eclipsebasyx/aas-environment:${BASYX_VERSION:-2.0.0-milestone-11}
+    image: eclipsebasyx/aas-environment:${BASYX_VERSION}
     hostname: aas-environment
     container_name: aas-environment
     restart: unless-stopped
@@ -103,7 +103,7 @@ services:
       - "8081:8081"
     environment:
       BASYX_BACKEND: MongoDB
-      SPRING_DATA_MONGODB_URI: ${MONGODB_URI:-mongodb://mongoAdmin:mongoPassword@mongo:27017/aas-env?authSource=admin}
+      SPRING_DATA_MONGODB_URI: ${MONGODB_URI}
       SPRING_DATA_MONGODB_DATABASE: aas-env
       BASYX_CORS_ALLOWED_ORIGINS: "*"
       BASYX_CORS_ALLOWED_METHODS: GET,POST,PATCH,DELETE,PUT,OPTIONS,HEAD
@@ -124,7 +124,7 @@ services:
       - aas-network
 
   aas-registry:
-    image: eclipsebasyx/aas-registry-log-mongodb:${BASYX_VERSION:-2.0.0-milestone-11}
+    image: eclipsebasyx/aas-registry-log-mongodb:${BASYX_VERSION}
     hostname: aas-registry
     container_name: aas-registry
     restart: unless-stopped
@@ -133,7 +133,7 @@ services:
     ports:
       - "8083:8080"
     environment:
-      SPRING_DATA_MONGODB_URI: ${MONGODB_URI:-mongodb://mongoAdmin:mongoPassword@mongo:27017/aas-env?authSource=admin}
+      SPRING_DATA_MONGODB_URI: ${MONGODB_URI}
       BASYX_CORS_ALLOWED_ORIGINS: "*"
       BASYX_CORS_ALLOWED_METHODS: GET,POST,PATCH,DELETE,PUT,OPTIONS,HEAD
     depends_on:
@@ -143,7 +143,7 @@ services:
       - aas-network
 
   submodel-registry:
-    image: eclipsebasyx/submodel-registry-log-mongodb:${BASYX_VERSION:-2.0.0-milestone-11}
+    image: eclipsebasyx/submodel-registry-log-mongodb:${BASYX_VERSION}
     hostname: submodel-registry
     container_name: submodel-registry
     restart: unless-stopped
@@ -152,7 +152,7 @@ services:
     ports:
       - "8082:8080"
     environment:
-      SPRING_DATA_MONGODB_URI: ${MONGODB_URI:-mongodb://mongoAdmin:mongoPassword@mongo:27017/aas-env?authSource=admin}
+      SPRING_DATA_MONGODB_URI: ${MONGODB_URI}
       BASYX_CORS_ALLOWED_ORIGINS: "*"
       BASYX_CORS_ALLOWED_METHODS: GET,POST,PATCH,DELETE,PUT,OPTIONS,HEAD
     depends_on:
@@ -162,7 +162,7 @@ services:
       - aas-network
 
   aas-discovery:
-    image: eclipsebasyx/aas-discovery:${BASYX_VERSION:-2.0.0-milestone-11}
+    image: eclipsebasyx/aas-discovery:${BASYX_VERSION}
     hostname: aas-discovery
     container_name: aas-discovery
     restart: unless-stopped
@@ -172,7 +172,7 @@ services:
       - "9100:8081"
     environment:
       BASYX_BACKEND: MongoDB
-      SPRING_DATA_MONGODB_URI: ${MONGODB_URI:-mongodb://mongoAdmin:mongoPassword@mongo:27017/aas-env?authSource=admin}
+      SPRING_DATA_MONGODB_URI: ${MONGODB_URI}
       SPRING_DATA_MONGODB_DATABASE: aas-env
       BASYX_CORS_ALLOWED_ORIGINS: "*"
       BASYX_CORS_ALLOWED_METHODS: GET,POST,PATCH,DELETE,PUT,OPTIONS,HEAD
@@ -206,7 +206,7 @@ services:
       - aas-network
 
   basyx-config-go:
-    image: eclipsebasyx/basyxconfigurationservice-go:${BASYX_GO_VERSION:-1.0.0-rc6}
+    image: eclipsebasyx/basyxconfigurationservice-go:${BASYX_GO_VERSION}
     hostname: basyx-config-go
     container_name: basyx-config-go
     profiles:
@@ -214,9 +214,9 @@ services:
     environment:
       POSTGRES_HOST: postgresql
       POSTGRES_PORT: 5432
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgresPassword}
-      POSTGRES_DBNAME: ${POSTGRES_DB:-aas-env}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DBNAME: ${POSTGRES_DB}
     depends_on:
       postgresql:
         condition: service_healthy
@@ -229,7 +229,7 @@ services:
       - aas-network
 
   aas-environment-go:
-    image: eclipsebasyx/aasenvironment-go:${BASYX_GO_VERSION:-1.0.0-rc6}
+    image: eclipsebasyx/aasenvironment-go:${BASYX_GO_VERSION}
     hostname: aas-environment-go
     container_name: aas-environment-go
     restart: unless-stopped
@@ -246,9 +246,9 @@ services:
       CORS_ALLOWEDMETHODS: GET,POST,PUT,PATCH,DELETE,OPTIONS
       POSTGRES_HOST: postgresql
       POSTGRES_PORT: "5432"
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgresPassword}
-      POSTGRES_DBNAME: ${POSTGRES_DB:-aas-env}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DBNAME: ${POSTGRES_DB}
       POSTGRES_MAXOPENCONNECTIONS: "500"
       POSTGRES_MAXIDLECONNECTIONS: "500"
       POSTGRES_CONNMAXLIFETIMEMINUTES: "5"
@@ -288,7 +288,7 @@ services:
   #
 
   basyx-python-server:
-    image: eclipsebasyx/basyx-python-server:${BASYX_PYTHON_VERSION:-latest}
+    image: eclipsebasyx/basyx-python-server:${BASYX_PYTHON_VERSION}
     hostname: basyx-python-server
     container_name: basyx-python-server
     restart: unless-stopped
@@ -316,7 +316,7 @@ services:
   ########### Database Web UIs #########################################################
 
   mongo-express:
-    image: mongo-express:${MONGO_EXPRESS_VERSION:-1.0}
+    image: mongo-express:${MONGO_EXPRESS_VERSION}
     hostname: mongo-express
     container_name: aas-mongo-express
     restart: unless-stopped
@@ -325,7 +325,7 @@ services:
     ports:
       - "8084:8081"
     environment:
-      ME_CONFIG_MONGODB_URL: mongodb://${MONGODB_ROOT_USER:-mongoAdmin}:${MONGODB_ROOT_PASSWORD:-mongoPassword}@mongo:27017/
+      ME_CONFIG_MONGODB_URL: mongodb://${MONGODB_ROOT_USER}:${MONGODB_ROOT_PASSWORD}@mongo:27017/
     depends_on:
       mongo:
         condition: service_healthy
@@ -333,7 +333,7 @@ services:
       - aas-network
 
   adminer:
-    image: adminer:${ADMINER_VERSION:-4}
+    image: adminer:${ADMINER_VERSION}
     hostname: adminer
     container_name: aas-adminer
     restart: unless-stopped
@@ -350,7 +350,7 @@ services:
   ########### Message Brokers ##########################################################
 
   nats:
-    image: nats:${NATS_VERSION:-2.10-alpine}
+    image: nats:${NATS_VERSION}
     hostname: nats
     container_name: aas-nats
     restart: unless-stopped
@@ -370,7 +370,7 @@ services:
       - aas-network
 
   mqtt:
-    image: eclipse-mosquitto:${MOSQUITTO_VERSION:-2}
+    image: eclipse-mosquitto:${MOSQUITTO_VERSION}
     hostname: mqtt
     container_name: aas-mqtt
     restart: unless-stopped
@@ -391,7 +391,7 @@ services:
       - aas-network
 
   kafka:
-    image: confluentinc/cp-kafka:${KAFKA_VERSION:-7.9}
+    image: confluentinc/cp-kafka:${KAFKA_VERSION}
     hostname: kafka
     container_name: aas-kafka
     restart: unless-stopped
@@ -432,7 +432,7 @@ services:
   ########### Kafka Web UI ############################################################
 
   akhq:
-    image: tchiotludo/akhq:${AKHQ_VERSION:-0.25.1}
+    image: tchiotludo/akhq:${AKHQ_VERSION}
     hostname: akhq
     container_name: aas-akhq
     restart: unless-stopped
