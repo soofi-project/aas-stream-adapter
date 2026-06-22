@@ -116,6 +116,7 @@ for profile in "${SOURCES[@]}" "${SINKS[@]}"; do
       echo "    AAS Registry:       http://localhost:8083"
       echo "    Submodel Registry:  http://localhost:8082"
       echo "    AAS Discovery:      http://localhost:9100"
+      echo "    Submodel Service:   http://localhost:8087"
       echo "    MongoDB:            localhost:27017"
       echo "    mongo-express UI:   http://localhost:8084"
       ;;
