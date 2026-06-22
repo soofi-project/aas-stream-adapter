@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -37,13 +38,10 @@ const DefaultDatabaseName = "aas-env"
 
 // DefaultCollectionName is the shells collection.
 //
-// TODO(#49): the exact collection name used by BaSyx Java V2's MongoDB
-// repository still needs to be verified against real data. Spring Data
-// MongoDB typically derives the name from the entity class — likely
-// "aasRepository" or "assetAdministrationShell" — but the BaSyx Java SDK
-// may override it. Adjust this default once verified, or always pass the
-// known name via Config.CollectionName.
-const DefaultCollectionName = "aas"
+// This matches BaSyx Java V2's default for the
+// "basyx.aasrepository.mongodb.collectionName" property. If a deployment
+// overrides that property, pass the matching name via Config.CollectionName.
+const DefaultCollectionName = "aas-repo"
 
 // SourceName is returned by Adapter.Name() for logging and metrics.
 const SourceName = "mongodb-aas-repo"
@@ -57,6 +55,9 @@ type Config struct {
 	DatabaseName string
 	// CollectionName defaults to DefaultCollectionName when empty.
 	CollectionName string
+	// Logger receives warnings for change-stream events that could not be
+	// decoded or mapped. Defaults to slog.Default() when nil.
+	Logger *slog.Logger
 }
 
 // Adapter implements mirror.SourceAdapter for the BaSyx Java AAS shells
@@ -66,6 +67,7 @@ type Config struct {
 type Adapter struct {
 	client *mongo.Client
 	coll   *mongo.Collection
+	log    *slog.Logger
 }
 
 // Compile-time assertion that Adapter satisfies mirror.SourceAdapter.
@@ -83,6 +85,10 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	if cfg.CollectionName == "" {
 		cfg.CollectionName = DefaultCollectionName
 	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 
 	client, err := mongo.Connect(options.Client().ApplyURI(cfg.URI))
 	if err != nil {
@@ -96,6 +102,7 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	return &Adapter{
 		client: client,
 		coll:   client.Database(cfg.DatabaseName).Collection(cfg.CollectionName),
+		log:    logger,
 	}, nil
 }
 
@@ -167,6 +174,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 
 		if !stream.Next(ctx) {
 			if err := stream.Err(); err != nil {
+				a.log.Error("mongo/aas: change stream terminated", "error", err)
 				return
 			}
 			continue
@@ -174,12 +182,19 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 
 		var raw bson.Raw
 		if err := stream.Decode(&raw); err != nil {
-			// Skip unparseable events rather than killing the stream.
+			// Skip unparseable events rather than killing the stream, but log
+			// so the loss isn't silent: this event is gone for good once a
+			// later event's checkpoint is stored.
+			a.log.Error("mongo/aas: failed to decode change-stream event, dropping it", "error", err)
 			continue
 		}
 
 		ev, err := mapChangeEvent(raw)
-		if err != nil || ev == nil {
+		if err != nil {
+			a.log.Error("mongo/aas: failed to map change-stream event, dropping it", "error", err)
+			continue
+		}
+		if ev == nil {
 			continue
 		}
 

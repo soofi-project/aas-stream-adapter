@@ -26,8 +26,12 @@ type mongoChangeEvent struct {
 // documentKey carries the _id of the affected document.
 //
 // BaSyx Java stores AAS shells with the AAS id (a string, often an IRI) as
-// the _id. We declare this as a string for ergonomics; if the _id turns out
-// to be a different BSON type in practice, this needs adjustment (see #49).
+// the _id. We declare this as a string for ergonomics. Note that documentKey
+// is decoded as part of the single top-level bson.Unmarshal in
+// mapChangeEvent: if the _id ever turns out to be a non-string BSON type
+// (e.g. an ObjectID) in some deployment, that Unmarshal call fails for
+// EVERY operation type, not just delete — the adapter would stop emitting
+// events entirely. See #49.
 type documentKey struct {
 	ID string `bson:"_id"`
 }
