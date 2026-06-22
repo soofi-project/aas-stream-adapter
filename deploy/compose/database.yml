@@ -1,0 +1,173 @@
+name: aas-stream-adapter-db
+
+networks:
+  aas-network:
+    driver: bridge
+
+services:
+
+  ########### MongoDB ###################################################################
+  mongo:
+    image: mongo:${MONGODB_VERSION:-7.0}
+    hostname: mongo
+    container_name: aas-mongo
+    restart: unless-stopped
+    profiles:
+      - mongo
+      - aas-java-mongo
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGODB_ROOT_USER:-mongoAdmin}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGODB_ROOT_PASSWORD:-mongoPassword}
+    ports:
+      - "27017:27017"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "mongosh",
+          "mongodb://${MONGODB_ROOT_USER:-mongoAdmin}:${MONGODB_ROOT_PASSWORD:-mongoPassword}@localhost:27017/admin",
+          "--eval",
+          "db.adminCommand('ping')",
+        ]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+    networks:
+      - aas-network
+
+  ########### CouchDB ###################################################################
+  couchdb:
+    image: couchdb:${COUCHDB_VERSION:-3.4}
+    hostname: couchdb
+    container_name: aas-couchdb
+    restart: unless-stopped
+    profiles:
+      - couchdb
+    environment:
+      COUCHDB_USER: ${COUCHDB_USER:-admin}
+      COUCHDB_PASSWORD: ${COUCHDB_PASSWORD:-couchPassword}
+    ports:
+      - "5984:5984"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:5984/_up"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+    networks:
+      - aas-network
+
+  ########### PostgreSQL ################################################################
+  postgresql:
+    image: postgres:${POSTGRESQL_VERSION:-16}
+    hostname: postgresql
+    container_name: aas-postgresql
+    restart: unless-stopped
+    profiles:
+      - postgresql
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgresPassword}
+      POSTGRES_DB: ${POSTGRES_DB:-aas-env}
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+    networks:
+      - aas-network
+
+  ########### BaSyx Java — AAS Environment (MongoDB) ####################################
+  aas-environment:
+    image: eclipsebasyx/aas-environment:${BASYX_VERSION:-2.1.0}
+    hostname: aas-environment
+    container_name: aas-environment
+    restart: unless-stopped
+    profiles:
+      - aas-java-mongo
+    ports:
+      - "8081:8081"
+    environment:
+      BASYX_BACKEND: MongoDB
+      SPRING_DATA_MONGODB_URI: ${MONGODB_URI:-mongodb://mongoAdmin:mongoPassword@mongo:27017/aas-env?authSource=admin}
+      SPRING_DATA_MONGODB_DATABASE: aas-env
+      BASYX_CORS_ALLOWED_ORIGINS: "*"
+      BASYX_CORS_ALLOWED_METHODS: GET,POST,PATCH,DELETE,PUT,OPTIONS,HEAD
+      BASYX_EXTERNALURL: http://localhost:8081,http://aas-environment:8081
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8081/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    networks:
+      - aas-network
+
+  ########### BaSyx Java — AAS Registry (MongoDB) #######################################
+  aas-registry:
+    image: eclipsebasyx/aas-registry-log-mongodb:${BASYX_VERSION:-2.1.0}
+    hostname: aas-registry
+    container_name: aas-registry
+    restart: unless-stopped
+    profiles:
+      - aas-java-mongo
+    ports:
+      - "8083:8080"
+    environment:
+      SPRING_DATA_MONGODB_URI: ${MONGODB_URI:-mongodb://mongoAdmin:mongoPassword@mongo:27017/aas-env?authSource=admin}
+      BASYX_CORS_ALLOWED_ORIGINS: "*"
+      BASYX_CORS_ALLOWED_METHODS: GET,POST,PATCH,DELETE,PUT,OPTIONS,HEAD
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+  ########### BaSyx Java — Submodel Registry (MongoDB) ##################################
+  submodel-registry:
+    image: eclipsebasyx/submodel-registry-log-mongodb:${BASYX_VERSION:-2.1.0}
+    hostname: submodel-registry
+    container_name: submodel-registry
+    restart: unless-stopped
+    profiles:
+      - aas-java-mongo
+    ports:
+      - "8082:8080"
+    environment:
+      SPRING_DATA_MONGODB_URI: ${MONGODB_URI:-mongodb://mongoAdmin:mongoPassword@mongo:27017/aas-env?authSource=admin}
+      BASYX_CORS_ALLOWED_ORIGINS: "*"
+      BASYX_CORS_ALLOWED_METHODS: GET,POST,PATCH,DELETE,PUT,OPTIONS,HEAD
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+  ########### BaSyx Java — AAS Discovery (MongoDB) ######################################
+  aas-discovery:
+    image: eclipsebasyx/aas-discovery:${BASYX_VERSION:-2.1.0}
+    hostname: aas-discovery
+    container_name: aas-discovery
+    restart: unless-stopped
+    profiles:
+      - aas-java-mongo
+    ports:
+      - "9100:8081"
+    environment:
+      BASYX_BACKEND: MongoDB
+      SPRING_DATA_MONGODB_URI: ${MONGODB_URI:-mongodb://mongoAdmin:mongoPassword@mongo:27017/aas-env?authSource=admin}
+      SPRING_DATA_MONGODB_DATABASE: aas-env
+      BASYX_CORS_ALLOWED_ORIGINS: "*"
+      BASYX_CORS_ALLOWED_METHODS: GET,POST,PATCH,DELETE,PUT,OPTIONS,HEAD
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - aas-network
