@@ -1,0 +1,67 @@
+package event
+
+import (
+	"time"
+
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+)
+
+// SubmodelEventType enumerates the changes the adapter can observe on a
+// Submodel repository.
+type SubmodelEventType int
+
+const (
+	// SmCreated is emitted when a new Submodel is inserted.
+	SmCreated SubmodelEventType = iota
+	// SmUpdated is emitted when an existing Submodel is modified,
+	// excluding the more specific cases below.
+	SmUpdated
+	// SmDeleted is emitted when a Submodel is removed.
+	SmDeleted
+	// SmeCreated is emitted when a SubmodelElement is added to a Submodel.
+	SmeCreated
+	// SmeUpdated is emitted when a SubmodelElement of a Submodel is modified.
+	SmeUpdated
+	// SmeDeleted is emitted when a SubmodelElement is removed from a Submodel.
+	SmeDeleted
+)
+
+// String returns the stable wire-name of the event type.
+func (t SubmodelEventType) String() string {
+	switch t {
+	case SmCreated:
+		return "SM_CREATED"
+	case SmUpdated:
+		return "SM_UPDATED"
+	case SmDeleted:
+		return "SM_DELETED"
+	case SmeCreated:
+		return "SME_CREATED"
+	case SmeUpdated:
+		return "SME_UPDATED"
+	case SmeDeleted:
+		return "SME_DELETED"
+	default:
+		return "SM_UNKNOWN"
+	}
+}
+
+// SubmodelEvent represents a change observed on a Submodel repository.
+//
+// Depending on Type the relevant payload fields differ:
+//   - SmCreated, SmUpdated, SmDeleted: Submodel carries the affected Submodel.
+//   - SmeCreated, SmeUpdated, SmeDeleted: SubmodelID identifies the parent
+//     Submodel and Element the affected SubmodelElement.
+type SubmodelEvent struct {
+	Type       SubmodelEventType
+	Submodel   aastypes.ISubmodel
+	SubmodelID string
+	Element    aastypes.ISubmodelElement
+	Timestamp  time.Time
+}
+
+// ChangeType implements Event.
+func (e *SubmodelEvent) ChangeType() string { return e.Type.String() }
+
+// OccurredAt implements Event.
+func (e *SubmodelEvent) OccurredAt() time.Time { return e.Timestamp }
