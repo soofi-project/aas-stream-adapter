@@ -7,15 +7,24 @@ networks:
 services:
 
   ########### Databases ################################################################
+  #
+  # Each database is bound to exactly one AAS source profile (1:1 mapping between
+  # DB and canonical BaSyx V3 runtime). The standalone profiles `mongo`,
+  # `postgresql` and `couchdb` were removed — every source profile always brings
+  # its matching BaSyx runtime so the database is populated with AAS data.
+  #
+  # Profile → DB + runtime:
+  #   aas-java-mongo       → MongoDB       + BaSyx Java V2
+  #   aas-go-postgres      → PostgreSQL    + BaSyx Go Components
+  #   aas-python-couchdb   → CouchDB       + BaSyx Python SDK Server
+  #
 
-  # docker compose --profile mongo up
   mongo:
     image: mongo:${MONGODB_VERSION:-7.0}
     hostname: mongo
     container_name: aas-mongo
     restart: unless-stopped
     profiles:
-      - mongo
       - aas-java-mongo
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGODB_ROOT_USER:-mongoAdmin}
@@ -38,14 +47,13 @@ services:
     networks:
       - aas-network
 
-  # docker compose --profile couchdb up
   couchdb:
     image: couchdb:${COUCHDB_VERSION:-3.4}
     hostname: couchdb
     container_name: aas-couchdb
     restart: unless-stopped
     profiles:
-      - couchdb
+      - aas-python-couchdb
     environment:
       COUCHDB_USER: ${COUCHDB_USER:-admin}
       COUCHDB_PASSWORD: ${COUCHDB_PASSWORD:-couchPassword}
@@ -60,14 +68,13 @@ services:
     networks:
       - aas-network
 
-  # docker compose --profile postgresql up
   postgresql:
     image: postgres:${POSTGRESQL_VERSION:-16}
     hostname: postgresql
     container_name: aas-postgresql
     restart: unless-stopped
     profiles:
-      - postgresql
+      - aas-go-postgres
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgresPassword}
@@ -83,9 +90,8 @@ services:
     networks:
       - aas-network
 
-  ########### BaSyx Java (MongoDB) #####################################################
+  ########### BaSyx Java V2 (MongoDB) ##################################################
 
-  # docker compose --profile aas-java-mongo up
   aas-environment:
     image: eclipsebasyx/aas-environment:${BASYX_VERSION:-2.0.0-milestone-11}
     hostname: aas-environment
@@ -176,16 +182,145 @@ services:
     networks:
       - aas-network
 
+  ########### BaSyx Go Components (PostgreSQL) #########################################
+  #
+  # BaSyx Go Components v1.0.0-rc6 — single AAS Environment service with
+  # integrated AAS/Submodel registry and discovery (GENERAL_*_INTEGRATION=true).
+  # The configuration service initialises the PostgreSQL schema once before the
+  # environment starts; the keygen service generates a dev-only RSA key for JWT
+  # signing (ABAC is disabled, but the JWS private key path is still required).
+  #
+  # Status: preview (RC). Will move to "ready" once BaSyx Go Components 1.0
+  # final is released.
+  #
+
+  basyx-keygen-go:
+    image: alpine/openssl:latest
+    profiles:
+      - aas-go-postgres
+    command: ["genrsa", "-out", "/keys/rsa-key.pem", "2048"]
+    volumes:
+      - basyx-go-keys:/keys
+    restart: "no"
+    networks:
+      - aas-network
+
+  basyx-config-go:
+    image: eclipsebasyx/basyxconfigurationservice-go:${BASYX_GO_VERSION:-1.0.0-rc6}
+    hostname: basyx-config-go
+    container_name: basyx-config-go
+    profiles:
+      - aas-go-postgres
+    environment:
+      POSTGRES_HOST: postgresql
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgresPassword}
+      POSTGRES_DBNAME: ${POSTGRES_DB:-aas-env}
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      basyx-keygen-go:
+        condition: service_completed_successfully
+    volumes:
+      - basyx-go-keys:/keys:ro
+    restart: "no"
+    networks:
+      - aas-network
+
+  aas-environment-go:
+    image: eclipsebasyx/aasenvironment-go:${BASYX_GO_VERSION:-1.0.0-rc6}
+    hostname: aas-environment-go
+    container_name: aas-environment-go
+    restart: unless-stopped
+    profiles:
+      - aas-go-postgres
+    command: ["/app/aasenvironmentservice"]
+    ports:
+      - "8091:8082"
+    environment:
+      SERVER_PORT: "8082"
+      CORS_ALLOWEDORIGINS: "*"
+      CORS_ALLOWEDHEADERS: "*"
+      CORS_ALLOWEDCREDENTIALS: "true"
+      CORS_ALLOWEDMETHODS: GET,POST,PUT,PATCH,DELETE,OPTIONS
+      POSTGRES_HOST: postgresql
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgresPassword}
+      POSTGRES_DBNAME: ${POSTGRES_DB:-aas-env}
+      POSTGRES_MAXOPENCONNECTIONS: "500"
+      POSTGRES_MAXIDLECONNECTIONS: "500"
+      POSTGRES_CONNMAXLIFETIMEMINUTES: "5"
+      JWS_PRIVATEKEYPATH: /keys/rsa-key.pem
+      ABAC_ENABLED: "false"
+      GENERAL_AASREGISTRYINTEGRATION: "true"
+      GENERAL_SUBMODELREGISTRYINTEGRATION: "true"
+      GENERAL_DISCOVERYINTEGRATION: "true"
+      GENERAL_EXTERNALURL: http://localhost:8091,http://aas-environment-go:8082
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      basyx-keygen-go:
+        condition: service_completed_successfully
+      basyx-config-go:
+        condition: service_completed_successfully
+    volumes:
+      - basyx-go-keys:/keys:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/api/v3.0/shells > /dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - aas-network
+
+  ########### BaSyx Python SDK Server (CouchDB) ########################################
+  #
+  # IMPORTANT (preview): The official BaSyx Python SDK server image currently
+  # serves AAS/Submodel data from a LocalFileBackend (JSON files under /storage)
+  # or in-memory — not from CouchDB. The CouchDB container is started alongside
+  # for adapter source tests, but is NOT automatically populated by the BaSyx
+  # Python server. Whether additional wiring (custom entrypoint, sidecar, or
+  # different runtime) is needed to actually populate CouchDB is tracked in
+  # task #52.
+  #
+
+  basyx-python-server:
+    image: eclipsebasyx/basyx-python-server:${BASYX_PYTHON_VERSION:-latest}
+    hostname: basyx-python-server
+    container_name: basyx-python-server
+    restart: unless-stopped
+    profiles:
+      - aas-python-couchdb
+    ports:
+      - "8071:80"
+    environment:
+      API_BASE_PATH: /api/v3.0/
+      STORAGE_PERSISTENCY: "True"
+    volumes:
+      - basyx-python-storage:/storage
+    depends_on:
+      couchdb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:80/api/v3.0/shells > /dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - aas-network
+
   ########### Database Web UIs #########################################################
 
-  # docker compose --profile mongo up (included with MongoDB)
   mongo-express:
     image: mongo-express:${MONGO_EXPRESS_VERSION:-1.0}
     hostname: mongo-express
     container_name: aas-mongo-express
     restart: unless-stopped
     profiles:
-      - mongo
       - aas-java-mongo
     ports:
       - "8084:8081"
@@ -197,14 +332,13 @@ services:
     networks:
       - aas-network
 
-  # docker compose --profile postgresql up (included with PostgreSQL)
   adminer:
     image: adminer:${ADMINER_VERSION:-4}
     hostname: adminer
     container_name: aas-adminer
     restart: unless-stopped
     profiles:
-      - postgresql
+      - aas-go-postgres
     ports:
       - "8085:8080"
     depends_on:
@@ -215,7 +349,6 @@ services:
 
   ########### Message Brokers ##########################################################
 
-  # docker compose --profile nats up
   nats:
     image: nats:${NATS_VERSION:-2.10-alpine}
     hostname: nats
@@ -236,7 +369,6 @@ services:
     networks:
       - aas-network
 
-  # docker compose --profile mqtt up
   mqtt:
     image: eclipse-mosquitto:${MOSQUITTO_VERSION:-2}
     hostname: mqtt
@@ -258,7 +390,6 @@ services:
     networks:
       - aas-network
 
-  # docker compose --profile kafka up
   kafka:
     image: confluentinc/cp-kafka:${KAFKA_VERSION:-7.9}
     hostname: kafka
@@ -300,7 +431,6 @@ services:
 
   ########### Kafka Web UI ############################################################
 
-  # docker compose --profile kafka up (included with Kafka)
   akhq:
     image: tchiotludo/akhq:${AKHQ_VERSION:-0.25.1}
     hostname: akhq
@@ -325,3 +455,5 @@ services:
 
 volumes:
   mosquitto_data:
+  basyx-go-keys:
+  basyx-python-storage:

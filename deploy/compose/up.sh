@@ -4,36 +4,52 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="$SCRIPT_DIR/docker-compose.yml"
 
-VALID_SOURCES=("mongo" "couchdb" "postgresql" "aas-java-mongo")
-VALID_SINKS=("nats" "mqtt" "kafka")
-
-usage() {
-  echo "Usage: $0 [--source SOURCE] [--sink SINK]"
-  echo ""
-  echo "Sources:  ${VALID_SOURCES[*]}"
-  echo "Sinks:    ${VALID_SINKS[*]}"
-  echo ""
-  echo "Examples:"
-  echo "  $0 --source mongo --sink nats"
-  echo "  $0 --source aas-java-mongo --sink kafka"
-  echo "  $0 --source mongo --sink nats --sink kafka"
-  exit 1
+# Resolve a user-supplied --source alias to its canonical compose profile.
+# Bash 3 compatible (case statement, no declare -A).
+#
+#   aas-java-mongo       — MongoDB   + BaSyx Java V2
+#   aas-go-postgres      — PostgreSQL + BaSyx Go Components
+#   aas-python-couchdb   — CouchDB   + BaSyx Python SDK Server
+resolve_source() {
+  case "$1" in
+    aas-java-mongo|java-mongo|java|mongo)            echo "aas-java-mongo" ;;
+    aas-go-postgres|go-postgres|go|postgresql|postgres)  echo "aas-go-postgres" ;;
+    aas-python-couchdb|python-couchdb|python|couchdb)    echo "aas-python-couchdb" ;;
+    *)  return 1 ;;
+  esac
 }
 
-validate() {
-  local name="$1" kind="$2"
-  case "$kind" in
-    source)
-      for v in "${VALID_SOURCES[@]}"; do [ "$v" = "$name" ] && return 0; done
-      echo "Error: unknown source '$name'. Valid: ${VALID_SOURCES[*]}" >&2
-      exit 1
-      ;;
-    sink)
-      for v in "${VALID_SINKS[@]}"; do [ "$v" = "$name" ] && return 0; done
-      echo "Error: unknown sink '$name'. Valid: ${VALID_SINKS[*]}" >&2
-      exit 1
-      ;;
+resolve_sink() {
+  case "$1" in
+    nats|mqtt|kafka)  echo "$1" ;;
+    *)  return 1 ;;
   esac
+}
+
+usage() {
+  cat <<EOF
+Usage: ${0##*/} [--source SOURCE]... [--sink SINK]...
+
+At least one --source or --sink is required. Both flags may be repeated to
+start multiple profiles in parallel.
+
+Sources (each brings up the matching BaSyx V3 runtime + database):
+  aas-java-mongo      aliases: java-mongo, java, mongo
+  aas-go-postgres     aliases: go-postgres, go, postgresql, postgres
+  aas-python-couchdb  aliases: python-couchdb, python, couchdb
+
+Sinks:
+  nats
+  mqtt
+  kafka
+
+Examples:
+  ${0##*/} --source mongo --sink nats
+  ${0##*/} --source aas-go-postgres --sink kafka
+  ${0##*/} --source python --sink mqtt
+  ${0##*/} --source mongo --source postgresql --sink nats --sink kafka
+EOF
+  exit 1
 }
 
 SOURCES=()
@@ -43,13 +59,23 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --source)
       shift
-      validate "$1" source
-      SOURCES+=("$1")
+      [ $# -gt 0 ] || { echo "Error: --source requires an argument" >&2; usage; }
+      resolved="$(resolve_source "$1")" || {
+        echo "Error: unknown source '$1'." >&2
+        echo "Valid sources: aas-java-mongo, aas-go-postgres, aas-python-couchdb" >&2
+        echo "(aliases: mongo/postgresql/couchdb, java/go/python, etc.)" >&2
+        exit 1
+      }
+      SOURCES+=("$resolved")
       ;;
     --sink)
       shift
-      validate "$1" sink
-      SINKS+=("$1")
+      [ $# -gt 0 ] || { echo "Error: --sink requires an argument" >&2; usage; }
+      resolved="$(resolve_sink "$1")" || {
+        echo "Error: unknown sink '$1'. Valid: nats, mqtt, kafka" >&2
+        exit 1
+      }
+      SINKS+=("$resolved")
       ;;
     -h|--help)
       usage
@@ -69,11 +95,11 @@ fi
 
 PROFILES=()
 for s in "${SOURCES[@]}"; do PROFILES+=("--profile" "$s"); done
-for s in "${SINKS[@]}"; do PROFILES+=("--profile" "$s"); done
+for s in "${SINKS[@]}";   do PROFILES+=("--profile" "$s"); done
 
 echo "Starting aas-stream-adapter stack..."
-echo "  Sources: ${SOURCES[*]}"
-echo "  Sinks:   ${SINKS[*]}"
+[ ${#SOURCES[@]} -gt 0 ] && echo "  Sources: ${SOURCES[*]}"
+[ ${#SINKS[@]}   -gt 0 ] && echo "  Sinks:   ${SINKS[*]}"
 echo ""
 
 set -x
@@ -84,36 +110,41 @@ echo ""
 echo "Stack is up. Endpoints:"
 for profile in "${SOURCES[@]}" "${SINKS[@]}"; do
   case "$profile" in
-    mongo)
-      echo "  MongoDB:             localhost:27017"
-      echo "  mongo-express UI:    http://localhost:8084"
-      ;;
     aas-java-mongo)
-      echo "  AAS Environment:     http://localhost:8081"
-      echo "  AAS Registry:        http://localhost:8083"
-      echo "  Submodel Registry:   http://localhost:8082"
-      echo "  AAS Discovery:       http://localhost:9100"
-      echo "  MongoDB:             localhost:27017"
-      echo "  mongo-express UI:    http://localhost:8084"
+      echo "  [BaSyx Java V2 + MongoDB]"
+      echo "    AAS Environment:    http://localhost:8081"
+      echo "    AAS Registry:       http://localhost:8083"
+      echo "    Submodel Registry:  http://localhost:8082"
+      echo "    AAS Discovery:      http://localhost:9100"
+      echo "    MongoDB:            localhost:27017"
+      echo "    mongo-express UI:   http://localhost:8084"
       ;;
-    couchdb)
-      echo "  CouchDB Fauxton UI:  http://localhost:5984/_utils"
+    aas-go-postgres)
+      echo "  [BaSyx Go Components + PostgreSQL]"
+      echo "    AAS Environment:    http://localhost:8091"
+      echo "    PostgreSQL:         localhost:5432"
+      echo "    Adminer UI:         http://localhost:8085"
       ;;
-    postgresql)
-      echo "  PostgreSQL:          localhost:5432"
-      echo "  Adminer UI:          http://localhost:8085"
+    aas-python-couchdb)
+      echo "  [BaSyx Python SDK Server + CouchDB]"
+      echo "    BaSyx Python Server: http://localhost:8071"
+      echo "    CouchDB:             localhost:5984"
+      echo "    Fauxton UI:          http://localhost:5984/_utils"
       ;;
     nats)
-      echo "  NATS:                localhost:4222"
-      echo "  NATS monitoring:     http://localhost:8222"
+      echo "  [NATS]"
+      echo "    NATS:                localhost:4222"
+      echo "    NATS monitoring:     http://localhost:8222"
       ;;
     mqtt)
-      echo "  MQTT:                localhost:1883"
-      echo "  MQTT WebSocket:      localhost:9001"
+      echo "  [MQTT]"
+      echo "    MQTT:                localhost:1883"
+      echo "    MQTT WebSocket:      localhost:9001"
       ;;
     kafka)
-      echo "  Kafka:               localhost:9093"
-      echo "  AKHQ UI:             http://localhost:8086"
+      echo "  [Kafka]"
+      echo "    Kafka:               localhost:9093"
+      echo "    AKHQ UI:             http://localhost:8086"
       ;;
   esac
 done
