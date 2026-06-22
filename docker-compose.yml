@@ -87,7 +87,7 @@ services:
 
   # docker compose --profile aas-java-mongo up
   aas-environment:
-    image: eclipsebasyx/aas-environment:${BASYX_VERSION:-2.1.0}
+    image: eclipsebasyx/aas-environment:${BASYX_VERSION:-2.0.0-milestone-11}
     hostname: aas-environment
     container_name: aas-environment
     restart: unless-stopped
@@ -115,7 +115,7 @@ services:
       - aas-network
 
   aas-registry:
-    image: eclipsebasyx/aas-registry-log-mongodb:${BASYX_VERSION:-2.1.0}
+    image: eclipsebasyx/aas-registry-log-mongodb:${BASYX_VERSION:-2.0.0-milestone-11}
     hostname: aas-registry
     container_name: aas-registry
     restart: unless-stopped
@@ -134,7 +134,7 @@ services:
       - aas-network
 
   submodel-registry:
-    image: eclipsebasyx/submodel-registry-log-mongodb:${BASYX_VERSION:-2.1.0}
+    image: eclipsebasyx/submodel-registry-log-mongodb:${BASYX_VERSION:-2.0.0-milestone-11}
     hostname: submodel-registry
     container_name: submodel-registry
     restart: unless-stopped
@@ -153,7 +153,7 @@ services:
       - aas-network
 
   aas-discovery:
-    image: eclipsebasyx/aas-discovery:${BASYX_VERSION:-2.1.0}
+    image: eclipsebasyx/aas-discovery:${BASYX_VERSION:-2.0.0-milestone-11}
     hostname: aas-discovery
     container_name: aas-discovery
     restart: unless-stopped
