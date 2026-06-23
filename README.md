@@ -45,6 +45,7 @@ the process refuses to start on an invalid configuration.
 | Variable            | Required | Default       | Description                                                                 |
 |---------------------|----------|---------------|-----------------------------------------------------------------------------|
 | `SOURCE_TYPE`       | yes      | —             | Backend database: `mongodb`, `couchdb` or `postgresql`.                     |
+| `SOURCE_ENTITY`     | yes      | —             | AAS entity to watch: `aas`, `submodel` or `conceptdescription`.             |
 | `SOURCE_URI`        | yes      | —             | Backend connection string (e.g. `mongodb://user:pass@host:27017/db`).       |
 | `SOURCE_DATABASE`   | no       | derived       | Database name. Empty: derived from the URI / source default.                |
 | `SOURCE_COLLECTION` | no       | source default| Collection/table to watch. Empty: the source adapter's default.             |
@@ -52,16 +53,19 @@ the process refuses to start on an invalid configuration.
 | `SINK_URL`          | yes      | —             | Broker connection URL (e.g. `nats://host:4222`).                            |
 | `SINK_TOPIC`        | no       | sink default  | Subject/topic/stream to publish to. Empty: the sink's default.             |
 | `CHECKPOINT_TYPE`   | no       | = `SINK_TYPE` | Checkpoint store backend (`nats`/`mqtt`/`kafka`). The store lives in the broker, so it defaults to the sink's broker. |
+| `CHECKPOINT_TOPIC`  | no       | store default | Subject/topic/stream checkpoints are stored in. Empty: the checkpoint store's default. |
 | `PAYLOAD_ENCODING`  | no       | `json`        | Wire encoding of the event payload: `json` or `cbor`.                       |
 | `LOG_LEVEL`         | no       | `info`        | Log verbosity: `debug`, `info`, `warn` or `error`.                          |
 
-Enum values (`*_TYPE`, `PAYLOAD_ENCODING`, `LOG_LEVEL`) are matched
-case-insensitively, and surrounding whitespace is trimmed from every value.
+Enum values (`*_TYPE`, `SOURCE_ENTITY`, `PAYLOAD_ENCODING`, `LOG_LEVEL`) are
+matched case-insensitively, and surrounding whitespace is trimmed from every
+value.
 
 Example:
 
 ```sh
 export SOURCE_TYPE=mongodb
+export SOURCE_ENTITY=aas
 export SOURCE_URI="mongodb://localhost:27017/aas"
 export SINK_TYPE=nats
 export SINK_URL="nats://localhost:4222"
