@@ -13,6 +13,7 @@ import (
 func setRequired(t *testing.T) {
 	t.Helper()
 	t.Setenv("SOURCE_TYPE", "mongodb")
+	t.Setenv("SOURCE_ENTITY", "aas")
 	t.Setenv("SOURCE_URI", "mongodb://localhost:27017/aas")
 	t.Setenv("SINK_TYPE", "nats")
 	t.Setenv("SINK_URL", "nats://localhost:4222")
@@ -20,6 +21,7 @@ func setRequired(t *testing.T) {
 
 func TestLoad_AllValuesSet(t *testing.T) {
 	t.Setenv("SOURCE_TYPE", "mongodb")
+	t.Setenv("SOURCE_ENTITY", "aas")
 	t.Setenv("SOURCE_URI", "mongodb://localhost:27017/aas")
 	t.Setenv("SOURCE_DATABASE", "aas")
 	t.Setenv("SOURCE_COLLECTION", "aas-repo")
@@ -27,6 +29,7 @@ func TestLoad_AllValuesSet(t *testing.T) {
 	t.Setenv("SINK_URL", "nats://localhost:4222")
 	t.Setenv("SINK_TOPIC", "aas.events")
 	t.Setenv("CHECKPOINT_TYPE", "nats")
+	t.Setenv("CHECKPOINT_TOPIC", "aas.checkpoints")
 	t.Setenv("PAYLOAD_ENCODING", "cbor")
 	t.Setenv("LOG_LEVEL", "debug")
 
@@ -37,6 +40,9 @@ func TestLoad_AllValuesSet(t *testing.T) {
 
 	if cfg.Source.Type != config.SourceMongoDB {
 		t.Errorf("Source.Type = %q, want %q", cfg.Source.Type, config.SourceMongoDB)
+	}
+	if cfg.Source.Entity != config.EntityAAS {
+		t.Errorf("Source.Entity = %q, want %q", cfg.Source.Entity, config.EntityAAS)
 	}
 	if cfg.Source.URI != "mongodb://localhost:27017/aas" {
 		t.Errorf("Source.URI = %q", cfg.Source.URI)
@@ -58,6 +64,9 @@ func TestLoad_AllValuesSet(t *testing.T) {
 	}
 	if cfg.Checkpoint.Type != config.SinkNATS {
 		t.Errorf("Checkpoint.Type = %q, want %q", cfg.Checkpoint.Type, config.SinkNATS)
+	}
+	if cfg.Checkpoint.Topic != "aas.checkpoints" {
+		t.Errorf("Checkpoint.Topic = %q", cfg.Checkpoint.Topic)
 	}
 	if cfg.Encoding != config.EncodingCBOR {
 		t.Errorf("Encoding = %q, want %q", cfg.Encoding, config.EncodingCBOR)
@@ -84,6 +93,9 @@ func TestLoad_Defaults(t *testing.T) {
 	if cfg.Source.Database != "" || cfg.Source.Collection != "" {
 		t.Errorf("Source name overrides should be empty, got db=%q coll=%q", cfg.Source.Database, cfg.Source.Collection)
 	}
+	if cfg.Checkpoint.Topic != "" {
+		t.Errorf("Checkpoint.Topic default = %q, want empty (no config default)", cfg.Checkpoint.Topic)
+	}
 }
 
 func TestLoad_CheckpointDefaultsToSink(t *testing.T) {
@@ -100,6 +112,7 @@ func TestLoad_CheckpointDefaultsToSink(t *testing.T) {
 
 func TestLoad_NormalizesCaseAndWhitespace(t *testing.T) {
 	t.Setenv("SOURCE_TYPE", "  MongoDB  ")
+	t.Setenv("SOURCE_ENTITY", "  Submodel ")
 	t.Setenv("SOURCE_URI", "  mongodb://localhost:27017/aas  ")
 	t.Setenv("SINK_TYPE", "NATS")
 	t.Setenv("SINK_URL", "nats://localhost:4222")
@@ -114,6 +127,9 @@ func TestLoad_NormalizesCaseAndWhitespace(t *testing.T) {
 
 	if cfg.Source.Type != config.SourceMongoDB {
 		t.Errorf("Source.Type = %q, want %q (case-insensitive)", cfg.Source.Type, config.SourceMongoDB)
+	}
+	if cfg.Source.Entity != config.EntitySubmodel {
+		t.Errorf("Source.Entity = %q, want %q (case-insensitive)", cfg.Source.Entity, config.EntitySubmodel)
 	}
 	if cfg.Source.URI != "mongodb://localhost:27017/aas" {
 		t.Errorf("Source.URI = %q, want surrounding whitespace trimmed", cfg.Source.URI)
@@ -140,6 +156,8 @@ func TestLoad_Errors(t *testing.T) {
 	}{
 		{"missing source type", map[string]string{"SOURCE_TYPE": ""}, "SOURCE_TYPE is required"},
 		{"invalid source type", map[string]string{"SOURCE_TYPE": "redis"}, "invalid SOURCE_TYPE"},
+		{"missing source entity", map[string]string{"SOURCE_ENTITY": ""}, "SOURCE_ENTITY is required"},
+		{"invalid source entity", map[string]string{"SOURCE_ENTITY": "shell"}, "invalid SOURCE_ENTITY"},
 		{"missing source uri", map[string]string{"SOURCE_URI": ""}, "SOURCE_URI is required"},
 		{"missing sink type", map[string]string{"SINK_TYPE": ""}, "SINK_TYPE is required"},
 		{"invalid sink type", map[string]string{"SINK_TYPE": "rabbitmq"}, "invalid SINK_TYPE"},
