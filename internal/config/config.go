@@ -89,27 +89,27 @@ type CheckpointConfig struct {
 func Load() (*Config, error) {
 	cfg := &Config{
 		Source: SourceConfig{
-			Type:       SourceType(os.Getenv("SOURCE_TYPE")),
-			URI:        os.Getenv("SOURCE_URI"),
-			Database:   os.Getenv("SOURCE_DATABASE"),
-			Collection: os.Getenv("SOURCE_COLLECTION"),
+			Type:       SourceType(enum("SOURCE_TYPE")),
+			URI:        trimmed("SOURCE_URI"),
+			Database:   trimmed("SOURCE_DATABASE"),
+			Collection: trimmed("SOURCE_COLLECTION"),
 		},
 		Sink: SinkConfig{
-			Type:  SinkType(os.Getenv("SINK_TYPE")),
-			URL:   os.Getenv("SINK_URL"),
-			Topic: os.Getenv("SINK_TOPIC"),
+			Type:  SinkType(enum("SINK_TYPE")),
+			URL:   trimmed("SINK_URL"),
+			Topic: trimmed("SINK_TOPIC"),
 		},
 		Checkpoint: CheckpointConfig{
-			Type: SinkType(os.Getenv("CHECKPOINT_TYPE")),
+			Type: SinkType(enum("CHECKPOINT_TYPE")),
 		},
-		Encoding: Encoding(envDefault("PAYLOAD_ENCODING", string(EncodingJSON))),
+		Encoding: Encoding(enumDefault("PAYLOAD_ENCODING", string(EncodingJSON))),
 	}
 
 	if cfg.Checkpoint.Type == "" {
 		cfg.Checkpoint.Type = cfg.Sink.Type
 	}
 
-	level, err := parseLogLevel(envDefault("LOG_LEVEL", "info"))
+	level, err := parseLogLevel(enumDefault("LOG_LEVEL", "info"))
 	if err != nil {
 		return nil, err
 	}
@@ -179,9 +179,24 @@ func parseLogLevel(s string) (slog.Level, error) {
 	}
 }
 
-// envDefault returns the value of env var key, or def when it is unset/empty.
-func envDefault(key, def string) string {
-	if v := os.Getenv(key); v != "" {
+// trimmed returns the env var with surrounding whitespace removed. Case is
+// preserved: it is used for values where case is significant (URIs, database /
+// collection names, broker topics).
+func trimmed(key string) string {
+	return strings.TrimSpace(os.Getenv(key))
+}
+
+// enum returns the env var normalized for case-insensitive enum matching:
+// surrounding whitespace removed and lower-cased. So SINK_TYPE=" NATS " and
+// "nats" resolve to the same value.
+func enum(key string) string {
+	return strings.ToLower(trimmed(key))
+}
+
+// enumDefault is enum but falls back to def (already in canonical lower-case
+// form) when the env var is unset or blank.
+func enumDefault(key, def string) string {
+	if v := enum(key); v != "" {
 		return v
 	}
 	return def

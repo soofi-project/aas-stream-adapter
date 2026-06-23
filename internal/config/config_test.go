@@ -98,6 +98,40 @@ func TestLoad_CheckpointDefaultsToSink(t *testing.T) {
 	}
 }
 
+func TestLoad_NormalizesCaseAndWhitespace(t *testing.T) {
+	t.Setenv("SOURCE_TYPE", "  MongoDB  ")
+	t.Setenv("SOURCE_URI", "  mongodb://localhost:27017/aas  ")
+	t.Setenv("SINK_TYPE", "NATS")
+	t.Setenv("SINK_URL", "nats://localhost:4222")
+	t.Setenv("CHECKPOINT_TYPE", "Nats")
+	t.Setenv("PAYLOAD_ENCODING", "CBOR")
+	t.Setenv("LOG_LEVEL", "  Debug ")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+
+	if cfg.Source.Type != config.SourceMongoDB {
+		t.Errorf("Source.Type = %q, want %q (case-insensitive)", cfg.Source.Type, config.SourceMongoDB)
+	}
+	if cfg.Source.URI != "mongodb://localhost:27017/aas" {
+		t.Errorf("Source.URI = %q, want surrounding whitespace trimmed", cfg.Source.URI)
+	}
+	if cfg.Sink.Type != config.SinkNATS {
+		t.Errorf("Sink.Type = %q, want %q (case-insensitive)", cfg.Sink.Type, config.SinkNATS)
+	}
+	if cfg.Checkpoint.Type != config.SinkNATS {
+		t.Errorf("Checkpoint.Type = %q, want %q (case-insensitive)", cfg.Checkpoint.Type, config.SinkNATS)
+	}
+	if cfg.Encoding != config.EncodingCBOR {
+		t.Errorf("Encoding = %q, want %q (case-insensitive)", cfg.Encoding, config.EncodingCBOR)
+	}
+	if cfg.LogLevel != slog.LevelDebug {
+		t.Errorf("LogLevel = %v, want %v (case-insensitive)", cfg.LogLevel, slog.LevelDebug)
+	}
+}
+
 func TestLoad_Errors(t *testing.T) {
 	tests := []struct {
 		name    string

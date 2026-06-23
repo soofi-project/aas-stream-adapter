@@ -55,6 +55,9 @@ the process refuses to start on an invalid configuration.
 | `PAYLOAD_ENCODING`  | no       | `json`        | Wire encoding of the event payload: `json` or `cbor`.                       |
 | `LOG_LEVEL`         | no       | `info`        | Log verbosity: `debug`, `info`, `warn` or `error`.                          |
 
+Enum values (`*_TYPE`, `PAYLOAD_ENCODING`, `LOG_LEVEL`) are matched
+case-insensitively, and surrounding whitespace is trimmed from every value.
+
 Example:
 
 ```sh
