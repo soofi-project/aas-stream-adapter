@@ -15,28 +15,30 @@ import "time"
 //
 //	https://industrialdigitaltwin.org/en/content/digital-twin/
 type IDTAEventPayload struct {
-	// Source is a Reference to the source of the event — typically the
-	// element that was changed (e.g. the AAS, Submodel, or SubmodelElement).
+	// Source is a Reference to the BasicEventElement (subscription
+	// definition), not the changed element. May be empty when no
+	// EventElement exists (DB-mirror case).
 	Source string `json:"source"`
 
-	// SourceSemanticID carries the semantic ID of the source element, if any.
-	// Encoded as a serialised Reference (JSON) per the IDTA whitepaper.
-	SourceSemanticID string `json:"sourceSemanticID,omitempty"`
+	// SourceSemanticID carries the change-type IRI (create/update/delete),
+	// i.e. the HasSemantics of the EventElement. Always set, even when
+	// Source is empty.
+	SourceSemanticID string `json:"sourceSemanticId,omitempty"`
 
-	// ObservableReference is the Reference of the observable that triggered
-	// the event. For CRUD events this is typically identical to Source.
+	// ObservableReference is the Reference to the actually changed AAS
+	// element ("the actual new fact").
 	ObservableReference string `json:"observableReference"`
 
-	// ObservableSemanticID carries the semantic ID of the observable, if any.
-	// Encoded as a serialised Reference (JSON) per the IDTA whitepaper.
-	ObservableSemanticID string `json:"observableSemanticID,omitempty"`
+	// ObservableSemanticID carries the semantic ID of the changed element
+	// (from data, not the change type). Filled by the mapper (#40).
+	ObservableSemanticID string `json:"observableSemanticId,omitempty"`
 
 	// Topic names the logical topic the event belongs to. Broker-specific
 	// routing may override or extend this.
 	Topic string `json:"topic,omitempty"`
 
 	// SubjectID identifies the actor that triggered the change, if known.
-	SubjectID string `json:"subjectID,omitempty"`
+	SubjectID string `json:"subjectId,omitempty"`
 
 	// Timestamp is the time the change was observed. JSON-encoded as
 	// RFC3339 (Go time.RFC3339Nano).
