@@ -1,21 +1,46 @@
 package event
 
-// IRI constants for change-type semantic IDs. The IDTA EventPayload mapper
-// (#40) uses these to populate SourceSemanticID/ObservableSemanticID on the
-// wire-format payload instead of the internal enum string values (e.g.
-// "AAS_CREATED").
-//
-// The values follow the AAS V3 IRI pattern (https://admin-shell.io/aas/3/0/).
-// They must be validated against the published IDTA whitepaper "Events on the
-// Asset Administration Shell" (May 2025) when implementing #40 — treat them
-// as DRAFT until confirmed.
+import "os"
+
 const (
-	// IRIChangeTypeCreated denotes the semantic ID for element creation.
-	IRIChangeTypeCreated = "https://admin-shell.io/aas/3/0/ChangeType/Created"
+	// IRIChangeTypeCreated is the semantic ID for element creation.
+	IRIChangeTypeCreated = "https://fai2.cos.dfki.de/aas/ChangeType/Created"
 
-	// IRIChangeTypeUpdated denotes the semantic ID for element modification.
-	IRIChangeTypeUpdated = "https://admin-shell.io/aas/3/0/ChangeType/Updated"
+	// IRIChangeTypeUpdated is the semantic ID for element modification.
+	IRIChangeTypeUpdated = "https://fai2.cos.dfki.de/aas/ChangeType/Updated"
 
-	// IRIChangeTypeDeleted denotes the semantic ID for element deletion.
-	IRIChangeTypeDeleted = "https://admin-shell.io/aas/3/0/ChangeType/Deleted"
+	// IRIChangeTypeDeleted is the semantic ID for element deletion.
+	IRIChangeTypeDeleted = "https://fai2.cos.dfki.de/aas/ChangeType/Deleted"
 )
+
+// ChangeTypeSemantics holds the change-type IRIs used to populate
+// SourceSemanticID on the wire-format payload.
+type ChangeTypeSemantics struct {
+	Created string
+	Updated string
+	Deleted string
+}
+
+// LoadChangeTypeSemantics returns the change-type IRIs, defaulting to the
+// IRIChangeType* constants. Each is optionally overridden by:
+//
+//	AAS_EVENT_SEMID_CREATED
+//	AAS_EVENT_SEMID_UPDATED
+//	AAS_EVENT_SEMID_DELETED
+func LoadChangeTypeSemantics() ChangeTypeSemantics {
+	s := ChangeTypeSemantics{
+		Created: IRIChangeTypeCreated,
+		Updated: IRIChangeTypeUpdated,
+		Deleted: IRIChangeTypeDeleted,
+	}
+	if v := os.Getenv("AAS_EVENT_SEMID_CREATED"); v != "" {
+		s.Created = v
+	}
+	if v := os.Getenv("AAS_EVENT_SEMID_UPDATED"); v != "" {
+		s.Updated = v
+	}
+	if v := os.Getenv("AAS_EVENT_SEMID_DELETED"); v != "" {
+		s.Deleted = v
+	}
+	return s
+}
