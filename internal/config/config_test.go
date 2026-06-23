@@ -1,0 +1,168 @@
+package config_test
+
+import (
+	"log/slog"
+	"strings"
+	"testing"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/config"
+)
+
+// setRequired sets the minimal set of env vars a valid config needs, so each
+// test can override individual vars without repeating the full set.
+func setRequired(t *testing.T) {
+	t.Helper()
+	t.Setenv("SOURCE_TYPE", "mongodb")
+	t.Setenv("SOURCE_URI", "mongodb://localhost:27017/aas")
+	t.Setenv("SINK_TYPE", "nats")
+	t.Setenv("SINK_URL", "nats://localhost:4222")
+}
+
+func TestLoad_AllValuesSet(t *testing.T) {
+	t.Setenv("SOURCE_TYPE", "mongodb")
+	t.Setenv("SOURCE_URI", "mongodb://localhost:27017/aas")
+	t.Setenv("SOURCE_DATABASE", "aas")
+	t.Setenv("SOURCE_COLLECTION", "aas-repo")
+	t.Setenv("SINK_TYPE", "nats")
+	t.Setenv("SINK_URL", "nats://localhost:4222")
+	t.Setenv("SINK_TOPIC", "aas.events")
+	t.Setenv("CHECKPOINT_TYPE", "nats")
+	t.Setenv("PAYLOAD_ENCODING", "cbor")
+	t.Setenv("LOG_LEVEL", "debug")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+
+	if cfg.Source.Type != config.SourceMongoDB {
+		t.Errorf("Source.Type = %q, want %q", cfg.Source.Type, config.SourceMongoDB)
+	}
+	if cfg.Source.URI != "mongodb://localhost:27017/aas" {
+		t.Errorf("Source.URI = %q", cfg.Source.URI)
+	}
+	if cfg.Source.Database != "aas" {
+		t.Errorf("Source.Database = %q", cfg.Source.Database)
+	}
+	if cfg.Source.Collection != "aas-repo" {
+		t.Errorf("Source.Collection = %q", cfg.Source.Collection)
+	}
+	if cfg.Sink.Type != config.SinkNATS {
+		t.Errorf("Sink.Type = %q, want %q", cfg.Sink.Type, config.SinkNATS)
+	}
+	if cfg.Sink.URL != "nats://localhost:4222" {
+		t.Errorf("Sink.URL = %q", cfg.Sink.URL)
+	}
+	if cfg.Sink.Topic != "aas.events" {
+		t.Errorf("Sink.Topic = %q", cfg.Sink.Topic)
+	}
+	if cfg.Checkpoint.Type != config.SinkNATS {
+		t.Errorf("Checkpoint.Type = %q, want %q", cfg.Checkpoint.Type, config.SinkNATS)
+	}
+	if cfg.Encoding != config.EncodingCBOR {
+		t.Errorf("Encoding = %q, want %q", cfg.Encoding, config.EncodingCBOR)
+	}
+	if cfg.LogLevel != slog.LevelDebug {
+		t.Errorf("LogLevel = %v, want %v", cfg.LogLevel, slog.LevelDebug)
+	}
+}
+
+func TestLoad_Defaults(t *testing.T) {
+	setRequired(t)
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+
+	if cfg.Encoding != config.EncodingJSON {
+		t.Errorf("Encoding default = %q, want %q", cfg.Encoding, config.EncodingJSON)
+	}
+	if cfg.LogLevel != slog.LevelInfo {
+		t.Errorf("LogLevel default = %v, want %v", cfg.LogLevel, slog.LevelInfo)
+	}
+	if cfg.Source.Database != "" || cfg.Source.Collection != "" {
+		t.Errorf("Source name overrides should be empty, got db=%q coll=%q", cfg.Source.Database, cfg.Source.Collection)
+	}
+}
+
+func TestLoad_CheckpointDefaultsToSink(t *testing.T) {
+	setRequired(t) // SINK_TYPE=nats, no CHECKPOINT_TYPE
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if cfg.Checkpoint.Type != config.SinkNATS {
+		t.Errorf("Checkpoint.Type = %q, want it to default to Sink.Type %q", cfg.Checkpoint.Type, config.SinkNATS)
+	}
+}
+
+func TestLoad_NormalizesCaseAndWhitespace(t *testing.T) {
+	t.Setenv("SOURCE_TYPE", "  MongoDB  ")
+	t.Setenv("SOURCE_URI", "  mongodb://localhost:27017/aas  ")
+	t.Setenv("SINK_TYPE", "NATS")
+	t.Setenv("SINK_URL", "nats://localhost:4222")
+	t.Setenv("CHECKPOINT_TYPE", "Nats")
+	t.Setenv("PAYLOAD_ENCODING", "CBOR")
+	t.Setenv("LOG_LEVEL", "  Debug ")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+
+	if cfg.Source.Type != config.SourceMongoDB {
+		t.Errorf("Source.Type = %q, want %q (case-insensitive)", cfg.Source.Type, config.SourceMongoDB)
+	}
+	if cfg.Source.URI != "mongodb://localhost:27017/aas" {
+		t.Errorf("Source.URI = %q, want surrounding whitespace trimmed", cfg.Source.URI)
+	}
+	if cfg.Sink.Type != config.SinkNATS {
+		t.Errorf("Sink.Type = %q, want %q (case-insensitive)", cfg.Sink.Type, config.SinkNATS)
+	}
+	if cfg.Checkpoint.Type != config.SinkNATS {
+		t.Errorf("Checkpoint.Type = %q, want %q (case-insensitive)", cfg.Checkpoint.Type, config.SinkNATS)
+	}
+	if cfg.Encoding != config.EncodingCBOR {
+		t.Errorf("Encoding = %q, want %q (case-insensitive)", cfg.Encoding, config.EncodingCBOR)
+	}
+	if cfg.LogLevel != slog.LevelDebug {
+		t.Errorf("LogLevel = %v, want %v (case-insensitive)", cfg.LogLevel, slog.LevelDebug)
+	}
+}
+
+func TestLoad_Errors(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     map[string]string // overrides applied after setRequired
+		wantSub string
+	}{
+		{"missing source type", map[string]string{"SOURCE_TYPE": ""}, "SOURCE_TYPE is required"},
+		{"invalid source type", map[string]string{"SOURCE_TYPE": "redis"}, "invalid SOURCE_TYPE"},
+		{"missing source uri", map[string]string{"SOURCE_URI": ""}, "SOURCE_URI is required"},
+		{"missing sink type", map[string]string{"SINK_TYPE": ""}, "SINK_TYPE is required"},
+		{"invalid sink type", map[string]string{"SINK_TYPE": "rabbitmq"}, "invalid SINK_TYPE"},
+		{"missing sink url", map[string]string{"SINK_URL": ""}, "SINK_URL is required"},
+		{"invalid checkpoint type", map[string]string{"CHECKPOINT_TYPE": "rabbitmq"}, "invalid CHECKPOINT_TYPE"},
+		{"invalid encoding", map[string]string{"PAYLOAD_ENCODING": "xml"}, "invalid PAYLOAD_ENCODING"},
+		{"invalid log level", map[string]string{"LOG_LEVEL": "verbose"}, "invalid LOG_LEVEL"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequired(t)
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+
+			_, err := config.Load()
+			if err == nil {
+				t.Fatalf("Load() = nil error, want error containing %q", tc.wantSub)
+			}
+			if !strings.Contains(err.Error(), tc.wantSub) {
+				t.Errorf("error = %q, want it to contain %q", err.Error(), tc.wantSub)
+			}
+		})
+	}
+}
