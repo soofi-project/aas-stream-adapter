@@ -35,12 +35,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 )
-
-// DefaultDatabaseName is the MongoDB database used by the BaSyx submodel
-// service when configured with the MongoDB backend (cf. the submodel-service
-// profile in deploy/compose/docker-compose.yml).
-const DefaultDatabaseName = "aas-env"
 
 // DefaultCollectionName is the submodel service collection.
 //
@@ -57,7 +53,8 @@ type Config struct {
 	// URI is the MongoDB connection string (e.g.
 	// "mongodb://user:pass@host:27017/db?authSource=admin"). Required.
 	URI string
-	// DatabaseName defaults to DefaultDatabaseName when empty.
+	// DatabaseName overrides the database to watch. When empty, the default
+	// database from the connection URI is used (see cdc.ResolveDatabaseName).
 	DatabaseName string
 	// CollectionName defaults to DefaultCollectionName when empty.
 	CollectionName string
@@ -85,9 +82,11 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	if cfg.URI == "" {
 		return nil, errors.New("mongo/submodel: Config.URI is required")
 	}
-	if cfg.DatabaseName == "" {
-		cfg.DatabaseName = DefaultDatabaseName
+	dbName, err := cdc.ResolveDatabaseName(cfg.URI, cfg.DatabaseName)
+	if err != nil {
+		return nil, fmt.Errorf("mongo/submodel: %w", err)
 	}
+	cfg.DatabaseName = dbName
 	if cfg.CollectionName == "" {
 		cfg.CollectionName = DefaultCollectionName
 	}
