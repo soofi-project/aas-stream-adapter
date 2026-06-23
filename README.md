@@ -38,14 +38,30 @@ Each deployment connects exactly one source to one sink.
 
 ## Configuration
 
-```yaml
-source:
-  type: mongodb        # mongodb | couchdb | postgres
-  uri: mongodb://...
+The adapter is configured entirely through environment variables (12-factor
+style — no config files). All settings are read once at startup, validated, and
+the process refuses to start on an invalid configuration.
 
-sink:
-  type: nats           # nats | mqtt | kafka
-  url: nats://...
+| Variable            | Required | Default       | Description                                                                 |
+|---------------------|----------|---------------|-----------------------------------------------------------------------------|
+| `SOURCE_TYPE`       | yes      | —             | Backend database: `mongodb`, `couchdb` or `postgresql`.                     |
+| `SOURCE_URI`        | yes      | —             | Backend connection string (e.g. `mongodb://user:pass@host:27017/db`).       |
+| `SOURCE_DATABASE`   | no       | derived       | Database name. Empty: derived from the URI / source default.                |
+| `SOURCE_COLLECTION` | no       | source default| Collection/table to watch. Empty: the source adapter's default.             |
+| `SINK_TYPE`         | yes      | —             | Message broker: `nats`, `mqtt` or `kafka`.                                  |
+| `SINK_URL`          | yes      | —             | Broker connection URL (e.g. `nats://host:4222`).                            |
+| `SINK_TOPIC`        | no       | sink default  | Subject/topic/stream to publish to. Empty: the sink's default.             |
+| `CHECKPOINT_TYPE`   | no       | = `SINK_TYPE` | Checkpoint store backend (`nats`/`mqtt`/`kafka`). The store lives in the broker, so it defaults to the sink's broker. |
+| `PAYLOAD_ENCODING`  | no       | `json`        | Wire encoding of the event payload: `json` or `cbor`.                       |
+| `LOG_LEVEL`         | no       | `info`        | Log verbosity: `debug`, `info`, `warn` or `error`.                          |
+
+Example:
+
+```sh
+export SOURCE_TYPE=mongodb
+export SOURCE_URI="mongodb://localhost:27017/aas"
+export SINK_TYPE=nats
+export SINK_URL="nats://localhost:4222"
 ```
 
 ## Deployment
