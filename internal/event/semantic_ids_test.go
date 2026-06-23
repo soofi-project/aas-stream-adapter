@@ -29,6 +29,12 @@ func TestIRIChangeTypeConstants(t *testing.T) {
 }
 
 func TestLoadChangeTypeSemantics_Defaults(t *testing.T) {
+	// Force defaults regardless of the ambient environment: an empty value
+	// is treated as "not set" by LoadChangeTypeSemantics.
+	t.Setenv("AAS_EVENT_SEMID_CREATED", "")
+	t.Setenv("AAS_EVENT_SEMID_UPDATED", "")
+	t.Setenv("AAS_EVENT_SEMID_DELETED", "")
+
 	s := LoadChangeTypeSemantics()
 	if s.Created != IRIChangeTypeCreated {
 		t.Errorf("Created = %q, want %q", s.Created, IRIChangeTypeCreated)
