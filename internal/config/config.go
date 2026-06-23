@@ -23,6 +23,17 @@ const (
 	SourcePostgreSQL SourceType = "postgresql"
 )
 
+// SourceEntity selects which AAS entity the adapter watches. Every backend
+// exposes a per-entity adapter (e.g. one MongoDB collection per entity), so the
+// selection applies to all source types.
+type SourceEntity string
+
+const (
+	EntityAAS                SourceEntity = "aas"
+	EntitySubmodel           SourceEntity = "submodel"
+	EntityConceptDescription SourceEntity = "conceptdescription"
+)
+
 // SinkType selects which message broker the adapter publishes to. It also
 // selects the checkpoint store backend (see CheckpointConfig).
 type SinkType string
@@ -55,6 +66,9 @@ type Config struct {
 type SourceConfig struct {
 	// Type selects the backend (mongodb / couchdb / postgresql). Required.
 	Type SourceType
+	// Entity selects which AAS entity to watch (aas / submodel /
+	// conceptdescription). Required.
+	Entity SourceEntity
 	// URI is the backend connection string. Required.
 	URI string
 	// Database overrides the database name. Empty means "derive from URI /
@@ -81,6 +95,9 @@ type SinkConfig struct {
 type CheckpointConfig struct {
 	// Type selects the checkpoint backend. Defaults to SinkConfig.Type.
 	Type SinkType
+	// Topic is the subject/topic/stream checkpoints are stored in. Empty means
+	// "use the checkpoint store default".
+	Topic string
 }
 
 // Load reads the configuration from environment variables, applies defaults,
@@ -90,6 +107,7 @@ func Load() (*Config, error) {
 	cfg := &Config{
 		Source: SourceConfig{
 			Type:       SourceType(enum("SOURCE_TYPE")),
+			Entity:     SourceEntity(enum("SOURCE_ENTITY")),
 			URI:        trimmed("SOURCE_URI"),
 			Database:   trimmed("SOURCE_DATABASE"),
 			Collection: trimmed("SOURCE_COLLECTION"),
@@ -100,7 +118,8 @@ func Load() (*Config, error) {
 			Topic: trimmed("SINK_TOPIC"),
 		},
 		Checkpoint: CheckpointConfig{
-			Type: SinkType(enum("CHECKPOINT_TYPE")),
+			Type:  SinkType(enum("CHECKPOINT_TYPE")),
+			Topic: trimmed("CHECKPOINT_TOPIC"),
 		},
 		Encoding: Encoding(enumDefault("PAYLOAD_ENCODING", string(EncodingJSON))),
 	}
@@ -129,6 +148,13 @@ func (c *Config) validate() error {
 		return fmt.Errorf("config: SOURCE_TYPE is required")
 	default:
 		return fmt.Errorf("config: invalid SOURCE_TYPE %q (want mongodb, couchdb or postgresql)", c.Source.Type)
+	}
+	switch c.Source.Entity {
+	case EntityAAS, EntitySubmodel, EntityConceptDescription:
+	case "":
+		return fmt.Errorf("config: SOURCE_ENTITY is required")
+	default:
+		return fmt.Errorf("config: invalid SOURCE_ENTITY %q (want aas, submodel or conceptdescription)", c.Source.Entity)
 	}
 	if c.Source.URI == "" {
 		return fmt.Errorf("config: SOURCE_URI is required")
