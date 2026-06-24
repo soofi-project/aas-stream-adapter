@@ -8,6 +8,7 @@ import (
 
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/sink/kafka"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/aas"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/conceptdescription"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/submodel"
@@ -60,12 +61,19 @@ func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 
 // newPublisher constructs the Publisher selected by the configuration.
 //
-// No broker publisher is wired yet; each sink is filled in by its own task
-// (NATS #20, MQTT #21, Kafka #22). Encoding (JSON/CBOR) is passed through so the
-// publisher can honor PAYLOAD_ENCODING once implemented.
+// Kafka is wired (#22); NATS (#20) and MQTT (#21) are filled in by their own
+// tasks. Encoding (JSON/CBOR) is passed through so the publisher can honor
+// PAYLOAD_ENCODING (#25).
 func newPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encoding, logger *slog.Logger) (mirror.Publisher, error) {
 	switch cfg.Type {
-	case config.SinkNATS, config.SinkMQTT, config.SinkKafka:
+	case config.SinkKafka:
+		return kafka.New(kafka.Config{
+			URL:      cfg.URL,
+			Topic:    cfg.Topic,
+			Encoding: kafka.Encoding(enc),
+			Logger:   logger,
+		})
+	case config.SinkNATS, config.SinkMQTT:
 		return nil, fmt.Errorf("sink backend %q is not yet implemented", cfg.Type)
 	default:
 		return nil, fmt.Errorf("unknown sink backend %q", cfg.Type)

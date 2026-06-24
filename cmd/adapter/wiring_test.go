@@ -59,13 +59,31 @@ func TestNewSourceMongoDispatchesPerEntity(t *testing.T) {
 
 // newPublisher rejects every sink backend until its publisher lands (#20/#21/#22).
 func TestNewPublisherUnimplemented(t *testing.T) {
-	for _, typ := range []config.SinkType{config.SinkNATS, config.SinkMQTT, config.SinkKafka} {
+	for _, typ := range []config.SinkType{config.SinkNATS, config.SinkMQTT} {
 		t.Run(string(typ), func(t *testing.T) {
 			_, err := newPublisher(context.Background(), config.SinkConfig{Type: typ, URL: "x"}, config.EncodingJSON, slog.Default())
 			if err == nil || !strings.Contains(err.Error(), "not yet implemented") {
 				t.Fatalf("expected 'not yet implemented' error, got %v", err)
 			}
 		})
+	}
+}
+
+// The Kafka sink is now wired: newPublisher must construct a real publisher
+// (kafka-go connects lazily, so this does no network I/O) rather than the
+// not-implemented error path.
+func TestNewPublisherKafka(t *testing.T) {
+	pub, err := newPublisher(context.Background(), config.SinkConfig{
+		Type:  config.SinkKafka,
+		URL:   "localhost:9092",
+		Topic: "aas-events",
+	}, config.EncodingJSON, slog.Default())
+	if err != nil {
+		t.Fatalf("newPublisher(kafka): %v", err)
+	}
+	defer pub.Close()
+	if !strings.Contains(pub.Name(), "kafka") {
+		t.Errorf("Name() = %q, want a kafka publisher", pub.Name())
 	}
 }
 
