@@ -469,6 +469,48 @@ func TestDecodeDocument_LeavesUnknownEnumValueUntouched(t *testing.T) {
 	}
 }
 
+func TestDecodeDocument_NormalizesReferenceAndKeyTypeEnums(t *testing.T) {
+	// A Reference mirrors two more enums BaSyx persists as Java names under the
+	// shared "type" key: ReferenceTypes (Reference.type) and KeyTypes (Key.type).
+	doc := jsonToBSONDoc(`{
+		"_id": "x",
+		"semanticId": {
+			"_class": "org.eclipse.digitaltwin.aas4j.v3.model.impl.DefaultReference",
+			"type": "MODEL_REFERENCE",
+			"keys": [{"type": "SUBMODEL", "value": "sm-1"}]
+		}
+	}`)
+
+	m, err := DecodeDocument(bson.Raw(doc))
+	if err != nil {
+		t.Fatalf("DecodeDocument returned error: %v", err)
+	}
+	ref := m["semanticId"].(map[string]any)
+	if ref["type"] != "ModelReference" {
+		t.Errorf("Reference type = %v, want ModelReference", ref["type"])
+	}
+	key := ref["keys"].([]any)[0].(map[string]any)
+	if key["type"] != "Submodel" {
+		t.Errorf("Key type = %v, want Submodel", key["type"])
+	}
+}
+
+func TestEnumLookup_NoCanonicalCollisions(t *testing.T) {
+	// normalizeEnums matches by canonical form; if two distinct spec values in a
+	// field shared a canonical key, buildEnumLookup would silently drop one and a
+	// real value could be mis-mapped. Guard against that for every field.
+	for field, values := range specEnumValues {
+		seen := make(map[string]string, len(values))
+		for _, v := range values {
+			c := canonicalizeEnum(v)
+			if prev, ok := seen[c]; ok {
+				t.Errorf("field %q: %q and %q share canonical form %q", field, prev, v, c)
+			}
+			seen[c] = v
+		}
+	}
+}
+
 func TestNormalizeBSONValue_ConvertsContainers(t *testing.T) {
 	in := bson.D{
 		{Key: "a", Value: bson.A{int32(1), "two", bson.D{{Key: "nested", Value: true}}}},

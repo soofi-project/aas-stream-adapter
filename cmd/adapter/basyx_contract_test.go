@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -251,11 +250,12 @@ func verifyPersistedShape(ctx context.Context, t *testing.T, mongoURI, collName,
 }
 
 // verifyNormalizedElements asserts that nested submodelElements in the published
-// payload were cleaned up by the cdc decode path: each element carries a
-// synthesized modelType (BaSyx persists none on nested elements), no Spring
-// _class leaked, and any DataTypeDefXsd valueType is the spec form (xs:int), not
-// the BaSyx-Java enum name (INT). Entities without submodelElements (aas, cd) are
-// a no-op.
+// payload were cleaned up by the cdc decode path against a real BaSyx server:
+// each element carries a synthesized modelType (BaSyx persists none on nested
+// elements) and no Spring _class leaked, and the BaSyx-Java enum names are
+// translated back to spec form — DataTypeDefXsd valueType to xs:int (not "INT")
+// and the lowercase Direction/StateOfEvent to input/on (not "INPUT"/"ON").
+// Entities without submodelElements (aas, cd) are a no-op.
 func verifyNormalizedElements(t *testing.T, entity map[string]any) {
 	t.Helper()
 
@@ -263,6 +263,7 @@ func verifyNormalizedElements(t *testing.T, entity map[string]any) {
 	if !ok {
 		return
 	}
+	byIDShort := make(map[string]map[string]any, len(elems))
 	for i, e := range elems {
 		el, ok := e.(map[string]any)
 		if !ok {
@@ -275,8 +276,22 @@ func verifyNormalizedElements(t *testing.T, entity map[string]any) {
 		if _, leaked := el["_class"]; leaked {
 			t.Errorf("submodelElements[%d] leaked Spring _class", i)
 		}
-		if vt, has := el["valueType"].(string); has && !strings.HasPrefix(vt, "xs:") {
-			t.Errorf("submodelElements[%d] valueType = %q, want xs:-prefixed spec form", i, vt)
+		if id, _ := el["idShort"].(string); id != "" {
+			byIDShort[id] = el
+		}
+	}
+
+	// Exact enum round-trips: BaSyx stored these as Java names (INT, INPUT, ON);
+	// the decode path must yield the spec values.
+	if p := byIDShort["ContractProp"]; p != nil && p["valueType"] != "xs:int" {
+		t.Errorf("ContractProp valueType = %v, want xs:int (DataTypeDefXsd round-trip)", p["valueType"])
+	}
+	if ev := byIDShort["ContractEvent"]; ev != nil {
+		if ev["direction"] != "input" {
+			t.Errorf("ContractEvent direction = %v, want input (Direction round-trip)", ev["direction"])
+		}
+		if ev["state"] != "on" {
+			t.Errorf("ContractEvent state = %v, want on (StateOfEvent round-trip)", ev["state"])
 		}
 	}
 }
@@ -324,9 +339,12 @@ func submodelBody(id string) string {
   "submodelElements": [
     {"modelType":"Property","idShort":"ContractProp","valueType":"xs:int","value":"42"},
     {"modelType":"MultiLanguageProperty","idShort":"ContractMlp","value":[{"language":"en","text":"hi"}]},
-    {"modelType":"Range","idShort":"ContractRange","valueType":"xs:int","min":"1","max":"9"}
+    {"modelType":"Range","idShort":"ContractRange","valueType":"xs:int","min":"1","max":"9"},
+    {"modelType":"BasicEventElement","idShort":"ContractEvent",
+     "observed":{"type":"ModelReference","keys":[{"type":"Submodel","value":%q}]},
+     "direction":"input","state":"on"}
   ]
-}`, id)
+}`, id, id)
 }
 
 func cdBody(id string) string {

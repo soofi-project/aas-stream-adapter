@@ -234,6 +234,22 @@ var specEnumValues = map[string][]string{
 		"RATIONAL_MEASURE", "REAL_COUNT", "REAL_CURRENCY", "REAL_MEASURE",
 		"STRING", "STRING_TRANSLATABLE", "TIME", "TIMESTAMP",
 	},
+	// Reference.type (ReferenceTypes) and Key.type (KeyTypes) share the "type"
+	// key. The two value sets do not collide under canonicalizeEnum, so the union
+	// is unambiguous. Free-form "type" strings elsewhere that match nothing here
+	// are left untouched.
+	"type": {
+		// ReferenceTypes
+		"ExternalReference", "ModelReference",
+		// KeyTypes
+		"AnnotatedRelationshipElement", "AssetAdministrationShell",
+		"BasicEventElement", "Blob", "Capability", "ConceptDescription",
+		"DataElement", "Entity", "EventElement", "File", "FragmentReference",
+		"GlobalReference", "Identifiable", "MultiLanguageProperty", "Operation",
+		"Property", "Range", "Referable", "ReferenceElement", "RelationshipElement",
+		"Submodel", "SubmodelElement", "SubmodelElementCollection",
+		"SubmodelElementList",
+	},
 }
 
 // dataTypeDefXsd is the DataTypeDefXsd enum (Property/Range valueType). Spec
