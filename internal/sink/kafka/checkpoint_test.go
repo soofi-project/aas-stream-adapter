@@ -212,6 +212,47 @@ func TestSinglePartitionBalancerAlwaysReturnsZero(t *testing.T) {
 	}
 }
 
+// dialAny tries each broker in turn so the bootstrap dial does not hinge on
+// brokers[0]: it returns the first connection that succeeds.
+func TestDialAnyReturnsFirstSuccess(t *testing.T) {
+	var tried []string
+	want := &kafkago.Conn{}
+	got, err := dialAny([]string{"a:9092", "b:9092", "c:9092"}, func(addr string) (*kafkago.Conn, error) {
+		tried = append(tried, addr)
+		if addr == "b:9092" {
+			return want, nil
+		}
+		return nil, errors.New("refused")
+	})
+	if err != nil {
+		t.Fatalf("dialAny: %v", err)
+	}
+	if got != want {
+		t.Errorf("dialAny returned %p, want the successful conn %p", got, want)
+	}
+	// Must have stopped at the first success, not dialed c.
+	if len(tried) != 2 || tried[0] != "a:9092" || tried[1] != "b:9092" {
+		t.Errorf("dialAny tried %v, want [a:9092 b:9092] then stop", tried)
+	}
+}
+
+// When every broker fails, dialAny returns the joined errors so the caller sees
+// why each address was unreachable.
+func TestDialAnyJoinsAllErrors(t *testing.T) {
+	errA := errors.New("a down")
+	errB := errors.New("b down")
+	errs := map[string]error{"a:9092": errA, "b:9092": errB}
+	got, err := dialAny([]string{"a:9092", "b:9092"}, func(addr string) (*kafkago.Conn, error) {
+		return nil, errs[addr]
+	})
+	if got != nil {
+		t.Errorf("dialAny returned a conn %p on all-fail, want nil", got)
+	}
+	if !errors.Is(err, errA) || !errors.Is(err, errB) {
+		t.Fatalf("dialAny error = %v, want it to join both %v and %v", err, errA, errB)
+	}
+}
+
 func TestNewCheckpointStoreRejectsInvalidAcks(t *testing.T) {
 	_, err := NewCheckpointStore(CheckpointConfig{URL: "localhost:9092", Source: testSource, Acks: "sometimes"})
 	if err == nil || !strings.Contains(err.Error(), "acks") {

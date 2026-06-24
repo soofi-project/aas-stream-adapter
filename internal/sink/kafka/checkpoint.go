@@ -72,6 +72,7 @@ type CheckpointConfig struct {
 type CheckpointStore struct {
 	source string
 	topic  string
+	url    string
 	w      messageWriter
 	r      recordReader
 	log    *slog.Logger
@@ -127,10 +128,22 @@ func NewCheckpointStore(cfg CheckpointConfig) (*CheckpointStore, error) {
 	return &CheckpointStore{
 		source: cfg.Source,
 		topic:  topic,
+		url:    cfg.URL,
 		w:      w,
 		r:      &partitionReader{brokers: brokers, topic: topic},
 		log:    logger,
 	}, nil
+}
+
+// EnsureTopic provisions the checkpoint topic as a single-partition,
+// log-compacted topic if it does not already exist. It is the optional
+// provisioning hook the composition root calls best-effort at startup; the
+// store works against a pre-existing or auto-created topic regardless.
+//
+// NewCheckpointStore stays lazy (no network I/O); provisioning happens only
+// when EnsureTopic is called explicitly.
+func (s *CheckpointStore) EnsureTopic(ctx context.Context) error {
+	return CreateCheckpointTopic(ctx, CheckpointConfig{URL: s.url, Topic: s.topic})
 }
 
 // singlePartitionBalancer is a kafka-go Balancer that routes every message to
@@ -193,7 +206,9 @@ type partitionReader struct {
 }
 
 func (pr *partitionReader) readAll(ctx context.Context) ([]kafkago.Message, error) {
-	conn, err := kafkago.DialLeader(ctx, "tcp", pr.brokers[0], pr.topic, 0)
+	conn, err := dialAny(pr.brokers, func(addr string) (*kafkago.Conn, error) {
+		return kafkago.DialLeader(ctx, "tcp", addr, pr.topic, 0)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("dial leader: %w", err)
 	}
@@ -247,6 +262,22 @@ func (pr *partitionReader) readAll(ctx context.Context) ([]kafkago.Message, erro
 // closes it there, holding no long-lived resources.
 func (pr *partitionReader) Close() error { return nil }
 
+// dialAny dials each broker in turn and returns the first connection that
+// succeeds, so the bootstrap dial does not hinge on brokers[0] being reachable.
+// If every broker fails it returns the joined errors. brokers is always
+// non-empty: both NewCheckpointStore and CreateCheckpointTopic require a URL.
+func dialAny(brokers []string, dial func(addr string) (*kafkago.Conn, error)) (*kafkago.Conn, error) {
+	var errs []error
+	for _, b := range brokers {
+		c, err := dial(b)
+		if err == nil {
+			return c, nil
+		}
+		errs = append(errs, err)
+	}
+	return nil, errors.Join(errs...)
+}
+
 // CreateCheckpointTopic provisions the checkpoint topic as a single-partition,
 // log-compacted topic (cleanup.policy=compact). It is idempotent: if the topic
 // already exists it has no effect. Call it once at deploy time so production
@@ -262,7 +293,9 @@ func CreateCheckpointTopic(ctx context.Context, cfg CheckpointConfig) error {
 	}
 	brokers := splitBrokers(cfg.URL)
 
-	conn, err := kafkago.DialContext(ctx, "tcp", brokers[0])
+	conn, err := dialAny(brokers, func(addr string) (*kafkago.Conn, error) {
+		return kafkago.DialContext(ctx, "tcp", addr)
+	})
 	if err != nil {
 		return fmt.Errorf("kafka: dial broker: %w", err)
 	}

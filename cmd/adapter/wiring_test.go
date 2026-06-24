@@ -87,15 +87,33 @@ func TestNewPublisherKafka(t *testing.T) {
 	}
 }
 
-// newCheckpointStore rejects every backend until its store lands (#50/#61).
+// newCheckpointStore rejects the backends whose store has not landed yet
+// (NATS #50, MQTT). Kafka is covered separately by TestNewCheckpointStoreKafka.
 func TestNewCheckpointStoreUnimplemented(t *testing.T) {
-	for _, typ := range []config.SinkType{config.SinkNATS, config.SinkMQTT, config.SinkKafka} {
+	for _, typ := range []config.SinkType{config.SinkNATS, config.SinkMQTT} {
 		t.Run(string(typ), func(t *testing.T) {
-			_, err := newCheckpointStore(context.Background(), config.CheckpointConfig{Type: typ}, config.SinkConfig{Type: typ, URL: "x"}, slog.Default())
+			_, err := newCheckpointStore(context.Background(), config.CheckpointConfig{Type: typ}, config.SinkConfig{Type: typ, URL: "x"}, "mongodb-aas", slog.Default())
 			if err == nil || !strings.Contains(err.Error(), "not yet implemented") {
 				t.Fatalf("expected 'not yet implemented' error, got %v", err)
 			}
 		})
+	}
+}
+
+// The Kafka checkpoint store is now wired: newCheckpointStore must construct a
+// real store (kafka-go connects lazily, so this does no network I/O) that
+// implements the provisioning hook run() calls best-effort at startup.
+func TestNewCheckpointStoreKafka(t *testing.T) {
+	store, err := newCheckpointStore(context.Background(),
+		config.CheckpointConfig{Type: config.SinkKafka},
+		config.SinkConfig{Type: config.SinkKafka, URL: "localhost:9092"},
+		"mongodb-aas", slog.Default())
+	if err != nil {
+		t.Fatalf("newCheckpointStore(kafka): %v", err)
+	}
+	defer store.Close()
+	if _, ok := store.(interface{ EnsureTopic(context.Context) error }); !ok {
+		t.Errorf("kafka checkpoint store should implement EnsureTopic for provisioning")
 	}
 }
 
