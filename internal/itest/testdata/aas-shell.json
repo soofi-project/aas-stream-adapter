@@ -1,0 +1,13 @@
+{
+  "_id": "https://example.com/aas/shell-itest-1",
+  "_class": "org.eclipse.digitaltwin.basyx.aasrepository.backend.mongodb.AasMongoDocument",
+  "modelType": "AssetAdministrationShell",
+  "id": "https://example.com/aas/shell-itest-1",
+  "idShort": "IntegrationTestShell",
+  "assetInformation": {
+    "_class": "org.eclipse.digitaltwin.basyx.AssetInformation",
+    "assetKind": "Instance",
+    "globalAssetId": "https://example.com/asset/itest-1"
+  },
+  "submodels": []
+}

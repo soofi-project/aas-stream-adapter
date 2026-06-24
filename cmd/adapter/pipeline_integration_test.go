@@ -1,0 +1,267 @@
+//go:build integration
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/itest"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/sink/kafka"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/aas"
+)
+
+const (
+	itestDatabase   = "aas-itest"
+	itestCollection = "aas-repo"
+)
+
+// errNoCheckpoint signals an Eventually loop that no checkpoint has been stored
+// yet, so it should keep polling.
+var errNoCheckpoint = errors.New("no checkpoint stored yet")
+
+// pipeline bundles the three production components plus the goroutine running
+// mirror.Run, so a test can start the real MongoDB→Kafka path and later
+// simulate a crash by cancelling its context.
+type pipeline struct {
+	source *aas.Adapter
+	pub    *kafka.Publisher
+	store  *kafka.CheckpointStore
+	cancel context.CancelFunc
+	errCh  chan error
+}
+
+// startPipeline builds aas.New, kafka.New and kafka.NewCheckpointStore from the
+// live brokers exactly as the composition root does, provisions the checkpoint
+// topic, and runs mirror.Run in a goroutine. The pipeline is stopped (and its
+// components closed) via t.Cleanup unless the test stops it earlier with stop().
+func startPipeline(ctx context.Context, t *testing.T, mongoURI, brokers, eventTopic, cpTopic string) *pipeline {
+	t.Helper()
+
+	source, err := aas.New(ctx, aas.Config{
+		URI:            mongoURI,
+		DatabaseName:   itestDatabase,
+		CollectionName: itestCollection,
+	})
+	if err != nil {
+		t.Fatalf("aas.New: %v", err)
+	}
+	pub, err := kafka.New(kafka.Config{URL: brokers, Topic: eventTopic})
+	if err != nil {
+		t.Fatalf("kafka.New: %v", err)
+	}
+	store, err := kafka.NewCheckpointStore(kafka.CheckpointConfig{URL: brokers, Topic: cpTopic, Source: source.Name()})
+	if err != nil {
+		t.Fatalf("kafka.NewCheckpointStore: %v", err)
+	}
+	if err := store.EnsureTopic(ctx); err != nil {
+		t.Fatalf("EnsureTopic: %v", err)
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	p := &pipeline{source: source, pub: pub, store: store, cancel: cancel, errCh: make(chan error, 1)}
+	go func() { p.errCh <- mirror.Run(runCtx, source, pub, store) }()
+
+	t.Cleanup(p.stop)
+	return p
+}
+
+// stop cancels the pipeline context, waits for mirror.Run to return, and closes
+// the components. It is safe to call more than once (cancel is idempotent and
+// the goroutine result is drained at most once).
+func (p *pipeline) stop() {
+	p.cancel()
+	select {
+	case <-p.errCh:
+	case <-time.After(15 * time.Second):
+	}
+	p.pub.Close()
+	p.store.Close()
+	p.source.Close()
+}
+
+// connectColl opens a MongoDB client against the test database/collection and
+// registers its disconnect via t.Cleanup.
+func connectColl(ctx context.Context, t *testing.T, uri string) *mongo.Collection {
+	t.Helper()
+	client, err := mongo.Connect(options.Client().ApplyURI(uri))
+	if err != nil {
+		t.Fatalf("mongo.Connect: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Disconnect(context.Background()) })
+	return client.Database(itestDatabase).Collection(itestCollection)
+}
+
+// awaitStreamLive repeatedly upserts a valid warmup shell until its event shows
+// up on the topic, proving the change stream is open. The source live-tails
+// (no backfill), so an insert before the stream opens is missed; this replaces
+// a fixed sleep with a retry on a throwaway document whose distinct key keeps it
+// out of the per-entity assertions.
+func awaitStreamLive(ctx context.Context, t *testing.T, coll *mongo.Collection, brokers, eventTopic string) {
+	t.Helper()
+	const warmupID = "https://example.com/aas/warmup"
+	warmup := itest.AASShellDoc(t, warmupID)
+
+	itest.Eventually(t, 90*time.Second, func() error {
+		if _, err := coll.ReplaceOne(ctx, bson.M{"_id": warmupID}, warmup, options.Replace().SetUpsert(true)); err != nil {
+			return err
+		}
+		_, err := itest.TryReadOneKafkaMessage(brokers, eventTopic, time.Second)
+		return err
+	})
+}
+
+// TestPipelineDeliversInsert proves the full MongoDB→Kafka path: an inserted AAS
+// shell is decoded, mapped to the IDTA payload, published keyed by its id, and a
+// checkpoint is durably stored.
+func TestPipelineDeliversInsert(t *testing.T) {
+	ctx := context.Background()
+	mongoURI := itest.StartMongo(ctx, t)
+	brokers := itest.StartKafka(ctx, t)
+
+	const (
+		eventTopic = "aas-events-deliver"
+		cpTopic    = "aas-checkpoints-deliver"
+		shellID    = "https://example.com/aas/shell-deliver-1"
+	)
+	itest.CreateTopic(t, brokers, eventTopic, 1)
+	coll := connectColl(ctx, t, mongoURI)
+
+	p := startPipeline(ctx, t, mongoURI, brokers, eventTopic, cpTopic)
+	awaitStreamLive(ctx, t, coll, brokers, eventTopic)
+
+	// Insert the representative shell; the stream is now live so its insert
+	// event is captured.
+	if _, err := coll.InsertOne(ctx, itest.AASShellDoc(t, shellID)); err != nil {
+		t.Fatalf("InsertOne: %v", err)
+	}
+
+	msg := itest.FindKafkaMessageByKey(t, brokers, eventTopic, shellID, 30*time.Second)
+
+	var payload event.IDTAEventPayload
+	if err := json.Unmarshal(msg.Value, &payload); err != nil {
+		t.Fatalf("decode published IDTA payload: %v", err)
+	}
+	if payload.ObservableReference != shellID {
+		t.Errorf("ObservableReference = %q, want %q", payload.ObservableReference, shellID)
+	}
+	if payload.SourceSemanticID == "" {
+		t.Error("SourceSemanticID is empty, want the change-type IRI")
+	}
+
+	// The serialized shell must round-trip: the SDK-emitted payload carries the
+	// AAS "id" and must NOT carry MongoDB/Spring metadata (proves the decode
+	// path stripped "_id"/"_class").
+	var shell map[string]any
+	if err := json.Unmarshal(payload.Payload, &shell); err != nil {
+		t.Fatalf("decode embedded shell payload: %v", err)
+	}
+	if shell["id"] != shellID {
+		t.Errorf("payload shell id = %v, want %q", shell["id"], shellID)
+	}
+	if _, ok := shell["_id"]; ok {
+		t.Error("published payload leaked MongoDB _id")
+	}
+	if _, ok := shell["_class"]; ok {
+		t.Error("published payload leaked Spring _class")
+	}
+
+	// A checkpoint must land in the checkpoint topic.
+	itest.Eventually(t, 15*time.Second, func() error {
+		cp, err := p.store.Load(ctx)
+		if err != nil {
+			return err
+		}
+		if cp == nil {
+			return errNoCheckpoint
+		}
+		return nil
+	})
+}
+
+// TestPipelineResumesAfterRestart proves crash/resume: events delivered before a
+// simulated crash are checkpointed, an event inserted while the adapter is down
+// is delivered after restart (the resume token round-tripped through the real
+// Kafka checkpoint topic), and the earlier events are not mass-replayed.
+func TestPipelineResumesAfterRestart(t *testing.T) {
+	ctx := context.Background()
+	mongoURI := itest.StartMongo(ctx, t)
+	brokers := itest.StartKafka(ctx, t)
+
+	const (
+		eventTopic = "aas-events-resume"
+		cpTopic    = "aas-checkpoints-resume"
+		ev1ID      = "https://example.com/aas/resume-ev1"
+		ev2ID      = "https://example.com/aas/resume-ev2"
+		ev3ID      = "https://example.com/aas/resume-ev3"
+	)
+	itest.CreateTopic(t, brokers, eventTopic, 1)
+	coll := connectColl(ctx, t, mongoURI)
+
+	// First run: deliver EV1 and EV2, then ensure their position is checkpointed.
+	p1 := startPipeline(ctx, t, mongoURI, brokers, eventTopic, cpTopic)
+	awaitStreamLive(ctx, t, coll, brokers, eventTopic)
+
+	if _, err := coll.InsertOne(ctx, itest.AASShellDoc(t, ev1ID)); err != nil {
+		t.Fatalf("insert EV1: %v", err)
+	}
+	if _, err := coll.InsertOne(ctx, itest.AASShellDoc(t, ev2ID)); err != nil {
+		t.Fatalf("insert EV2: %v", err)
+	}
+	// Wait until EV2 is delivered (so EV1 is too, in order)...
+	itest.FindKafkaMessageByKey(t, brokers, eventTopic, ev2ID, 30*time.Second)
+	// ...and until a checkpoint has been durably stored (at least past EV1).
+	itest.Eventually(t, 15*time.Second, func() error {
+		cp, err := p1.store.Load(ctx)
+		if err != nil {
+			return err
+		}
+		if cp == nil {
+			return errNoCheckpoint
+		}
+		return nil
+	})
+
+	// Simulated crash: stop the pipeline entirely.
+	p1.stop()
+
+	// EV3 is inserted while the adapter is down. It survives in the oplog and
+	// must be delivered after restart via ResumeAfter(token).
+	if _, err := coll.InsertOne(ctx, itest.AASShellDoc(t, ev3ID)); err != nil {
+		t.Fatalf("insert EV3 while stopped: %v", err)
+	}
+
+	// Restart: a brand-new source + store seeded from the persisted checkpoint.
+	startPipeline(ctx, t, mongoURI, brokers, eventTopic, cpTopic)
+
+	// EV3 (inserted while down) is delivered after the restart.
+	itest.FindKafkaMessageByKey(t, brokers, eventTopic, ev3ID, 30*time.Second)
+
+	// The earlier log was not mass-replayed: EV1 (checkpointed well before the
+	// crash) appears exactly once; EV2 at most twice (it may replay once if the
+	// crash landed between its publish and its checkpoint). Had the resume token
+	// not round-tripped, the restart would have re-delivered EV1 from scratch.
+	msgs := itest.DrainKafkaMessages(t, brokers, eventTopic, 3*time.Second)
+	counts := map[string]int{}
+	for _, m := range msgs {
+		counts[string(m.Key)]++
+	}
+	if counts[ev1ID] != 1 {
+		t.Errorf("EV1 delivered %d times, want exactly 1 (no mass replay)", counts[ev1ID])
+	}
+	if counts[ev2ID] < 1 || counts[ev2ID] > 2 {
+		t.Errorf("EV2 delivered %d times, want 1 or 2", counts[ev2ID])
+	}
+	if counts[ev3ID] < 1 {
+		t.Errorf("EV3 delivered %d times, want at least 1", counts[ev3ID])
+	}
+}
