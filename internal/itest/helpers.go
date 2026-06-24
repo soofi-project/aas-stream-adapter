@@ -1,0 +1,191 @@
+//go:build integration
+
+package itest
+
+import (
+	"context"
+	"net"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	kafkago "github.com/segmentio/kafka-go"
+)
+
+// Eventually polls fn until it returns nil or timeout elapses, failing the test
+// with the last error on timeout. It is the integration-test stand-in for a
+// fixed sleep: broker readiness and MongoDB change-stream propagation are racy,
+// so callers retry (re-insert, re-read) rather than guess a delay.
+func Eventually(t *testing.T, timeout time.Duration, fn func() error) {
+	t.Helper()
+
+	deadline := time.Now().Add(timeout)
+	var err error
+	for {
+		if err = fn(); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("itest: condition not met within %s: %v", timeout, err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// CreateTopic creates topic with the given partition count (replication factor
+// 1) on the cluster's controller. An already-existing topic is treated as
+// success, so it is safe to call once per test. Pre-creating the event topic
+// keeps the publisher and the consumer agreed on the partition count instead of
+// relying on broker auto-creation.
+func CreateTopic(t *testing.T, brokers, topic string, partitions int) {
+	t.Helper()
+
+	conn, err := kafkago.Dial("tcp", firstBroker(brokers))
+	if err != nil {
+		t.Fatalf("itest: dial broker: %v", err)
+	}
+	defer conn.Close()
+
+	controller, err := conn.Controller()
+	if err != nil {
+		t.Fatalf("itest: find controller: %v", err)
+	}
+	cc, err := kafkago.Dial("tcp", net.JoinHostPort(controller.Host, strconv.Itoa(controller.Port)))
+	if err != nil {
+		t.Fatalf("itest: dial controller: %v", err)
+	}
+	defer cc.Close()
+
+	if err := cc.CreateTopics(kafkago.TopicConfig{
+		Topic:             topic,
+		NumPartitions:     partitions,
+		ReplicationFactor: 1,
+	}); err != nil {
+		t.Fatalf("itest: create topic %q: %v", topic, err)
+	}
+}
+
+// newReader builds a fresh partition-0 reader (no consumer group) that starts
+// at the first offset, so every reader re-reads the whole partition from the
+// beginning. Callers Close it.
+func newReader(brokers, topic string) *kafkago.Reader {
+	return kafkago.NewReader(kafkago.ReaderConfig{
+		Brokers:   splitBrokers(brokers),
+		Topic:     topic,
+		Partition: 0,
+		MaxWait:   200 * time.Millisecond,
+	})
+}
+
+// TryReadOneKafkaMessage reads the first message of topic's partition 0 within
+// timeout. Unlike the assertion helpers it returns the error instead of failing
+// the test, so it can drive an Eventually loop (e.g. retrying a write until the
+// MongoDB change stream is live and the first event shows up).
+func TryReadOneKafkaMessage(brokers, topic string, timeout time.Duration) (kafkago.Message, error) {
+	r := newReader(brokers, topic)
+	defer r.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return r.ReadMessage(ctx)
+}
+
+// FindKafkaMessageByKey scans topic's partition 0 from the first offset and
+// returns the first message whose key equals key, or fails the test after
+// timeout. Used to pick the event for a specific entity out of the stream
+// (publisher keys messages by the changed entity's id).
+func FindKafkaMessageByKey(t *testing.T, brokers, topic, key string, timeout time.Duration) kafkago.Message {
+	t.Helper()
+
+	r := newReader(brokers, topic)
+	defer r.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	for {
+		msg, err := r.ReadMessage(ctx)
+		if err != nil {
+			t.Fatalf("itest: no message with key %q on %q within %s: %v", key, topic, timeout, err)
+		}
+		if string(msg.Key) == key {
+			return msg
+		}
+	}
+}
+
+// DrainKafkaMessages reads every message currently on topic's partition 0,
+// returning once no further message arrives within settle. It is used to count
+// what was delivered (e.g. to prove a restart did not mass-replay the log).
+func DrainKafkaMessages(t *testing.T, brokers, topic string, settle time.Duration) []kafkago.Message {
+	t.Helper()
+
+	r := newReader(brokers, topic)
+	defer r.Close()
+
+	var msgs []kafkago.Message
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), settle)
+		msg, err := r.ReadMessage(ctx)
+		cancel()
+		if err != nil {
+			// Deadline reached with nothing new: the partition is drained.
+			return msgs
+		}
+		msgs = append(msgs, msg)
+	}
+}
+
+// TopicCleanupPolicy returns the cleanup.policy of topic as reported by the
+// broker, used to assert a checkpoint topic was provisioned compacted.
+func TopicCleanupPolicy(t *testing.T, brokers, topic string) string {
+	t.Helper()
+
+	client := &kafkago.Client{Addr: kafkago.TCP(splitBrokers(brokers)...)}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	resp, err := client.DescribeConfigs(ctx, &kafkago.DescribeConfigsRequest{
+		Resources: []kafkago.DescribeConfigRequestResource{{
+			ResourceType: kafkago.ResourceTypeTopic,
+			ResourceName: topic,
+			ConfigNames:  []string{"cleanup.policy"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("itest: describe configs for %q: %v", topic, err)
+	}
+	for _, res := range resp.Resources {
+		if res.Error != nil {
+			t.Fatalf("itest: describe configs resource error for %q: %v", topic, res.Error)
+		}
+		for _, e := range res.ConfigEntries {
+			if e.ConfigName == "cleanup.policy" {
+				return e.ConfigValue
+			}
+		}
+	}
+	t.Fatalf("itest: cleanup.policy not reported for topic %q", topic)
+	return ""
+}
+
+// splitBrokers splits a comma-separated broker list into trimmed, non-empty
+// addresses (the kafka-go Reader/Client want a slice).
+func splitBrokers(brokers string) []string {
+	parts := strings.Split(brokers, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if b := strings.TrimSpace(p); b != "" {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// firstBroker returns the first address from a comma-separated broker list.
+func firstBroker(brokers string) string {
+	if bs := splitBrokers(brokers); len(bs) > 0 {
+		return bs[0]
+	}
+	return brokers
+}

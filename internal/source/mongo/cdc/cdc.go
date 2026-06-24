@@ -58,17 +58,29 @@ func (ce ChangeEvent) Timestamp() time.Time {
 	return time.Unix(int64(ce.ClusterTime.T), 0).UTC()
 }
 
+// reservedKeys are document fields the persistence layer adds that are not part
+// of the AAS JSON model and that the AAS Go SDK jsonization helpers reject as
+// unexpected properties. "_id" is MongoDB's mandatory primary key (always
+// present in a change-stream fullDocument); "_class" is the Spring Data MongoDB
+// type hint BaSyx Java writes. AAS itself uses "id", never "_id".
+var reservedKeys = map[string]struct{}{
+	"_id":    {},
+	"_class": {},
+}
+
 // DecodeDocument converts the fullDocument of a change event (BSON) into a
 // JSON-shaped map[string]any suitable for the AAS Go SDK jsonization helpers.
 //
 // The document is decoded to map[string]any first, then nested BSON container
 // types (bson.D, bson.A) are recursively normalized to plain Go map/slice
-// types, since bson.Unmarshal leaves them as bson.* types by default.
+// types, since bson.Unmarshal leaves them as bson.* types by default. Finally
+// persistence-layer keys the AAS model does not know (reservedKeys: MongoDB's
+// "_id", Spring Data's "_class") are stripped recursively, since the SDK
+// jsonization helpers reject any unexpected property.
 //
-// TODO(#49): verify against real BaSyx Java MongoDB documents. BaSyx Java uses
-// Spring Data MongoDB, which may wrap the payload under a custom top-level
-// field and add Spring type hints (e.g. "_class"). Adjust the extraction logic
-// accordingly once verified.
+// TODO(#49): BaSyx Java may additionally wrap the AAS payload under a custom
+// top-level field; only the metadata keys are handled so far. Revisit if a real
+// deployment is found to nest the payload rather than store it at the root.
 func DecodeDocument(doc bson.Raw) (map[string]any, error) {
 	if len(doc) == 0 {
 		return nil, errors.New("fullDocument is empty")
@@ -77,7 +89,28 @@ func DecodeDocument(doc bson.Raw) (map[string]any, error) {
 	if err := bson.Unmarshal(doc, &m); err != nil {
 		return nil, fmt.Errorf("decode to map: %w", err)
 	}
-	return NormalizeBSONValue(m).(map[string]any), nil
+	normalized := NormalizeBSONValue(m).(map[string]any)
+	stripReservedKeys(normalized)
+	return normalized, nil
+}
+
+// stripReservedKeys recursively removes reservedKeys from m and any nested
+// maps (including those inside slices), so the persistence layer's metadata
+// never reaches the AAS SDK jsonization helpers.
+func stripReservedKeys(v any) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k := range reservedKeys {
+			delete(x, k)
+		}
+		for _, vv := range x {
+			stripReservedKeys(vv)
+		}
+	case []any:
+		for _, item := range x {
+			stripReservedKeys(item)
+		}
+	}
 }
 
 // NormalizeBSONValue recursively converts BSON-specific container types

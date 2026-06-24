@@ -114,6 +114,64 @@ func TestDecodeDocument_NormalizesNestedBSON(t *testing.T) {
 	}
 }
 
+func TestDecodeDocument_StripsReservedKeys(t *testing.T) {
+	// A realistic BaSyx-Java / Spring Data MongoDB document: the AAS payload at
+	// the document root alongside MongoDB's mandatory "_id" and Spring's
+	// "_class" type hints, both at the top level and nested. The SDK rejects
+	// unexpected properties, so all of them must be stripped before jsonization.
+	doc := jsonToBSONDoc(`{
+		"_id": "https://example.com/aas/shell-1",
+		"_class": "org.eclipse.digitaltwin.basyx.aasrepository.AAS",
+		"id": "https://example.com/aas/shell-1",
+		"idShort": "TestShell",
+		"assetInformation": {
+			"_class": "org.eclipse.digitaltwin.basyx.AssetInformation",
+			"assetKind": "Instance"
+		},
+		"submodels": [
+			{"_class": "x", "type": "ModelReference"}
+		]
+	}`)
+
+	m, err := DecodeDocument(bson.Raw(doc))
+	if err != nil {
+		t.Fatalf("DecodeDocument returned error: %v", err)
+	}
+	if _, ok := m["_id"]; ok {
+		t.Error("top-level _id was not stripped")
+	}
+	if _, ok := m["_class"]; ok {
+		t.Error("top-level _class was not stripped")
+	}
+	// AAS's own "id" must survive.
+	if m["id"] != "https://example.com/aas/shell-1" {
+		t.Errorf("m[id] = %v, want the shell id", m["id"])
+	}
+	// Nested _class must be stripped too.
+	ai, ok := m["assetInformation"].(map[string]any)
+	if !ok {
+		t.Fatalf("m[assetInformation] is %T, want map[string]any", m["assetInformation"])
+	}
+	if _, ok := ai["_class"]; ok {
+		t.Error("nested _class was not stripped")
+	}
+	if ai["assetKind"] != "Instance" {
+		t.Errorf("assetInformation[assetKind] = %v, want Instance", ai["assetKind"])
+	}
+	// _class inside an array element must be stripped.
+	sms, ok := m["submodels"].([]any)
+	if !ok {
+		t.Fatalf("m[submodels] is %T, want []any", m["submodels"])
+	}
+	sm0, ok := sms[0].(map[string]any)
+	if !ok {
+		t.Fatalf("submodels[0] is %T, want map[string]any", sms[0])
+	}
+	if _, ok := sm0["_class"]; ok {
+		t.Error("_class inside array element was not stripped")
+	}
+}
+
 func TestDecodeDocument_EmptyDocument(t *testing.T) {
 	_, err := DecodeDocument(bson.Raw{})
 	if err == nil {

@@ -115,3 +115,32 @@ This project uses GitLab tooling to manage issues, branches, and merge requests 
 ```
 
 After installation, run `/gitlab-init` once in this repo to create labels and board columns, then use `/gitlab` for all issue and MR management.
+
+### Testing
+
+Unit tests are fast and need no external services:
+
+```sh
+go test ./...
+```
+
+Integration tests run the full pipeline against **real** MongoDB and Kafka
+brokers started with [Testcontainers](https://golang.testcontainers.org/), so
+they require a working **Docker** daemon. They are gated behind the
+`integration` build tag and therefore excluded from the default `go test ./...`
+run:
+
+```sh
+go test -tags=integration ./...
+```
+
+What they cover: the MongoDB change-stream → Kafka publish → Kafka checkpoint
+path end-to-end (`cmd/adapter`), crash/resume via a round-tripped resume token,
+and the compacted checkpoint topic round-trip (`internal/sink/kafka`). The NATS
+path is present but skipped until the NATS publisher (#20) and checkpoint store
+(#50) land.
+
+> **Rancher Desktop / WSL:** if the Testcontainers *Ryuk* reaper fails to start
+> (`"Started" matched 0 times`), set `TESTCONTAINERS_RYUK_DISABLED=true`. The
+> tests terminate their own containers via `t.Cleanup`, so the reaper is not
+> required.
