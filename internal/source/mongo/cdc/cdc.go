@@ -11,6 +11,7 @@ package cdc
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -73,14 +74,19 @@ var reservedKeys = map[string]struct{}{
 //
 // The document is decoded to map[string]any first, then nested BSON container
 // types (bson.D, bson.A) are recursively normalized to plain Go map/slice
-// types, since bson.Unmarshal leaves them as bson.* types by default. Finally
-// persistence-layer keys the AAS model does not know (reservedKeys: MongoDB's
-// "_id", Spring Data's "_class") are stripped recursively, since the SDK
-// jsonization helpers reject any unexpected property.
+// types, since bson.Unmarshal leaves them as bson.* types by default. Then:
+//   - the AAS id is restored from the Mongo _id (BaSyx stores it only there),
+//   - the modelType discriminator is synthesized from the Spring _class type
+//     hint where it is missing (synthesizeModelTypeFromClass) — this MUST run
+//     before the _class strip below, since it reads _class,
+//   - the persistence-layer keys the AAS model does not know (reservedKeys:
+//     MongoDB's "_id", Spring Data's "_class") are stripped recursively,
+//   - finally the BaSyx-Java enum names are translated back to the AAS-spec
+//     values the SDK requires (normalizeEnums).
 //
-// TODO(#49): BaSyx Java may additionally wrap the AAS payload under a custom
-// top-level field; only the metadata keys are handled so far. Revisit if a real
-// deployment is found to nest the payload rather than store it at the root.
+// The real BaSyx aas-environment contract test (#66) confirmed BaSyx persists
+// the AAS payload at the document root (no custom-field wrapping), so the
+// earlier payload-nesting concern that drove TODO(#49) does not arise.
 func DecodeDocument(doc bson.Raw) (map[string]any, error) {
 	if len(doc) == 0 {
 		return nil, errors.New("fullDocument is empty")
@@ -90,8 +96,216 @@ func DecodeDocument(doc bson.Raw) (map[string]any, error) {
 		return nil, fmt.Errorf("decode to map: %w", err)
 	}
 	normalized := NormalizeBSONValue(m).(map[string]any)
+	synthesizeIDFromMongoID(normalized)
+	synthesizeModelTypeFromClass(normalized)
 	stripReservedKeys(normalized)
+	normalizeEnums(normalized)
 	return normalized, nil
+}
+
+// synthesizeIDFromMongoID copies a string, root-level "_id" into the AAS "id"
+// field when "id" is absent.
+//
+// BaSyx-Java uses the AAS id (an IRI) directly as the MongoDB _id and does not
+// persist a separate "id" field (confirmed against the aas-environment image,
+// #66). Since stripReservedKeys removes _id, the Identifiable.id the AAS spec
+// and the SDK require would otherwise be lost. A non-string _id (e.g. an
+// ObjectID from a non-BaSyx writer) and an already-present "id" are left
+// untouched, so documents that already carry "id" (the #49 controlled-insert
+// fixtures) are unaffected.
+func synthesizeIDFromMongoID(m map[string]any) {
+	if _, ok := m["id"]; ok {
+		return
+	}
+	if oid, ok := m["_id"].(string); ok {
+		m["id"] = oid
+	}
+}
+
+// EnsureModelType sets m["modelType"] to modelType when absent.
+//
+// BaSyx-Java does not persist the modelType discriminator (it is implied by the
+// collection and the Spring _class), but the AAS Go SDK jsonization helpers
+// require it (the Referable contract, DotAAS Part 1). Each per-entity mapping
+// calls this with its own ModelType. An already-present "modelType" (e.g. the
+// #49 controlled-insert fixtures) is left untouched. See #66.
+func EnsureModelType(m map[string]any, modelType string) {
+	if _, ok := m["modelType"]; !ok {
+		m["modelType"] = modelType
+	}
+}
+
+// modelTypeClasses is the set of AAS types that carry a modelType discriminator
+// in the AAS JSON model. BaSyx-Java persists a 1:1 mirror of the aas4j Java
+// classes and records the concrete type only in the Spring "_class" hint, never
+// as modelType. synthesizeModelTypeFromClass restores modelType for these types
+// from _class; types NOT in this set (Reference, LangString*, AssetInformation,
+// Qualifier, …) must NOT get one, or the SDK rejects the document with
+// "Unexpected property: modelType".
+//
+// The set is the complete list of schemas declaring `modelType` in DotAAS Part 1
+// Metamodel Schemas V3.1.2 (admin-shell-io/aas-specs-api,
+// Part1-MetaModel-Schemas/openapi.yaml — each declares pattern "^<Type>$").
+// Bump together with the spec version.
+var modelTypeClasses = map[string]struct{}{
+	"AnnotatedRelationshipElement": {},
+	"AssetAdministrationShell":     {},
+	"BasicEventElement":            {},
+	"Blob":                         {},
+	"Capability":                   {},
+	"ConceptDescription":           {},
+	"DataSpecificationIec61360":    {},
+	"Entity":                       {},
+	"File":                         {},
+	"MultiLanguageProperty":        {},
+	"Operation":                    {},
+	"Property":                     {},
+	"Range":                        {},
+	"ReferenceElement":             {},
+	"RelationshipElement":          {},
+	"Submodel":                     {},
+	"SubmodelElementCollection":    {},
+	"SubmodelElementList":          {},
+}
+
+// synthesizeModelTypeFromClass recursively restores the AAS modelType
+// discriminator from the Spring "_class" type hint for every map that lacks
+// modelType and whose _class names a modelType-bearing type (modelTypeClasses).
+//
+// The aas4j impl class name is the modelType prefixed with "Default" (e.g.
+// "…impl.DefaultProperty" → "Property"). The simple name is the segment after
+// the last '.'. A map that already has modelType (e.g. the #49 controlled-insert
+// fixtures) is left untouched. This MUST run before stripReservedKeys, which
+// removes _class.
+func synthesizeModelTypeFromClass(v any) {
+	switch x := v.(type) {
+	case map[string]any:
+		if _, hasModelType := x["modelType"]; !hasModelType {
+			if class, ok := x["_class"].(string); ok {
+				simple := class[strings.LastIndex(class, ".")+1:]
+				if mt := strings.TrimPrefix(simple, "Default"); mt != simple {
+					if _, isModelType := modelTypeClasses[mt]; isModelType {
+						x["modelType"] = mt
+					}
+				}
+			}
+		}
+		for _, vv := range x {
+			synthesizeModelTypeFromClass(vv)
+		}
+	case []any:
+		for _, item := range x {
+			synthesizeModelTypeFromClass(item)
+		}
+	}
+}
+
+// specEnumValues maps an AAS document key to the canonical spec values its enum
+// admits (DotAAS Part 1 Metamodel Schemas V3.1.2). BaSyx-Java persists the Java
+// enum constant name (Enum.name()) for EVERY enum, not just the PascalCase ones:
+// Direction "INPUT", StateOfEvent "OFF" and DataTypeDefXsd "INT" reach MongoDB
+// just as AssetKind "INSTANCE" does. normalizeEnums matches the persisted value
+// against these spec values by canonical form (see canonicalizeEnum), so the
+// exact Java spelling (e.g. BASE64BINARY vs BASE64_BINARY) does not matter and
+// already-canonical values are left untouched.
+var specEnumValues = map[string][]string{
+	"assetKind": {"Instance", "NotApplicable", "Role", "Type"},
+	// ModellingKind (HasKind.kind) and QualifierKind (Qualifier.kind) share "kind".
+	"kind":       {"Instance", "Template", "ConceptQualifier", "TemplateQualifier", "ValueQualifier"},
+	"entityType": {"CoManagedEntity", "SelfManagedEntity"},
+	"direction":  {"input", "output"},
+	"state":      {"on", "off"},
+	"valueType":  dataTypeDefXsd,
+	// SubmodelElementList.valueTypeListElement is also a DataTypeDefXsd.
+	"valueTypeListElement": dataTypeDefXsd,
+	// SubmodelElementList.typeValueListElement is an AasSubmodelElements.
+	"typeValueListElement": {
+		"AnnotatedRelationshipElement", "BasicEventElement", "Blob", "Capability",
+		"DataElement", "Entity", "EventElement", "File", "MultiLanguageProperty",
+		"Operation", "Property", "Range", "ReferenceElement", "RelationshipElement",
+		"SubmodelElement", "SubmodelElementCollection", "SubmodelElementList",
+	},
+	// DataSpecificationIec61360.dataType — already UPPER_SNAKE in the spec, so
+	// the mapping is effectively idempotent, but listing it keeps the handling
+	// uniform and robust to spelling.
+	"dataType": {
+		"BLOB", "BOOLEAN", "DATE", "FILE", "HTML", "INTEGER_COUNT",
+		"INTEGER_CURRENCY", "INTEGER_MEASURE", "IRDI", "IRI", "RATIONAL",
+		"RATIONAL_MEASURE", "REAL_COUNT", "REAL_CURRENCY", "REAL_MEASURE",
+		"STRING", "STRING_TRANSLATABLE", "TIME", "TIMESTAMP",
+	},
+}
+
+// dataTypeDefXsd is the DataTypeDefXsd enum (Property/Range valueType). Spec
+// values are xs:-prefixed; BaSyx persists the Java name (INT, DATE_TIME, …).
+var dataTypeDefXsd = []string{
+	"xs:anyURI", "xs:base64Binary", "xs:boolean", "xs:byte", "xs:date",
+	"xs:dateTime", "xs:decimal", "xs:double", "xs:duration", "xs:float",
+	"xs:gDay", "xs:gMonth", "xs:gMonthDay", "xs:gYear", "xs:gYearMonth",
+	"xs:hexBinary", "xs:int", "xs:integer", "xs:long", "xs:negativeInteger",
+	"xs:nonNegativeInteger", "xs:nonPositiveInteger", "xs:positiveInteger",
+	"xs:short", "xs:string", "xs:time", "xs:unsignedByte", "xs:unsignedInt",
+	"xs:unsignedLong", "xs:unsignedShort",
+}
+
+// enumLookup is specEnumValues indexed by field then by canonical form, built
+// once at init: canonicalizeEnum(specValue) → specValue.
+var enumLookup = buildEnumLookup()
+
+func buildEnumLookup() map[string]map[string]string {
+	out := make(map[string]map[string]string, len(specEnumValues))
+	for field, values := range specEnumValues {
+		byCanon := make(map[string]string, len(values))
+		for _, v := range values {
+			byCanon[canonicalizeEnum(v)] = v
+		}
+		out[field] = byCanon
+	}
+	return out
+}
+
+// canonicalizeEnum reduces an enum value to a spelling-insensitive key: lower
+// case, the "xs:" prefix dropped, and all non-alphanumeric characters removed.
+// So the Java name "DATE_TIME" and the spec value "xs:dateTime" both reduce to
+// "datetime", and "NOT_APPLICABLE" and "NotApplicable" both to "notapplicable".
+func canonicalizeEnum(s string) string {
+	s = strings.ToLower(s)
+	s = strings.TrimPrefix(s, "xs:")
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// normalizeEnums recursively rewrites BaSyx-Java enum names in v to their
+// AAS-spec values (see specEnumValues). A registered field whose value matches a
+// spec value by canonical form is replaced with that spec value; values that
+// match nothing are left untouched (no silent data loss — the SDK surfaces the
+// real error downstream). Already-canonical values map to themselves, so
+// documents from other writers (e.g. the #49 controlled-insert fixtures) are
+// unaffected.
+func normalizeEnums(v any) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, vv := range x {
+			if byCanon, ok := enumLookup[k]; ok {
+				if s, isStr := vv.(string); isStr {
+					if want, found := byCanon[canonicalizeEnum(s)]; found {
+						x[k] = want
+					}
+				}
+			}
+			normalizeEnums(vv)
+		}
+	case []any:
+		for _, item := range x {
+			normalizeEnums(item)
+		}
+	}
 }
 
 // stripReservedKeys recursively removes reservedKeys from m and any nested

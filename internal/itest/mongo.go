@@ -11,7 +11,6 @@ package itest
 
 import (
 	"context"
-	"net/url"
 	"testing"
 
 	"github.com/testcontainers/testcontainers-go/modules/mongodb"
@@ -49,13 +48,5 @@ func StartMongo(ctx context.Context, t *testing.T) string {
 	// connection to the mapped port instead: the driver then talks only to the
 	// single seed and skips discovery, while change streams still work because
 	// the node really is a replica-set primary.
-	u, err := url.Parse(uri)
-	if err != nil {
-		t.Fatalf("itest: parse mongo uri %q: %v", uri, err)
-	}
-	q := u.Query()
-	q.Del("replicaSet")
-	q.Set("directConnection", "true")
-	u.RawQuery = q.Encode()
-	return u.String()
+	return forceDirectConnection(t, uri)
 }

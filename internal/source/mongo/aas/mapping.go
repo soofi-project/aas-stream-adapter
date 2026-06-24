@@ -83,5 +83,6 @@ func decodeAAS(doc bson.Raw) (aastypes.IAssetAdministrationShell, error) {
 	if err != nil {
 		return nil, err
 	}
+	cdc.EnsureModelType(m, "AssetAdministrationShell")
 	return jsonization.AssetAdministrationShellFromJsonable(m)
 }
