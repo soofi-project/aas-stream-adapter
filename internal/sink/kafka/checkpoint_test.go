@@ -200,6 +200,18 @@ func TestNewCheckpointStoreDefaultsTopic(t *testing.T) {
 	}
 }
 
+// Load reads partition 0 only, so every write must be pinned to partition 0
+// regardless of how many partitions the topic has — otherwise a key-hashed
+// write could land where Load never reads.
+func TestSinglePartitionBalancerAlwaysReturnsZero(t *testing.T) {
+	b := singlePartitionBalancer{}
+	for _, partitions := range [][]int{{0}, {0, 1, 2}, {3, 7, 0, 11}} {
+		if got := b.Balance(msg(testSource, "v"), partitions...); got != 0 {
+			t.Errorf("Balance(%v) = %d, want 0", partitions, got)
+		}
+	}
+}
+
 func TestNewCheckpointStoreRejectsInvalidAcks(t *testing.T) {
 	_, err := NewCheckpointStore(CheckpointConfig{URL: "localhost:9092", Source: testSource, Acks: "sometimes"})
 	if err == nil || !strings.Contains(err.Error(), "acks") {

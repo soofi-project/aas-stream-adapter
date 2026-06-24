@@ -111,9 +111,11 @@ func NewCheckpointStore(cfg CheckpointConfig) (*CheckpointStore, error) {
 	w := &kafkago.Writer{
 		Addr:  kafkago.TCP(brokers...),
 		Topic: topic,
-		// Single-partition topic, so the balancer is moot; Hash keeps each
-		// source's records on the same partition if the topic ever grows.
-		Balancer:     &kafkago.Hash{},
+		// Pin every checkpoint to partition 0. Load reads partition 0 only, so
+		// this keeps it correct even if the topic was created (or auto-created)
+		// with more than one partition — otherwise a key-hashed write could land
+		// on a partition Load never reads, silently losing the checkpoint.
+		Balancer:     singlePartitionBalancer{},
 		RequiredAcks: acks,
 		MaxAttempts:  maxAttempts,
 		// Local/dev brokers (auto.create.topics.enable=true) get a default,
@@ -130,6 +132,14 @@ func NewCheckpointStore(cfg CheckpointConfig) (*CheckpointStore, error) {
 		log:    logger,
 	}, nil
 }
+
+// singlePartitionBalancer is a kafka-go Balancer that routes every message to
+// partition 0, making the checkpoint topic effectively single-partition no
+// matter how many partitions it actually has. This is the write-side guarantee
+// that pairs with partitionReader reading partition 0.
+type singlePartitionBalancer struct{}
+
+func (singlePartitionBalancer) Balance(kafkago.Message, ...int) int { return 0 }
 
 // Load reads the checkpoint partition and returns the last value stored under
 // this store's source key, or nil if none has been stored yet (first start ⇒
@@ -282,5 +292,8 @@ func CreateCheckpointTopic(ctx context.Context, cfg CheckpointConfig) error {
 	return nil
 }
 
-// Compile-time assertion.
-var _ mirror.CheckpointStore = (*CheckpointStore)(nil)
+// Compile-time assertions.
+var (
+	_ mirror.CheckpointStore = (*CheckpointStore)(nil)
+	_ kafkago.Balancer       = singlePartitionBalancer{}
+)
