@@ -38,6 +38,13 @@ func Eventually(t *testing.T, timeout time.Duration, fn func() error) {
 // success, so it is safe to call once per test. Pre-creating the event topic
 // keeps the publisher and the consumer agreed on the partition count instead of
 // relying on broker auto-creation.
+//
+// After the controller acknowledges creation it polls the broker's topic
+// metadata until the new topic is cluster-visible before returning. The
+// publisher (a separate connection with its own metadata cache) can otherwise
+// hit a stale-metadata race right after CreateTopics returns — failing the
+// first produce with "Unknown Topic Or Partition" and killing the pipeline —
+// which deterministically bites the 2nd/3rd topic a suite creates.
 func CreateTopic(t *testing.T, brokers, topic string, partitions int) {
 	t.Helper()
 
@@ -61,9 +68,44 @@ func CreateTopic(t *testing.T, brokers, topic string, partitions int) {
 		Topic:             topic,
 		NumPartitions:     partitions,
 		ReplicationFactor: 1,
-	}); err != nil {
+	}); err != nil && !topicExists(readPartitions(t, cc, ""), topic) {
 		t.Fatalf("itest: create topic %q: %v", topic, err)
 	}
+
+	// Wait until the new topic is cluster-visible via a fresh metadata read.
+	// Without this the next producer's cached metadata may not list the topic
+	// yet, surfacing as "Unknown Topic Or Partition" on first publish.
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if topicExists(readPartitions(t, conn, topic), topic) {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatalf("itest: topic %q not visible in broker metadata within timeout", topic)
+}
+
+// readPartitions returns the partitions the broker reports for topic (all
+// topics when topic is ""), failing the test on a metadata error.
+func readPartitions(t *testing.T, c *kafkago.Conn, topic string) []kafkago.Partition {
+	t.Helper()
+	parts, err := c.ReadPartitions(topic)
+	if err != nil {
+		// A transient metadata error is treated as "not visible yet"; the
+		// caller's poll loop will retry.
+		return nil
+	}
+	return parts
+}
+
+// topicExists reports whether any partition belongs to topic.
+func topicExists(parts []kafkago.Partition, topic string) bool {
+	for _, p := range parts {
+		if p.Topic == topic {
+			return true
+		}
+	}
+	return false
 }
 
 // newReader builds a fresh partition-0 reader (no consumer group) that starts

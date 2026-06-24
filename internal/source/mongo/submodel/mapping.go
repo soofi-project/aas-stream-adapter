@@ -84,5 +84,6 @@ func decodeSubmodel(doc bson.Raw) (aastypes.ISubmodel, error) {
 	if err != nil {
 		return nil, err
 	}
+	cdc.EnsureModelType(m, "Submodel")
 	return jsonization.SubmodelFromJsonable(m)
 }

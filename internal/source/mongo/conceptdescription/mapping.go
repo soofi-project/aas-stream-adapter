@@ -80,5 +80,6 @@ func decodeConceptDescription(doc bson.Raw) (aastypes.IConceptDescription, error
 	if err != nil {
 		return nil, err
 	}
+	cdc.EnsureModelType(m, "ConceptDescription")
 	return jsonization.ConceptDescriptionFromJsonable(m)
 }

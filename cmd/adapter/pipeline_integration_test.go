@@ -29,21 +29,31 @@ const (
 // yet, so it should keep polling.
 var errNoCheckpoint = errors.New("no checkpoint stored yet")
 
+// closableSource is a SourceAdapter whose resources can be released. All
+// concrete Mongo source adapters (*aas.Adapter, *submodel.Adapter,
+// *conceptdescription.Adapter) satisfy it, so the shared pipeline harness can
+// host any of them without depending on a concrete type.
+type closableSource interface {
+	mirror.SourceAdapter
+	Close() error
+}
+
 // pipeline bundles the three production components plus the goroutine running
 // mirror.Run, so a test can start the real MongoDB→Kafka path and later
 // simulate a crash by cancelling its context.
 type pipeline struct {
-	source *aas.Adapter
+	source closableSource
 	pub    *kafka.Publisher
 	store  *kafka.CheckpointStore
 	cancel context.CancelFunc
 	errCh  chan error
 }
 
-// startPipeline builds aas.New, kafka.New and kafka.NewCheckpointStore from the
-// live brokers exactly as the composition root does, provisions the checkpoint
-// topic, and runs mirror.Run in a goroutine. The pipeline is stopped (and its
-// components closed) via t.Cleanup unless the test stops it earlier with stop().
+// startPipeline builds the AAS source against the given Mongo and runs the
+// real MongoDB→Kafka path. It is the #49 (controlled-insert) harness; the BaSyx
+// contract test (#66) uses startPipelineWithSource with the other entity
+// sources. The pipeline is stopped (and its components closed) via t.Cleanup
+// unless the test stops it earlier with stop().
 func startPipeline(ctx context.Context, t *testing.T, mongoURI, brokers, eventTopic, cpTopic string) *pipeline {
 	t.Helper()
 
@@ -55,6 +65,17 @@ func startPipeline(ctx context.Context, t *testing.T, mongoURI, brokers, eventTo
 	if err != nil {
 		t.Fatalf("aas.New: %v", err)
 	}
+	return startPipelineWithSource(ctx, t, source, brokers, eventTopic, cpTopic)
+}
+
+// startPipelineWithSource wires the real Kafka publisher and checkpoint store
+// exactly as the composition root does, provisions the checkpoint topic, and
+// runs mirror.Run against the supplied source in a goroutine. The pipeline is
+// stopped (and its components closed) via t.Cleanup unless the test stops it
+// earlier with stop().
+func startPipelineWithSource(ctx context.Context, t *testing.T, source closableSource, brokers, eventTopic, cpTopic string) *pipeline {
+	t.Helper()
+
 	pub, err := kafka.New(kafka.Config{URL: brokers, Topic: eventTopic})
 	if err != nil {
 		t.Fatalf("kafka.New: %v", err)
