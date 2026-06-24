@@ -82,14 +82,30 @@ func newPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encodin
 
 // newCheckpointStore constructs the CheckpointStore selected by the
 // configuration. The store lives in the sink's broker, so sink is passed for
-// connection details once a backend is wired (NATS KV #50, Kafka #61).
-func newCheckpointStore(ctx context.Context, cfg config.CheckpointConfig, sink config.SinkConfig, logger *slog.Logger) (mirror.CheckpointStore, error) {
+// connection details. source is the checkpoint key (SourceAdapter.Name()) the
+// store reads and writes. Kafka is wired (#61/#64); NATS KV (#50) and MQTT are
+// filled in by their own tasks.
+func newCheckpointStore(ctx context.Context, cfg config.CheckpointConfig, sink config.SinkConfig, source string, logger *slog.Logger) (mirror.CheckpointStore, error) {
 	switch cfg.Type {
-	case config.SinkNATS, config.SinkMQTT, config.SinkKafka:
+	case config.SinkKafka:
+		return kafka.NewCheckpointStore(kafka.CheckpointConfig{
+			URL:    sink.URL,  // checkpoint store lives in the sink's broker
+			Topic:  cfg.Topic, // empty -> kafka.DefaultCheckpointTopic
+			Source: source,
+			Logger: logger,
+		})
+	case config.SinkNATS, config.SinkMQTT:
 		return nil, fmt.Errorf("checkpoint backend %q is not yet implemented", cfg.Type)
 	default:
 		return nil, fmt.Errorf("unknown checkpoint backend %q", cfg.Type)
 	}
+}
+
+// checkpointProvisioner is the optional interface a CheckpointStore implements
+// when it can provision its own backing storage (e.g. create a compacted Kafka
+// topic). run calls EnsureTopic best-effort at startup.
+type checkpointProvisioner interface {
+	EnsureTopic(context.Context) error
 }
 
 // run is the composition root: it builds the source, publisher and checkpoint
@@ -115,11 +131,22 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	}
 	defer publisher.Close()
 
-	store, err := newCheckpointStore(ctx, cfg.Checkpoint, cfg.Sink, logger)
+	store, err := newCheckpointStore(ctx, cfg.Checkpoint, cfg.Sink, source.Name(), logger)
 	if err != nil {
 		return fmt.Errorf("build checkpoint store: %w", err)
 	}
 	defer store.Close()
+
+	// Best-effort provisioning: when the store can create its own topic, make
+	// sure it exists with cleanup.policy=compact rather than relying on a
+	// broker's default, non-compacted auto-creation. The store still works
+	// against a pre-existing or auto-created topic, so a failure here must warn,
+	// not block startup.
+	if p, ok := store.(checkpointProvisioner); ok {
+		if err := p.EnsureTopic(ctx); err != nil {
+			logger.Warn("could not provision checkpoint topic; relying on broker auto-create", "error", err)
+		}
+	}
 
 	logger.Info("adapter starting",
 		"source", source.Name(),
