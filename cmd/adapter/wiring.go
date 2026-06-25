@@ -108,6 +108,14 @@ type checkpointProvisioner interface {
 	EnsureTopic(context.Context) error
 }
 
+// publisherProvisioner is the optional interface a Publisher implements when it
+// can provision its own backing topic. run calls EnsureTopic best-effort at
+// startup to avoid the race where auto-creation is triggered but the first
+// produce arrives before the leader is elected.
+type publisherProvisioner interface {
+	EnsureTopic(context.Context) error
+}
+
 // run is the composition root: it builds the source, publisher and checkpoint
 // store from cfg, then drives the mirroring pipeline until ctx is cancelled or
 // the pipeline returns. Each component is closed on return.
@@ -145,6 +153,15 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	if p, ok := store.(checkpointProvisioner); ok {
 		if err := p.EnsureTopic(ctx); err != nil {
 			logger.Warn("could not provision checkpoint topic; relying on broker auto-create", "error", err)
+		}
+	}
+
+	// Best-effort provisioning of the event topic: explicit creation avoids the
+	// race where AllowAutoTopicCreation triggers broker-side creation but the
+	// first produce arrives before the partition leader is elected.
+	if p, ok := publisher.(publisherProvisioner); ok {
+		if err := p.EnsureTopic(ctx); err != nil {
+			logger.Warn("could not provision event topic; relying on broker auto-create", "error", err)
 		}
 	}
 
