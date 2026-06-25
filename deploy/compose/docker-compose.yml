@@ -19,31 +19,107 @@ services:
   #   aas-python-couchdb   → CouchDB       + BaSyx Python SDK Server
   #
 
+  # One-shot: a replica set with auth enabled (root user/password below)
+  # requires a keyFile for internal member-to-member authentication, even with
+  # a single member. Generates it once into a shared volume with the strict
+  # permissions (400, owned by the mongodb uid) mongod insists on — a
+  # bind-mounted file from the host couldn't satisfy that on Windows.
+  mongo-keyfile-init:
+    image: mongo:${MONGODB_VERSION}
+    container_name: aas-mongo-keyfile-init
+    restart: "no"
+    profiles:
+      - aas-java-mongo
+    user: root
+    volumes:
+      - mongo-keyfile:/keyfile
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        if [ ! -f /keyfile/mongodb-keyfile ]; then
+          openssl rand -base64 756 > /keyfile/mongodb-keyfile
+        fi
+        chown 999:999 /keyfile/mongodb-keyfile
+        chmod 400 /keyfile/mongodb-keyfile
+
   mongo:
     image: mongo:${MONGODB_VERSION}
     hostname: mongo
     container_name: aas-mongo
     restart: unless-stopped
+    # Change Streams need a replica set — Mongo runs as single-node RS so the
+    # adapter change streams work. rs.initiate is run by mongo-init-replicaset.
+    command: ["--replSet", "rs0", "--keyFile", "/keyfile/mongodb-keyfile"]
     profiles:
       - aas-java-mongo
+    depends_on:
+      mongo-keyfile-init:
+        condition: service_completed_successfully
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGODB_ROOT_USER}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGODB_ROOT_PASSWORD}
     ports:
       - "27017:27017"
+    volumes:
+      - mongo-keyfile:/keyfile:ro
     healthcheck:
+      # isWritablePrimary (not ping): ping is true before rs.initiate, so the
+      # adapter would open the change stream too early and crash. With
+      # isWritablePrimary the adapter (depends_on: service_healthy) waits until
+      # a PRIMARY exists.
       test:
         [
           "CMD",
           "mongosh",
           "mongodb://${MONGODB_ROOT_USER}:${MONGODB_ROOT_PASSWORD}@localhost:27017/admin",
           "--eval",
-          "db.adminCommand('ping')",
+          "db.hello().isWritablePrimary || quit(1)",
         ]
       interval: 10s
       timeout: 5s
-      start_period: 10s
-      retries: 5
+      start_period: 30s
+      retries: 12
+    networks:
+      - aas-network
+
+  # One-shot: initiates the single-node replica set once mongod is reachable.
+  # Depends on service_started (not service_healthy): mongo only becomes healthy
+  # once a PRIMARY exists, which requires rs.initiate to have run first — a
+  # chicken-and-egg that service_started + a self-polling loop breaks.
+  mongo-init-replicaset:
+    image: mongo:${MONGODB_VERSION}
+    container_name: aas-mongo-init-replicaset
+    restart: "no"
+    profiles:
+      - aas-java-mongo
+    depends_on:
+      mongo:
+        condition: service_started
+    environment:
+      MONGODB_ROOT_USER: ${MONGODB_ROOT_USER}
+      MONGODB_ROOT_PASSWORD: ${MONGODB_ROOT_PASSWORD}
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        URI="mongodb://$${MONGODB_ROOT_USER}:$${MONGODB_ROOT_PASSWORD}@mongo:27017/admin"
+        echo "Waiting for mongod to accept connections..."
+        for i in $$(seq 1 60); do
+          mongosh "$$URI" --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1 && break
+          sleep 1
+        done
+        echo "Initiating replica set rs0 (idempotent)..."
+        mongosh "$$URI" --eval 'try { rs.status() } catch (e) { rs.initiate({_id:"rs0", members:[{_id:0, host:"mongo:27017"}]}) }'
+        echo "Waiting for PRIMARY..."
+        for i in $$(seq 1 60); do
+          mongosh "$$URI" --quiet --eval 'db.hello().isWritablePrimary' 2>/dev/null | grep -q true && { echo "PRIMARY ready."; exit 0; }
+          sleep 1
+        done
+        echo "PRIMARY not ready in time" >&2
+        exit 1
     networks:
       - aas-network
 
@@ -496,3 +572,4 @@ volumes:
   mosquitto_data:
   basyx-go-keys:
   basyx-python-storage:
+  mongo-keyfile:

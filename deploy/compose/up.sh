@@ -4,6 +4,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="$SCRIPT_DIR/docker-compose.yml"
 
+# Own built images are tagged by a git short SHA injected at runtime (a
+# commit can't know its own hash, so ADAPTER_IMAGE_VERSION is never
+# in .env). New commit -> new tag -> compose rebuilds without --build.
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+export ADAPTER_IMAGE_VERSION="$(git -C "$REPO_ROOT" rev-parse --short HEAD)"
+
 # Resolve a user-supplied --source alias to its canonical compose profile.
 # Bash 3 compatible (case statement, no declare -A).
 #
@@ -97,13 +103,33 @@ PROFILES=()
 for s in "${SOURCES[@]}"; do PROFILES+=("--profile" "$s"); done
 for s in "${SINKS[@]}";   do PROFILES+=("--profile" "$s"); done
 
+# Compose files: always the base stack; add an adapter overlay per implemented
+# source+sink combo. Overlays beat a combo profile here because the adapter is
+# combo-specific (depends_on, env) and we ship one file per combo that works
+# (only MongoDB -> Kafka is wired so far, see cmd/adapter/wiring.go).
+COMPOSE_FILES=(-f "$COMPOSE_FILE")
+COMPOSE_FILE_ADAPTER="$SCRIPT_DIR/docker-compose.adapter.mongo-kafka.yml"
+ADAPTER_ACTIVATED=""
+for src in "${SOURCES[@]}"; do
+  if [ "$src" = "aas-java-mongo" ]; then
+    for snk in "${SINKS[@]}"; do
+      if [ "$snk" = "kafka" ]; then
+        COMPOSE_FILES+=(-f "$COMPOSE_FILE_ADAPTER")
+        ADAPTER_ACTIVATED="1"
+        break 2
+      fi
+    done
+  fi
+done
+
 echo "Starting aas-stream-adapter stack..."
 [ ${#SOURCES[@]} -gt 0 ] && echo "  Sources: ${SOURCES[*]}"
 [ ${#SINKS[@]}   -gt 0 ] && echo "  Sinks:   ${SINKS[*]}"
+[ -n "$ADAPTER_ACTIVATED" ] && echo "  Adapter: adapter-mongo-kafka (image tag @${ADAPTER_IMAGE_VERSION})"
 echo ""
 
 set -x
-docker compose -f "$COMPOSE_FILE" "${PROFILES[@]}" up -d
+docker compose "${COMPOSE_FILES[@]}" "${PROFILES[@]}" up -d
 set +x
 
 echo ""
@@ -144,8 +170,15 @@ for profile in "${SOURCES[@]}" "${SINKS[@]}"; do
       ;;
     kafka)
       echo "  [Kafka]"
-      echo "    Kafka:               localhost:9093"
-      echo "    AKHQ UI:             http://localhost:8086"
+      echo "    Kafka:                localhost:9093"
+      echo "    AKHQ UI:              http://localhost:8086"
+      ;;
+    adapter-mongo-kafka)
+      echo "  [AAS Stream Adapter: MongoDB -> Kafka]"
+      echo "    adapter-aas:               topic aas-events"
+      echo "    adapter-submodel:          topic submodel-events"
+      echo "    adapter-conceptdescription: topic conceptdescription-events"
+      echo "    checkpoint topic:          aas-stream-adapter.checkpoints (shared)"
       ;;
   esac
 done

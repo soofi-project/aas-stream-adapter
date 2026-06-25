@@ -126,6 +126,10 @@ func New(cfg Config) (*Publisher, error) {
 		Balancer:     &kafkago.Hash{},
 		RequiredAcks: acks,
 		MaxAttempts:  maxAttempts,
+		// kafka-go defaults this to false, which leaves the event topic
+		// permanently unwritable if it wasn't pre-created (the checkpoint
+		// topic, by contrast, is created explicitly via CreateTopics).
+		AllowAutoTopicCreation: true,
 	}
 
 	return &Publisher{

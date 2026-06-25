@@ -160,3 +160,23 @@ func TestNewSucceeds(t *testing.T) {
 		t.Errorf("Name() = %q, want it to include the topic", p.Name())
 	}
 }
+
+// kafka-go's Writer defaults AllowAutoTopicCreation to false, so a fresh
+// event topic that hasn't been pre-created (unlike the checkpoint topic,
+// which is created explicitly) fails every Publish with "Unknown Topic Or
+// Partition" forever. New must opt in.
+func TestNewAllowsAutoTopicCreation(t *testing.T) {
+	p, err := New(Config{URL: "localhost:9092", Topic: "aas-events"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	w, ok := p.w.(*kafkago.Writer)
+	if !ok {
+		t.Fatalf("Publisher.w is %T, want *kafkago.Writer", p.w)
+	}
+	if !w.AllowAutoTopicCreation {
+		t.Error("Writer.AllowAutoTopicCreation = false, want true so the event topic is created on first publish")
+	}
+}
