@@ -173,12 +173,15 @@ for profile in "${SOURCES[@]}" "${SINKS[@]}"; do
       echo "    Kafka:                localhost:9093"
       echo "    AKHQ UI:              http://localhost:8086"
       ;;
-    adapter-mongo-kafka)
-      echo "  [AAS Stream Adapter: MongoDB -> Kafka]"
-      echo "    adapter-aas:               topic aas-events"
-      echo "    adapter-submodel:          topic submodel-events"
-      echo "    adapter-conceptdescription: topic conceptdescription-events"
-      echo "    checkpoint topic:          aas-stream-adapter.checkpoints (shared)"
-      ;;
   esac
 done
+
+# Not a resolved source/sink profile, so it can't be a case arm in the loop
+# above (that loop only ever sees entries from $SOURCES/$SINKS).
+if [ -n "$ADAPTER_ACTIVATED" ]; then
+  echo "  [AAS Stream Adapter: MongoDB -> Kafka]"
+  echo "    adapter-aas:               topic aas-events"
+  echo "    adapter-submodel:          topic submodel-events"
+  echo "    adapter-conceptdescription: topic conceptdescription-events"
+  echo "    checkpoint topic:          aas-stream-adapter.checkpoints (shared)"
+fi

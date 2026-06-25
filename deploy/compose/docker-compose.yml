@@ -30,6 +30,9 @@ services:
     restart: "no"
     profiles:
       - aas-java-mongo
+    # root only to chown the keyfile to the mongodb image's uid (999) before
+    # mongod (running as that uid) reads it — dev-stack scoped, not a pattern
+    # to carry into a hardened deployment.
     user: root
     volumes:
       - mongo-keyfile:/keyfile
