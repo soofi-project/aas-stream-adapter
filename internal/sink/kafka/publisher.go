@@ -20,6 +20,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"strconv"
 	"strings"
 
 	kafkago "github.com/segmentio/kafka-go"
@@ -80,6 +82,7 @@ type Config struct {
 // one; Close releases the underlying writer.
 type Publisher struct {
 	w     messageWriter
+	url   string
 	topic string
 	enc   encoder
 	sem   event.ChangeTypeSemantics
@@ -138,6 +141,7 @@ func New(cfg Config) (*Publisher, error) {
 
 	return &Publisher{
 		w:     w,
+		url:   cfg.URL,
 		topic: cfg.Topic,
 		enc:   enc,
 		sem:   sem,
@@ -168,6 +172,42 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event) error {
 	}
 	if err := p.w.WriteMessages(ctx, msg); err != nil {
 		return fmt.Errorf("kafka: publish to topic %q: %w", p.topic, err)
+	}
+	return nil
+}
+
+// EnsureTopic provisions the event topic with a single partition and default
+// cleanup policy if it does not already exist. Call it once at startup before
+// the first Publish to avoid the timing race where AllowAutoTopicCreation
+// triggers broker-side creation but the first produce arrives before the
+// partition leader is elected.
+func (p *Publisher) EnsureTopic(ctx context.Context) error {
+	brokers := splitBrokers(p.url)
+	conn, err := dialAny(brokers, func(addr string) (*kafkago.Conn, error) {
+		return kafkago.DialContext(ctx, "tcp", addr)
+	})
+	if err != nil {
+		return fmt.Errorf("kafka: dial broker: %w", err)
+	}
+	defer conn.Close()
+
+	controller, err := conn.Controller()
+	if err != nil {
+		return fmt.Errorf("kafka: find controller: %w", err)
+	}
+	cc, err := kafkago.DialContext(ctx, "tcp", net.JoinHostPort(controller.Host, strconv.Itoa(controller.Port)))
+	if err != nil {
+		return fmt.Errorf("kafka: dial controller: %w", err)
+	}
+	defer cc.Close()
+
+	err = cc.CreateTopics(kafkago.TopicConfig{
+		Topic:             p.topic,
+		NumPartitions:     1,
+		ReplicationFactor: 1,
+	})
+	if err != nil {
+		return fmt.Errorf("kafka: create event topic %q: %w", p.topic, err)
 	}
 	return nil
 }
