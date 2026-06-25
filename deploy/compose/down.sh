@@ -9,6 +9,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # or partial config and leaves profile-gated containers running while only
 # removing containers not defined in the loaded file(s) as orphans.
 COMPOSE_FILES=(-f "$SCRIPT_DIR/docker-compose.yml" -f "$SCRIPT_DIR/docker-compose.adapter.mongo-kafka.yml")
+# Keep in sync with resolve_source()/resolve_sink() in up.sh — every profile
+# name accepted there must appear here too.
 PROFILES=(--profile aas-java-mongo --profile aas-go-postgres --profile aas-python-couchdb --profile nats --profile mqtt --profile kafka)
 
 # down never builds, so the real value doesn't matter — only silences
