@@ -182,9 +182,9 @@ func TestPipelineDeliversInsert(t *testing.T) {
 	// The serialized shell must round-trip: the SDK-emitted payload carries the
 	// AAS "id" and must NOT carry MongoDB/Spring metadata (proves the decode
 	// path stripped "_id"/"_class").
-	var shell map[string]any
-	if err := json.Unmarshal(payload.Payload, &shell); err != nil {
-		t.Fatalf("decode embedded shell payload: %v", err)
+	shell, ok := payload.Payload.(map[string]any)
+	if !ok {
+		t.Fatalf("embedded shell payload is %T, want map[string]any", payload.Payload)
 	}
 	if shell["id"] != shellID {
 		t.Errorf("payload shell id = %v, want %q", shell["id"], shellID)

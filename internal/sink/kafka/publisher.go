@@ -126,6 +126,14 @@ func New(cfg Config) (*Publisher, error) {
 		Balancer:     &kafkago.Hash{},
 		RequiredAcks: acks,
 		MaxAttempts:  maxAttempts,
+		// kafka-go defaults this to false, which leaves the event topic
+		// permanently unwritable if it wasn't pre-created (the checkpoint
+		// topic, by contrast, is created explicitly via CreateTopics).
+		// Convenient for dev/CI; a production deployment should provision
+		// topics explicitly (partition/replication sizing) rather than rely
+		// on broker auto-create defaults — revisit before a production
+		// rollout of this sink.
+		AllowAutoTopicCreation: true,
 	}
 
 	return &Publisher{

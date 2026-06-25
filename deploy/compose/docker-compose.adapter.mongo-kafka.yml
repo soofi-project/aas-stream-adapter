@@ -1,0 +1,92 @@
+# AAS Stream Adapter overlay — MongoDB -> Kafka.
+#
+# Three adapter processes, one per AAS entity (aas / submodel /
+# conceptdescription). Each opens a MongoDB change stream on the BaSyx Java
+# collection for that entity (aas-repo / submodel-service / cd-repo — left to
+# the adapter defaults) and mirrors every change to its own Kafka topic. The
+# checkpoint topic is shared (aas-stream-adapter.checkpoints), keyed by source
+# name — one compacted record per adapter.
+#
+# Layer on top of docker-compose.yml with the matching source/sink profiles:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.adapter.mongo-kafka.yml \
+#       --profile aas-java-mongo --profile kafka up -d
+#
+# up.sh wires this automatically when --source mongo --sink kafka. Only the
+# combos implemented in cmd/adapter/wiring.go get an overlay file — this is
+# the first one.
+#
+# Single builder (adapter-aas) + two image-only services: the adapter binary
+# is identical across entities (only SOURCE_ENTITY / SINK_TOPIC differ), so
+# building it three times into the same tag would race in buildx.
+#
+# Tag follows the house rule: a git short SHA injected via
+# ADAPTER_IMAGE_VERSION (exported by up.sh).
+
+name: aas-stream-adapter
+
+services:
+
+  adapter-aas:
+    build: ../..
+    image: aas-stream-adapter:${ADAPTER_IMAGE_VERSION}
+    container_name: aas-adapter-aas
+    restart: unless-stopped
+    environment:
+      SOURCE_TYPE: mongodb
+      SOURCE_ENTITY: aas
+      SOURCE_URI: ${MONGODB_URI}
+      SINK_TYPE: kafka
+      SINK_URL: kafka:9092
+      SINK_TOPIC: aas-events
+      PAYLOAD_ENCODING: json
+      LOG_LEVEL: info
+    depends_on:
+      mongo:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+  adapter-submodel:
+    image: aas-stream-adapter:${ADAPTER_IMAGE_VERSION}
+    container_name: aas-adapter-submodel
+    restart: unless-stopped
+    environment:
+      SOURCE_TYPE: mongodb
+      SOURCE_ENTITY: submodel
+      SOURCE_URI: ${MONGODB_URI}
+      SINK_TYPE: kafka
+      SINK_URL: kafka:9092
+      SINK_TOPIC: submodel-events
+      PAYLOAD_ENCODING: json
+      LOG_LEVEL: info
+    depends_on:
+      mongo:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+  adapter-conceptdescription:
+    image: aas-stream-adapter:${ADAPTER_IMAGE_VERSION}
+    container_name: aas-adapter-conceptdescription
+    restart: unless-stopped
+    environment:
+      SOURCE_TYPE: mongodb
+      SOURCE_ENTITY: conceptdescription
+      SOURCE_URI: ${MONGODB_URI}
+      SINK_TYPE: kafka
+      SINK_URL: kafka:9092
+      SINK_TOPIC: conceptdescription-events
+      PAYLOAD_ENCODING: json
+      LOG_LEVEL: info
+    depends_on:
+      mongo:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - aas-network

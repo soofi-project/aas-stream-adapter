@@ -1,7 +1,6 @@
 package event
 
 import (
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -38,10 +37,10 @@ func TestToIDTAPayload_AasCreated(t *testing.T) {
 		t.Errorf("Source = %q, want empty (DB-mirror case)", p.Source)
 	}
 
-	// Payload is the JSON-serialized AAS and must round-trip to a map carrying the id.
-	var m map[string]any
-	if err := json.Unmarshal(p.Payload, &m); err != nil {
-		t.Fatalf("Payload is not valid JSON: %v", err)
+	// Payload is the AAS object's JSON-able map and must carry the id.
+	m, ok := p.Payload.(map[string]interface{})
+	if !ok {
+		t.Fatalf("Payload is %T, want map[string]interface{}", p.Payload)
 	}
 	if m["id"] != "urn:aas:1" {
 		t.Errorf("Payload id = %v, want %q", m["id"], "urn:aas:1")
@@ -69,8 +68,8 @@ func TestToIDTAPayload_AasDeleted(t *testing.T) {
 	if p.ObservableReference != "urn:aas:1" {
 		t.Errorf("ObservableReference = %q, want %q", p.ObservableReference, "urn:aas:1")
 	}
-	if len(p.Payload) != 0 {
-		t.Errorf("Payload = %q, want empty for a delete", p.Payload)
+	if p.Payload != nil {
+		t.Errorf("Payload = %v, want nil for a delete", p.Payload)
 	}
 }
 
@@ -92,9 +91,9 @@ func TestToIDTAPayload_SubmodelCreated(t *testing.T) {
 	if p.ObservableReference != "urn:sm:1" {
 		t.Errorf("ObservableReference = %q, want %q", p.ObservableReference, "urn:sm:1")
 	}
-	var m map[string]any
-	if err := json.Unmarshal(p.Payload, &m); err != nil {
-		t.Fatalf("Payload is not valid JSON: %v", err)
+	m, ok := p.Payload.(map[string]interface{})
+	if !ok {
+		t.Fatalf("Payload is %T, want map[string]interface{}", p.Payload)
 	}
 	if m["id"] != "urn:sm:1" {
 		t.Errorf("Payload id = %v, want %q", m["id"], "urn:sm:1")
@@ -119,8 +118,8 @@ func TestToIDTAPayload_SubmodelDeleted(t *testing.T) {
 	if p.ObservableReference != "urn:sm:1" {
 		t.Errorf("ObservableReference = %q, want %q", p.ObservableReference, "urn:sm:1")
 	}
-	if len(p.Payload) != 0 {
-		t.Errorf("Payload = %q, want empty for a delete", p.Payload)
+	if p.Payload != nil {
+		t.Errorf("Payload = %v, want nil for a delete", p.Payload)
 	}
 }
 
@@ -147,9 +146,9 @@ func TestToIDTAPayload_SubmodelElementUpdated(t *testing.T) {
 	if p.ObservableReference != "urn:sm:1/temperature" {
 		t.Errorf("ObservableReference = %q, want %q", p.ObservableReference, "urn:sm:1/temperature")
 	}
-	var m map[string]any
-	if err := json.Unmarshal(p.Payload, &m); err != nil {
-		t.Fatalf("Payload is not valid JSON: %v", err)
+	m, ok := p.Payload.(map[string]interface{})
+	if !ok {
+		t.Fatalf("Payload is %T, want map[string]interface{}", p.Payload)
 	}
 	if m["idShort"] != "temperature" {
 		t.Errorf("Payload idShort = %v, want %q", m["idShort"], "temperature")
@@ -174,9 +173,9 @@ func TestToIDTAPayload_ConceptDescriptionCreated(t *testing.T) {
 	if p.ObservableReference != "urn:cd:1" {
 		t.Errorf("ObservableReference = %q, want %q", p.ObservableReference, "urn:cd:1")
 	}
-	var m map[string]any
-	if err := json.Unmarshal(p.Payload, &m); err != nil {
-		t.Fatalf("Payload is not valid JSON: %v", err)
+	m, ok := p.Payload.(map[string]interface{})
+	if !ok {
+		t.Fatalf("Payload is %T, want map[string]interface{}", p.Payload)
 	}
 	if m["id"] != "urn:cd:1" {
 		t.Errorf("Payload id = %v, want %q", m["id"], "urn:cd:1")
@@ -198,8 +197,8 @@ func TestToIDTAPayload_ConceptDescriptionDeleted(t *testing.T) {
 	if p.SourceSemanticID != "D" {
 		t.Errorf("SourceSemanticID = %q, want %q (deleted)", p.SourceSemanticID, "D")
 	}
-	if len(p.Payload) != 0 {
-		t.Errorf("Payload = %q, want empty for a delete", p.Payload)
+	if p.Payload != nil {
+		t.Errorf("Payload = %v, want nil for a delete", p.Payload)
 	}
 }
 

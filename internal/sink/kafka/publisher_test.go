@@ -95,6 +95,31 @@ func TestPublishEncodesIDTAPayloadAsJSON(t *testing.T) {
 	}
 }
 
+// The encoded payload field must be a native nested JSON object, not a
+// Base64 string (encoding/json's default for a []byte field) — regression
+// test for the double-encoding bug where IDTAEventPayload.Payload was
+// pre-marshaled to []byte before the envelope was marshaled.
+func TestPublishEmbedsPayloadAsNestedJSONNotBase64(t *testing.T) {
+	w := &fakeWriter{}
+	p := testPublisher(w)
+
+	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(w.msgs[0].Value, &raw); err != nil {
+		t.Fatalf("message value is not valid JSON: %v", err)
+	}
+	payloadField, ok := raw["payload"]
+	if !ok {
+		t.Fatal("message value has no \"payload\" field")
+	}
+	if got := payloadField[0]; got != '{' {
+		t.Errorf("payload field starts with %q, want '{' (nested object, not a Base64 string)", got)
+	}
+}
+
 // A broker write failure must be surfaced (wrapped) so the pipeline stops and
 // the checkpoint is not advanced.
 func TestPublishReturnsWriterError(t *testing.T) {
@@ -158,5 +183,25 @@ func TestNewSucceeds(t *testing.T) {
 	defer p.Close()
 	if !strings.Contains(p.Name(), "aas-events") {
 		t.Errorf("Name() = %q, want it to include the topic", p.Name())
+	}
+}
+
+// kafka-go's Writer defaults AllowAutoTopicCreation to false, so a fresh
+// event topic that hasn't been pre-created (unlike the checkpoint topic,
+// which is created explicitly) fails every Publish with "Unknown Topic Or
+// Partition" forever. New must opt in.
+func TestNewAllowsAutoTopicCreation(t *testing.T) {
+	p, err := New(Config{URL: "localhost:9092", Topic: "aas-events"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	w, ok := p.w.(*kafkago.Writer)
+	if !ok {
+		t.Fatalf("Publisher.w is %T, want *kafkago.Writer", p.w)
+	}
+	if !w.AllowAutoTopicCreation {
+		t.Error("Writer.AllowAutoTopicCreation = false, want true so the event topic is created on first publish")
 	}
 }
