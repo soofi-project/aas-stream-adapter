@@ -44,8 +44,14 @@ type IDTAEventPayload struct {
 	// RFC3339 (Go time.RFC3339Nano).
 	Timestamp time.Time `json:"timestamp"`
 
-	// Payload is the serialised AAS object affected by the change. The
-	// encoding matches the adapter's configured payload encoding (#25),
-	// JSON by default.
-	Payload []byte `json:"payload"`
+	// Payload is the JSON-able representation (map[string]interface{}) of the
+	// AAS object affected by the change, as produced by the aas-go-sdk
+	// jsonization helper. Nil for deletes, which carry no full document.
+	//
+	// Kept untyped (rather than pre-marshaled []byte) so the wire encoder
+	// (JSON, and eventually CBOR, #25) embeds it natively in a single pass —
+	// avoiding both a redundant marshal/unmarshal round-trip and (for JSON)
+	// the Base64 wrapping encoding/json applies to []byte fields. See
+	// FINDINGS.md, "Design-Entscheidung: kein contentType/encoding-Feld".
+	Payload any `json:"payload"`
 }

@@ -1,7 +1,6 @@
 package event
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
@@ -40,9 +39,12 @@ func aasPayload(e *AasEvent, sem ChangeTypeSemantics) (IDTAEventPayload, error) 
 	// Only create/update carry a full shell to serialize. Deletes synthesise an
 	// id-only shell (no fullDocument from the source); the changed object is
 	// already identified by ObservableReference, so the payload stays empty.
-	var payload []byte
+	//
+	// payload is declared as `any` (not map[string]interface{}) so the zero
+	// value is a true nil interface; a nil map wrapped in `any` is not == nil.
+	var payload any
 	if e.Type == AasCreated || e.Type == AasUpdated {
-		payload, err = marshalJSONable(e.AAS)
+		payload, err = jsonizable(e.AAS)
 		if err != nil {
 			return IDTAEventPayload{}, err
 		}
@@ -75,14 +77,16 @@ func submodelPayload(e *SubmodelEvent, sem ChangeTypeSemantics) (IDTAEventPayloa
 		return IDTAEventPayload{}, err
 	}
 
+	// payload is `any` rather than map[string]interface{}; see the comment in
+	// aasPayload on why a nil map wrapped in `any` would break nil-checks.
 	var (
 		ref     string
-		payload []byte
+		payload any
 	)
 	switch e.Type {
 	case SmCreated, SmUpdated:
 		ref = e.Submodel.ID()
-		if payload, err = marshalJSONable(e.Submodel); err != nil {
+		if payload, err = jsonizable(e.Submodel); err != nil {
 			return IDTAEventPayload{}, err
 		}
 	case SmDeleted:
@@ -90,7 +94,7 @@ func submodelPayload(e *SubmodelEvent, sem ChangeTypeSemantics) (IDTAEventPayloa
 		ref = e.Submodel.ID()
 	case SmeCreated, SmeUpdated:
 		ref = submodelElementRef(e)
-		if payload, err = marshalJSONable(e.Element); err != nil {
+		if payload, err = jsonizable(e.Element); err != nil {
 			return IDTAEventPayload{}, err
 		}
 	case SmeDeleted:
@@ -136,9 +140,11 @@ func conceptDescriptionPayload(e *ConceptDescriptionEvent, sem ChangeTypeSemanti
 		return IDTAEventPayload{}, err
 	}
 
-	var payload []byte
+	// payload is `any` rather than map[string]interface{}; see the comment in
+	// aasPayload on why a nil map wrapped in `any` would break nil-checks.
+	var payload any
 	if e.Type == CdCreated || e.Type == CdUpdated {
-		if payload, err = marshalJSONable(e.ConceptDescription); err != nil {
+		if payload, err = jsonizable(e.ConceptDescription); err != nil {
 			return IDTAEventPayload{}, err
 		}
 	}
@@ -164,12 +170,13 @@ func conceptDescriptionChangeSemantic(t ConceptDescriptionEventType, sem ChangeT
 	}
 }
 
-// marshalJSONable serializes an AAS SDK object to JSON via the SDK jsonization
-// helper (the inverse of the *FromJsonable helpers the source adapters use).
-func marshalJSONable(obj aastypes.IClass) ([]byte, error) {
+// jsonizable converts an AAS SDK object to its JSON-able map representation
+// via the SDK jsonization helper (the inverse of the *FromJsonable helpers
+// the source adapters use). The wire encoder marshals this map directly.
+func jsonizable(obj aastypes.IClass) (map[string]interface{}, error) {
 	m, err := jsonization.ToJsonable(obj)
 	if err != nil {
 		return nil, fmt.Errorf("event: jsonize %T: %w", obj, err)
 	}
-	return json.Marshal(m)
+	return m, nil
 }

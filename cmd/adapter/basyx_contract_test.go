@@ -175,9 +175,9 @@ func runBasyxContractCase(ctx context.Context, t *testing.T, c basyxEntityCase, 
 	if payload.SourceSemanticID == "" {
 		t.Error("SourceSemanticID is empty, want the change-type IRI")
 	}
-	var entity map[string]any
-	if err := json.Unmarshal(payload.Payload, &entity); err != nil {
-		t.Fatalf("decode embedded %s payload: %v", c.name, err)
+	entity, ok := payload.Payload.(map[string]any)
+	if !ok {
+		t.Fatalf("embedded %s payload is %T, want map[string]any", c.name, payload.Payload)
 	}
 	if entity["id"] != c.entityID {
 		t.Errorf("payload id = %v, want %q", entity["id"], c.entityID)
