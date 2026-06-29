@@ -62,8 +62,8 @@ func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 // newPublisher constructs the Publisher selected by the configuration.
 //
 // Kafka is wired (#22); NATS (#20) and MQTT (#21) are filled in by their own
-// tasks. Encoding (JSON/CBOR) is passed through so the publisher can honor
-// PAYLOAD_ENCODING (#25).
+// tasks. Encoding (json/json+blob) is passed through so the publisher can honor
+// PAYLOAD_ENCODING.
 func newPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encoding, logger *slog.Logger) (mirror.Publisher, error) {
 	switch cfg.Type {
 	case config.SinkKafka:

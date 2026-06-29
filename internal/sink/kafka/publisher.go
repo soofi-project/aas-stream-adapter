@@ -16,6 +16,7 @@ package kafka
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"time"
 
 	kafkago "github.com/segmentio/kafka-go"
 
@@ -42,9 +44,13 @@ type Encoding string
 
 const (
 	// EncodingJSON serialises the IDTA payload as JSON. Default.
+	// The Payload field is embedded as a native JSON object.
 	EncodingJSON Encoding = "json"
-	// EncodingCBOR is reserved for the encoding task (#25); not yet supported.
-	EncodingCBOR Encoding = "cbor"
+	// EncodingJSONBlob serialises the outer envelope as JSON but wraps the
+	// Payload field as a Blob (contentType=application/json, base64-encoded
+	// JSON bytes as value), following the IDTA Discussion Paper (05/2025)
+	// Blob mapping rule.
+	EncodingJSONBlob Encoding = "json+blob"
 )
 
 // messageWriter is the subset of *kafkago.Writer the publisher needs, extracted
@@ -220,16 +226,61 @@ func encoderFor(enc Encoding) (encoder, error) {
 	switch enc {
 	case EncodingJSON, "":
 		return jsonEncoder, nil
-	case EncodingCBOR:
-		return nil, errors.New("kafka: cbor encoding is not yet implemented (see #25)")
+	case EncodingJSONBlob:
+		return jsonBlobEncoder, nil
 	default:
 		return nil, fmt.Errorf("kafka: unknown encoding %q", enc)
 	}
 }
 
-// jsonEncoder serialises the IDTA payload as JSON.
+// jsonEncoder serialises the IDTA payload as JSON with the Payload field
+// embedded as a native JSON object.
 func jsonEncoder(p event.IDTAEventPayload) ([]byte, error) {
 	return json.Marshal(p)
+}
+
+// blobEnvelope is the json+blob wire format: identical to IDTAEventPayload but
+// with the Payload field replaced by a Blob (contentType + base64 value).
+// Kept local to the encoder so IDTAEventPayload stays transport-neutral.
+type blobEnvelope struct {
+	Source               string     `json:"source,omitempty"`
+	SourceSemanticID     string     `json:"sourceSemanticId,omitempty"`
+	ObservableReference  string     `json:"observableReference"`
+	ObservableSemanticID string     `json:"observableSemanticId,omitempty"`
+	Topic                string     `json:"topic,omitempty"`
+	SubjectID            string     `json:"subjectId,omitempty"`
+	Timestamp            time.Time  `json:"timestamp"`
+	Payload              *blobField `json:"payload,omitempty"`
+}
+
+type blobField struct {
+	ContentType string `json:"contentType"`
+	Value       string `json:"value"`
+}
+
+// jsonBlobEncoder serialises the outer envelope as JSON but wraps the Payload
+// field as a Blob: contentType=application/json, value=base64(JSON(payload)).
+func jsonBlobEncoder(p event.IDTAEventPayload) ([]byte, error) {
+	env := blobEnvelope{
+		Source:               p.Source,
+		SourceSemanticID:     p.SourceSemanticID,
+		ObservableReference:  p.ObservableReference,
+		ObservableSemanticID: p.ObservableSemanticID,
+		Topic:                p.Topic,
+		SubjectID:            p.SubjectID,
+		Timestamp:            p.Timestamp,
+	}
+	if p.Payload != nil {
+		payloadBytes, err := json.Marshal(p.Payload)
+		if err != nil {
+			return nil, fmt.Errorf("marshal payload for blob: %w", err)
+		}
+		env.Payload = &blobField{
+			ContentType: "application/json",
+			Value:       base64.StdEncoding.EncodeToString(payloadBytes),
+		}
+	}
+	return json.Marshal(env)
 }
 
 // requiredAcks maps the textual acks level to a kafka-go RequiredAcks.
