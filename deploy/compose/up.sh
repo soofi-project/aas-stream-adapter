@@ -108,14 +108,22 @@ for s in "${SINKS[@]}";   do PROFILES+=("--profile" "$s"); done
 # combo-specific (depends_on, env) and we ship one file per combo that works
 # (only MongoDB -> Kafka is wired so far, see cmd/adapter/wiring.go).
 COMPOSE_FILES=(-f "$COMPOSE_FILE")
-COMPOSE_FILE_ADAPTER="$SCRIPT_DIR/docker-compose.adapter.mongo-kafka.yml"
+COMPOSE_FILE_ADAPTER_KAFKA="$SCRIPT_DIR/docker-compose.adapter.mongo-kafka.yml"
+COMPOSE_FILE_ADAPTER_NATS="$SCRIPT_DIR/docker-compose.adapter.mongo-nats.yml"
 ADAPTER_ACTIVATED=""
 for src in "${SOURCES[@]}"; do
   if [ "$src" = "aas-java-mongo" ]; then
     for snk in "${SINKS[@]}"; do
       if [ "$snk" = "kafka" ]; then
-        COMPOSE_FILES+=(-f "$COMPOSE_FILE_ADAPTER")
-        ADAPTER_ACTIVATED="1"
+        COMPOSE_FILES+=(-f "$COMPOSE_FILE_ADAPTER_KAFKA")
+        ADAPTER_ACTIVATED="mongo-kafka"
+        break 2
+      fi
+    done
+    for snk in "${SINKS[@]}"; do
+      if [ "$snk" = "nats" ]; then
+        COMPOSE_FILES+=(-f "$COMPOSE_FILE_ADAPTER_NATS")
+        ADAPTER_ACTIVATED="mongo-nats"
         break 2
       fi
     done
@@ -125,7 +133,7 @@ done
 echo "Starting aas-stream-adapter stack..."
 [ ${#SOURCES[@]} -gt 0 ] && echo "  Sources: ${SOURCES[*]}"
 [ ${#SINKS[@]}   -gt 0 ] && echo "  Sinks:   ${SINKS[*]}"
-[ -n "$ADAPTER_ACTIVATED" ] && echo "  Adapter: adapter-mongo-kafka (image tag @${ADAPTER_IMAGE_VERSION})"
+[ -n "$ADAPTER_ACTIVATED" ] && echo "  Adapter: adapter-${ADAPTER_ACTIVATED} (image tag @${ADAPTER_IMAGE_VERSION})"
 echo ""
 
 set -x
@@ -178,10 +186,17 @@ done
 
 # Not a resolved source/sink profile, so it can't be a case arm in the loop
 # above (that loop only ever sees entries from $SOURCES/$SINKS).
-if [ -n "$ADAPTER_ACTIVATED" ]; then
+if [ "$ADAPTER_ACTIVATED" = "mongo-kafka" ]; then
   echo "  [AAS Stream Adapter: MongoDB -> Kafka]"
-  echo "    adapter-aas:               topic aas-events"
-  echo "    adapter-submodel:          topic submodel-events"
+  echo "    adapter-aas:                topic aas-events"
+  echo "    adapter-submodel:           topic submodel-events"
   echo "    adapter-conceptdescription: topic conceptdescription-events"
-  echo "    checkpoint topic:          aas-stream-adapter.checkpoints (shared)"
+  echo "    checkpoint topic:           aas-stream-adapter.checkpoints (shared)"
+fi
+if [ "$ADAPTER_ACTIVATED" = "mongo-nats" ]; then
+  echo "  [AAS Stream Adapter: MongoDB -> NATS]"
+  echo "    adapter-aas:                subject aas-events"
+  echo "    adapter-submodel:           subject submodel-events"
+  echo "    adapter-conceptdescription: subject conceptdescription-events"
+  echo "    checkpoint KV bucket:       aas-stream-adapter-checkpoints (shared)"
 fi

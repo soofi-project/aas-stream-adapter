@@ -1,0 +1,86 @@
+# AAS Stream Adapter overlay — MongoDB -> NATS.
+#
+# Three adapter processes, one per AAS entity (aas / submodel /
+# conceptdescription). Each opens a MongoDB change stream on the BaSyx Java
+# collection for that entity and mirrors every change to its own NATS JetStream
+# subject. The checkpoint KV bucket is shared
+# (aas-stream-adapter-checkpoints), keyed by source name — one entry per adapter.
+#
+# Layer on top of docker-compose.yml with the matching source/sink profiles:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.adapter.mongo-nats.yml \
+#       --profile aas-java-mongo --profile nats up -d
+#
+# up.sh wires this automatically when --source mongo --sink nats.
+#
+# Single builder (adapter-aas) + two image-only services: the adapter binary
+# is identical across entities (only SOURCE_ENTITY / SINK_TOPIC differ), so
+# building it three times into the same tag would race in buildx.
+
+name: aas-stream-adapter
+
+services:
+
+  adapter-aas:
+    build: ../..
+    image: aas-stream-adapter:${ADAPTER_IMAGE_VERSION}
+    container_name: aas-adapter-aas
+    restart: unless-stopped
+    environment:
+      SOURCE_TYPE: mongodb
+      SOURCE_ENTITY: aas
+      SOURCE_URI: ${MONGODB_URI}
+      SINK_TYPE: nats
+      SINK_URL: nats://nats:4222
+      SINK_TOPIC: aas-events
+      PAYLOAD_ENCODING: json
+      LOG_LEVEL: info
+    depends_on:
+      mongo:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+  adapter-submodel:
+    image: aas-stream-adapter:${ADAPTER_IMAGE_VERSION}
+    container_name: aas-adapter-submodel
+    restart: unless-stopped
+    environment:
+      SOURCE_TYPE: mongodb
+      SOURCE_ENTITY: submodel
+      SOURCE_URI: ${MONGODB_URI}
+      SINK_TYPE: nats
+      SINK_URL: nats://nats:4222
+      SINK_TOPIC: submodel-events
+      PAYLOAD_ENCODING: json
+      LOG_LEVEL: info
+    depends_on:
+      mongo:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+  adapter-conceptdescription:
+    image: aas-stream-adapter:${ADAPTER_IMAGE_VERSION}
+    container_name: aas-adapter-conceptdescription
+    restart: unless-stopped
+    environment:
+      SOURCE_TYPE: mongodb
+      SOURCE_ENTITY: conceptdescription
+      SOURCE_URI: ${MONGODB_URI}
+      SINK_TYPE: nats
+      SINK_URL: nats://nats:4222
+      SINK_TOPIC: conceptdescription-events
+      PAYLOAD_ENCODING: json
+      LOG_LEVEL: info
+    depends_on:
+      mongo:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    networks:
+      - aas-network
