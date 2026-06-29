@@ -190,6 +190,7 @@ for profile in "${SOURCES[@]}" "${SINKS[@]}"; do
       echo "  [MQTT]"
       echo "    MQTT:                localhost:1883"
       echo "    MQTT WebSocket:      localhost:9001"
+      echo "    MQTTUI Web UI:       http://localhost:8088"
       ;;
     kafka)
       echo "  [Kafka]"
