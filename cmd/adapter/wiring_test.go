@@ -57,9 +57,7 @@ func TestNewSourceMongoDispatchesPerEntity(t *testing.T) {
 	}
 }
 
-// All publisher backends (Kafka, NATS, MQTT) are now wired. The checkpoint
-// store is the only seam with remaining "not yet implemented" backends — see
-// TestNewCheckpointStoreUnimplemented below.
+// All publisher and checkpoint-store backends (Kafka, NATS, MQTT) are now wired.
 
 // The NATS sink is wired: newPublisher must attempt a real connection rather
 // than returning a "not yet implemented" error. The connection will fail when
@@ -112,16 +110,17 @@ func TestNewPublisherMQTTIsWired(t *testing.T) {
 	}
 }
 
-// newCheckpointStore rejects the backends whose store has not landed yet (MQTT).
-// Kafka and NATS are covered by their own wired tests below.
-func TestNewCheckpointStoreUnimplemented(t *testing.T) {
-	for _, typ := range []config.SinkType{config.SinkMQTT} {
-		t.Run(string(typ), func(t *testing.T) {
-			_, err := newCheckpointStore(context.Background(), config.CheckpointConfig{Type: typ}, config.SinkConfig{Type: typ, URL: "x"}, "mongodb-aas", slog.Default())
-			if err == nil || !strings.Contains(err.Error(), "not yet implemented") {
-				t.Fatalf("expected 'not yet implemented' error, got %v", err)
-			}
-		})
+// The MQTT checkpoint store is now wired: newCheckpointStore must attempt a real
+// connection rather than returning "not yet implemented". Paho connects eagerly,
+// so with no broker running this yields a connect error — that is expected; the
+// "not yet implemented" placeholder must be gone.
+func TestNewCheckpointStoreMQTTIsWired(t *testing.T) {
+	_, err := newCheckpointStore(context.Background(),
+		config.CheckpointConfig{Type: config.SinkMQTT},
+		config.SinkConfig{Type: config.SinkMQTT, URL: "tcp://localhost:1883"},
+		"mongodb-aas", slog.Default())
+	if err != nil && strings.Contains(err.Error(), "not yet implemented") {
+		t.Errorf("MQTT checkpoint store should be wired, got: %v", err)
 	}
 }
 

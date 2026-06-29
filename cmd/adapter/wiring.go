@@ -103,8 +103,7 @@ func newPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encodin
 // newCheckpointStore constructs the CheckpointStore selected by the
 // configuration. The store lives in the sink's broker, so sink is passed for
 // connection details. source is the checkpoint key (SourceAdapter.Name()) the
-// store reads and writes. Kafka (#61/#64) and NATS KV (#50) are wired; MQTT is
-// filled in by its own task.
+// store reads and writes.
 func newCheckpointStore(ctx context.Context, cfg config.CheckpointConfig, sink config.SinkConfig, source string, logger *slog.Logger) (mirror.CheckpointStore, error) {
 	switch cfg.Type {
 	case config.SinkKafka:
@@ -122,7 +121,12 @@ func newCheckpointStore(ctx context.Context, cfg config.CheckpointConfig, sink c
 			Logger: logger,
 		})
 	case config.SinkMQTT:
-		return nil, fmt.Errorf("checkpoint backend %q is not yet implemented", cfg.Type)
+		return mqttsink.NewCheckpointStore(mqttsink.CheckpointConfig{
+			URL:         sink.URL,
+			TopicPrefix: cfg.Topic, // empty → mqttsink.DefaultCheckpointTopicPrefix
+			Source:      source,
+			Logger:      logger,
+		})
 	default:
 		return nil, fmt.Errorf("unknown checkpoint backend %q", cfg.Type)
 	}

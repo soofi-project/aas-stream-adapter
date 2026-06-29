@@ -23,7 +23,7 @@ combined via the [`up.sh`](up.sh) wrapper.
 # PostgreSQL + BaSyx Go Components → Kafka
 ./up.sh --source postgresql --sink kafka
 
-# CouchDB + BaSyx Python SDK Server → MQTT
+# CouchDB + BaSyx Python SDK Server → MQTT  (infrastructure only — no couchdb adapter yet)
 ./up.sh --source couchdb --sink mqtt
 
 # Stop everything
@@ -125,28 +125,65 @@ hosts exactly **one** fixed submodel, loaded on startup from
 `submodel-service` MongoDB collection. There is no equivalent `aas-service`
 profile — BaSyx ships no off-the-shelf Docker image for it (see story #53).
 
-## Adapter Status
+## Adapter
 
-The compose stack provides the infrastructure (databases, AAS runtimes, message
-brokers). The adapter itself (source adapters, sink publishers, composition
-root in `cmd/adapter/main.go`) is still being implemented — see the open tasks
-under story [#8 "Docker Compose Example Stack"][story-8] and story
-[#46 "Application Wiring & Configuration"][story-46].
+Each source+sink combination has a dedicated overlay file that adds the three
+adapter services (one per AAS entity: `aas`, `submodel`, `conceptdescription`).
+The overlay services carry no `profiles:` key — they always start when the
+overlay is included. `up.sh` selects the right overlay automatically.
 
-End-to-end smoke tests of the adapter against this stack will be possible once
-the source/sink implementations land. Until then, the stack is exercised by the
-unit tests under `internal/...`.
+| Source       | Sink  | Overlay file                                    | Status |
+|--------------|-------|-------------------------------------------------|--------|
+| `aas-java-mongo` | `nats`  | `docker-compose.adapter.mongo-nats.yml`   | ready  |
+| `aas-java-mongo` | `kafka` | `docker-compose.adapter.mongo-kafka.yml`  | ready  |
+| `aas-java-mongo` | `mqtt`  | `docker-compose.adapter.mongo-mqtt.yml`   | ready  |
 
-[story-8]:  <internal-gitlab>
-[story-46]: <internal-gitlab>
+Adapter environment variables (set in the overlay files):
+
+| Variable           | Description                                      |
+|--------------------|--------------------------------------------------|
+| `SOURCE_TYPE`      | Source backend: `mongodb`                        |
+| `SOURCE_ENTITY`    | AAS entity type: `aas`, `submodel`, `conceptdescription` |
+| `SOURCE_URI`       | MongoDB connection URI (from `.env`)             |
+| `SINK_TYPE`        | Sink backend: `nats`, `mqtt`, `kafka`            |
+| `SINK_URL`         | Broker URL (e.g. `nats://nats:4222`)             |
+| `SINK_TOPIC`       | Target topic / subject                           |
+| `PAYLOAD_ENCODING` | Encoding: `json` or `json+blob`                  |
+| `SINK_MQTT_QOS`    | MQTT QoS level (0, 1, 2 — default: 1, MQTT only)|
+| `CHECKPOINT_TYPE`  | Checkpoint backend (defaults to `SINK_TYPE`)     |
+| `CHECKPOINT_TOPIC` | Checkpoint topic/bucket prefix (broker default when empty) |
+| `LOG_LEVEL`        | Log verbosity: `debug`, `info`, `warn`, `error`  |
 
 ## Manual docker compose
 
 `up.sh` / `down.sh` are thin wrappers around `docker compose`. To run commands
-manually, use the canonical profile names (`aas-java-mongo`,
-`aas-go-postgres`, `aas-python-couchdb`):
+manually, pass the base file plus the adapter overlay and the matching profiles:
 
 ```sh
+# MongoDB + BaSyx Java V2 → NATS (with adapter)
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.adapter.mongo-nats.yml \
+  --profile aas-java-mongo --profile nats \
+  up -d
+
+# MongoDB + BaSyx Java V2 → Kafka (with adapter)
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.adapter.mongo-kafka.yml \
+  --profile aas-java-mongo --profile kafka \
+  up -d
+
+# MongoDB + BaSyx Java V2 → MQTT (with adapter)
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.adapter.mongo-mqtt.yml \
+  --profile aas-java-mongo --profile mqtt \
+  up -d
+
+# Infrastructure only (no adapter)
 docker compose -f docker-compose.yml --profile aas-java-mongo --profile nats up -d
+
+# Tear down (all profiles)
 docker compose -f docker-compose.yml down --remove-orphans
 ```
