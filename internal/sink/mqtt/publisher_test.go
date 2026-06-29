@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -304,5 +305,40 @@ func TestValidateQoS(t *testing.T) {
 		if err := validateQoS(q); err == nil {
 			t.Errorf("validateQoS(%d) = nil, want error", q)
 		}
+	}
+}
+
+func TestLoadQoS(t *testing.T) {
+	cases := []struct {
+		env  string
+		want byte
+		err  bool
+	}{
+		{"", DefaultQoS, false}, // unset → default
+		{"0", 0, false},          // QoS 0 must round-trip (fire-and-forget)
+		{"1", 1, false},
+		{"2", 2, false},
+		{"  2  ", 2, false}, // surrounding whitespace trimmed
+		{"3", 0, true},      // out of range
+		{"abc", 0, true},    // not numeric
+		{"-1", 0, true},     // negative
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("env=%q", tc.env), func(t *testing.T) {
+			t.Setenv("SINK_MQTT_QOS", tc.env)
+			got, err := LoadQoS()
+			if tc.err {
+				if err == nil {
+					t.Fatalf("LoadQoS() = %d, want error", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("LoadQoS() error = %v, want nil", err)
+			}
+			if got != tc.want {
+				t.Errorf("LoadQoS() = %d, want %d", got, tc.want)
+			}
+		})
 	}
 }

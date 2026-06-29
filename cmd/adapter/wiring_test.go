@@ -69,7 +69,7 @@ func TestNewPublisherNATSIsWired(t *testing.T) {
 		Type:  config.SinkNATS,
 		URL:   "nats://localhost:4222",
 		Topic: "aas-events",
-	}, config.MQTTConfig{}, config.EncodingJSON, slog.Default())
+	}, config.EncodingJSON, slog.Default())
 	if err != nil && strings.Contains(err.Error(), "not yet implemented") {
 		t.Errorf("NATS publisher should be wired, got: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestNewPublisherKafka(t *testing.T) {
 		Type:  config.SinkKafka,
 		URL:   "localhost:9092",
 		Topic: "aas-events",
-	}, config.MQTTConfig{}, config.EncodingJSON, slog.Default())
+	}, config.EncodingJSON, slog.Default())
 	if err != nil {
 		t.Fatalf("newPublisher(kafka): %v", err)
 	}
@@ -98,13 +98,15 @@ func TestNewPublisherKafka(t *testing.T) {
 // The MQTT sink is wired (#21): newPublisher must attempt a real connection
 // rather than returning "not yet implemented". Paho connects eagerly, so with
 // no broker running this yields a connect error — that is expected; the
-// "not yet implemented" placeholder must be gone.
+// "not yet implemented" placeholder must be gone. SINK_MQTT_QOS is read by
+// the sink (LoadQoS), not threaded through newPublisher.
 func TestNewPublisherMQTTIsWired(t *testing.T) {
+	t.Setenv("SINK_MQTT_QOS", "1")
 	_, err := newPublisher(context.Background(), config.SinkConfig{
 		Type:  config.SinkMQTT,
 		URL:   "tcp://localhost:1883",
 		Topic: "aas/events",
-	}, config.MQTTConfig{QoS: 1}, config.EncodingJSON, slog.Default())
+	}, config.EncodingJSON, slog.Default())
 	if err != nil && strings.Contains(err.Error(), "not yet implemented") {
 		t.Errorf("MQTT publisher should be wired, got: %v", err)
 	}

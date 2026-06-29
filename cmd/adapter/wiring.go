@@ -64,9 +64,10 @@ func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 // newPublisher constructs the Publisher selected by the configuration.
 //
 // Kafka (#22), NATS (#20) and MQTT (#21) are wired. Encoding (json/json+blob)
-// is passed through so the publisher can honor PAYLOAD_ENCODING. MQTT-specific
-// tuning (QoS) is passed via mqttCfg.
-func newPublisher(ctx context.Context, cfg config.SinkConfig, mqttCfg config.MQTTConfig, enc config.Encoding, logger *slog.Logger) (mirror.Publisher, error) {
+// is passed through so the publisher can honor PAYLOAD_ENCODING. Sink-specific
+// tuning (e.g. MQTT QoS via SINK_MQTT_QOS) is loaded by the sink itself, not
+// threaded through this generic seam — same pattern as Kafka's Acks.
+func newPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encoding, logger *slog.Logger) (mirror.Publisher, error) {
 	switch cfg.Type {
 	case config.SinkKafka:
 		return kafka.New(kafka.Config{
@@ -83,10 +84,14 @@ func newPublisher(ctx context.Context, cfg config.SinkConfig, mqttCfg config.MQT
 			Logger:   logger,
 		})
 	case config.SinkMQTT:
+		qos, err := mqttsink.LoadQoS()
+		if err != nil {
+			return nil, err
+		}
 		return mqttsink.New(mqttsink.Config{
 			URL:      cfg.URL,
 			Topic:    cfg.Topic,
-			QoS:      mqttCfg.QoS,
+			QoS:      qos,
 			Encoding: mqttsink.Encoding(enc),
 			Logger:   logger,
 		})
@@ -161,7 +166,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		defer c.Close()
 	}
 
-	publisher, err := newPublisher(ctx, cfg.Sink, cfg.MQTT, cfg.Encoding, logger)
+	publisher, err := newPublisher(ctx, cfg.Sink, cfg.Encoding, logger)
 	if err != nil {
 		return fmt.Errorf("build publisher: %w", err)
 	}

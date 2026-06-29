@@ -27,6 +27,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	paho "github.com/eclipse/paho.mqtt.golang"
@@ -38,12 +41,33 @@ import (
 // SinkName is the prefix returned by Publisher.Name() (for logging/metrics).
 const SinkName = "mqtt"
 
-// DefaultQoS is the quality-of-service level the config layer applies when
+// DefaultQoS is the quality-of-service level LoadQoS applies when
 // SINK_MQTT_QOS is unset: at-least-once, so Publish blocks until the broker
 // has accepted the message — matching the mirror pipeline's durability
-// contract. Direct callers of New that want this default can reference it
-// explicitly; Config.QoS == 0 is taken to mean QoS 0 (fire-and-forget).
+// contract.
 const DefaultQoS byte = 1
+
+// LoadQoS reads SINK_MQTT_QOS from the environment and returns the resolved
+// QoS level (0, 1 or 2). It returns DefaultQoS when the variable is unset.
+// An invalid value yields a non-nil error so misconfiguration surfaces at
+// startup.
+//
+// The MQTT sink owns its QoS tuning, mirroring how the Kafka sink owns its
+// Acks/MaxAttempts knobs: sink-specific settings stay out of the generic
+// config package and are not threaded through newPublisher as extra
+// parameters. Wiring calls this once at construction and passes the result
+// into Config.QoS.
+func LoadQoS() (byte, error) {
+	s := strings.TrimSpace(os.Getenv("SINK_MQTT_QOS"))
+	if s == "" {
+		return DefaultQoS, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 || n > 2 {
+		return 0, fmt.Errorf("mqtt: invalid SINK_MQTT_QOS %q (want 0, 1 or 2)", s)
+	}
+	return byte(n), nil
+}
 
 // Encoding selects the wire encoding of the published IDTA payload.
 type Encoding string
@@ -75,10 +99,10 @@ type Config struct {
 	URL string
 	// Topic is the MQTT topic events are published to. Required.
 	Topic string
-	// QoS selects the MQTT quality-of-service level (0, 1 or 2). The zero
-	// value is QoS 0 (fire-and-forget); the config layer defaults an unset
-	// SINK_MQTT_QOS to DefaultQoS (1, at-least-once) so Publish blocks until
-	// the broker acknowledges. Direct callers of New set QoS explicitly.
+	// QoS selects the MQTT quality-of-service level (0, 1 or 2), taken
+	// as-is by New. The wiring layer populates this from LoadQoS
+	// (SINK_MQTT_QOS, default DefaultQoS = at-least-once); direct callers
+	// set QoS explicitly.
 	QoS byte
 	// ClientID is the MQTT client id. When empty a unique per-process id is
 	// generated; this keeps parallel adapter pods from kicking each other.
@@ -118,11 +142,6 @@ func New(cfg Config) (*Publisher, error) {
 	if err := validateQoS(cfg.QoS); err != nil {
 		return nil, err
 	}
-	// QoS is taken as-is: 0 (fire-and-forget), 1 (at-least-once) and 2
-	// (exactly-once) are all valid, meaningful MQTT levels. The default is
-	// applied by the config layer (SINK_MQTT_QOS unset → defaultQoS); direct
-	// callers of New that omit QoS get the byte zero value (QoS 0) and must
-	// set it explicitly when they need broker acknowledgement.
 	enc, err := encoderFor(cfg.Encoding)
 	if err != nil {
 		return nil, err
@@ -239,9 +258,8 @@ func (p *Publisher) Close() error {
 	return nil
 }
 
-// validateQoS rejects values outside the MQTT spec range. QoS 0 is valid; an
-// unset Config.QoS (zero value) is taken as QoS 0 — the config layer applies
-// DefaultQoS when SINK_MQTT_QOS is unset.
+// validateQoS rejects values outside the MQTT spec range. QoS 0 is valid;
+// LoadQoS applies DefaultQoS when SINK_MQTT_QOS is unset.
 func validateQoS(qos byte) error {
 	if qos > 2 {
 		return fmt.Errorf("mqtt: invalid QoS %d (want 0, 1 or 2)", qos)

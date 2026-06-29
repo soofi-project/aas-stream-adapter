@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"strconv"
 	"strings"
 )
 
@@ -60,19 +59,7 @@ type Config struct {
 	Sink       SinkConfig
 	Checkpoint CheckpointConfig
 	Encoding   Encoding
-	// MQTT carries MQTT-sink-specific tuning. It is populated for every sink
-	// type (the QoS default is independent of SINK_TYPE) but only consulted
-	// when SINK_TYPE=mqtt.
-	MQTT     MQTTConfig
-	LogLevel slog.Level
-}
-
-// MQTTConfig carries MQTT-sink-specific tuning. Only consulted when
-// SINK_TYPE=mqtt.
-type MQTTConfig struct {
-	// QoS is the MQTT quality-of-service level (0, 1 or 2). Defaults to
-	// mqtt.DefaultQoS (1, at-least-once) when SINK_MQTT_QOS is unset.
-	QoS byte
+	LogLevel   slog.Level
 }
 
 // SourceConfig configures the database change-stream source.
@@ -113,19 +100,10 @@ type CheckpointConfig struct {
 	Topic string
 }
 
-// mqttDefaultQoS mirrors mqtt.DefaultQoS so the config package stays free of
-// a sink dependency. Update both together if the default changes.
-const mqttDefaultQoS byte = 1
-
 // Load reads the configuration from environment variables, applies defaults,
 // and validates it. A non-nil error means the configuration is unusable; the
 // caller must not start the adapter.
 func Load() (*Config, error) {
-	qos, err := parseMQTTQoS(trimmed("SINK_MQTT_QOS"))
-	if err != nil {
-		return nil, err
-	}
-
 	cfg := &Config{
 		Source: SourceConfig{
 			Type:       SourceType(enum("SOURCE_TYPE")),
@@ -144,7 +122,6 @@ func Load() (*Config, error) {
 			Topic: trimmed("CHECKPOINT_TOPIC"),
 		},
 		Encoding: Encoding(enumDefault("PAYLOAD_ENCODING", string(EncodingJSON))),
-		MQTT:     MQTTConfig{QoS: qos},
 	}
 
 	if cfg.Checkpoint.Type == "" {
@@ -226,20 +203,6 @@ func parseLogLevel(s string) (slog.Level, error) {
 	default:
 		return 0, fmt.Errorf("config: invalid LOG_LEVEL %q (want debug, info, warn or error)", s)
 	}
-}
-
-// parseMQTTQoS parses an optional SINK_MQTT_QOS value ("0", "1" or "2"). An
-// empty input yields mqttDefaultQoS so the MQTT sink runs at-least-once by
-// default, matching the mirror pipeline's durability contract.
-func parseMQTTQoS(s string) (byte, error) {
-	if s == "" {
-		return mqttDefaultQoS, nil
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil || n < 0 || n > 2 {
-		return 0, fmt.Errorf("config: invalid SINK_MQTT_QOS %q (want 0, 1 or 2)", s)
-	}
-	return byte(n), nil
 }
 
 // trimmed returns the env var with surrounding whitespace removed. Case is
