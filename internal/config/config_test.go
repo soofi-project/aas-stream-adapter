@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -32,6 +33,7 @@ func TestLoad_AllValuesSet(t *testing.T) {
 	t.Setenv("CHECKPOINT_TOPIC", "aas.checkpoints")
 	t.Setenv("PAYLOAD_ENCODING", "json+blob")
 	t.Setenv("LOG_LEVEL", "debug")
+	t.Setenv("SINK_MQTT_QOS", "2")
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -74,6 +76,9 @@ func TestLoad_AllValuesSet(t *testing.T) {
 	if cfg.LogLevel != slog.LevelDebug {
 		t.Errorf("LogLevel = %v, want %v", cfg.LogLevel, slog.LevelDebug)
 	}
+	if cfg.MQTT.QoS != 2 {
+		t.Errorf("MQTT.QoS = %d, want 2", cfg.MQTT.QoS)
+	}
 }
 
 func TestLoad_Defaults(t *testing.T) {
@@ -96,6 +101,11 @@ func TestLoad_Defaults(t *testing.T) {
 	if cfg.Checkpoint.Topic != "" {
 		t.Errorf("Checkpoint.Topic default = %q, want empty (no config default)", cfg.Checkpoint.Topic)
 	}
+	// SINK_MQTT_QOS unset → at-least-once default, matching the mirror
+	// pipeline's durability contract.
+	if cfg.MQTT.QoS != 1 {
+		t.Errorf("MQTT.QoS default = %d, want 1 (at-least-once)", cfg.MQTT.QoS)
+	}
 }
 
 func TestLoad_CheckpointDefaultsToSink(t *testing.T) {
@@ -107,6 +117,34 @@ func TestLoad_CheckpointDefaultsToSink(t *testing.T) {
 	}
 	if cfg.Checkpoint.Type != config.SinkNATS {
 		t.Errorf("Checkpoint.Type = %q, want it to default to Sink.Type %q", cfg.Checkpoint.Type, config.SinkNATS)
+	}
+}
+
+// SINK_MQTT_QOS accepts 0, 1 and 2; the default (unset) is 1. QoS 0 is a
+// deliberate fire-and-forget choice and must round-trip, not be remapped.
+func TestLoad_MQTTQoS(t *testing.T) {
+	cases := map[string]byte{
+		"":  1,
+		"0": 0,
+		"1": 1,
+		"2": 2,
+	}
+	for val, want := range cases {
+		t.Run(fmt.Sprintf("qos=%q", val), func(t *testing.T) {
+			setRequired(t)
+			if val == "" {
+				t.Setenv("SINK_MQTT_QOS", "")
+			} else {
+				t.Setenv("SINK_MQTT_QOS", val)
+			}
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatalf("Load() returned error: %v", err)
+			}
+			if cfg.MQTT.QoS != want {
+				t.Errorf("MQTT.QoS = %d, want %d", cfg.MQTT.QoS, want)
+			}
+		})
 	}
 }
 
@@ -165,6 +203,7 @@ func TestLoad_Errors(t *testing.T) {
 		{"invalid checkpoint type", map[string]string{"CHECKPOINT_TYPE": "rabbitmq"}, "invalid CHECKPOINT_TYPE"},
 		{"invalid encoding", map[string]string{"PAYLOAD_ENCODING": "xml"}, "invalid PAYLOAD_ENCODING"},
 		{"invalid log level", map[string]string{"LOG_LEVEL": "verbose"}, "invalid LOG_LEVEL"},
+		{"invalid mqtt qos", map[string]string{"SINK_MQTT_QOS": "3"}, "invalid SINK_MQTT_QOS"},
 	}
 
 	for _, tc := range tests {

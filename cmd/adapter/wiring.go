@@ -9,6 +9,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/sink/kafka"
+	mqttsink "github.com/soofi-project/aas-stream-adapter/internal/sink/mqtt"
 	natssink "github.com/soofi-project/aas-stream-adapter/internal/sink/nats"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/aas"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/conceptdescription"
@@ -62,10 +63,10 @@ func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 
 // newPublisher constructs the Publisher selected by the configuration.
 //
-// Kafka (#22) and NATS (#20) are wired; MQTT (#21) is filled in by its own
-// task. Encoding (json/json+blob) is passed through so the publisher can honor
-// PAYLOAD_ENCODING.
-func newPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encoding, logger *slog.Logger) (mirror.Publisher, error) {
+// Kafka (#22), NATS (#20) and MQTT (#21) are wired. Encoding (json/json+blob)
+// is passed through so the publisher can honor PAYLOAD_ENCODING. MQTT-specific
+// tuning (QoS) is passed via mqttCfg.
+func newPublisher(ctx context.Context, cfg config.SinkConfig, mqttCfg config.MQTTConfig, enc config.Encoding, logger *slog.Logger) (mirror.Publisher, error) {
 	switch cfg.Type {
 	case config.SinkKafka:
 		return kafka.New(kafka.Config{
@@ -82,7 +83,13 @@ func newPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encodin
 			Logger:   logger,
 		})
 	case config.SinkMQTT:
-		return nil, fmt.Errorf("sink backend %q is not yet implemented", cfg.Type)
+		return mqttsink.New(mqttsink.Config{
+			URL:      cfg.URL,
+			Topic:    cfg.Topic,
+			QoS:      mqttCfg.QoS,
+			Encoding: mqttsink.Encoding(enc),
+			Logger:   logger,
+		})
 	default:
 		return nil, fmt.Errorf("unknown sink backend %q", cfg.Type)
 	}
@@ -154,7 +161,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		defer c.Close()
 	}
 
-	publisher, err := newPublisher(ctx, cfg.Sink, cfg.Encoding, logger)
+	publisher, err := newPublisher(ctx, cfg.Sink, cfg.MQTT, cfg.Encoding, logger)
 	if err != nil {
 		return fmt.Errorf("build publisher: %w", err)
 	}

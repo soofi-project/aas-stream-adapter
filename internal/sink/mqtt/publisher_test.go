@@ -1,0 +1,308 @@
+package mqtt
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+	paho "github.com/eclipse/paho.mqtt.golang"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
+)
+
+// fakeToken implements paho.Token for unit tests. The Done channel is
+// pre-populated so a test can model a completed, errored, or never-completing
+// publish without touching a real broker.
+type fakeToken struct {
+	err  error
+	done chan struct{}
+}
+
+func (t *fakeToken) Wait() bool {
+	<-t.done
+	return true
+}
+func (t *fakeToken) WaitTimeout(d time.Duration) bool {
+	select {
+	case <-t.done:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+func (t *fakeToken) Done() <-chan struct{} { return t.done }
+func (t *fakeToken) Error() error          { return t.err }
+
+// newDoneToken returns a Token whose flow has already completed successfully.
+func newDoneToken() *fakeToken {
+	d := make(chan struct{})
+	close(d)
+	return &fakeToken{done: d}
+}
+
+// fakePublisher records Publish calls and returns a primable token.
+type fakePublisher struct {
+	calls []publishCall
+	token *fakeToken // returned on the next Publish; nil → completed success token
+}
+
+type publishCall struct {
+	topic    string
+	qos      byte
+	retained bool
+	payload  []byte
+}
+
+func (f *fakePublisher) Publish(topic string, qos byte, retained bool, payload any) paho.Token {
+	if data, ok := payload.([]byte); ok {
+		f.calls = append(f.calls, publishCall{topic: topic, qos: qos, retained: retained, payload: data})
+	} else {
+		// The publisher always passes []byte; record an empty payload so a
+		// type mismatch surfaces as a failing assertion rather than a panic.
+		f.calls = append(f.calls, publishCall{topic: topic, qos: qos, retained: retained})
+	}
+	if f.token != nil {
+		return f.token
+	}
+	return newDoneToken()
+}
+
+func testPublisher(pub mqttPublisher, enc encoder, qos byte) *Publisher {
+	return &Publisher{
+		pub:    pub,
+		topic:  "aas/events",
+		qos:    qos,
+		enc:    enc,
+		sem: event.ChangeTypeSemantics{
+			Created: event.IRIChangeTypeCreated,
+			Updated: event.IRIChangeTypeUpdated,
+			Deleted: event.IRIChangeTypeDeleted,
+		},
+		log: slog.Default(),
+	}
+}
+
+func sampleEvent() *event.AasEvent {
+	return &event.AasEvent{
+		Type:      event.AasCreated,
+		AAS:       aastypes.NewAssetAdministrationShell("urn:aas:1", aastypes.NewAssetInformation(aastypes.AssetKindInstance)),
+		Timestamp: time.Unix(1700000000, 0).UTC(),
+	}
+}
+
+func TestPublishEncodesIDTAPayloadAsJSON(t *testing.T) {
+	fake := &fakePublisher{}
+	p := testPublisher(fake, jsonEncoder, 1)
+
+	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if len(fake.calls) != 1 {
+		t.Fatalf("expected 1 published call, got %d", len(fake.calls))
+	}
+	var got event.IDTAEventPayload
+	if err := json.Unmarshal(fake.calls[0].payload, &got); err != nil {
+		t.Fatalf("published payload is not valid IDTA JSON: %v", err)
+	}
+	if got.SourceSemanticID != event.IRIChangeTypeCreated {
+		t.Errorf("SourceSemanticID = %q, want created IRI", got.SourceSemanticID)
+	}
+	if got.ObservableReference != "urn:aas:1" {
+		t.Errorf("ObservableReference = %q, want %q", got.ObservableReference, "urn:aas:1")
+	}
+}
+
+func TestPublishEncodesIDTAPayloadAsJSONBlob(t *testing.T) {
+	fake := &fakePublisher{}
+	p := testPublisher(fake, jsonBlobEncoder, 1)
+
+	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(fake.calls[0].payload, &raw); err != nil {
+		t.Fatalf("published payload is not valid JSON: %v", err)
+	}
+	payloadField, ok := raw["payload"]
+	if !ok {
+		t.Fatal("published payload has no \"payload\" field")
+	}
+	if payloadField[0] != '{' {
+		t.Errorf("payload field starts with %q, want '{' (Blob object)", payloadField[0])
+	}
+
+	var blob struct {
+		ContentType string `json:"contentType"`
+		Value       string `json:"value"`
+	}
+	if err := json.Unmarshal(payloadField, &blob); err != nil {
+		t.Fatalf("payload field is not a valid Blob object: %v", err)
+	}
+	if blob.ContentType != "application/json" {
+		t.Errorf("payload.contentType = %q, want %q", blob.ContentType, "application/json")
+	}
+	if blob.Value == "" {
+		t.Error("payload.value is empty, want base64-encoded JSON bytes")
+	}
+
+	decoded, err := base64.StdEncoding.DecodeString(blob.Value)
+	if err != nil {
+		t.Fatalf("payload.value is not valid base64: %v", err)
+	}
+	var aasObj map[string]interface{}
+	if err := json.Unmarshal(decoded, &aasObj); err != nil {
+		t.Fatalf("decoded payload.value is not valid JSON: %v", err)
+	}
+	if aasObj["id"] != "urn:aas:1" {
+		t.Errorf("decoded payload id = %v, want %q", aasObj["id"], "urn:aas:1")
+	}
+}
+
+func TestPublishUsesConfiguredTopicAndQoS(t *testing.T) {
+	fake := &fakePublisher{}
+	p := testPublisher(fake, jsonEncoder, 2)
+
+	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if got := fake.calls[0].topic; got != "aas/events" {
+		t.Errorf("published to topic %q, want %q", got, "aas/events")
+	}
+	if got := fake.calls[0].qos; got != 2 {
+		t.Errorf("published with QoS %d, want 2", got)
+	}
+	if got := fake.calls[0].retained; got {
+		t.Errorf("published with retained=%v, want false (events are not retained)", got)
+	}
+}
+
+func TestPublishReturnsTokenError(t *testing.T) {
+	wantErr := errors.New("broker unavailable")
+	// A token whose flow completed with an error.
+	errToken := &fakeToken{err: wantErr, done: make(chan struct{})}
+	close(errToken.done)
+	fake := &fakePublisher{token: errToken}
+
+	p := testPublisher(fake, jsonEncoder, 1)
+
+	err := p.Publish(context.Background(), sampleEvent())
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("Publish error = %v, want it to wrap %v", err, wantErr)
+	}
+}
+
+// TestPublishHonorsContextCancellation proves Publish does not block forever
+// when the broker never acknowledges: ctx cancellation wins the select and the
+// event is reported as not delivered so the checkpoint is not advanced.
+func TestPublishHonorsContextCancellation(t *testing.T) {
+	// Token whose Done channel is never closed: models a broker that neither
+	// acks nor errors. Publish must abort on ctx.Done() instead.
+	neverDone := make(chan struct{})
+	fake := &fakePublisher{token: &fakeToken{done: neverDone}}
+	p := testPublisher(fake, jsonEncoder, 1)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // already cancelled → Publish must return immediately
+
+	err := p.Publish(ctx, sampleEvent())
+	if err == nil {
+		t.Fatal("Publish returned nil error, want a context-cancelled error")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Publish error = %v, want it to wrap context.Canceled", err)
+	}
+}
+
+func TestJSONEncoderOmitsPayloadForDeletes(t *testing.T) {
+	deleteEvent := &event.AasEvent{
+		Type:      event.AasDeleted,
+		AAS:       aastypes.NewAssetAdministrationShell("urn:aas:1", nil),
+		Timestamp: time.Unix(1700000000, 0).UTC(),
+	}
+	fake := &fakePublisher{}
+	p := testPublisher(fake, jsonEncoder, 1)
+
+	if err := p.Publish(context.Background(), deleteEvent); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(fake.calls[0].payload, &raw); err != nil {
+		t.Fatalf("published payload is not valid JSON: %v", err)
+	}
+	if _, ok := raw["payload"]; ok {
+		t.Error("payload field must be absent for delete events in json mode")
+	}
+}
+
+func TestJSONBlobEncoderOmitsPayloadForDeletes(t *testing.T) {
+	deleteEvent := &event.AasEvent{
+		Type:      event.AasDeleted,
+		AAS:       aastypes.NewAssetAdministrationShell("urn:aas:1", nil),
+		Timestamp: time.Unix(1700000000, 0).UTC(),
+	}
+	fake := &fakePublisher{}
+	p := testPublisher(fake, jsonBlobEncoder, 1)
+
+	if err := p.Publish(context.Background(), deleteEvent); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(fake.calls[0].payload, &raw); err != nil {
+		t.Fatalf("published payload is not valid JSON: %v", err)
+	}
+	if _, ok := raw["payload"]; ok {
+		t.Error("payload field must be absent for delete events in json+blob mode")
+	}
+}
+
+func TestNameIncludesTopic(t *testing.T) {
+	p := testPublisher(&fakePublisher{}, jsonEncoder, 1)
+	if got := p.Name(); !strings.Contains(got, "aas/events") {
+		t.Errorf("Name() = %q, want it to include the topic", got)
+	}
+}
+
+// TestNewRejectsInvalidConfig exercises the pre-connect validation paths.
+// These run before any network I/O, so they are testable without a broker.
+func TestNewRejectsInvalidConfig(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  Config
+		want string
+	}{
+		{"missing URL", Config{Topic: "t", QoS: 1}, "Config.URL is required"},
+		{"missing Topic", Config{URL: "tcp://localhost:1883", QoS: 1}, "Config.Topic is required"},
+		{"invalid QoS", Config{URL: "tcp://localhost:1883", Topic: "t", QoS: 3}, "invalid QoS"},
+		{"unknown encoding", Config{URL: "tcp://localhost:1883", Topic: "t", QoS: 1, Encoding: "xml"}, "unknown encoding"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := New(tc.cfg)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("New(%+v) error = %v, want it to contain %q", tc.cfg, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidateQoS(t *testing.T) {
+	for _, q := range []byte{0, 1, 2} {
+		if err := validateQoS(q); err != nil {
+			t.Errorf("validateQoS(%d) = %v, want nil", q, err)
+		}
+	}
+	for _, q := range []byte{3, 255} {
+		if err := validateQoS(q); err == nil {
+			t.Errorf("validateQoS(%d) = nil, want error", q)
+		}
+	}
+}
