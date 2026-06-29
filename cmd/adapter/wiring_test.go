@@ -57,21 +57,13 @@ func TestNewSourceMongoDispatchesPerEntity(t *testing.T) {
 	}
 }
 
-// newPublisher rejects MQTT until its publisher lands (#21).
-func TestNewPublisherUnimplemented(t *testing.T) {
-	for _, typ := range []config.SinkType{config.SinkMQTT} {
-		t.Run(string(typ), func(t *testing.T) {
-			_, err := newPublisher(context.Background(), config.SinkConfig{Type: typ, URL: "x"}, config.EncodingJSON, slog.Default())
-			if err == nil || !strings.Contains(err.Error(), "not yet implemented") {
-				t.Fatalf("expected 'not yet implemented' error, got %v", err)
-			}
-		})
-	}
-}
+// All publisher backends (Kafka, NATS, MQTT) are now wired. The checkpoint
+// store is the only seam with remaining "not yet implemented" backends — see
+// TestNewCheckpointStoreUnimplemented below.
 
-// The NATS sink is now wired: newPublisher must attempt a real connection rather
-// than returning a "not yet implemented" error. The connection will fail when no
-// NATS server is available, but the error must not be the placeholder.
+// The NATS sink is wired: newPublisher must attempt a real connection rather
+// than returning a "not yet implemented" error. The connection will fail when
+// no NATS server is available, but the error must not be the placeholder.
 func TestNewPublisherNATSIsWired(t *testing.T) {
 	_, err := newPublisher(context.Background(), config.SinkConfig{
 		Type:  config.SinkNATS,
@@ -100,6 +92,23 @@ func TestNewPublisherKafka(t *testing.T) {
 	defer pub.Close()
 	if !strings.Contains(pub.Name(), "kafka") {
 		t.Errorf("Name() = %q, want a kafka publisher", pub.Name())
+	}
+}
+
+// The MQTT sink is wired (#21): newPublisher must attempt a real connection
+// rather than returning "not yet implemented". Paho connects eagerly, so with
+// no broker running this yields a connect error — that is expected; the
+// "not yet implemented" placeholder must be gone. SINK_MQTT_QOS is read by
+// the sink (LoadQoS), not threaded through newPublisher.
+func TestNewPublisherMQTTIsWired(t *testing.T) {
+	t.Setenv("SINK_MQTT_QOS", "1")
+	_, err := newPublisher(context.Background(), config.SinkConfig{
+		Type:  config.SinkMQTT,
+		URL:   "tcp://localhost:1883",
+		Topic: "aas/events",
+	}, config.EncodingJSON, slog.Default())
+	if err != nil && strings.Contains(err.Error(), "not yet implemented") {
+		t.Errorf("MQTT publisher should be wired, got: %v", err)
 	}
 }
 

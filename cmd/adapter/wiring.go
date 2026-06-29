@@ -9,6 +9,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/sink/kafka"
+	mqttsink "github.com/soofi-project/aas-stream-adapter/internal/sink/mqtt"
 	natssink "github.com/soofi-project/aas-stream-adapter/internal/sink/nats"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/aas"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/conceptdescription"
@@ -62,9 +63,10 @@ func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 
 // newPublisher constructs the Publisher selected by the configuration.
 //
-// Kafka (#22) and NATS (#20) are wired; MQTT (#21) is filled in by its own
-// task. Encoding (json/json+blob) is passed through so the publisher can honor
-// PAYLOAD_ENCODING.
+// Kafka (#22), NATS (#20) and MQTT (#21) are wired. Encoding (json/json+blob)
+// is passed through so the publisher can honor PAYLOAD_ENCODING. Sink-specific
+// tuning (e.g. MQTT QoS via SINK_MQTT_QOS) is loaded by the sink itself, not
+// threaded through this generic seam — same pattern as Kafka's Acks.
 func newPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encoding, logger *slog.Logger) (mirror.Publisher, error) {
 	switch cfg.Type {
 	case config.SinkKafka:
@@ -82,7 +84,17 @@ func newPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encodin
 			Logger:   logger,
 		})
 	case config.SinkMQTT:
-		return nil, fmt.Errorf("sink backend %q is not yet implemented", cfg.Type)
+		qos, err := mqttsink.LoadQoS()
+		if err != nil {
+			return nil, err
+		}
+		return mqttsink.New(mqttsink.Config{
+			URL:      cfg.URL,
+			Topic:    cfg.Topic,
+			QoS:      qos,
+			Encoding: mqttsink.Encoding(enc),
+			Logger:   logger,
+		})
 	default:
 		return nil, fmt.Errorf("unknown sink backend %q", cfg.Type)
 	}
