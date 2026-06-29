@@ -103,10 +103,10 @@ func TestNewPublisherKafka(t *testing.T) {
 	}
 }
 
-// newCheckpointStore rejects the backends whose store has not landed yet
-// (NATS #50, MQTT). Kafka is covered separately by TestNewCheckpointStoreKafka.
+// newCheckpointStore rejects the backends whose store has not landed yet (MQTT).
+// Kafka and NATS are covered by their own wired tests below.
 func TestNewCheckpointStoreUnimplemented(t *testing.T) {
-	for _, typ := range []config.SinkType{config.SinkNATS, config.SinkMQTT} {
+	for _, typ := range []config.SinkType{config.SinkMQTT} {
 		t.Run(string(typ), func(t *testing.T) {
 			_, err := newCheckpointStore(context.Background(), config.CheckpointConfig{Type: typ}, config.SinkConfig{Type: typ, URL: "x"}, "mongodb-aas", slog.Default())
 			if err == nil || !strings.Contains(err.Error(), "not yet implemented") {
@@ -114,6 +114,21 @@ func TestNewCheckpointStoreUnimplemented(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The NATS checkpoint store is now wired: newCheckpointStore must attempt a real
+// connection rather than returning "not yet implemented". The connection will
+// fail when no NATS server is available, but the error must not be the placeholder.
+func TestNewCheckpointStoreNATSIsWired(t *testing.T) {
+	_, err := newCheckpointStore(context.Background(),
+		config.CheckpointConfig{Type: config.SinkNATS},
+		config.SinkConfig{Type: config.SinkNATS, URL: "nats://localhost:4222"},
+		"mongodb-aas", slog.Default())
+	if err != nil && strings.Contains(err.Error(), "not yet implemented") {
+		t.Errorf("NATS checkpoint store should be wired, got: %v", err)
+	}
+	// A connection error (server not running) is expected in a unit-test
+	// environment — that is fine; "not yet implemented" is not.
 }
 
 // The Kafka checkpoint store is now wired: newCheckpointStore must construct a

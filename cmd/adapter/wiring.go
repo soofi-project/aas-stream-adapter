@@ -102,7 +102,14 @@ func newCheckpointStore(ctx context.Context, cfg config.CheckpointConfig, sink c
 			Source: source,
 			Logger: logger,
 		})
-	case config.SinkNATS, config.SinkMQTT:
+	case config.SinkNATS:
+		return natssink.NewCheckpointStore(natssink.CheckpointConfig{
+			URL:    sink.URL,
+			Bucket: cfg.Topic, // empty → natssink.DefaultCheckpointBucket
+			Source: source,
+			Logger: logger,
+		})
+	case config.SinkMQTT:
 		return nil, fmt.Errorf("checkpoint backend %q is not yet implemented", cfg.Type)
 	default:
 		return nil, fmt.Errorf("unknown checkpoint backend %q", cfg.Type)
