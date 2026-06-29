@@ -48,8 +48,8 @@ const (
 type Encoding string
 
 const (
-	EncodingJSON Encoding = "json"
-	EncodingCBOR Encoding = "cbor"
+	EncodingJSON     Encoding = "json"
+	EncodingJSONBlob Encoding = "json+blob"
 )
 
 // Config is the fully resolved adapter configuration. It is produced by Load
@@ -171,9 +171,9 @@ func (c *Config) validate() error {
 	}
 
 	switch c.Encoding {
-	case EncodingJSON, EncodingCBOR:
+	case EncodingJSON, EncodingJSONBlob:
 	default:
-		return fmt.Errorf("config: invalid PAYLOAD_ENCODING %q (want json or cbor)", c.Encoding)
+		return fmt.Errorf("config: invalid PAYLOAD_ENCODING %q (want json or json+blob)", c.Encoding)
 	}
 	return nil
 }

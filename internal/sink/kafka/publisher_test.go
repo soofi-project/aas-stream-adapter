@@ -2,6 +2,7 @@ package kafka
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -159,10 +160,140 @@ func TestNewRequiresURLAndTopic(t *testing.T) {
 	}
 }
 
-func TestNewRejectsUnsupportedEncoding(t *testing.T) {
-	_, err := New(Config{URL: "localhost:9092", Topic: "t", Encoding: EncodingCBOR})
-	if err == nil || !strings.Contains(err.Error(), "cbor") {
-		t.Fatalf("expected cbor-not-implemented error, got %v", err)
+func TestNewRejectsUnknownEncoding(t *testing.T) {
+	_, err := New(Config{URL: "localhost:9092", Topic: "t", Encoding: "xml"})
+	if err == nil || !strings.Contains(err.Error(), "unknown encoding") {
+		t.Fatalf("expected unknown-encoding error, got %v", err)
+	}
+}
+
+func TestNewAcceptsJSONBlobEncoding(t *testing.T) {
+	p, err := New(Config{URL: "localhost:9092", Topic: "t", Encoding: EncodingJSONBlob})
+	if err != nil {
+		t.Fatalf("New with json+blob encoding: %v", err)
+	}
+	defer p.Close()
+}
+
+// The json+blob encoding wraps the payload field as a Blob object with a
+// contentType and a base64-encoded JSON value, rather than embedding it as a
+// native JSON object. This lets consumers detect the encoding from the
+// contentType field and decode accordingly.
+func TestPublishEncodesIDTAPayloadAsJSONBlob(t *testing.T) {
+	w := &fakeWriter{}
+	p := &Publisher{
+		w:     w,
+		topic: "aas-events",
+		enc:   jsonBlobEncoder,
+		sem: event.ChangeTypeSemantics{
+			Created: event.IRIChangeTypeCreated,
+			Updated: event.IRIChangeTypeUpdated,
+			Deleted: event.IRIChangeTypeDeleted,
+		},
+		log: slog.Default(),
+	}
+
+	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(w.msgs[0].Value, &raw); err != nil {
+		t.Fatalf("message value is not valid JSON: %v", err)
+	}
+
+	payloadField, ok := raw["payload"]
+	if !ok {
+		t.Fatal("message value has no \"payload\" field")
+	}
+	// In json+blob mode the payload field must be a JSON object (Blob), not a
+	// string (Base64 would be quoted) and not a nested AAS object directly.
+	if got := payloadField[0]; got != '{' {
+		t.Errorf("payload field starts with %q, want '{' (Blob object)", got)
+	}
+
+	var blob struct {
+		ContentType string `json:"contentType"`
+		Value       string `json:"value"`
+	}
+	if err := json.Unmarshal(payloadField, &blob); err != nil {
+		t.Fatalf("payload field is not a valid Blob object: %v", err)
+	}
+	if blob.ContentType != "application/json" {
+		t.Errorf("payload.contentType = %q, want %q", blob.ContentType, "application/json")
+	}
+	if blob.Value == "" {
+		t.Error("payload.value is empty, want base64-encoded JSON bytes")
+	}
+
+	// Decoding the value must yield valid JSON with the AAS object.
+	decoded, err := base64.StdEncoding.DecodeString(blob.Value)
+	if err != nil {
+		t.Fatalf("payload.value is not valid base64: %v", err)
+	}
+	var aasObj map[string]interface{}
+	if err := json.Unmarshal(decoded, &aasObj); err != nil {
+		t.Fatalf("decoded payload.value is not valid JSON: %v", err)
+	}
+	if aasObj["id"] != "urn:aas:1" {
+		t.Errorf("decoded payload id = %v, want %q", aasObj["id"], "urn:aas:1")
+	}
+}
+
+// For delete events in json mode there is no payload — the field must be
+// absent (IDTAEventPayload.Payload has omitempty so nil marshals to nothing).
+func TestJSONEncoderOmitsPayloadForDeletes(t *testing.T) {
+	deleteEvent := &event.AasEvent{
+		Type:      event.AasDeleted,
+		AAS:       aastypes.NewAssetAdministrationShell("urn:aas:1", nil),
+		Timestamp: time.Unix(1700000000, 0).UTC(),
+	}
+	w := &fakeWriter{}
+	p := testPublisher(w)
+
+	if err := p.Publish(context.Background(), deleteEvent); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(w.msgs[0].Value, &raw); err != nil {
+		t.Fatalf("message value is not valid JSON: %v", err)
+	}
+	if _, ok := raw["payload"]; ok {
+		t.Error("payload field must be absent for delete events in json mode")
+	}
+}
+
+// For delete events there is no payload — the Blob field must be absent.
+func TestJSONBlobEncoderOmitsPayloadForDeletes(t *testing.T) {
+	deleteEvent := &event.AasEvent{
+		Type:      event.AasDeleted,
+		AAS:       aastypes.NewAssetAdministrationShell("urn:aas:1", nil),
+		Timestamp: time.Unix(1700000000, 0).UTC(),
+	}
+	w := &fakeWriter{}
+	p := &Publisher{
+		w:     w,
+		topic: "aas-events",
+		enc:   jsonBlobEncoder,
+		sem: event.ChangeTypeSemantics{
+			Created: event.IRIChangeTypeCreated,
+			Updated: event.IRIChangeTypeUpdated,
+			Deleted: event.IRIChangeTypeDeleted,
+		},
+		log: slog.Default(),
+	}
+
+	if err := p.Publish(context.Background(), deleteEvent); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(w.msgs[0].Value, &raw); err != nil {
+		t.Fatalf("message value is not valid JSON: %v", err)
+	}
+	if _, ok := raw["payload"]; ok {
+		t.Error("payload field must be absent for delete events in json+blob mode")
 	}
 }
 

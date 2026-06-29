@@ -30,7 +30,7 @@ func TestLoad_AllValuesSet(t *testing.T) {
 	t.Setenv("SINK_TOPIC", "aas.events")
 	t.Setenv("CHECKPOINT_TYPE", "nats")
 	t.Setenv("CHECKPOINT_TOPIC", "aas.checkpoints")
-	t.Setenv("PAYLOAD_ENCODING", "cbor")
+	t.Setenv("PAYLOAD_ENCODING", "json+blob")
 	t.Setenv("LOG_LEVEL", "debug")
 
 	cfg, err := config.Load()
@@ -68,8 +68,8 @@ func TestLoad_AllValuesSet(t *testing.T) {
 	if cfg.Checkpoint.Topic != "aas.checkpoints" {
 		t.Errorf("Checkpoint.Topic = %q", cfg.Checkpoint.Topic)
 	}
-	if cfg.Encoding != config.EncodingCBOR {
-		t.Errorf("Encoding = %q, want %q", cfg.Encoding, config.EncodingCBOR)
+	if cfg.Encoding != config.EncodingJSONBlob {
+		t.Errorf("Encoding = %q, want %q", cfg.Encoding, config.EncodingJSONBlob)
 	}
 	if cfg.LogLevel != slog.LevelDebug {
 		t.Errorf("LogLevel = %v, want %v", cfg.LogLevel, slog.LevelDebug)
@@ -117,7 +117,7 @@ func TestLoad_NormalizesCaseAndWhitespace(t *testing.T) {
 	t.Setenv("SINK_TYPE", "NATS")
 	t.Setenv("SINK_URL", "nats://localhost:4222")
 	t.Setenv("CHECKPOINT_TYPE", "Nats")
-	t.Setenv("PAYLOAD_ENCODING", "CBOR")
+	t.Setenv("PAYLOAD_ENCODING", "JSON+BLOB")
 	t.Setenv("LOG_LEVEL", "  Debug ")
 
 	cfg, err := config.Load()
@@ -140,8 +140,8 @@ func TestLoad_NormalizesCaseAndWhitespace(t *testing.T) {
 	if cfg.Checkpoint.Type != config.SinkNATS {
 		t.Errorf("Checkpoint.Type = %q, want %q (case-insensitive)", cfg.Checkpoint.Type, config.SinkNATS)
 	}
-	if cfg.Encoding != config.EncodingCBOR {
-		t.Errorf("Encoding = %q, want %q (case-insensitive)", cfg.Encoding, config.EncodingCBOR)
+	if cfg.Encoding != config.EncodingJSONBlob {
+		t.Errorf("Encoding = %q, want %q (case-insensitive)", cfg.Encoding, config.EncodingJSONBlob)
 	}
 	if cfg.LogLevel != slog.LevelDebug {
 		t.Errorf("LogLevel = %v, want %v (case-insensitive)", cfg.LogLevel, slog.LevelDebug)

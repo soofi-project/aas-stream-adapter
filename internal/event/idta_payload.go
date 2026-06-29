@@ -48,10 +48,10 @@ type IDTAEventPayload struct {
 	// AAS object affected by the change, as produced by the aas-go-sdk
 	// jsonization helper. Nil for deletes, which carry no full document.
 	//
-	// Kept untyped (rather than pre-marshaled []byte) so the wire encoder
-	// (JSON, and eventually CBOR, #25) embeds it natively in a single pass —
-	// avoiding both a redundant marshal/unmarshal round-trip and (for JSON)
-	// the Base64 wrapping encoding/json applies to []byte fields. See
-	// FINDINGS.md, "Design-Entscheidung: kein contentType/encoding-Feld".
-	Payload any `json:"payload"`
+	// Kept untyped (rather than pre-marshaled []byte) so the json encoder
+	// embeds it natively in a single pass — avoiding both a redundant
+	// marshal/unmarshal round-trip and the Base64 wrapping encoding/json
+	// applies to []byte fields. The json+blob encoder marshals and base64-
+	// encodes it separately. See FINDINGS.md, section "Wire-Encoding".
+	Payload any `json:"payload,omitempty"`
 }

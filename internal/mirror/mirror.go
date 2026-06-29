@@ -60,7 +60,7 @@ type SourceAdapter interface {
 }
 
 // Publisher serialises and publishes an Event to the broker, blocking until the
-// broker acknowledges. Encoding (JSON/CBOR) is the Publisher's concern.
+// broker acknowledges. Encoding (json/json+blob) is the Publisher's concern.
 type Publisher interface {
 	// Name returns a human-readable identifier for this sink. Logging/metrics only.
 	Name() string
