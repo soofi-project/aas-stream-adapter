@@ -169,14 +169,20 @@ func New(cfg Config) (*Publisher, error) {
 	}
 
 	client := paho.NewClient(opts)
-	if tok := client.Connect(); tok.WaitTimeout(45*time.Second) {
+	if tok := client.Connect(); tok.WaitTimeout(45 * time.Second) {
 		if err := tok.Error(); err != nil {
+			// Connect completed with an error (refused, timeout via
+			// ConnectTimeout, TLS handshake failure, ...). Disconnect so
+			// Paho's connection-attempt goroutine is cleaned up rather than
+			// left to time out on its own while the process reports the error.
+			client.Disconnect(0)
 			return nil, fmt.Errorf("mqtt: connect to %q: %w", cfg.URL, err)
 		}
 	} else {
-		// Connect token did not complete in time. client.Connect returns
-		// immediately when ConnectRetry is enabled, so a timeout here means
-		// the broker is unreachable — tear down and surface the error.
+		// Safety net: ConnectTimeout (30s) should always complete the token
+		// before WaitTimeout (45s) elapses, so this branch is effectively
+		// unreachable. Guard against a regression in Paho by still tearing
+		// down and surfacing a clear error rather than hanging forever.
 		client.Disconnect(250)
 		return nil, fmt.Errorf("mqtt: connect to %q timed out", cfg.URL)
 	}
