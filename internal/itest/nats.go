@@ -4,6 +4,7 @@ package itest
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,15 +77,5 @@ func FindNATSMessage(t *testing.T, url, subject string, timeout time.Duration) [
 // streamForSubject derives the expected stream name from a subject, matching
 // the logic in nats.defaultStream so helpers agree with the publisher.
 func streamForSubject(subject string) string {
-	r := make([]byte, len(subject))
-	for i := range subject {
-		if subject[i] == '.' {
-			r[i] = '-'
-		} else if subject[i] >= 'a' && subject[i] <= 'z' {
-			r[i] = subject[i] - 32
-		} else {
-			r[i] = subject[i]
-		}
-	}
-	return string(r)
+	return strings.ToUpper(strings.NewReplacer(".", "-").Replace(subject))
 }
