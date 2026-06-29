@@ -168,16 +168,13 @@ func TestNewCheckpointStoreRequiresURLAndSource(t *testing.T) {
 }
 
 func TestNewCheckpointStoreDefaultsBucketName(t *testing.T) {
-	// NewCheckpointStore will fail to connect (no server), but validation and
-	// defaulting happen before the dial; the error wraps the connection refusal,
-	// not a config error. We test defaulting via the struct directly.
-	s := &CheckpointStore{bucket: ""}
-	// Simulate the defaulting logic: empty bucket → DefaultCheckpointBucket.
-	bucket := s.bucket
-	if bucket == "" {
-		bucket = DefaultCheckpointBucket
+	// defaultBucket is what NewCheckpointStore calls to default an empty Bucket;
+	// it is extracted because nats.Connect dials eagerly, so constructing a real
+	// store in a unit test is not viable (cf. the Kafka counterpart, which can).
+	if got := defaultBucket(""); got != DefaultCheckpointBucket {
+		t.Errorf("defaultBucket(\"\") = %q, want %q", got, DefaultCheckpointBucket)
 	}
-	if bucket != DefaultCheckpointBucket {
-		t.Errorf("default bucket = %q, want %q", bucket, DefaultCheckpointBucket)
+	if got := defaultBucket("custom"); got != "custom" {
+		t.Errorf("defaultBucket(\"custom\") = %q, want %q", got, "custom")
 	}
 }

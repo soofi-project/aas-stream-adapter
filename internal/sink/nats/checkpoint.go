@@ -22,7 +22,21 @@ import (
 )
 
 // DefaultCheckpointBucket is the KV bucket name used when CheckpointConfig.Bucket is empty.
+//
+// NATS KV bucket names may not contain '.', so this uses dashes where the Kafka
+// counterpart (DefaultCheckpointTopic) uses dots — the names are intentionally
+// not identical across brokers.
 const DefaultCheckpointBucket = "aas-stream-adapter-checkpoints"
+
+// defaultBucket returns cfg when non-empty, otherwise DefaultCheckpointBucket.
+// Extracted so the defaulting is unit-testable without a real NATS connection
+// (nats.Connect dials eagerly, so NewCheckpointStore cannot be used for this).
+func defaultBucket(cfg string) string {
+	if cfg == "" {
+		return DefaultCheckpointBucket
+	}
+	return cfg
+}
 
 // kvStore is the subset of jetstream.KeyValue the store needs, extracted so
 // Load and Store are unit-testable with an in-memory fake without a real broker.
@@ -67,10 +81,7 @@ func NewCheckpointStore(cfg CheckpointConfig) (*CheckpointStore, error) {
 	if cfg.Source == "" {
 		return nil, errors.New("nats: CheckpointConfig.Source is required")
 	}
-	bucket := cfg.Bucket
-	if bucket == "" {
-		bucket = DefaultCheckpointBucket
-	}
+	bucket := defaultBucket(cfg.Bucket)
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.Default()
