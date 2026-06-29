@@ -105,11 +105,11 @@ for s in "${SINKS[@]}";   do PROFILES+=("--profile" "$s"); done
 
 # Compose files: always the base stack; add an adapter overlay per implemented
 # source+sink combo. Overlays beat a combo profile here because the adapter is
-# combo-specific (depends_on, env) and we ship one file per combo that works
-# (only MongoDB -> Kafka is wired so far, see cmd/adapter/wiring.go).
+# combo-specific (depends_on, env) and we ship one file per combo that works.
 COMPOSE_FILES=(-f "$COMPOSE_FILE")
 COMPOSE_FILE_ADAPTER_KAFKA="$SCRIPT_DIR/docker-compose.adapter.mongo-kafka.yml"
 COMPOSE_FILE_ADAPTER_NATS="$SCRIPT_DIR/docker-compose.adapter.mongo-nats.yml"
+COMPOSE_FILE_ADAPTER_MQTT="$SCRIPT_DIR/docker-compose.adapter.mongo-mqtt.yml"
 ADAPTER_ACTIVATED=""
 for src in "${SOURCES[@]}"; do
   if [ "$src" = "aas-java-mongo" ]; then
@@ -127,6 +127,13 @@ for src in "${SOURCES[@]}"; do
         break 2
       fi
     done
+    for snk in "${SINKS[@]}"; do
+      if [ "$snk" = "mqtt" ]; then
+        COMPOSE_FILES+=(-f "$COMPOSE_FILE_ADAPTER_MQTT")
+        ADAPTER_ACTIVATED="mongo-mqtt"
+        break 2
+      fi
+    done
   fi
 done
 
@@ -134,6 +141,14 @@ echo "Starting aas-stream-adapter stack..."
 [ ${#SOURCES[@]} -gt 0 ] && echo "  Sources: ${SOURCES[*]}"
 [ ${#SINKS[@]}   -gt 0 ] && echo "  Sinks:   ${SINKS[*]}"
 [ -n "$ADAPTER_ACTIVATED" ] && echo "  Adapter: adapter-${ADAPTER_ACTIVATED} (image tag @${ADAPTER_IMAGE_VERSION})"
+# All three overlay files define the same container names (aas-adapter-aas etc.),
+# so only one overlay can be active per invocation. When multiple sinks are
+# requested, only the first matching combo is wired; run up.sh again for the
+# other sink.
+if [ -n "$ADAPTER_ACTIVATED" ] && [ ${#SINKS[@]} -gt 1 ]; then
+  echo "  Note: multiple sinks requested — only ${ADAPTER_ACTIVATED} adapter wired."
+  echo "        Run up.sh again with a single --sink to add another adapter."
+fi
 echo ""
 
 set -x
@@ -199,4 +214,11 @@ if [ "$ADAPTER_ACTIVATED" = "mongo-nats" ]; then
   echo "    adapter-submodel:           subject submodel-events"
   echo "    adapter-conceptdescription: subject conceptdescription-events"
   echo "    checkpoint KV bucket:       aas-stream-adapter-checkpoints (shared)"
+fi
+if [ "$ADAPTER_ACTIVATED" = "mongo-mqtt" ]; then
+  echo "  [AAS Stream Adapter: MongoDB -> MQTT]"
+  echo "    adapter-aas:                topic aas-events"
+  echo "    adapter-submodel:           topic submodel-events"
+  echo "    adapter-conceptdescription: topic conceptdescription-events"
+  echo "    checkpoint prefix:          aas-stream-adapter/checkpoints (retained, shared)"
 fi
