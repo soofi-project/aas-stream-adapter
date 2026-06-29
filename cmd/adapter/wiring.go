@@ -9,6 +9,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/sink/kafka"
+	natssink "github.com/soofi-project/aas-stream-adapter/internal/sink/nats"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/aas"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/conceptdescription"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/submodel"
@@ -61,8 +62,8 @@ func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 
 // newPublisher constructs the Publisher selected by the configuration.
 //
-// Kafka is wired (#22); NATS (#20) and MQTT (#21) are filled in by their own
-// tasks. Encoding (json/json+blob) is passed through so the publisher can honor
+// Kafka (#22) and NATS (#20) are wired; MQTT (#21) is filled in by its own
+// task. Encoding (json/json+blob) is passed through so the publisher can honor
 // PAYLOAD_ENCODING.
 func newPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encoding, logger *slog.Logger) (mirror.Publisher, error) {
 	switch cfg.Type {
@@ -73,7 +74,14 @@ func newPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encodin
 			Encoding: kafka.Encoding(enc),
 			Logger:   logger,
 		})
-	case config.SinkNATS, config.SinkMQTT:
+	case config.SinkNATS:
+		return natssink.New(natssink.Config{
+			URL:      cfg.URL,
+			Subject:  cfg.Topic,
+			Encoding: natssink.Encoding(enc),
+			Logger:   logger,
+		})
+	case config.SinkMQTT:
 		return nil, fmt.Errorf("sink backend %q is not yet implemented", cfg.Type)
 	default:
 		return nil, fmt.Errorf("unknown sink backend %q", cfg.Type)
@@ -114,6 +122,12 @@ type checkpointProvisioner interface {
 // produce arrives before the leader is elected.
 type publisherProvisioner interface {
 	EnsureTopic(context.Context) error
+}
+
+// streamProvisioner is the optional interface a Publisher implements when it
+// can provision its own JetStream stream at startup.
+type streamProvisioner interface {
+	EnsureStream(context.Context) error
 }
 
 // run is the composition root: it builds the source, publisher and checkpoint
@@ -162,6 +176,15 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	if p, ok := publisher.(publisherProvisioner); ok {
 		if err := p.EnsureTopic(ctx); err != nil {
 			logger.Warn("could not provision event topic; relying on broker auto-create", "error", err)
+		}
+	}
+
+	// Best-effort provisioning of the JetStream stream: ensures the stream
+	// exists before the first publish so messages are not lost to an
+	// unconfigured server.
+	if p, ok := publisher.(streamProvisioner); ok {
+		if err := p.EnsureStream(ctx); err != nil {
+			logger.Warn("could not provision event stream; stream may need to be created manually", "error", err)
 		}
 	}
 

@@ -57,9 +57,9 @@ func TestNewSourceMongoDispatchesPerEntity(t *testing.T) {
 	}
 }
 
-// newPublisher rejects every sink backend until its publisher lands (#20/#21/#22).
+// newPublisher rejects MQTT until its publisher lands (#21).
 func TestNewPublisherUnimplemented(t *testing.T) {
-	for _, typ := range []config.SinkType{config.SinkNATS, config.SinkMQTT} {
+	for _, typ := range []config.SinkType{config.SinkMQTT} {
 		t.Run(string(typ), func(t *testing.T) {
 			_, err := newPublisher(context.Background(), config.SinkConfig{Type: typ, URL: "x"}, config.EncodingJSON, slog.Default())
 			if err == nil || !strings.Contains(err.Error(), "not yet implemented") {
@@ -67,6 +67,22 @@ func TestNewPublisherUnimplemented(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The NATS sink is now wired: newPublisher must attempt a real connection rather
+// than returning a "not yet implemented" error. The connection will fail when no
+// NATS server is available, but the error must not be the placeholder.
+func TestNewPublisherNATSIsWired(t *testing.T) {
+	_, err := newPublisher(context.Background(), config.SinkConfig{
+		Type:  config.SinkNATS,
+		URL:   "nats://localhost:4222",
+		Topic: "aas-events",
+	}, config.EncodingJSON, slog.Default())
+	if err != nil && strings.Contains(err.Error(), "not yet implemented") {
+		t.Errorf("NATS publisher should be wired, got: %v", err)
+	}
+	// A connection error (server not running) is expected in a unit-test
+	// environment — that is fine; "not yet implemented" is not.
 }
 
 // The Kafka sink is now wired: newPublisher must construct a real publisher
