@@ -154,10 +154,35 @@ Adapter environment variables (set in the overlay files):
 | `CHECKPOINT_TOPIC` | Checkpoint topic/bucket prefix (broker default when empty) |
 | `LOG_LEVEL`        | Log verbosity: `debug`, `info`, `warn`, `error`  |
 
+## File layout
+
+The base infrastructure is split per backend into separate files, merged
+together by Compose [`include`](https://docs.docker.com/compose/multiple-compose-files/include/)
+from the root `docker-compose.yml`. `include` merges all listed files into one
+model **before** profiles are evaluated, so the profile gating and the
+`up.sh`/`docker compose -f docker-compose.yml …` commands are unchanged — the
+single base file transparently pulls in the whole stack.
+
+| File                                  | Contents                                                        |
+|---------------------------------------|-----------------------------------------------------------------|
+| `docker-compose.yml`                  | Root: `name`, the `include` list, and the `aas-network` network  |
+| `docker-compose.database.mongo.yml`   | MongoDB + BaSyx Java V2 + mongo-express (`aas-java-mongo`)        |
+| `docker-compose.database.go.yml`      | PostgreSQL + BaSyx Go Components + Adminer (`aas-go-postgres`)    |
+| `docker-compose.database.couchdb.yml` | CouchDB + BaSyx Python SDK Server (`aas-python-couchdb`)          |
+| `docker-compose.brokers.yml`          | NATS / Mosquitto + MQTTUI / Kafka + AKHQ (`nats`/`mqtt`/`kafka`)  |
+
+The **adapter** combos are *not* part of the `include` — they stay as `-f`
+overlays (`docker-compose.adapter.mongo-*.yml`, see [Adapter](#adapter) above).
+The overlays share the same service names (`adapter-aas`, …) and must be
+selected one per run, which is exactly what `-f` provides. Conceptually:
+`include` = the fixed environment (databases + brokers), overlay = the one
+adapter combo under test.
+
 ## Manual docker compose
 
 `up.sh` / `down.sh` are thin wrappers around `docker compose`. To run commands
-manually, pass the base file plus the adapter overlay and the matching profiles:
+manually, pass the base file plus the adapter overlay and the matching profiles
+(the base `docker-compose.yml` pulls in the per-backend files via `include`):
 
 ```sh
 # MongoDB + BaSyx Java V2 → NATS (with adapter)

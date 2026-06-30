@@ -1,0 +1,268 @@
+# MongoDB backend — BaSyx Java V2.
+#
+# Included by docker-compose.yml. All services are gated on the
+# `aas-java-mongo` source profile (MongoDB + BaSyx Java V2). The `aas-network`
+# referenced below is defined once in the root docker-compose.yml and is valid
+# project-wide after the include-merge.
+
+services:
+
+  # One-shot: a replica set with auth enabled (root user/password below)
+  # requires a keyFile for internal member-to-member authentication, even with
+  # a single member. Generates it once into a shared volume with the strict
+  # permissions (400, owned by the mongodb uid) mongod insists on — a
+  # bind-mounted file from the host couldn't satisfy that on Windows.
+  mongo-keyfile-init:
+    image: mongo:${MONGODB_VERSION}
+    container_name: aas-mongo-keyfile-init
+    restart: "no"
+    profiles:
+      - aas-java-mongo
+    # root only to chown the keyfile to the mongodb image's uid (999) before
+    # mongod (running as that uid) reads it — dev-stack scoped, not a pattern
+    # to carry into a hardened deployment.
+    user: root
+    volumes:
+      - mongo-keyfile:/keyfile
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        if [ ! -f /keyfile/mongodb-keyfile ]; then
+          openssl rand -base64 756 > /keyfile/mongodb-keyfile
+        fi
+        chown 999:999 /keyfile/mongodb-keyfile
+        chmod 400 /keyfile/mongodb-keyfile
+
+  mongo:
+    image: mongo:${MONGODB_VERSION}
+    hostname: mongo
+    container_name: aas-mongo
+    restart: unless-stopped
+    # Change Streams need a replica set — Mongo runs as single-node RS so the
+    # adapter change streams work. rs.initiate is run by mongo-init-replicaset.
+    command: ["--replSet", "rs0", "--keyFile", "/keyfile/mongodb-keyfile"]
+    profiles:
+      - aas-java-mongo
+    depends_on:
+      mongo-keyfile-init:
+        condition: service_completed_successfully
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGODB_ROOT_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGODB_ROOT_PASSWORD}
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-keyfile:/keyfile:ro
+    healthcheck:
+      # isWritablePrimary (not ping): ping is true before rs.initiate, so the
+      # adapter would open the change stream too early and crash. With
+      # isWritablePrimary the adapter (depends_on: service_healthy) waits until
+      # a PRIMARY exists.
+      test:
+        [
+          "CMD",
+          "mongosh",
+          "mongodb://${MONGODB_ROOT_USER}:${MONGODB_ROOT_PASSWORD}@localhost:27017/admin",
+          "--eval",
+          "db.hello().isWritablePrimary || quit(1)",
+        ]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 12
+    networks:
+      - aas-network
+
+  # One-shot: initiates the single-node replica set once mongod is reachable.
+  # Depends on service_started (not service_healthy): mongo only becomes healthy
+  # once a PRIMARY exists, which requires rs.initiate to have run first — a
+  # chicken-and-egg that service_started + a self-polling loop breaks.
+  mongo-init-replicaset:
+    image: mongo:${MONGODB_VERSION}
+    container_name: aas-mongo-init-replicaset
+    restart: "no"
+    profiles:
+      - aas-java-mongo
+    depends_on:
+      mongo:
+        condition: service_started
+    environment:
+      MONGODB_ROOT_USER: ${MONGODB_ROOT_USER}
+      MONGODB_ROOT_PASSWORD: ${MONGODB_ROOT_PASSWORD}
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        URI="mongodb://$${MONGODB_ROOT_USER}:$${MONGODB_ROOT_PASSWORD}@mongo:27017/admin"
+        echo "Waiting for mongod to accept connections..."
+        for i in $$(seq 1 60); do
+          mongosh "$$URI" --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1 && break
+          sleep 1
+        done
+        echo "Initiating replica set rs0 (idempotent)..."
+        mongosh "$$URI" --eval 'try { rs.status() } catch (e) { rs.initiate({_id:"rs0", members:[{_id:0, host:"mongo:27017"}]}) }'
+        echo "Waiting for PRIMARY..."
+        for i in $$(seq 1 60); do
+          mongosh "$$URI" --quiet --eval 'db.hello().isWritablePrimary' 2>/dev/null | grep -q true && { echo "PRIMARY ready."; exit 0; }
+          sleep 1
+        done
+        echo "PRIMARY not ready in time" >&2
+        exit 1
+    networks:
+      - aas-network
+
+  ########### BaSyx Java V2 (MongoDB) ##################################################
+
+  aas-environment:
+    image: eclipsebasyx/aas-environment:${BASYX_VERSION}
+    hostname: aas-environment
+    container_name: aas-environment
+    restart: unless-stopped
+    profiles:
+      - aas-java-mongo
+    ports:
+      - "8081:8081"
+    environment:
+      BASYX_BACKEND: MongoDB
+      SPRING_DATA_MONGODB_URI: ${MONGODB_URI}
+      SPRING_DATA_MONGODB_DATABASE: aas-env
+      BASYX_CORS_ALLOWED_ORIGINS: "*"
+      BASYX_CORS_ALLOWED_METHODS: GET,POST,PATCH,DELETE,PUT,OPTIONS,HEAD
+      BASYX_EXTERNALURL: http://localhost:8081,http://aas-environment:8081
+      BASYX_ENVIRONMENT: file:/application/files/aasx/
+    volumes:
+      - ./aasx:/application/files/aasx/
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8081/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    networks:
+      - aas-network
+
+  aas-registry:
+    image: eclipsebasyx/aas-registry-log-mongodb:${BASYX_VERSION}
+    hostname: aas-registry
+    container_name: aas-registry
+    restart: unless-stopped
+    profiles:
+      - aas-java-mongo
+    ports:
+      - "8083:8080"
+    environment:
+      SPRING_DATA_MONGODB_URI: ${MONGODB_URI}
+      BASYX_CORS_ALLOWED_ORIGINS: "*"
+      BASYX_CORS_ALLOWED_METHODS: GET,POST,PATCH,DELETE,PUT,OPTIONS,HEAD
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+  submodel-registry:
+    image: eclipsebasyx/submodel-registry-log-mongodb:${BASYX_VERSION}
+    hostname: submodel-registry
+    container_name: submodel-registry
+    restart: unless-stopped
+    profiles:
+      - aas-java-mongo
+    ports:
+      - "8082:8080"
+    environment:
+      SPRING_DATA_MONGODB_URI: ${MONGODB_URI}
+      BASYX_CORS_ALLOWED_ORIGINS: "*"
+      BASYX_CORS_ALLOWED_METHODS: GET,POST,PATCH,DELETE,PUT,OPTIONS,HEAD
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+  aas-discovery:
+    image: eclipsebasyx/aas-discovery:${BASYX_VERSION}
+    hostname: aas-discovery
+    container_name: aas-discovery
+    restart: unless-stopped
+    profiles:
+      - aas-java-mongo
+    ports:
+      - "9100:8081"
+    environment:
+      BASYX_BACKEND: MongoDB
+      SPRING_DATA_MONGODB_URI: ${MONGODB_URI}
+      SPRING_DATA_MONGODB_DATABASE: aas-env
+      BASYX_CORS_ALLOWED_ORIGINS: "*"
+      BASYX_CORS_ALLOWED_METHODS: GET,POST,PATCH,DELETE,PUT,OPTIONS,HEAD
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+  ########### BaSyx Java V2 — Standalone Submodel Service (MongoDB) ###################
+  #
+  # Single-entity service hosting exactly one submodel loaded from a mounted JSON
+  # file (basyx.submodelservice.submodel.file) — not bulk-populated like
+  # aas-environment/the repository services. See ./submodels/submodel.json for the
+  # sample submodel loaded here.
+  #
+
+  submodel-service:
+    image: eclipsebasyx/submodel-service:${BASYX_VERSION}
+    hostname: submodel-service
+    container_name: submodel-service
+    restart: unless-stopped
+    profiles:
+      - aas-java-mongo
+    ports:
+      - "8087:8081"
+    environment:
+      BASYX_BACKEND: MongoDB
+      SPRING_DATA_MONGODB_URI: ${MONGODB_URI}
+      SPRING_DATA_MONGODB_DATABASE: aas-env
+      BASYX_SUBMODELSERVICE_MONGODB_COLLECTIONNAME: submodel-service
+      BASYX_SUBMODELSERVICE_SUBMODEL_FILE: /application/submodel.json
+      BASYX_CORS_ALLOWED_ORIGINS: "*"
+      BASYX_CORS_ALLOWED_METHODS: GET,POST,PATCH,DELETE,PUT,OPTIONS,HEAD
+    volumes:
+      - ./submodels/submodel.json:/application/submodel.json:ro
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8081/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - aas-network
+
+  ########### Database Web UI (MongoDB) ################################################
+
+  mongo-express:
+    image: mongo-express:${MONGO_EXPRESS_VERSION}
+    hostname: mongo-express
+    container_name: aas-mongo-express
+    restart: unless-stopped
+    profiles:
+      - aas-java-mongo
+    ports:
+      - "8084:8081"
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://${MONGODB_ROOT_USER}:${MONGODB_ROOT_PASSWORD}@mongo:27017/
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+volumes:
+  mongo-keyfile:
