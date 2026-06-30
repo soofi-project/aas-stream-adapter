@@ -154,6 +154,20 @@ services:
     restart: unless-stopped
     profiles:
       - aas-go-postgres
+    # Logical replication (pgoutput) is the basis for the planned PostgreSQL WAL
+    # listener (#17/#18/#19). PG defaults to wal_level=replica, which does not
+    # emit logical change records — pglogrepl needs wal_level=logical. The
+    # *_slots / *_senders values match PG16's own defaults (10); they are set
+    # explicitly so the replication budget is documented at the compose layer
+    # and trivially raised if multiple slots are ever needed.
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=logical"
+      - "-c"
+      - "max_replication_slots=10"
+      - "-c"
+      - "max_wal_senders=10"
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -316,7 +330,18 @@ services:
     image: alpine/openssl:latest
     profiles:
       - aas-go-postgres
-    command: ["genrsa", "-out", "/keys/rsa-key.pem", "2048"]
+    # openssl genrsa writes the key 0600 owned by root, but aas-environment-go
+    # runs as the distroless nonroot uid (65532) and can't read it → crash loop
+    # on "failed to read private key file: permission denied". chmod it world-
+    # readable afterwards. Dev-only signing key (ABAC disabled), so loosening
+    # the mode is acceptable here — same dev-stack rationale as the mongo keyfile.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        openssl genrsa -out /keys/rsa-key.pem 2048
+        chmod 0644 /keys/rsa-key.pem
     volumes:
       - basyx-go-keys:/keys
     restart: "no"
@@ -376,6 +401,10 @@ services:
       GENERAL_SUBMODELREGISTRYINTEGRATION: "true"
       GENERAL_DISCOVERYINTEGRATION: "true"
       GENERAL_EXTERNALURL: http://localhost:8091,http://aas-environment-go:8082
+      # Preload AASX from the same ./aasx folder the Java env uses. BaSyx Go
+      # scans the listed paths (comma-separated, directories recursively) for
+      # .aasx/.json/.xml on startup and imports them into PostgreSQL.
+      GENERAL_AAS_PRECONFIG_PATHS: /application/files/aasx
     depends_on:
       postgresql:
         condition: service_healthy
@@ -385,12 +414,18 @@ services:
         condition: service_completed_successfully
     volumes:
       - basyx-go-keys:/keys:ro
+      - ./aasx:/application/files/aasx:ro
+    # No healthcheck: aasenvironment-go ships as a distroless image — no shell,
+    # no wget/curl, and the binary has no healthcheck subcommand (only -config),
+    # so every in-container probe fails with "/bin/sh: no such file" and the
+    # container would stay permanently "unhealthy". (As an aside, BaSyx Go also
+    # serves the AAS API at the root — /shells, /submodels — not under /api/v3.0,
+    # which the previous probe path got wrong too.) The service is reachable from
+    # the host at http://localhost:8091/shells. Readiness for the future
+    # PostgreSQL adapter (#17) must be handled adapter-side (connect-retry), not
+    # via this container's health.
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/api/v3.0/shells > /dev/null 2>&1 || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 10
-      start_period: 30s
+      disable: true
     networks:
       - aas-network
 
