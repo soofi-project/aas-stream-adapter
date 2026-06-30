@@ -157,8 +157,9 @@ services:
     # Logical replication (pgoutput) is the basis for the planned PostgreSQL WAL
     # listener (#17/#18/#19). PG defaults to wal_level=replica, which does not
     # emit logical change records — pglogrepl needs wal_level=logical. The
-    # *_senders / *_slots bumps give the adapter headroom for its replication
-    # slot alongside any other consumer.
+    # *_slots / *_senders values match PG16's own defaults (10); they are set
+    # explicitly so the replication budget is documented at the compose layer
+    # and trivially raised if multiple slots are ever needed.
     command:
       - "postgres"
       - "-c"
