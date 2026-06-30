@@ -1,23 +1,10 @@
 # AAS Stream Adapter overlay — MongoDB -> MQTT.
-#
-# Three adapter processes, one per AAS entity (aas / submodel /
-# conceptdescription). Each opens a MongoDB change stream on the BaSyx Java
-# collection for that entity and mirrors every change to its own MQTT topic.
-# Checkpoints are stored as MQTT retained messages under the shared prefix
-# aas-stream-adapter/checkpoints, keyed by source name — one retained value
-# per adapter (Mosquitto keeps the last retained message per topic, which is
-# the MQTT analogue of Kafka's compacted topic and NATS KV with History:1).
-#
-# Layer on top of docker-compose.yml with the matching source/sink profiles:
-#
-#   docker compose -f docker-compose.yml -f docker-compose.adapter.mongo-mqtt.yml \
-#       --profile aas-java-mongo --profile mqtt up -d
-#
-# up.sh wires this automatically when --source mongo --sink mqtt.
-#
-# Single builder (adapter-aas) + two image-only services: the adapter binary
-# is identical across entities (only SOURCE_ENTITY / SINK_TOPIC differ), so
-# building it three times into the same tag would race in buildx.
+# Three adapter processes (aas / submodel / conceptdescription), each tailing a
+# BaSyx Java collection via change stream and mirroring to its own MQTT topic.
+# Checkpoints: retained messages under prefix aas-stream-adapter/checkpoints,
+# keyed by source (the MQTT analogue of Kafka compacted / NATS KV History:1).
+# Wired by `up.sh --source mongo --sink mqtt`. Single builder (adapter-aas) +
+# two image-only services: one binary differs only by SOURCE_ENTITY/SINK_TOPIC.
 
 name: aas-stream-adapter
 

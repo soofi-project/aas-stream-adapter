@@ -1,21 +1,9 @@
 # AAS Stream Adapter overlay — MongoDB -> NATS.
-#
-# Three adapter processes, one per AAS entity (aas / submodel /
-# conceptdescription). Each opens a MongoDB change stream on the BaSyx Java
-# collection for that entity and mirrors every change to its own NATS JetStream
-# subject. The checkpoint KV bucket is shared
-# (aas-stream-adapter-checkpoints), keyed by source name — one entry per adapter.
-#
-# Layer on top of docker-compose.yml with the matching source/sink profiles:
-#
-#   docker compose -f docker-compose.yml -f docker-compose.adapter.mongo-nats.yml \
-#       --profile aas-java-mongo --profile nats up -d
-#
-# up.sh wires this automatically when --source mongo --sink nats.
-#
-# Single builder (adapter-aas) + two image-only services: the adapter binary
-# is identical across entities (only SOURCE_ENTITY / SINK_TOPIC differ), so
-# building it three times into the same tag would race in buildx.
+# Three adapter processes (aas / submodel / conceptdescription), each tailing a
+# BaSyx Java collection via change stream and mirroring to its own NATS subject.
+# Checkpoints: shared KV bucket aas-stream-adapter-checkpoints, keyed by source.
+# Wired by `up.sh --source mongo --sink nats`. Single builder (adapter-aas) +
+# two image-only services: one binary differs only by SOURCE_ENTITY/SINK_TOPIC.
 
 name: aas-stream-adapter
 

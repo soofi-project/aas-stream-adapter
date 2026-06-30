@@ -1,0 +1,24 @@
+# NATS message broker (single-node, JetStream). Gated on the `nats` profile.
+# Included by docker-compose.yml; `aas-network` is defined in the root file.
+
+services:
+
+  nats:
+    image: nats:${NATS_VERSION}
+    hostname: nats
+    container_name: aas-nats
+    restart: unless-stopped
+    profiles:
+      - nats
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    command: ["-js", "-m", "8222"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 4222 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 5
+    networks:
+      - aas-network

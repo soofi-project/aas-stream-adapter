@@ -169,7 +169,9 @@ single base file transparently pulls in the whole stack.
 | `docker-compose.database.mongo.yml`   | MongoDB + BaSyx Java V2 + mongo-express (`aas-java-mongo`)        |
 | `docker-compose.database.go.yml`      | PostgreSQL + BaSyx Go Components + Adminer (`aas-go-postgres`)    |
 | `docker-compose.database.couchdb.yml` | CouchDB + BaSyx Python SDK Server (`aas-python-couchdb`)          |
-| `docker-compose.brokers.yml`          | NATS / Mosquitto + MQTTUI / Kafka + AKHQ (`nats`/`mqtt`/`kafka`)  |
+| `docker-compose.broker.nats.yml`      | NATS (`nats`)                                                     |
+| `docker-compose.broker.mqtt.yml`      | Mosquitto + MQTTUI (`mqtt`)                                       |
+| `docker-compose.broker.kafka.yml`     | Kafka + AKHQ (`kafka`)                                            |
 
 The **adapter** combos are *not* part of the `include` — they stay as `-f`
 overlays (`docker-compose.adapter.mongo-*.yml`, see [Adapter](#adapter) above).

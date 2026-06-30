@@ -1,26 +1,17 @@
-# MongoDB backend — BaSyx Java V2.
-#
-# Included by docker-compose.yml. All services are gated on the
-# `aas-java-mongo` source profile (MongoDB + BaSyx Java V2). The `aas-network`
-# referenced below is defined once in the root docker-compose.yml and is valid
-# project-wide after the include-merge.
+# MongoDB backend — BaSyx Java V2. Gated on the `aas-java-mongo` profile.
+# Operational gotchas (RS, healthcheck, keyFile, init ordering) are documented
+# in FINDINGS.md → "Betriebstechnische Funde (Dev-Compose-Stack)".
 
 services:
 
-  # One-shot: a replica set with auth enabled (root user/password below)
-  # requires a keyFile for internal member-to-member authentication, even with
-  # a single member. Generates it once into a shared volume with the strict
-  # permissions (400, owned by the mongodb uid) mongod insists on — a
-  # bind-mounted file from the host couldn't satisfy that on Windows.
+  # keyFile required for RS+auth; bind-mount can't hold 400/uid-999 perms on Windows.
   mongo-keyfile-init:
     image: mongo:${MONGODB_VERSION}
     container_name: aas-mongo-keyfile-init
     restart: "no"
     profiles:
       - aas-java-mongo
-    # root only to chown the keyfile to the mongodb image's uid (999) before
-    # mongod (running as that uid) reads it — dev-stack scoped, not a pattern
-    # to carry into a hardened deployment.
+    # root only to chown the keyfile to the mongodb uid (999) — dev-stack scoped.
     user: root
     volumes:
       - mongo-keyfile:/keyfile
@@ -40,8 +31,7 @@ services:
     hostname: mongo
     container_name: aas-mongo
     restart: unless-stopped
-    # Change Streams need a replica set — Mongo runs as single-node RS so the
-    # adapter change streams work. rs.initiate is run by mongo-init-replicaset.
+    # Change Streams need a replica set — single-node RS. See FINDINGS.md.
     command: ["--replSet", "rs0", "--keyFile", "/keyfile/mongodb-keyfile"]
     profiles:
       - aas-java-mongo
@@ -56,10 +46,8 @@ services:
     volumes:
       - mongo-keyfile:/keyfile:ro
     healthcheck:
-      # isWritablePrimary (not ping): ping is true before rs.initiate, so the
-      # adapter would open the change stream too early and crash. With
-      # isWritablePrimary the adapter (depends_on: service_healthy) waits until
-      # a PRIMARY exists.
+      # isWritablePrimary (not ping): ping is true before rs.initiate → adapter
+      # would open the change stream too early and crash. See FINDINGS.md.
       test:
         [
           "CMD",
@@ -75,10 +63,8 @@ services:
     networks:
       - aas-network
 
-  # One-shot: initiates the single-node replica set once mongod is reachable.
-  # Depends on service_started (not service_healthy): mongo only becomes healthy
-  # once a PRIMARY exists, which requires rs.initiate to have run first — a
-  # chicken-and-egg that service_started + a self-polling loop breaks.
+  # service_started (not healthy): mongo only becomes healthy after rs.initiate
+  # runs — chicken-and-egg broken by service_started + self-poll loop. See FINDINGS.md.
   mongo-init-replicaset:
     image: mongo:${MONGODB_VERSION}
     container_name: aas-mongo-init-replicaset
@@ -206,14 +192,8 @@ services:
     networks:
       - aas-network
 
-  ########### BaSyx Java V2 — Standalone Submodel Service (MongoDB) ###################
-  #
-  # Single-entity service hosting exactly one submodel loaded from a mounted JSON
-  # file (basyx.submodelservice.submodel.file) — not bulk-populated like
-  # aas-environment/the repository services. See ./submodels/submodel.json for the
-  # sample submodel loaded here.
-  #
-
+  # Single-entity service: hosts exactly one submodel loaded from a mounted JSON
+  # file — not bulk-populated like aas-environment. See ./submodels/submodel.json.
   submodel-service:
     image: eclipsebasyx/submodel-service:${BASYX_VERSION}
     hostname: submodel-service

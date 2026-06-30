@@ -1,9 +1,6 @@
-# CouchDB backend — BaSyx Python SDK Server.
-#
-# Included by docker-compose.yml. All services are gated on the
-# `aas-python-couchdb` source profile (CouchDB + BaSyx Python SDK Server). The
-# `aas-network` referenced below is defined once in the root docker-compose.yml
-# and is valid project-wide after the include-merge.
+# CouchDB backend — BaSyx Python SDK Server. Gated on the `aas-python-couchdb` profile.
+# BaSyx Python serves from a LocalFileBackend and does NOT populate CouchDB
+# (preview, #52). See FINDINGS.md → "BaSyx Python SDK Server / CouchDB (Tier 3)".
 
 services:
 
@@ -29,15 +26,8 @@ services:
       - aas-network
 
   ########### BaSyx Python SDK Server (CouchDB) ########################################
-  #
-  # IMPORTANT (preview): The official BaSyx Python SDK server image currently
-  # serves AAS/Submodel data from a LocalFileBackend (JSON files under /storage)
-  # or in-memory — not from CouchDB. The CouchDB container is started alongside
-  # for adapter source tests, but is NOT automatically populated by the BaSyx
-  # Python server. Whether additional wiring (custom entrypoint, sidecar, or
-  # different runtime) is needed to actually populate CouchDB is tracked in
-  # task #52.
-  #
+  # BaSyx Python serves from LocalFileBackend (JSON under /storage), not from
+  # CouchDB — the CouchDB container is NOT auto-populated. See FINDINGS.md (#52).
 
   basyx-python-server:
     image: eclipsebasyx/basyx-python-server:${BASYX_PYTHON_VERSION}

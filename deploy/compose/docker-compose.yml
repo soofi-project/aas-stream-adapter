@@ -1,35 +1,28 @@
 name: aas-stream-adapter
 
-# The base infrastructure is split per backend into separate files and merged
-# here via Compose `include` (compose-spec 2.20+). `include` merges all listed
-# files into one model *before* profile evaluation, so the profile gating and
-# the `up.sh --source/--sink` workflow are unchanged — `-f docker-compose.yml`
-# transparently pulls in the whole stack.
+# Base infra is split per backend/broker and merged here via Compose `include`
+# (compose-spec 2.20+), which merges all files into one model *before* profile
+# evaluation. So `-f docker-compose.yml` pulls in the whole stack transparently
+# and `up.sh --source/--sink` is unchanged.
 #
-# Each database is bound to exactly one AAS source profile (1:1 mapping between
-# DB and canonical BaSyx V3 runtime). The standalone profiles `mongo`,
-# `postgresql` and `couchdb` were removed — every source profile always brings
-# its matching BaSyx runtime so the database is populated with AAS data.
+# Profile → file:
+#   aas-java-mongo       → MongoDB    + BaSyx Java V2      (database.mongo.yml)
+#   aas-go-postgres      → PostgreSQL + BaSyx Go Components (database.go.yml)
+#   aas-python-couchdb   → CouchDB    + BaSyx Python SDK   (database.couchdb.yml)
+#   nats / mqtt / kafka  → message brokers + web UIs       (broker.{nats,mqtt,kafka}.yml)
 #
-# Profile → DB + runtime (file):
-#   aas-java-mongo       → MongoDB    + BaSyx Java V2      (docker-compose.database.mongo.yml)
-#   aas-go-postgres      → PostgreSQL + BaSyx Go Components (docker-compose.database.go.yml)
-#   aas-python-couchdb   → CouchDB    + BaSyx Python SDK   (docker-compose.database.couchdb.yml)
-#   nats / mqtt / kafka  → message brokers + web UIs       (docker-compose.brokers.yml)
-#
-# The adapter combos stay as `-f` overlays (docker-compose.adapter.mongo-*.yml),
-# NOT includes: they share service names (adapter-aas, …) and must be selected
-# one-per-run, which is exactly what the `-f` mechanism gives. include = the
-# fixed environment (DBs + brokers); overlay = the one variable-under-test.
+# Adapter combos stay as `-f` overlays (adapter.mongo-*.yml), NOT includes:
+# they share service names and must be selected one-per-run.
 include:
   - docker-compose.database.mongo.yml
   - docker-compose.database.go.yml
   - docker-compose.database.couchdb.yml
-  - docker-compose.brokers.yml
+  - docker-compose.broker.nats.yml
+  - docker-compose.broker.mqtt.yml
+  - docker-compose.broker.kafka.yml
 
-# Defined once here; the services in the included files reference `aas-network`,
-# which resolves project-wide after the include-merge. Per-backend volumes live
-# in the file that uses them.
+# `aas-network` is defined once here; included files reference it project-wide
+# after the merge. Per-backend volumes live in the file that uses them.
 networks:
   aas-network:
     driver: bridge

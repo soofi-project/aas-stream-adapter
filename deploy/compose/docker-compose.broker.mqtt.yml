@@ -1,0 +1,50 @@
+# MQTT message broker (Eclipse Mosquitto) + MQTTUI web UI. Gated on the `mqtt` profile.
+# Included by docker-compose.yml; `aas-network` is defined in the root file.
+
+services:
+
+  mqtt:
+    image: eclipse-mosquitto:${MOSQUITTO_VERSION}
+    hostname: mqtt
+    container_name: aas-mqtt
+    restart: unless-stopped
+    profiles:
+      - mqtt
+    ports:
+      - "1883:1883"
+      - "9001:9001"
+    volumes:
+      - mosquitto_data:/mosquitto/data
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-p", "1883", "-t", "$$SYS/broker/uptime", "-C", "1", "-i", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 5
+    networks:
+      - aas-network
+
+  mqttui:
+    image: terdia07/mqttui:${MQTTUI_VERSION}
+    hostname: mqttui
+    container_name: aas-mqttui
+    restart: unless-stopped
+    profiles:
+      - mqtt
+    ports:
+      - "8088:5000"
+    environment:
+      MQTT_BROKER: mqtt
+      MQTT_PORT: "1883"
+      MQTTUI_ADMIN_USER: ${MQTTUI_ADMIN_USER}
+      MQTTUI_ADMIN_PASSWORD: ${MQTTUI_ADMIN_PASSWORD}
+      SECRET_KEY: ${MQTTUI_SECRET_KEY}
+    depends_on:
+      mqtt:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+volumes:
+  mosquitto_data:
