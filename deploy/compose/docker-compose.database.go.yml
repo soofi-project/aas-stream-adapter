@@ -1,0 +1,179 @@
+# PostgreSQL backend — BaSyx Go Components.
+#
+# Included by docker-compose.yml. All services are gated on the
+# `aas-go-postgres` source profile (PostgreSQL + BaSyx Go Components). The
+# `aas-network` referenced below is defined once in the root docker-compose.yml
+# and is valid project-wide after the include-merge.
+
+services:
+
+  postgresql:
+    image: postgres:${POSTGRESQL_VERSION}
+    hostname: postgresql
+    container_name: aas-postgresql
+    restart: unless-stopped
+    profiles:
+      - aas-go-postgres
+    # Logical replication (pgoutput) is the basis for the planned PostgreSQL WAL
+    # listener (#17/#18/#19). PG defaults to wal_level=replica, which does not
+    # emit logical change records — pglogrepl needs wal_level=logical. The
+    # *_slots / *_senders values match PG16's own defaults (10); they are set
+    # explicitly so the replication budget is documented at the compose layer
+    # and trivially raised if multiple slots are ever needed.
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=logical"
+      - "-c"
+      - "max_replication_slots=10"
+      - "-c"
+      - "max_wal_senders=10"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+    networks:
+      - aas-network
+
+  ########### BaSyx Go Components (PostgreSQL) #########################################
+  #
+  # BaSyx Go Components v1.0.0-rc6 — single AAS Environment service with
+  # integrated AAS/Submodel registry and discovery (GENERAL_*_INTEGRATION=true).
+  # The configuration service initialises the PostgreSQL schema once before the
+  # environment starts; the keygen service generates a dev-only RSA key for JWT
+  # signing (ABAC is disabled, but the JWS private key path is still required).
+  #
+  # Status: preview (RC). Will move to "ready" once BaSyx Go Components 1.0
+  # final is released.
+  #
+
+  basyx-keygen-go:
+    image: alpine/openssl:latest
+    profiles:
+      - aas-go-postgres
+    # openssl genrsa writes the key 0600 owned by root, but aas-environment-go
+    # runs as the distroless nonroot uid (65532) and can't read it → crash loop
+    # on "failed to read private key file: permission denied". chmod it world-
+    # readable afterwards. Dev-only signing key (ABAC disabled), so loosening
+    # the mode is acceptable here — same dev-stack rationale as the mongo keyfile.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        openssl genrsa -out /keys/rsa-key.pem 2048
+        chmod 0644 /keys/rsa-key.pem
+    volumes:
+      - basyx-go-keys:/keys
+    restart: "no"
+    networks:
+      - aas-network
+
+  basyx-config-go:
+    image: eclipsebasyx/basyxconfigurationservice-go:${BASYX_GO_VERSION}
+    hostname: basyx-config-go
+    container_name: basyx-config-go
+    profiles:
+      - aas-go-postgres
+    environment:
+      POSTGRES_HOST: postgresql
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DBNAME: ${POSTGRES_DB}
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      basyx-keygen-go:
+        condition: service_completed_successfully
+    volumes:
+      - basyx-go-keys:/keys:ro
+    restart: "no"
+    networks:
+      - aas-network
+
+  aas-environment-go:
+    image: eclipsebasyx/aasenvironment-go:${BASYX_GO_VERSION}
+    hostname: aas-environment-go
+    container_name: aas-environment-go
+    restart: unless-stopped
+    profiles:
+      - aas-go-postgres
+    command: ["/app/aasenvironmentservice"]
+    ports:
+      - "8091:8082"
+    environment:
+      SERVER_PORT: "8082"
+      CORS_ALLOWEDORIGINS: "*"
+      CORS_ALLOWEDHEADERS: "*"
+      CORS_ALLOWEDCREDENTIALS: "true"
+      CORS_ALLOWEDMETHODS: GET,POST,PUT,PATCH,DELETE,OPTIONS
+      POSTGRES_HOST: postgresql
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DBNAME: ${POSTGRES_DB}
+      POSTGRES_MAXOPENCONNECTIONS: "500"
+      POSTGRES_MAXIDLECONNECTIONS: "500"
+      POSTGRES_CONNMAXLIFETIMEMINUTES: "5"
+      JWS_PRIVATEKEYPATH: /keys/rsa-key.pem
+      ABAC_ENABLED: "false"
+      GENERAL_AASREGISTRYINTEGRATION: "true"
+      GENERAL_SUBMODELREGISTRYINTEGRATION: "true"
+      GENERAL_DISCOVERYINTEGRATION: "true"
+      GENERAL_EXTERNALURL: http://localhost:8091,http://aas-environment-go:8082
+      # Preload AASX from the same ./aasx folder the Java env uses. BaSyx Go
+      # scans the listed paths (comma-separated, directories recursively) for
+      # .aasx/.json/.xml on startup and imports them into PostgreSQL.
+      GENERAL_AAS_PRECONFIG_PATHS: /application/files/aasx
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      basyx-keygen-go:
+        condition: service_completed_successfully
+      basyx-config-go:
+        condition: service_completed_successfully
+    volumes:
+      - basyx-go-keys:/keys:ro
+      - ./aasx:/application/files/aasx:ro
+    # No healthcheck: aasenvironment-go ships as a distroless image — no shell,
+    # no wget/curl, and the binary has no healthcheck subcommand (only -config),
+    # so every in-container probe fails with "/bin/sh: no such file" and the
+    # container would stay permanently "unhealthy". (As an aside, BaSyx Go also
+    # serves the AAS API at the root — /shells, /submodels — not under /api/v3.0,
+    # which the previous probe path got wrong too.) The service is reachable from
+    # the host at http://localhost:8091/shells. Readiness for the future
+    # PostgreSQL adapter (#17) must be handled adapter-side (connect-retry), not
+    # via this container's health.
+    healthcheck:
+      disable: true
+    networks:
+      - aas-network
+
+  ########### Database Web UI (PostgreSQL) ############################################
+
+  adminer:
+    image: adminer:${ADMINER_VERSION}
+    hostname: adminer
+    container_name: aas-adminer
+    restart: unless-stopped
+    profiles:
+      - aas-go-postgres
+    ports:
+      - "8085:8080"
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+volumes:
+  basyx-go-keys:

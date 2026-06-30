@@ -1,0 +1,69 @@
+# CouchDB backend — BaSyx Python SDK Server.
+#
+# Included by docker-compose.yml. All services are gated on the
+# `aas-python-couchdb` source profile (CouchDB + BaSyx Python SDK Server). The
+# `aas-network` referenced below is defined once in the root docker-compose.yml
+# and is valid project-wide after the include-merge.
+
+services:
+
+  couchdb:
+    image: couchdb:${COUCHDB_VERSION}
+    hostname: couchdb
+    container_name: aas-couchdb
+    restart: unless-stopped
+    profiles:
+      - aas-python-couchdb
+    environment:
+      COUCHDB_USER: ${COUCHDB_USER}
+      COUCHDB_PASSWORD: ${COUCHDB_PASSWORD}
+    ports:
+      - "5984:5984"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:5984/_up"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+    networks:
+      - aas-network
+
+  ########### BaSyx Python SDK Server (CouchDB) ########################################
+  #
+  # IMPORTANT (preview): The official BaSyx Python SDK server image currently
+  # serves AAS/Submodel data from a LocalFileBackend (JSON files under /storage)
+  # or in-memory — not from CouchDB. The CouchDB container is started alongside
+  # for adapter source tests, but is NOT automatically populated by the BaSyx
+  # Python server. Whether additional wiring (custom entrypoint, sidecar, or
+  # different runtime) is needed to actually populate CouchDB is tracked in
+  # task #52.
+  #
+
+  basyx-python-server:
+    image: eclipsebasyx/basyx-python-server:${BASYX_PYTHON_VERSION}
+    hostname: basyx-python-server
+    container_name: basyx-python-server
+    restart: unless-stopped
+    profiles:
+      - aas-python-couchdb
+    ports:
+      - "8071:80"
+    environment:
+      API_BASE_PATH: /api/v3.0/
+      STORAGE_PERSISTENCY: "True"
+    volumes:
+      - basyx-python-storage:/storage
+    depends_on:
+      couchdb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:80/api/v3.0/shells > /dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - aas-network
+
+volumes:
+  basyx-python-storage:
