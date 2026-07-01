@@ -54,6 +54,10 @@ var errPublish = errors.New("publish failed")
 func (p *fakePublisher) Name() string { return "fake" }
 
 func (p *fakePublisher) Publish(ctx context.Context, ev event.Event) error {
+	// A real publisher returns the context error on a cancelled context.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if p.failOn[ev.ChangeType()] {
 		return errPublish
 	}
@@ -130,6 +134,22 @@ func TestRunReturnsCtxErrOnCancel(t *testing.T) {
 
 	if err := eventing.Run(ctx, src, &fakePublisher{}, nil); !errors.Is(err, context.Canceled) {
 		t.Errorf("Run error = %v, want context.Canceled", err)
+	}
+}
+
+func TestRunStopsQuietlyOnCancelMidStream(t *testing.T) {
+	src := &scriptedSource{items: []mirror.StreamItem{item("AAS_CREATED"), item("AAS_UPDATED")}}
+	pub := &fakePublisher{} // returns context.Canceled once ctx is cancelled
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	// On a cancelled context the publish error is the context error, which must
+	// be treated as shutdown (break), not a fire-and-forget drop.
+	if err := eventing.Run(ctx, src, pub, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run error = %v, want context.Canceled", err)
+	}
+	if len(pub.published) != 0 {
+		t.Errorf("published %v, want none (cancelled before delivery)", pub.published)
 	}
 }
 

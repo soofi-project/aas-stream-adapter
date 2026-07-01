@@ -225,6 +225,90 @@ func TestPublishExhaustsRetries(t *testing.T) {
 	}
 }
 
+func TestPublishRetriesOnTransportError(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// First attempt: stall past the client timeout to force a transport-level
+		// error (not an HTTP status). Later attempts respond immediately.
+		if atomic.AddInt32(&calls, 1) == 1 {
+			time.Sleep(150 * time.Millisecond)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	p, err := New(Config{URL: srv.URL, Encoding: EncodingJSON, MaxAttempts: 3, Timeout: 40 * time.Millisecond, Semantics: testSem()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+	p.backoffBase = time.Millisecond
+	p.backoffMax = time.Millisecond
+
+	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if n := atomic.LoadInt32(&calls); n != 2 {
+		t.Errorf("server saw %d requests, want 2 (transport error then success)", n)
+	}
+}
+
+func TestPublishAbortsBackoffOnContextCancel(t *testing.T) {
+	var calls int32
+	ctx, cancel := context.WithCancel(context.Background())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		cancel() // cancel while handling attempt 1; the retry backoff must observe it
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	p, err := New(Config{URL: srv.URL, Encoding: EncodingJSON, MaxAttempts: 5, Semantics: testSem()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+	// Long backoff so the only way out of the sleep is ctx cancellation.
+	p.backoffBase = time.Hour
+	p.backoffMax = time.Hour
+
+	err = p.Publish(ctx, sampleEvent())
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Publish error = %v, want it to wrap context.Canceled", err)
+	}
+	if n := atomic.LoadInt32(&calls); n != 1 {
+		t.Errorf("server saw %d requests, want 1 (cancelled during first backoff)", n)
+	}
+}
+
+func TestPublishJSONBlobOmitsPayloadForDeletes(t *testing.T) {
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	p := testPublisher(t, srv.URL, EncodingJSONBlob, 1)
+	defer p.Close()
+
+	deleteEvent := &event.AasEvent{
+		Type:      event.AasDeleted,
+		AAS:       aastypes.NewAssetAdministrationShell("urn:aas:1", nil),
+		Timestamp: time.Unix(1700000000, 0).UTC(),
+	}
+	if err := p.Publish(context.Background(), deleteEvent); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil {
+		t.Fatalf("posted body is not valid JSON: %v", err)
+	}
+	if _, ok := raw["payload"]; ok {
+		t.Error("payload field must be absent for delete events in json+blob mode")
+	}
+}
+
 func TestPublishHonorsContextCancellation(t *testing.T) {
 	var calls int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

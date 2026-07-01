@@ -174,13 +174,16 @@ func (c *Config) validate() error {
 	if c.Sink.URL == "" {
 		return fmt.Errorf("config: SINK_URL is required")
 	}
-	// The HTTP sink has no checkpoint store (eventing/fire-and-forget), so the
-	// checkpoint type is irrelevant and not validated. Broker sinks require a
-	// broker checkpoint backend.
-	if c.Sink.Type != SinkHTTP {
-		if err := validateSinkType("CHECKPOINT_TYPE", c.Checkpoint.Type, false); err != nil {
-			return err
+	// The HTTP sink has no checkpoint store (eventing/fire-and-forget). Broker
+	// sinks require a broker checkpoint backend; the http sink must not carry
+	// one — an explicitly set CHECKPOINT_TYPE is a misconfiguration (the user
+	// likely expects durability they won't get) rather than silently ignored.
+	if c.Sink.Type == SinkHTTP {
+		if c.Checkpoint.Type != "" {
+			return fmt.Errorf("config: CHECKPOINT_TYPE must not be set for the http sink (it is fire-and-forget, no checkpoint)")
 		}
+	} else if err := validateSinkType("CHECKPOINT_TYPE", c.Checkpoint.Type, false); err != nil {
+		return err
 	}
 
 	switch c.Encoding {

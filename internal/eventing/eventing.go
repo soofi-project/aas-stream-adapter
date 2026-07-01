@@ -43,6 +43,12 @@ func Run(ctx context.Context, src mirror.SourceAdapter, pub mirror.Publisher, lo
 
 	for it := range items {
 		if err := pub.Publish(ctx, it.Event); err != nil {
+			// A cancelled context means the adapter is shutting down, not that
+			// the subscriber failed — stop quietly instead of logging a spurious
+			// "publish failed" warning for every in-flight event.
+			if ctx.Err() != nil {
+				break
+			}
 			logger.Warn("eventing: publish failed, dropping event (fire-and-forget)",
 				"error", err, "sink", pub.Name())
 			continue
