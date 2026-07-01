@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
+	"github.com/FriedJannik/aas-go-sdk/stringification"
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -124,11 +125,12 @@ func queryContextRefKeys(ctx context.Context, pool *pgxpool.Pool, table string, 
 
 	var keys []any
 	for rows.Next() {
-		var kt, val string
+		var kt int
+		var val string
 		if err := rows.Scan(&kt, &val); err != nil {
 			return nil, err
 		}
-		keys = append(keys, map[string]any{"type": kt, "value": val})
+		keys = append(keys, map[string]any{"type": keyTypeName(kt), "value": val})
 	}
 	return keys, nil
 }
@@ -142,7 +144,7 @@ func querySubmodelElements(ctx context.Context, pool *pgxpool.Pool, smID string,
 		ORDER BY se.position
 	`, smID)
 	if err != nil {
-		return nil
+		return fmt.Errorf("query submodel elements: %w", err)
 	}
 	defer rows.Close()
 
@@ -153,15 +155,18 @@ func querySubmodelElements(ctx context.Context, pool *pgxpool.Pool, smID string,
 		var modelType int
 		var position int
 		if err := rows.Scan(&id, &idShort, &category, &modelType, &position); err != nil {
-			continue
+			return fmt.Errorf("scan submodel element: %w", err)
 		}
 		elem, err := buildElementMap(ctx, pool, id, aastypes.ModelType(modelType), idShort, category)
 		if err != nil {
-			continue
+			return fmt.Errorf("build submodel element %d: %w", id, err)
 		}
 		if elem != nil {
 			elements = append(elements, elem)
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate submodel elements: %w", err)
 	}
 
 	if len(elements) > 0 {
@@ -469,22 +474,42 @@ func fillSubmodelElementList(ctx context.Context, pool *pgxpool.Pool, id int64, 
 		FROM submodel_element_list WHERE id = $1
 	`, id)
 
-	var orderRelevant bool
-	var typeVal, valueTypeVal int
+	// order_relevant and value_type_list_element are nullable columns, so they
+	// must be scanned into pointers — a NULL scanned into a non-pointer errors
+	// out and drops the whole submodel into the id-only fallback.
+	var orderRelevant *bool
+	var typeVal int
+	var valueTypeVal *int
 	var semanticIDList *string
 	if err := row.Scan(&orderRelevant, &typeVal, &valueTypeVal, &semanticIDList); err != nil {
 		return err
 	}
 
-	if orderRelevant {
-		elem["orderRelevant"] = true
+	// Emit orderRelevant whenever the column is set so an explicit false is
+	// preserved (the spec default is true, so omitting it would flip false→true).
+	if orderRelevant != nil {
+		elem["orderRelevant"] = *orderRelevant
 	}
-	elem["typeValueListElement"] = xsdTypeName(typeVal)
+	// typeValueListElement is an AASSubmodelElements literal, not an xsd type.
+	elem["typeValueListElement"] = aasSubmodelElementsTypeName(typeVal)
+	if valueTypeVal != nil {
+		elem["valueTypeListElement"] = xsdTypeName(*valueTypeVal)
+	}
 	if semanticIDList != nil && *semanticIDList != "" {
 		var ref map[string]any
 		if json.Unmarshal([]byte(*semanticIDList), &ref) == nil {
 			elem["semanticIdListElement"] = ref
 		}
+	}
+
+	// A SubmodelElementList's contents live in child submodel_element rows, the
+	// same as a SubmodelElementCollection — without this the list was emitted empty.
+	children, err := queryChildElements(ctx, pool, id)
+	if err != nil {
+		return err
+	}
+	if len(children) > 0 {
+		elem["value"] = children
 	}
 	return nil
 }
@@ -518,15 +543,18 @@ func queryChildElements(ctx context.Context, pool *pgxpool.Pool, parentID int64)
 		var idShort, category string
 		var modelType int
 		if err := rows.Scan(&id, &idShort, &category, &modelType); err != nil {
-			continue
+			return nil, fmt.Errorf("scan child element: %w", err)
 		}
 		elem, err := buildElementMap(ctx, pool, id, aastypes.ModelType(modelType), idShort, category)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("build child element %d: %w", id, err)
 		}
 		if elem != nil {
 			children = append(children, elem)
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate child elements: %w", err)
 	}
 	return children, nil
 }
@@ -586,69 +614,35 @@ func referenceTypeName(t int) string {
 	}
 }
 
-func xsdTypeName(valueType int) string {
-	switch valueType {
-	case 1:
-		return "xs:anyURI"
-	case 2:
-		return "xs:base64Binary"
-	case 3:
-		return "xs:boolean"
-	case 4:
-		return "xs:byte"
-	case 5:
-		return "xs:date"
-	case 6:
-		return "xs:dateTime"
-	case 7:
-		return "xs:decimal"
-	case 8:
-		return "xs:double"
-	case 9:
-		return "xs:duration"
-	case 10:
-		return "xs:float"
-	case 11:
-		return "xs:gDay"
-	case 12:
-		return "xs:gMonth"
-	case 13:
-		return "xs:gMonthDay"
-	case 14:
-		return "xs:gYear"
-	case 15:
-		return "xs:gYearMonth"
-	case 16:
-		return "xs:int"
-	case 17:
-		return "xs:integer"
-	case 18:
-		return "xs:long"
-	case 19:
-		return "xs:negativeInteger"
-	case 20:
-		return "xs:nonNegativeInteger"
-	case 21:
-		return "xs:nonPositiveInteger"
-	case 22:
-		return "xs:positiveInteger"
-	case 23:
-		return "xs:short"
-	case 24:
-		return "xs:string"
-	case 25:
-		return "xs:time"
-	case 26:
-		return "xs:unsignedByte"
-	case 27:
-		return "xs:unsignedInt"
-	case 28:
-		return "xs:unsignedLong"
-	case 29:
-		return "xs:unsignedShort"
-	default:
-		return "xs:string"
+// keyTypeName maps the BaSyx-Go integer reference key `type` (persisted as
+// int(aastypes.KeyTypes)) to the spec KeyTypes literal, via the SDK's own table.
+func keyTypeName(t int) string {
+	if s, ok := stringification.KeyTypesToString(aastypes.KeyTypes(t)); ok {
+		return s
 	}
+	return "GlobalReference"
+}
+
+// xsdTypeName maps the BaSyx-Go integer `value_type` to the spec xsd string.
+// BaSyx Go persists it as int(aastypes.DataTypeDefXSD) (0-based iota), so we
+// drive the mapping from the SDK's own table rather than a hand-written switch
+// (the hand-written version was off-by-one and dropped hexBinary). Unknown
+// values fall back to xs:string, matching the SDK default for Property.
+func xsdTypeName(valueType int) string {
+	if s, ok := stringification.DataTypeDefXSDToString(aastypes.DataTypeDefXSD(valueType)); ok {
+		return s
+	}
+	return "xs:string"
+}
+
+// aasSubmodelElementsTypeName maps the BaSyx-Go integer `type_value_list_element`
+// to the spec element-type string used by typeValueListElement. BaSyx Go stores
+// it as int(aastypes.AASSubmodelElements) (0-based iota); it is NOT an xsd type.
+func aasSubmodelElementsTypeName(t int) string {
+	if s, ok := stringification.AASSubmodelElementsToString(aastypes.AASSubmodelElements(t)); ok {
+		return s
+	}
+	return "SubmodelElement"
 }
 
 func setIfNotEmpty(m map[string]any, key, val string) {

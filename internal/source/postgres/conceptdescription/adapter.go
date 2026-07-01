@@ -105,8 +105,12 @@ func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mir
 func (a *Adapter) streamLoop(ctx context.Context, startLSN pglogrepl.LSN, ch chan<- mirror.StreamItem) {
 	defer close(ch)
 
+	// lastSent tracks the CommitLSN of the most recently emitted StreamItem.
+	// It is confirmed as durably stored only once the *next* item is accepted
+	// downstream (see handleTransaction).
+	lastSent := startLSN
 	handler := func(tg cdc.TxGroup) error {
-		return a.handleTransaction(ctx, tg, ch)
+		return a.handleTransaction(ctx, tg, ch, &lastSent)
 	}
 	if err := a.streamer.Stream(ctx, startLSN, handler); err != nil {
 		if ctx.Err() == nil {
@@ -115,7 +119,7 @@ func (a *Adapter) streamLoop(ctx context.Context, startLSN pglogrepl.LSN, ch cha
 	}
 }
 
-func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem) error {
+func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
 	if !tg.Tables["concept_description"] {
 		return nil
 	}
@@ -145,6 +149,12 @@ func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan
 	}
 	select {
 	case ch <- item:
+		// The unbuffered channel and mirror.Run's strictly sequential
+		// publish-then-store loop guarantee that once this send is received,
+		// the previously sent item has been published and its checkpoint
+		// durably stored. Only then is its LSN safe to acknowledge to Postgres.
+		a.streamer.ConfirmLSN(*lastSent)
+		*lastSent = tg.CommitLSN
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -205,9 +215,10 @@ func newMinimalCD(id string) aastypes.IConceptDescription {
 }
 
 func (a *Adapter) Close() error {
-	ctx := context.Background()
-	_ = a.streamer.DropSlot(ctx)
-	_ = a.streamer.DropPublication(ctx)
+	// The replication slot and publication are intentionally NOT dropped here:
+	// the slot is persistent so it retains WAL across restarts, and dropping it
+	// would release that WAL and lose any changes made while the adapter was
+	// down. Both are reused on the next start (see CreateSlot/CreatePublication).
 	a.streamer.Close()
 	return nil
 }
