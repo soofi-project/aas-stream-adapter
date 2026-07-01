@@ -7,7 +7,9 @@ import (
 	"log/slog"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
+	"github.com/soofi-project/aas-stream-adapter/internal/eventing"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	httpsink "github.com/soofi-project/aas-stream-adapter/internal/sink/http"
 	"github.com/soofi-project/aas-stream-adapter/internal/sink/kafka"
 	mqttsink "github.com/soofi-project/aas-stream-adapter/internal/sink/mqtt"
 	natssink "github.com/soofi-project/aas-stream-adapter/internal/sink/nats"
@@ -95,6 +97,22 @@ func newPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encodin
 			Encoding: mqttsink.Encoding(enc),
 			Logger:   logger,
 		})
+	case config.SinkHTTP:
+		timeout, err := httpsink.LoadTimeout()
+		if err != nil {
+			return nil, err
+		}
+		maxAttempts, err := httpsink.LoadMaxAttempts()
+		if err != nil {
+			return nil, err
+		}
+		return httpsink.New(httpsink.Config{
+			URL:         cfg.URL,
+			Encoding:    httpsink.Encoding(enc),
+			Timeout:     timeout,
+			MaxAttempts: maxAttempts,
+			Logger:      logger,
+		})
 	default:
 		return nil, fmt.Errorf("unknown sink backend %q", cfg.Type)
 	}
@@ -175,6 +193,26 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		return fmt.Errorf("build publisher: %w", err)
 	}
 	defer publisher.Close()
+
+	// The HTTP sink is an eventing (fire-and-forget) transport: no checkpoint
+	// store, no resume. It runs the eventing pipeline (source → publish, drop on
+	// failure) instead of the durable, checkpointed mirror pipeline.
+	if cfg.Sink.Type == config.SinkHTTP {
+		logger.Info("adapter starting (eventing)",
+			"source", source.Name(),
+			"sink", publisher.Name(),
+			"source_type", string(cfg.Source.Type),
+			"source_entity", string(cfg.Source.Entity),
+			"sink_type", string(cfg.Sink.Type),
+			"encoding", string(cfg.Encoding),
+		)
+		if err := eventing.Run(ctx, source, publisher, logger); err != nil {
+			logger.Error("adapter stopped with error", "error", err)
+			return err
+		}
+		logger.Info("adapter stopped cleanly")
+		return nil
+	}
 
 	store, err := newCheckpointStore(ctx, cfg.Checkpoint, cfg.Sink, source.Name(), logger)
 	if err != nil {

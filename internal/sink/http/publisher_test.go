@@ -1,0 +1,385 @@
+package http
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
+)
+
+func testSem() event.ChangeTypeSemantics {
+	return event.ChangeTypeSemantics{
+		Created: event.IRIChangeTypeCreated,
+		Updated: event.IRIChangeTypeUpdated,
+		Deleted: event.IRIChangeTypeDeleted,
+	}
+}
+
+// testPublisher builds a Publisher targeting url with near-zero backoff so retry
+// tests do not incur real delays.
+func testPublisher(t *testing.T, url string, enc Encoding, maxAttempts int) *Publisher {
+	t.Helper()
+	p, err := New(Config{URL: url, Encoding: enc, MaxAttempts: maxAttempts, Semantics: testSem()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	p.backoffBase = time.Millisecond
+	p.backoffMax = time.Millisecond
+	return p
+}
+
+func sampleEvent() *event.AasEvent {
+	return &event.AasEvent{
+		Type:      event.AasCreated,
+		AAS:       aastypes.NewAssetAdministrationShell("urn:aas:1", aastypes.NewAssetInformation(aastypes.AssetKindInstance)),
+		Timestamp: time.Unix(1700000000, 0).UTC(),
+	}
+}
+
+// capturedRequest records what the receiver saw.
+type capturedRequest struct {
+	method      string
+	contentType string
+	body        []byte
+}
+
+func TestPublishPostsIDTAPayloadAsJSON(t *testing.T) {
+	var got capturedRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.method = r.Method
+		got.contentType = r.Header.Get("Content-Type")
+		got.body, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	p := testPublisher(t, srv.URL, EncodingJSON, 1)
+	defer p.Close()
+
+	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if got.method != http.MethodPost {
+		t.Errorf("method = %q, want POST", got.method)
+	}
+	if got.contentType != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", got.contentType)
+	}
+	var payload event.IDTAEventPayload
+	if err := json.Unmarshal(got.body, &payload); err != nil {
+		t.Fatalf("posted body is not valid IDTA JSON: %v", err)
+	}
+	if payload.SourceSemanticID != event.IRIChangeTypeCreated {
+		t.Errorf("SourceSemanticID = %q, want created IRI", payload.SourceSemanticID)
+	}
+	if payload.ObservableReference != "urn:aas:1" {
+		t.Errorf("ObservableReference = %q, want %q", payload.ObservableReference, "urn:aas:1")
+	}
+}
+
+func TestPublishPostsIDTAPayloadAsJSONBlob(t *testing.T) {
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	p := testPublisher(t, srv.URL, EncodingJSONBlob, 1)
+	defer p.Close()
+
+	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil {
+		t.Fatalf("posted body is not valid JSON: %v", err)
+	}
+	payloadField, ok := raw["payload"]
+	if !ok {
+		t.Fatal("posted body has no \"payload\" field")
+	}
+	var blob struct {
+		ContentType string `json:"contentType"`
+		Value       string `json:"value"`
+	}
+	if err := json.Unmarshal(payloadField, &blob); err != nil {
+		t.Fatalf("payload field is not a Blob object: %v", err)
+	}
+	if blob.ContentType != "application/json" {
+		t.Errorf("payload.contentType = %q, want application/json", blob.ContentType)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(blob.Value)
+	if err != nil {
+		t.Fatalf("payload.value is not valid base64: %v", err)
+	}
+	var aasObj map[string]interface{}
+	if err := json.Unmarshal(decoded, &aasObj); err != nil {
+		t.Fatalf("decoded payload.value is not valid JSON: %v", err)
+	}
+	if aasObj["id"] != "urn:aas:1" {
+		t.Errorf("decoded payload id = %v, want %q", aasObj["id"], "urn:aas:1")
+	}
+}
+
+func TestPublishRetriesOn5xxThenSucceeds(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&calls, 1) < 3 {
+			w.WriteHeader(http.StatusServiceUnavailable) // 503 on attempts 1 and 2
+			return
+		}
+		w.WriteHeader(http.StatusOK) // succeed on attempt 3
+	}))
+	defer srv.Close()
+
+	p := testPublisher(t, srv.URL, EncodingJSON, 4)
+	defer p.Close()
+
+	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if n := atomic.LoadInt32(&calls); n != 3 {
+		t.Errorf("server saw %d requests, want 3 (2 retries then success)", n)
+	}
+}
+
+func TestPublishRetriesOn429(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&calls, 1) < 2 {
+			w.WriteHeader(http.StatusTooManyRequests) // 429 on first attempt
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	p := testPublisher(t, srv.URL, EncodingJSON, 3)
+	defer p.Close()
+
+	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if n := atomic.LoadInt32(&calls); n != 2 {
+		t.Errorf("server saw %d requests, want 2 (1 retry then success)", n)
+	}
+}
+
+func TestPublishDoesNotRetryOn4xx(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		w.WriteHeader(http.StatusBadRequest) // 400 → permanent
+	}))
+	defer srv.Close()
+
+	p := testPublisher(t, srv.URL, EncodingJSON, 4)
+	defer p.Close()
+
+	err := p.Publish(context.Background(), sampleEvent())
+	if err == nil {
+		t.Fatal("Publish returned nil, want a non-retryable error")
+	}
+	if !strings.Contains(err.Error(), "non-retryable status 400") {
+		t.Errorf("error = %v, want it to mention non-retryable status 400", err)
+	}
+	if n := atomic.LoadInt32(&calls); n != 1 {
+		t.Errorf("server saw %d requests, want 1 (4xx must not be retried)", n)
+	}
+}
+
+func TestPublishExhaustsRetries(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		w.WriteHeader(http.StatusServiceUnavailable) // always 503
+	}))
+	defer srv.Close()
+
+	p := testPublisher(t, srv.URL, EncodingJSON, 3)
+	defer p.Close()
+
+	err := p.Publish(context.Background(), sampleEvent())
+	if err == nil {
+		t.Fatal("Publish returned nil, want an exhausted-attempts error")
+	}
+	if !strings.Contains(err.Error(), "exhausted 3 attempts") {
+		t.Errorf("error = %v, want it to mention exhausted 3 attempts", err)
+	}
+	if n := atomic.LoadInt32(&calls); n != 3 {
+		t.Errorf("server saw %d requests, want 3 (== MaxAttempts)", n)
+	}
+}
+
+func TestPublishHonorsContextCancellation(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	p := testPublisher(t, srv.URL, EncodingJSON, 4)
+	defer p.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // already cancelled → Publish must abort without contacting the server
+
+	err := p.Publish(ctx, sampleEvent())
+	if err == nil {
+		t.Fatal("Publish returned nil, want a context-cancelled error")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want it to wrap context.Canceled", err)
+	}
+	if n := atomic.LoadInt32(&calls); n != 0 {
+		t.Errorf("server saw %d requests, want 0 (cancelled before any POST)", n)
+	}
+}
+
+func TestPublishJSONOmitsPayloadForDeletes(t *testing.T) {
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	p := testPublisher(t, srv.URL, EncodingJSON, 1)
+	defer p.Close()
+
+	deleteEvent := &event.AasEvent{
+		Type:      event.AasDeleted,
+		AAS:       aastypes.NewAssetAdministrationShell("urn:aas:1", nil),
+		Timestamp: time.Unix(1700000000, 0).UTC(),
+	}
+	if err := p.Publish(context.Background(), deleteEvent); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil {
+		t.Fatalf("posted body is not valid JSON: %v", err)
+	}
+	if _, ok := raw["payload"]; ok {
+		t.Error("payload field must be absent for delete events")
+	}
+}
+
+func TestNameIncludesURL(t *testing.T) {
+	p := testPublisher(t, "http://example.test/hook", EncodingJSON, 1)
+	if got := p.Name(); !strings.Contains(got, "http://example.test/hook") {
+		t.Errorf("Name() = %q, want it to include the target URL", got)
+	}
+}
+
+func TestNewRejectsInvalidConfig(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  Config
+		want string
+	}{
+		{"missing URL", Config{Encoding: EncodingJSON}, "Config.URL is required"},
+		{"unknown encoding", Config{URL: "http://x", Encoding: "xml"}, "unknown encoding"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := New(tc.cfg)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("New(%+v) error = %v, want it to contain %q", tc.cfg, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestNewAppliesDefaults(t *testing.T) {
+	p, err := New(Config{URL: "http://x", Semantics: testSem()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if p.maxAttempts != DefaultMaxAttempts {
+		t.Errorf("maxAttempts = %d, want default %d", p.maxAttempts, DefaultMaxAttempts)
+	}
+	if p.client.Timeout != DefaultTimeout {
+		t.Errorf("client.Timeout = %v, want default %v", p.client.Timeout, DefaultTimeout)
+	}
+}
+
+func TestLoadTimeout(t *testing.T) {
+	cases := []struct {
+		env  string
+		want time.Duration
+		err  bool
+	}{
+		{"", DefaultTimeout, false},
+		{"5s", 5 * time.Second, false},
+		{"  250ms  ", 250 * time.Millisecond, false},
+		{"0s", 0, true},
+		{"-1s", 0, true},
+		{"nope", 0, true},
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("env=%q", tc.env), func(t *testing.T) {
+			t.Setenv("SINK_HTTP_TIMEOUT", tc.env)
+			got, err := LoadTimeout()
+			if tc.err {
+				if err == nil {
+					t.Fatalf("LoadTimeout() = %v, want error", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("LoadTimeout() error = %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("LoadTimeout() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadMaxAttempts(t *testing.T) {
+	cases := []struct {
+		env  string
+		want int
+		err  bool
+	}{
+		{"", DefaultMaxAttempts, false},
+		{"1", 1, false},
+		{"  7 ", 7, false},
+		{"0", 0, true},
+		{"-3", 0, true},
+		{"abc", 0, true},
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("env=%q", tc.env), func(t *testing.T) {
+			t.Setenv("SINK_HTTP_MAX_ATTEMPTS", tc.env)
+			got, err := LoadMaxAttempts()
+			if tc.err {
+				if err == nil {
+					t.Fatalf("LoadMaxAttempts() = %v, want error", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("LoadMaxAttempts() error = %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("LoadMaxAttempts() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
