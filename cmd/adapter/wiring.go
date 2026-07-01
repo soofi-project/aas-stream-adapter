@@ -16,6 +16,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/aas"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/conceptdescription"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/submodel"
+	pgAAS "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/aas"
 )
 
 // newSource constructs the SourceAdapter selected by the configuration.
@@ -28,7 +29,7 @@ func newSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger
 	case config.SourceMongoDB:
 		return newMongoSource(ctx, cfg, logger)
 	case config.SourcePostgreSQL:
-		return nil, fmt.Errorf("source backend %q is not yet implemented", cfg.Type)
+		return newPostgresSource(ctx, cfg, logger)
 	default:
 		return nil, fmt.Errorf("unknown source backend %q", cfg.Type)
 	}
@@ -60,6 +61,20 @@ func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 		})
 	default:
 		return nil, fmt.Errorf("unknown source entity %q", cfg.Entity)
+	}
+}
+
+// newPostgresSource selects the PostgreSQL source adapter for the configured
+// AAS entity.
+func newPostgresSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger) (mirror.SourceAdapter, error) {
+	switch cfg.Entity {
+	case config.EntityAAS:
+		return pgAAS.New(ctx, pgAAS.Config{
+			URI:    cfg.URI,
+			Logger: logger,
+		})
+	default:
+		return nil, fmt.Errorf("postgres source only supports entity 'aas' for now; got %q", cfg.Entity)
 	}
 }
 

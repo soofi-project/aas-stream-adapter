@@ -26,7 +26,7 @@ import (
 //
 // SubmodelElement-level differential events (SME_CREATED / SME_UPDATED /
 // SME_DELETED) are intentionally not emitted here; they are deferred (cf. the
-// AAS adapter's deferral of SM_REF_* events, tracked under #49).
+// AAS adapter's deferral of SM_REF_* events, tracked under #86).
 func mapChangeEvent(raw bson.Raw) (event.Event, error) {
 	ce, err := cdc.DecodeChangeEvent(raw)
 	if err != nil {
