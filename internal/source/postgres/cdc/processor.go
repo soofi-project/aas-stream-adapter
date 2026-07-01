@@ -1,0 +1,117 @@
+package cdc
+
+import (
+	"log/slog"
+
+	"github.com/jackc/pglogrepl"
+)
+
+// MessageProcessor accumulates pgoutput messages into completed TxGroups.
+type MessageProcessor struct {
+	relations *RelationCache
+	Current   *TxGroup
+	log       *slog.Logger
+}
+
+func NewMessageProcessor(logger *slog.Logger) *MessageProcessor {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &MessageProcessor{
+		relations: NewRelationCache(),
+		log:       logger,
+	}
+}
+
+// Process handles one pglogrepl.Message and returns a completed TxGroup
+// when a CommitMessage finalises a transaction. Returns nil otherwise.
+func (p *MessageProcessor) Process(msg pglogrepl.Message) *TxGroup {
+	switch m := msg.(type) {
+	case *pglogrepl.RelationMessage:
+		p.relations.Add(m)
+
+	case *pglogrepl.BeginMessage:
+		p.Current = &TxGroup{
+			BeginLSN: m.FinalLSN,
+			XID:      m.Xid,
+			Tables:   make(map[string]bool),
+		}
+
+	case *pglogrepl.CommitMessage:
+		group := p.Current
+		if group == nil {
+			return nil
+		}
+		p.Current = nil
+		group.CommitLSN = m.CommitLSN
+		group.CommitTime = m.CommitTime
+		return group
+
+	case *pglogrepl.InsertMessage:
+		if p.Current == nil {
+			return nil
+		}
+		ch := p.parseChange(Insert, m.RelationID, m.Tuple)
+		if ch != nil {
+			p.Current.Changes = append(p.Current.Changes, *ch)
+			p.Current.Tables[ch.Table] = true
+		}
+
+	case *pglogrepl.UpdateMessage:
+		if p.Current == nil {
+			return nil
+		}
+		tuple := m.NewTuple
+		if tuple == nil {
+			tuple = m.OldTuple
+		}
+		ch := p.parseChange(Update, m.RelationID, tuple)
+		if ch != nil {
+			p.Current.Changes = append(p.Current.Changes, *ch)
+			p.Current.Tables[ch.Table] = true
+		}
+
+	case *pglogrepl.DeleteMessage:
+		if p.Current == nil {
+			return nil
+		}
+		ch := p.parseChange(Delete, m.RelationID, m.OldTuple)
+		if ch != nil {
+			p.Current.Changes = append(p.Current.Changes, *ch)
+			p.Current.Tables[ch.Table] = true
+		}
+	}
+	return nil
+}
+
+func (p *MessageProcessor) Relations() *RelationCache {
+	return p.relations
+}
+
+func (p *MessageProcessor) parseChange(ct ChangeType, relationID uint32, tuple *pglogrepl.TupleData) *Change {
+	if tuple == nil {
+		return nil
+	}
+	rel, ok := p.relations.Get(relationID)
+	if !ok {
+		p.log.Warn("cdc: unknown relation OID, skipping", "oid", relationID)
+		return nil
+	}
+
+	cols := make(map[string][]byte)
+	for i, col := range tuple.Columns {
+		if i >= len(rel.Columns) {
+			break
+		}
+		if col.DataType == pglogrepl.TupleDataTypeNull || col.DataType == pglogrepl.TupleDataTypeToast {
+			continue
+		}
+		cols[rel.Columns[i].Name] = col.Data
+	}
+
+	return &Change{
+		Type:    ct,
+		Table:   rel.Name,
+		Columns: cols,
+	}
+}

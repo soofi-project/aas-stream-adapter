@@ -19,8 +19,7 @@ type WalStreamer struct {
 	slotName    string
 	publication string
 	tables      []string
-	relations   *RelationCache
-	current     *TxGroup
+	processor   *MessageProcessor
 	log         *slog.Logger
 }
 
@@ -86,7 +85,7 @@ func NewWalStreamer(ctx context.Context, cfg WalStreamerConfig) (*WalStreamer, e
 		slotName:    cfg.SlotName,
 		publication: cfg.Publication,
 		tables:      cfg.Tables,
-		relations:   NewRelationCache(),
+		processor:   NewMessageProcessor(logger),
 		log:         logger,
 	}, nil
 }
@@ -210,99 +209,17 @@ func (s *WalStreamer) handleCopyData(ctx context.Context, data []byte, handler f
 }
 
 func (s *WalStreamer) handleMessage(ctx context.Context, msg pglogrepl.Message, handler func(TxGroup) error) error {
-	switch m := msg.(type) {
-	case *pglogrepl.RelationMessage:
-		s.relations.Add(m)
-
-	case *pglogrepl.BeginMessage:
-		s.current = &TxGroup{
-			BeginLSN: m.FinalLSN,
-			XID:      m.Xid,
-			Tables:   make(map[string]bool),
-		}
-
-	case *pglogrepl.CommitMessage:
-		group := s.current
-		if group == nil {
-			return nil
-		}
-		group.CommitLSN = m.CommitLSN
-		group.CommitTime = m.CommitTime
-		s.current = nil
-
-		if err := handler(*group); err != nil {
-			return fmt.Errorf("cdc: transaction handler: %w", err)
-		}
-
-	case *pglogrepl.InsertMessage:
-		if s.current == nil {
-			return nil
-		}
-		ch := s.parseChange(Insert, m.RelationID, m.Tuple)
-		if ch != nil {
-			s.current.Changes = append(s.current.Changes, *ch)
-			s.current.Tables[ch.Table] = true
-		}
-
-	case *pglogrepl.UpdateMessage:
-		if s.current == nil {
-			return nil
-		}
-		tuple := m.NewTuple
-		if tuple == nil {
-			tuple = m.OldTuple
-		}
-		ch := s.parseChange(Update, m.RelationID, tuple)
-		if ch != nil {
-			s.current.Changes = append(s.current.Changes, *ch)
-			s.current.Tables[ch.Table] = true
-		}
-
-	case *pglogrepl.DeleteMessage:
-		if s.current == nil {
-			return nil
-		}
-		ch := s.parseChange(Delete, m.RelationID, m.OldTuple)
-		if ch != nil {
-			s.current.Changes = append(s.current.Changes, *ch)
-			s.current.Tables[ch.Table] = true
-		}
+	group := s.processor.Process(msg)
+	if group != nil {
+		return handler(*group)
 	}
 	return nil
 }
 
-func (s *WalStreamer) parseChange(ct ChangeType, relationID uint32, tuple *pglogrepl.TupleData) *Change {
-	if tuple == nil {
-		return nil
-	}
-	rel, ok := s.relations.Get(relationID)
-	if !ok {
-		s.log.Warn("cdc: unknown relation OID, skipping", "oid", relationID)
-		return nil
-	}
-
-	cols := make(map[string][]byte)
-	for i, col := range tuple.Columns {
-		if i >= len(rel.Columns) {
-			break
-		}
-		if col.DataType == pglogrepl.TupleDataTypeNull || col.DataType == pglogrepl.TupleDataTypeToast {
-			continue
-		}
-		cols[rel.Columns[i].Name] = col.Data
-	}
-
-	return &Change{
-		Type:    ct,
-		Table:   rel.Name,
-		Columns: cols,
-	}
-}
-
 func (s *WalStreamer) sendStandbyUpdate(ctx context.Context) error {
 	var writePos pglogrepl.LSN
-	if s.current != nil {
-		writePos = s.current.BeginLSN
+	if s.processor.Current != nil {
+		writePos = s.processor.Current.BeginLSN
 	}
 	ssu := pglogrepl.StandbyStatusUpdate{
 		WALWritePosition: writePos,
