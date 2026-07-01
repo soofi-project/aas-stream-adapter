@@ -1,0 +1,93 @@
+# AAS Stream Adapter overlay — MongoDB -> HTTP REST (eventing).
+# Three adapter processes (aas / submodel / conceptdescription), each tailing a
+# BaSyx Java collection via change stream and POSTing IDTA events to the http-echo
+# receiver. Unlike the broker overlays this path is EVENTING, not mirroring:
+# fire-and-forget, no checkpoint store, no resume (SINK_TYPE=http runs the
+# eventing runner, not mirror.Run). The receiver is a bundled sink, so — like the
+# adapter services — it carries no compose profile and starts with the overlay.
+# Wired by `up.sh --source mongo --sink http`. Single builder (adapter-aas) +
+# two image-only services: one binary differs only by SOURCE_ENTITY.
+# Image tag is the git short SHA injected via ADAPTER_IMAGE_VERSION.
+
+name: aas-stream-adapter
+
+services:
+
+  # http-echo logs every received request (method, headers, body) as JSON to
+  # stdout — watch it with `docker logs -f aas-http-echo`. Host port 8089 also
+  # lets you curl it directly. It is the sink target the adapters POST to.
+  http-echo:
+    image: mendhak/http-https-echo:${HTTP_ECHO_VERSION}
+    hostname: http-echo
+    container_name: aas-http-echo
+    restart: unless-stopped
+    environment:
+      HTTP_PORT: "8080"
+    ports:
+      - "8089:8080"
+    networks:
+      - aas-network
+
+  adapter-aas:
+    build: ../..
+    image: aas-stream-adapter:${ADAPTER_IMAGE_VERSION}
+    container_name: aas-adapter-aas
+    restart: unless-stopped
+    environment:
+      SOURCE_TYPE: mongodb
+      SOURCE_ENTITY: aas
+      SOURCE_URI: ${MONGODB_URI}
+      SINK_TYPE: http
+      SINK_URL: http://http-echo:8080
+      # json+blob is also valid and is the most natural HTTP REST encoding.
+      PAYLOAD_ENCODING: json
+      LOG_LEVEL: info
+    depends_on:
+      mongo:
+        condition: service_healthy
+      # No checkpoint store to wait on; the adapter retries POSTs, so a plain
+      # started condition is enough (http-echo ships no healthcheck).
+      http-echo:
+        condition: service_started
+    networks:
+      - aas-network
+
+  adapter-submodel:
+    image: aas-stream-adapter:${ADAPTER_IMAGE_VERSION}
+    container_name: aas-adapter-submodel
+    restart: unless-stopped
+    environment:
+      SOURCE_TYPE: mongodb
+      SOURCE_ENTITY: submodel
+      SOURCE_URI: ${MONGODB_URI}
+      SINK_TYPE: http
+      SINK_URL: http://http-echo:8080
+      PAYLOAD_ENCODING: json
+      LOG_LEVEL: info
+    depends_on:
+      mongo:
+        condition: service_healthy
+      http-echo:
+        condition: service_started
+    networks:
+      - aas-network
+
+  adapter-conceptdescription:
+    image: aas-stream-adapter:${ADAPTER_IMAGE_VERSION}
+    container_name: aas-adapter-conceptdescription
+    restart: unless-stopped
+    environment:
+      SOURCE_TYPE: mongodb
+      SOURCE_ENTITY: conceptdescription
+      SOURCE_URI: ${MONGODB_URI}
+      SINK_TYPE: http
+      SINK_URL: http://http-echo:8080
+      PAYLOAD_ENCODING: json
+      LOG_LEVEL: info
+    depends_on:
+      mongo:
+        condition: service_healthy
+      http-echo:
+        condition: service_started
+    networks:
+      - aas-network

@@ -8,10 +8,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Without this, `docker compose down` resolves an empty (no profile active)
 # or partial config and leaves profile-gated containers running while only
 # removing containers not defined in the loaded file(s) as orphans.
-COMPOSE_FILES=(-f "$SCRIPT_DIR/docker-compose.yml" -f "$SCRIPT_DIR/docker-compose.adapter.mongo-kafka.yml")
+# The broker overlays (kafka/nats/mqtt) all reuse the same adapter container
+# names, so loading one is enough for --remove-orphans to reap the rest. The
+# http overlay adds a unique container (aas-http-echo), so it must be loaded
+# explicitly to be torn down cleanly rather than as an orphan.
+COMPOSE_FILES=(-f "$SCRIPT_DIR/docker-compose.yml" -f "$SCRIPT_DIR/docker-compose.adapter.mongo-kafka.yml" -f "$SCRIPT_DIR/docker-compose.adapter.mongo-http.yml")
 # Keep in sync with resolve_source()/resolve_sink() in up.sh — every profile
 # name accepted there must appear here too.
-PROFILES=(--profile aas-java-mongo --profile aas-go-postgres --profile aas-python-couchdb --profile nats --profile mqtt --profile kafka)
+PROFILES=(--profile aas-java-mongo --profile aas-go-postgres --profile aas-python-couchdb --profile nats --profile mqtt --profile kafka --profile http)
 
 # down never builds, so the real value doesn't matter — only silences
 # Compose's "variable not set" warning when interpolating the adapter image tag.
