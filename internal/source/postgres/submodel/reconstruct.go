@@ -1,0 +1,705 @@
+package submodel
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+
+	"github.com/FriedJannik/aas-go-sdk/jsonization"
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func readFullSubmodel(ctx context.Context, pool *pgxpool.Pool, smID string) (aastypes.ISubmodel, error) {
+	smMap, err := assembleSubmodelMap(ctx, pool, smID)
+	if err != nil {
+		return nil, err
+	}
+	return jsonization.SubmodelFromJsonable(smMap)
+}
+
+func assembleSubmodelMap(ctx context.Context, pool *pgxpool.Pool, smID string) (map[string]any, error) {
+	root := make(map[string]any)
+	root["modelType"] = "Submodel"
+	root["id"] = smID
+
+	if err := queryCoreSubmodel(ctx, pool, smID, root); err != nil {
+		return nil, err
+	}
+	if err := querySubmodelElements(ctx, pool, smID, root); err != nil {
+		return nil, err
+	}
+
+	return root, nil
+}
+
+type submodelRow struct {
+	ID                              int64
+	IDShort                         string
+	Category                        string
+	Kind                            int
+	DescriptionPayload              *string
+	DisplayNamePayload              *string
+	AdministrativeInformationPayload *string
+	EmbeddedDataSpecificationPayload *string
+	ExtensionsPayload               *string
+	QualifiersPayload               *string
+	SupplementalSemanticIDsPayload  *string
+}
+
+func queryCoreSubmodel(ctx context.Context, pool *pgxpool.Pool, smID string, root map[string]any) error {
+	row := pool.QueryRow(ctx, `
+		SELECT s.id, s.id_short, s.category, s.kind,
+			sp.description_payload,
+			sp.displayname_payload,
+			sp.administrative_information_payload,
+			sp.embedded_data_specification_payload,
+			sp.extensions_payload,
+			sp.qualifiers_payload,
+			sp.supplemental_semantic_ids_payload
+		FROM submodel s
+		LEFT JOIN submodel_payload sp ON sp.submodel_id = s.id
+		WHERE s.submodel_identifier = $1
+	`, smID)
+
+	var r submodelRow
+	if err := row.Scan(
+		&r.ID, &r.IDShort, &r.Category, &r.Kind,
+		&r.DescriptionPayload, &r.DisplayNamePayload,
+		&r.AdministrativeInformationPayload,
+		&r.EmbeddedDataSpecificationPayload,
+		&r.ExtensionsPayload,
+		&r.QualifiersPayload,
+		&r.SupplementalSemanticIDsPayload,
+	); err != nil {
+		return fmt.Errorf("query core submodel: %w", err)
+	}
+
+	setIfNotEmpty(root, "idShort", r.IDShort)
+	setIfNotEmpty(root, "category", r.Category)
+	setIfSet(root, "kind", modellingKindName(r.Kind))
+	setJSONBIfSet(root, "description", r.DescriptionPayload)
+	setJSONBIfSet(root, "displayName", r.DisplayNamePayload)
+	setJSONBIfSet(root, "administrativeInformation", r.AdministrativeInformationPayload)
+	setJSONBIfSet(root, "embeddedDataSpecifications", r.EmbeddedDataSpecificationPayload)
+	setJSONBIfSet(root, "extensions", r.ExtensionsPayload)
+	setJSONBIfSet(root, "qualifiers", r.QualifiersPayload)
+	setJSONBIfSet(root, "supplementalSemanticIds", r.SupplementalSemanticIDsPayload)
+
+	if err := querySubmodelSemanticID(ctx, pool, r.ID, root); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func querySubmodelSemanticID(ctx context.Context, pool *pgxpool.Pool, submodelDBID int64, root map[string]any) error {
+	row := pool.QueryRow(ctx, `
+		SELECT type FROM submodel_semantic_id_reference WHERE id = $1
+	`, submodelDBID)
+
+	var refType int
+	if err := row.Scan(&refType); err != nil {
+		return nil
+	}
+
+	keys, err := queryContextRefKeys(ctx, pool, "submodel_semantic_id_reference_key", submodelDBID)
+	if err != nil {
+		return err
+	}
+	ref := map[string]any{"type": referenceTypeName(refType), "keys": keys}
+	root["semanticId"] = ref
+	return nil
+}
+
+func queryContextRefKeys(ctx context.Context, pool *pgxpool.Pool, table string, refID int64) ([]any, error) {
+	rows, err := pool.Query(ctx, fmt.Sprintf(`
+		SELECT type, value FROM %s WHERE reference_id = $1 ORDER BY position
+	`, table), refID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var keys []any
+	for rows.Next() {
+		var kt, val string
+		if err := rows.Scan(&kt, &val); err != nil {
+			return nil, err
+		}
+		keys = append(keys, map[string]any{"type": kt, "value": val})
+	}
+	return keys, nil
+}
+
+func querySubmodelElements(ctx context.Context, pool *pgxpool.Pool, smID string, root map[string]any) error {
+	rows, err := pool.Query(ctx, `
+		SELECT se.id, se.id_short, se.category, se.model_type, se.position
+		FROM submodel_element se
+		WHERE se.submodel_id = (SELECT id FROM submodel WHERE submodel_identifier = $1)
+		  AND se.parent_sme_id IS NULL
+		ORDER BY se.position
+	`, smID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+
+	var elements []any
+	for rows.Next() {
+		var id int64
+		var idShort, category string
+		var modelType int
+		var position int
+		if err := rows.Scan(&id, &idShort, &category, &modelType, &position); err != nil {
+			continue
+		}
+		elem, err := buildElementMap(ctx, pool, id, aastypes.ModelType(modelType), idShort, category)
+		if err != nil {
+			continue
+		}
+		if elem != nil {
+			elements = append(elements, elem)
+		}
+	}
+
+	if len(elements) > 0 {
+		root["submodelElements"] = elements
+	}
+	return nil
+}
+
+func buildElementMap(ctx context.Context, pool *pgxpool.Pool, id int64, mt aastypes.ModelType, idShort, category string) (map[string]any, error) {
+	elem := make(map[string]any)
+	elem["idShort"] = idShort
+	if category != "" {
+		elem["category"] = category
+	}
+
+	var detailErr error
+	switch mt {
+	case aastypes.ModelTypeProperty:
+		elem["modelType"] = "Property"
+		detailErr = fillPropertyElement(ctx, pool, id, elem)
+	case aastypes.ModelTypeMultiLanguageProperty:
+		elem["modelType"] = "MultiLanguageProperty"
+		detailErr = fillMultiLanguageProperty(ctx, pool, id, elem)
+	case aastypes.ModelTypeRange:
+		elem["modelType"] = "Range"
+		detailErr = fillRangeElement(ctx, pool, id, elem)
+	case aastypes.ModelTypeFile:
+		elem["modelType"] = "File"
+		detailErr = fillFileElement(ctx, pool, id, elem)
+	case aastypes.ModelTypeBlob:
+		elem["modelType"] = "Blob"
+		detailErr = fillBlobElement(ctx, pool, id, elem)
+	case aastypes.ModelTypeReferenceElement:
+		elem["modelType"] = "ReferenceElement"
+		detailErr = fillReferenceElement(ctx, pool, id, elem)
+	case aastypes.ModelTypeRelationshipElement:
+		elem["modelType"] = "RelationshipElement"
+		detailErr = fillJSONBRelElement(ctx, pool, id, elem, "relationship_element")
+	case aastypes.ModelTypeAnnotatedRelationshipElement:
+		elem["modelType"] = "AnnotatedRelationshipElement"
+		detailErr = fillJSONBRelElement(ctx, pool, id, elem, "annotated_relationship_element")
+	case aastypes.ModelTypeEntity:
+		elem["modelType"] = "Entity"
+		detailErr = fillEntityElement(ctx, pool, id, elem)
+	case aastypes.ModelTypeBasicEventElement:
+		elem["modelType"] = "BasicEventElement"
+		detailErr = fillBasicEventElement(ctx, pool, id, elem)
+	case aastypes.ModelTypeOperation:
+		elem["modelType"] = "Operation"
+		detailErr = fillOperationElement(ctx, pool, id, elem)
+	case aastypes.ModelTypeCapability:
+		elem["modelType"] = "Capability"
+	case aastypes.ModelTypeSubmodelElementCollection:
+		elem["modelType"] = "SubmodelElementCollection"
+		detailErr = fillSubmodelElementCollection(ctx, pool, id, elem)
+	case aastypes.ModelTypeSubmodelElementList:
+		elem["modelType"] = "SubmodelElementList"
+		detailErr = fillSubmodelElementList(ctx, pool, id, elem)
+	default:
+		return nil, fmt.Errorf("unknown model_type %d for sme id %d", mt, id)
+	}
+	if detailErr != nil {
+		return nil, detailErr
+	}
+
+	fillElementPayload(ctx, pool, id, elem)
+	return elem, nil
+}
+
+func fillElementPayload(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) {
+	row := pool.QueryRow(ctx, `
+		SELECT description_payload, displayname_payload, extensions_payload,
+			embedded_data_specification_payload, qualifiers_payload
+		FROM submodel_element_payload
+		WHERE submodel_element_id = $1
+	`, id)
+
+	var description, displayName, extensions, embeddedDataSpecs, qualifiers *string
+	if err := row.Scan(&description, &displayName, &extensions, &embeddedDataSpecs, &qualifiers); err != nil {
+		return
+	}
+	setJSONBIfSet(elem, "description", description)
+	setJSONBIfSet(elem, "displayName", displayName)
+	setJSONBIfSet(elem, "extensions", extensions)
+	setJSONBIfSet(elem, "embeddedDataSpecifications", embeddedDataSpecs)
+	setJSONBIfSet(elem, "qualifiers", qualifiers)
+
+	var refType int
+	if err := pool.QueryRow(ctx, `
+		SELECT type FROM submodel_element_semantic_id_reference WHERE id = $1
+	`, id).Scan(&refType); err != nil {
+		return
+	}
+	keys, err := queryContextRefKeys(ctx, pool, "submodel_element_semantic_id_reference_key", id)
+	if err != nil || len(keys) == 0 {
+		return
+	}
+	elem["semanticId"] = map[string]any{"type": referenceTypeName(refType), "keys": keys}
+}
+
+func fillPropertyElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
+	row := pool.QueryRow(ctx, `
+		SELECT value_type, value_text, value_num, value_bool,
+			value_time, value_date, value_datetime
+		FROM property_element WHERE id = $1
+	`, id)
+
+	var valueType int
+	var valueText, valueTime, valueDate, valueDatetime *string
+	var valueNum *float64
+	var valueBool *bool
+	if err := row.Scan(&valueType, &valueText, &valueNum, &valueBool,
+		&valueTime, &valueDate, &valueDatetime); err != nil {
+		return err
+	}
+
+	elem["valueType"] = xsdTypeName(valueType)
+	setIfNotNil(elem, "value", coalesceStr(valueText, formatFloat(valueNum), formatBool(valueBool), valueTime, valueDate, valueDatetime))
+	return nil
+}
+
+func fillMultiLanguageProperty(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
+	rows, err := pool.Query(ctx, `
+		SELECT language, text FROM multilanguage_property_value
+		WHERE submodel_element_id = $1 ORDER BY id
+	`, id)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	var values []any
+	for rows.Next() {
+		var lang, text string
+		if err := rows.Scan(&lang, &text); err != nil {
+			continue
+		}
+		values = append(values, map[string]any{"language": lang, "text": text})
+	}
+	if len(values) > 0 {
+		elem["value"] = values
+	}
+	return nil
+}
+
+func fillRangeElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
+	row := pool.QueryRow(ctx, `
+		SELECT value_type, min_text, min_num, min_time, min_date, min_datetime,
+			max_text, max_num, max_time, max_date, max_datetime
+		FROM range_element WHERE id = $1
+	`, id)
+
+	var valueType int
+	var minText, maxText, minTime, maxTime, minDate, maxDate, minDatetime, maxDatetime *string
+	var minNum, maxNum *float64
+	if err := row.Scan(&valueType, &minText, &minNum, &minTime, &minDate, &minDatetime,
+		&maxText, &maxNum, &maxTime, &maxDate, &maxDatetime); err != nil {
+		return err
+	}
+
+	elem["valueType"] = xsdTypeName(valueType)
+	setIfNotNil(elem, "min", coalesceStr(minText, formatFloat(minNum), minTime, minDate, minDatetime))
+	setIfNotNil(elem, "max", coalesceStr(maxText, formatFloat(maxNum), maxTime, maxDate, maxDatetime))
+	return nil
+}
+
+func fillFileElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
+	row := pool.QueryRow(ctx, `SELECT content_type, value FROM file_element WHERE id = $1`, id)
+	var contentType, value *string
+	if err := row.Scan(&contentType, &value); err != nil {
+		return err
+	}
+	setIfNotNil(elem, "contentType", contentType)
+	setIfNotNil(elem, "value", value)
+	return nil
+}
+
+func fillBlobElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
+	row := pool.QueryRow(ctx, `SELECT content_type, value FROM blob_element WHERE id = $1`, id)
+	var contentType string
+	var value []byte
+	if err := row.Scan(&contentType, &value); err != nil {
+		return err
+	}
+	elem["contentType"] = contentType
+	if len(value) > 0 {
+		elem["value"] = base64.StdEncoding.EncodeToString(value)
+	}
+	return nil
+}
+
+func fillReferenceElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
+	row := pool.QueryRow(ctx, `SELECT value FROM reference_element WHERE id = $1`, id)
+	var value *string
+	if err := row.Scan(&value); err != nil {
+		return err
+	}
+	if value != nil && *value != "" {
+		var ref map[string]any
+		if err := json.Unmarshal([]byte(*value), &ref); err == nil {
+			elem["value"] = ref
+		}
+	}
+	return nil
+}
+
+func fillJSONBRelElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any, table string) error {
+	row := pool.QueryRow(ctx, fmt.Sprintf(`
+		SELECT first, second FROM %s WHERE id = $1
+	`, table), id)
+
+	var first, second *string
+	if err := row.Scan(&first, &second); err != nil {
+		return err
+	}
+	if first != nil && *first != "" {
+		var ref map[string]any
+		if json.Unmarshal([]byte(*first), &ref) == nil {
+			elem["first"] = ref
+		}
+	}
+	if second != nil && *second != "" {
+		var ref map[string]any
+		if json.Unmarshal([]byte(*second), &ref) == nil {
+			elem["second"] = ref
+		}
+	}
+	return nil
+}
+
+func fillEntityElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
+	row := pool.QueryRow(ctx, `
+		SELECT entity_type, global_asset_id, specific_asset_ids
+		FROM entity_element WHERE id = $1
+	`, id)
+
+	var entityType int
+	var globalAssetID *string
+	var specificAssetIDs *string
+	if err := row.Scan(&entityType, &globalAssetID, &specificAssetIDs); err != nil {
+		return err
+	}
+
+	elem["entityType"] = entityTypeName(entityType)
+	setIfNotNil(elem, "globalAssetId", globalAssetID)
+	if specificAssetIDs != nil && *specificAssetIDs != "" {
+		var ids []any
+		if json.Unmarshal([]byte(*specificAssetIDs), &ids) == nil {
+			elem["specificAssetIds"] = ids
+		}
+	}
+	return nil
+}
+
+func fillBasicEventElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
+	row := pool.QueryRow(ctx, `
+		SELECT observed, direction, state, message_topic, message_broker
+		FROM basic_event_element WHERE id = $1
+	`, id)
+
+	var observed, messageBroker *string
+	var direction, state int
+	var messageTopic *string
+	if err := row.Scan(&observed, &direction, &state, &messageTopic, &messageBroker); err != nil {
+		return err
+	}
+
+	if observed != nil && *observed != "" {
+		var ref map[string]any
+		if json.Unmarshal([]byte(*observed), &ref) == nil {
+			elem["observed"] = ref
+		}
+	}
+	elem["direction"] = basicEventDirectionName(direction)
+	elem["state"] = basicEventStateName(state)
+	setIfNotNil(elem, "messageTopic", messageTopic)
+	if messageBroker != nil && *messageBroker != "" {
+		var broker map[string]any
+		if json.Unmarshal([]byte(*messageBroker), &broker) == nil {
+			elem["messageBroker"] = broker
+		}
+	}
+	return nil
+}
+
+func fillOperationElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
+	row := pool.QueryRow(ctx, `
+		SELECT input_variables, output_variables, inoutput_variables
+		FROM operation_element WHERE id = $1
+	`, id)
+
+	var input, output, inoutput *string
+	if err := row.Scan(&input, &output, &inoutput); err != nil {
+		return err
+	}
+	setJSONBIfSet(elem, "inputVariables", input)
+	setJSONBIfSet(elem, "outputVariables", output)
+	setJSONBIfSet(elem, "inoutputVariables", inoutput)
+	return nil
+}
+
+func fillSubmodelElementList(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
+	row := pool.QueryRow(ctx, `
+		SELECT order_relevant, type_value_list_element, value_type_list_element, semantic_id_list_element
+		FROM submodel_element_list WHERE id = $1
+	`, id)
+
+	var orderRelevant bool
+	var typeVal, valueTypeVal int
+	var semanticIDList *string
+	if err := row.Scan(&orderRelevant, &typeVal, &valueTypeVal, &semanticIDList); err != nil {
+		return err
+	}
+
+	if orderRelevant {
+		elem["orderRelevant"] = true
+	}
+	elem["typeValueListElement"] = xsdTypeName(typeVal)
+	if semanticIDList != nil && *semanticIDList != "" {
+		var ref map[string]any
+		if json.Unmarshal([]byte(*semanticIDList), &ref) == nil {
+			elem["semanticIdListElement"] = ref
+		}
+	}
+	return nil
+}
+
+func fillSubmodelElementCollection(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
+	children, err := queryChildElements(ctx, pool, id)
+	if err != nil {
+		return err
+	}
+	if len(children) > 0 {
+		elem["value"] = children
+	}
+	return nil
+}
+
+func queryChildElements(ctx context.Context, pool *pgxpool.Pool, parentID int64) ([]any, error) {
+	rows, err := pool.Query(ctx, `
+		SELECT se.id, se.id_short, se.category, se.model_type
+		FROM submodel_element se
+		WHERE se.parent_sme_id = $1
+		ORDER BY se.position
+	`, parentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var children []any
+	for rows.Next() {
+		var id int64
+		var idShort, category string
+		var modelType int
+		if err := rows.Scan(&id, &idShort, &category, &modelType); err != nil {
+			continue
+		}
+		elem, err := buildElementMap(ctx, pool, id, aastypes.ModelType(modelType), idShort, category)
+		if err != nil {
+			continue
+		}
+		if elem != nil {
+			children = append(children, elem)
+		}
+	}
+	return children, nil
+}
+
+func modellingKindName(kind int) string {
+	switch kind {
+	case 0:
+		return "Template"
+	case 1:
+		return "Instance"
+	default:
+		return "Instance"
+	}
+}
+
+func entityTypeName(t int) string {
+	switch t {
+	case 0:
+		return "CoManagedEntity"
+	case 1:
+		return "SelfManagedEntity"
+	default:
+		return "SelfManagedEntity"
+	}
+}
+
+func basicEventDirectionName(d int) string {
+	switch d {
+	case 0:
+		return "input"
+	case 1:
+		return "output"
+	default:
+		return "output"
+	}
+}
+
+func basicEventStateName(s int) string {
+	switch s {
+	case 0:
+		return "on"
+	case 1:
+		return "off"
+	default:
+		return "on"
+	}
+}
+
+func referenceTypeName(t int) string {
+	switch t {
+	case 0:
+		return "ExternalReference"
+	case 1:
+		return "ModelReference"
+	default:
+		return "ModelReference"
+	}
+}
+
+func xsdTypeName(valueType int) string {
+	switch valueType {
+	case 1:
+		return "xs:anyURI"
+	case 2:
+		return "xs:base64Binary"
+	case 3:
+		return "xs:boolean"
+	case 4:
+		return "xs:byte"
+	case 5:
+		return "xs:date"
+	case 6:
+		return "xs:dateTime"
+	case 7:
+		return "xs:decimal"
+	case 8:
+		return "xs:double"
+	case 9:
+		return "xs:duration"
+	case 10:
+		return "xs:float"
+	case 11:
+		return "xs:gDay"
+	case 12:
+		return "xs:gMonth"
+	case 13:
+		return "xs:gMonthDay"
+	case 14:
+		return "xs:gYear"
+	case 15:
+		return "xs:gYearMonth"
+	case 16:
+		return "xs:int"
+	case 17:
+		return "xs:integer"
+	case 18:
+		return "xs:long"
+	case 19:
+		return "xs:negativeInteger"
+	case 20:
+		return "xs:nonNegativeInteger"
+	case 21:
+		return "xs:nonPositiveInteger"
+	case 22:
+		return "xs:positiveInteger"
+	case 23:
+		return "xs:short"
+	case 24:
+		return "xs:string"
+	case 25:
+		return "xs:time"
+	case 26:
+		return "xs:unsignedByte"
+	case 27:
+		return "xs:unsignedInt"
+	case 28:
+		return "xs:unsignedLong"
+	case 29:
+		return "xs:unsignedShort"
+	default:
+		return "xs:string"
+	}
+}
+
+func setIfNotEmpty(m map[string]any, key, val string) {
+	if val != "" {
+		m[key] = val
+	}
+}
+
+func setIfSet(m map[string]any, key string, val any) {
+	if val != nil {
+		m[key] = val
+	}
+}
+
+func setIfNotNil(m map[string]any, key string, val *string) {
+	if val != nil {
+		m[key] = *val
+	}
+}
+
+func setJSONBIfSet(m map[string]any, key string, payload *string) {
+	if payload == nil || *payload == "" || *payload == "null" {
+		return
+	}
+	var val any
+	if err := json.Unmarshal([]byte(*payload), &val); err == nil {
+		m[key] = val
+	}
+}
+
+func coalesceStr(ptrs ...*string) *string {
+	for _, p := range ptrs {
+		if p != nil {
+			return p
+		}
+	}
+	return nil
+}
+
+func formatFloat(f *float64) *string {
+	if f == nil {
+		return nil
+	}
+	s := fmt.Sprintf("%v", *f)
+	return &s
+}
+
+func formatBool(b *bool) *string {
+	if b == nil {
+		return nil
+	}
+	s := fmt.Sprintf("%t", *b)
+	return &s
+}

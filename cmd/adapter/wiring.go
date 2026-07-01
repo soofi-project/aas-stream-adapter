@@ -17,6 +17,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/conceptdescription"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/submodel"
 	pgAAS "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/aas"
+	pgSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
 )
 
 // newSource constructs the SourceAdapter selected by the configuration.
@@ -73,8 +74,13 @@ func newPostgresSource(ctx context.Context, cfg config.SourceConfig, logger *slo
 			URI:    cfg.URI,
 			Logger: logger,
 		})
+	case config.EntitySubmodel:
+		return pgSubmodel.New(ctx, pgSubmodel.Config{
+			URI:    cfg.URI,
+			Logger: logger,
+		})
 	default:
-		return nil, fmt.Errorf("postgres source only supports entity 'aas' for now; got %q", cfg.Entity)
+		return nil, fmt.Errorf("postgres source only supports entity 'aas' and 'submodel' for now; got %q", cfg.Entity)
 	}
 }
 
