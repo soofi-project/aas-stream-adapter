@@ -2,6 +2,7 @@ package submodel
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 
@@ -215,6 +216,7 @@ func buildElementMap(ctx context.Context, pool *pgxpool.Pool, id int64, mt aasty
 		elem["modelType"] = "Capability"
 	case aastypes.ModelTypeSubmodelElementCollection:
 		elem["modelType"] = "SubmodelElementCollection"
+		detailErr = fillSubmodelElementCollection(ctx, pool, id, elem)
 	case aastypes.ModelTypeSubmodelElementList:
 		elem["modelType"] = "SubmodelElementList"
 		detailErr = fillSubmodelElementList(ctx, pool, id, elem)
@@ -346,7 +348,7 @@ func fillBlobElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map
 	}
 	elem["contentType"] = contentType
 	if len(value) > 0 {
-		elem["value"] = string(value)
+		elem["value"] = base64.StdEncoding.EncodeToString(value)
 	}
 	return nil
 }
@@ -471,7 +473,7 @@ func fillSubmodelElementList(ctx context.Context, pool *pgxpool.Pool, id int64, 
 	var typeVal, valueTypeVal int
 	var semanticIDList *string
 	if err := row.Scan(&orderRelevant, &typeVal, &valueTypeVal, &semanticIDList); err != nil {
-		return nil
+		return err
 	}
 
 	if orderRelevant {
@@ -485,6 +487,48 @@ func fillSubmodelElementList(ctx context.Context, pool *pgxpool.Pool, id int64, 
 		}
 	}
 	return nil
+}
+
+func fillSubmodelElementCollection(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
+	children, err := queryChildElements(ctx, pool, id)
+	if err != nil {
+		return err
+	}
+	if len(children) > 0 {
+		elem["value"] = children
+	}
+	return nil
+}
+
+func queryChildElements(ctx context.Context, pool *pgxpool.Pool, parentID int64) ([]any, error) {
+	rows, err := pool.Query(ctx, `
+		SELECT se.id, se.id_short, se.category, se.model_type
+		FROM submodel_element se
+		WHERE se.parent_sme_id = $1
+		ORDER BY se.position
+	`, parentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var children []any
+	for rows.Next() {
+		var id int64
+		var idShort, category string
+		var modelType int
+		if err := rows.Scan(&id, &idShort, &category, &modelType); err != nil {
+			continue
+		}
+		elem, err := buildElementMap(ctx, pool, id, aastypes.ModelType(modelType), idShort, category)
+		if err != nil {
+			continue
+		}
+		if elem != nil {
+			children = append(children, elem)
+		}
+	}
+	return children, nil
 }
 
 func modellingKindName(kind int) string {

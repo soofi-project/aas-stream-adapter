@@ -19,7 +19,7 @@ import (
 const DefaultSlotName = "aas_stream_adapter_submodel"
 const DefaultPublicationName = "aas_stream_adapter_submodel_pub"
 
-var monitoredTables = []string{"submodel", "submodel_payload", "submodel_semantic_id_reference", "submodel_qualifier"}
+var monitoredTables = []string{"submodel", "submodel_payload", "submodel_semantic_id_reference"}
 
 const SourceName = "postgresql-submodel-repo"
 
