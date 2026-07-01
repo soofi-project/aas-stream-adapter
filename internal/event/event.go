@@ -1,5 +1,5 @@
 // Package event defines the core event model used by all source adapters
-// (MongoDB, CouchDB, PostgreSQL) and the internal representation from which
+// (MongoDB, PostgreSQL) and the internal representation from which
 // the IDTA wire-format payload is derived.
 //
 // The types in this package are adapter-internal. Publishing to a message

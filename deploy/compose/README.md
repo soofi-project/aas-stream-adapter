@@ -23,9 +23,6 @@ combined via the [`up.sh`](up.sh) wrapper.
 # PostgreSQL + BaSyx Go Components → Kafka
 ./up.sh --source postgresql --sink kafka
 
-# CouchDB + BaSyx Python SDK Server → MQTT  (infrastructure only — no couchdb adapter yet)
-./up.sh --source couchdb --sink mqtt
-
 # Stop everything
 ./down.sh
 
@@ -45,10 +42,9 @@ Aliases are accepted by `--source` for convenience.
 |---------------------|-------------------------------------------------|------------|----------------------------|-------------------|
 | `aas-java-mongo`    | `java-mongo`, `java`, `mongo`                   | MongoDB    | BaSyx Java V2              | ready             |
 | `aas-go-postgres`   | `go-postgres`, `go`, `postgresql`, `postgres`   | PostgreSQL | BaSyx Go Components (RC)   | preview           |
-| `aas-python-couchdb`| `python-couchdb`, `python`, `couchdb`           | CouchDB    | BaSyx Python SDK Server    | preview (see #52) |
 
 > **Status key:** *ready* — fully functional. *preview* — runs but gaps exist
-> (see notes below). *preview (see #52)* — see task #52 for follow-up.
+> (see notes below).
 
 ### Notes on the preview profiles
 
@@ -57,13 +53,6 @@ Aliases are accepted by `--source` for convenience.
   `basyxconfigurationservice-go`, single `aasenvironment-go` service with
   integrated registries/discovery). Will move to *ready* once 1.0 final is
   released.
-- **`aas-python-couchdb`** ships the BaSyx Python SDK Server alongside
-  CouchDB. Note that the official Docker image currently serves AAS/Submodel
-  data from a LocalFileBackend (JSON files under `/storage`), **not** from
-  CouchDB itself. The CouchDB container is provided so adapter source-side
-  tests against CouchDB `_changes` are possible, but it is not auto-populated
-  by the BaSyx Python server today. Resolving this gap (custom entrypoint,
-  sidecar, alternative runtime) is tracked in task #52.
 
 ## Sinks
 
@@ -83,7 +72,7 @@ which just logs every POST) is bundled in the `mongo-http` adapter overlay, so
 ## Services and Ports
 
 Port ranges are chosen so that all source profiles can run in parallel without
-collisions (Java `8xxx`, Go `809x`, Python `807x`, infra `27017/5432/5984`).
+collisions (Java `8xxx`, Go `809x`, infra `27017/5432`).
 
 | Profile             | Service                  | Port  | Web UI / Endpoint                                |
 |---------------------|--------------------------|-------|--------------------------------------------------|
@@ -95,8 +84,6 @@ collisions (Java `8xxx`, Go `809x`, Python `807x`, infra `27017/5432/5984`).
 |                     | MongoDB                  | 27017 | mongo-express → http://localhost:8084            |
 | `aas-go-postgres`   | AAS Environment (Go)     | 8091  | http://localhost:8091                            |
 |                     | PostgreSQL               | 5432  | Adminer → http://localhost:8085                   |
-| `aas-python-couchdb`| BaSyx Python Server       | 8071  | http://localhost:8071/api/v3.0/                   |
-|                     | CouchDB                  | 5984  | Fauxton → http://localhost:5984/_utils            |
 | `nats`              | NATS                     | 4222  | Monitoring → http://localhost:8222                |
 | `mqtt`              | Mosquitto                | 1883  | WebSocket → localhost:9001                        |
 | `kafka`             | Kafka                    | 9093  | AKHQ → http://localhost:8086                      |
@@ -114,7 +101,6 @@ extra configuration needed.
 |----------------|---------------------|------|------------------------------------------|
 | mongo-express  | `aas-java-mongo`    | 8084 | read from `.env` (`MONGODB_ROOT_*`)      |
 | Adminer        | `aas-go-postgres`   | 8085 | enter on login page (system: PostgreSQL) |
-| Fauxton        | `aas-python-couchdb`| 5984 | read from `.env` (`COUCHDB_USER/PASSWORD`) |
 | AKHQ           | `kafka`             | 8086 | none (read-only browse)                  |
 
 **Adminer login:** select "PostgreSQL" as system, use `postgresql` as server,
@@ -124,9 +110,9 @@ and the credentials from `.env` (`POSTGRES_USER` / `POSTGRES_PASSWORD`).
 
 AASX files placed in the [`aasx/`](aasx) directory are automatically mounted
 into the BaSyx Java AAS Environment (`aas-java-mongo` profile) and loaded on
-startup. The Go and Python profiles do not yet consume this directory — see
-task #52 for the Python profile and the BaSyx Go `GENERAL_AAS_PRECONFIG_PATHS`
-environment variable for manual Go-side preconfiguration.
+startup. The Go profile consumes them via the BaSyx Go
+`GENERAL_AAS_PRECONFIG_PATHS` environment variable for manual Go-side
+preconfiguration.
 
 ## Submodel Service
 
@@ -185,8 +171,7 @@ single base file transparently pulls in the whole stack.
 |---------------------------------------|-----------------------------------------------------------------|
 | `docker-compose.yml`                  | Root: `name`, the `include` list, and the `aas-network` network  |
 | `docker-compose.database.mongo.yml`   | MongoDB + BaSyx Java V2 + mongo-express (`aas-java-mongo`)        |
-| `docker-compose.database.go.yml`      | PostgreSQL + BaSyx Go Components + Adminer (`aas-go-postgres`)    |
-| `docker-compose.database.couchdb.yml` | CouchDB + BaSyx Python SDK Server (`aas-python-couchdb`)          |
+| `docker-compose.database.postgres.yml` | PostgreSQL + BaSyx Go Components + Adminer (`aas-go-postgres`)    |
 | `docker-compose.broker.nats.yml`      | NATS (`nats`)                                                     |
 | `docker-compose.broker.mqtt.yml`      | Mosquitto + MQTTUI (`mqtt`)                                       |
 | `docker-compose.broker.kafka.yml`     | Kafka + AKHQ (`kafka`)                                            |

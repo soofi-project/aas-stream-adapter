@@ -19,7 +19,7 @@ import (
 )
 
 // Checkpoint is an opaque, backend-specific position marker in a change stream
-// (MongoDB resume token, PostgreSQL LSN, CouchDB update_seq). The Publisher and
+// (MongoDB resume token, PostgreSQL LSN). The Publisher and
 // CheckpointStore treat it as an opaque blob and never interpret its contents.
 type Checkpoint []byte
 

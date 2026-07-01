@@ -6,11 +6,11 @@ A lightweight event bridge that taps into database change streams of Asset Admin
 
 AAS reference implementations (e.g. BaSyx) persist their data in document or relational databases. When AAS elements are created, updated, or deleted, the underlying database records the change — but application-level events can lose ordering guarantees under concurrent writes or horizontal scaling.
 
-`aas-stream-adapter` solves this by attaching directly to the database change stream (MongoDB Change Streams, CouchDB `_changes` feed, PostgreSQL WAL). Changes are captured in database-guaranteed order and published to a configurable message broker.
+`aas-stream-adapter` solves this by attaching directly to the database change stream (MongoDB Change Streams, PostgreSQL WAL). Changes are captured in database-guaranteed order and published to a configurable message broker.
 
 ```
 MongoDB        ─┐
-CouchDB        ├─→  aas-stream-adapter  ─→  NATS / MQTT / Kafka
+                ├─→  aas-stream-adapter  ─→  NATS / MQTT / Kafka
 PostgreSQL     ┘
 ```
 
@@ -21,10 +21,9 @@ This enables downstream consumers — such as a Neo4j graph mirror — to mainta
 | Source     | Mechanism                  | AAS Backend         |
 |------------|----------------------------|---------------------|
 | MongoDB    | Change Streams (oplog)     | BaSyx Java/Go       |
-| CouchDB    | `_changes` feed            | BaSyx Python        |
 | PostgreSQL | Logical replication (WAL)  | BaSyx Go services   |
 
-BaSyx .NET ([eclipse-basyx/basyx-dotnet](https://github.com/eclipse-basyx/basyx-dotnet)) is intentionally not supported: it only implements AAS API v1 (one major version behind the v3 stack used everywhere else in this project) and ships no MongoDB-backed persistence, so there is no change stream for an adapter to listen to.
+BaSyx .NET ([eclipse-basyx/basyx-dotnet](https://github.com/eclipse-basyx/basyx-dotnet)) is intentionally not supported: it only implements AAS API v1 (one major version behind the v3 stack used everywhere else in this project) and ships no MongoDB-backed persistence, so there is no change stream for an adapter to listen to. BaSyx Python is also not supported: its server exposes only AAS and Submodel repositories (no ConceptDescription repository) and serves from a LocalFileBackend rather than a CouchDB backing store, so there is no populated `_changes` feed for an adapter to observe.
 
 ## Supported Sinks
 
@@ -44,7 +43,7 @@ the process refuses to start on an invalid configuration.
 
 | Variable            | Required | Default       | Description                                                                 |
 |---------------------|----------|---------------|-----------------------------------------------------------------------------|
-| `SOURCE_TYPE`       | yes      | —             | Backend database: `mongodb`, `couchdb` or `postgresql`.                     |
+| `SOURCE_TYPE`       | yes      | —             | Backend database: `mongodb` or `postgresql`.                               |
 | `SOURCE_ENTITY`     | yes      | —             | AAS entity to watch: `aas`, `submodel` or `conceptdescription`.             |
 | `SOURCE_URI`        | yes      | —             | Backend connection string (e.g. `mongodb://user:pass@host:27017/db`).       |
 | `SOURCE_DATABASE`   | no       | derived       | Database name. Empty: derived from the URI / source default.                |

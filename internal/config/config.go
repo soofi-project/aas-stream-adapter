@@ -19,7 +19,6 @@ type SourceType string
 
 const (
 	SourceMongoDB    SourceType = "mongodb"
-	SourceCouchDB    SourceType = "couchdb"
 	SourcePostgreSQL SourceType = "postgresql"
 )
 
@@ -68,7 +67,7 @@ type Config struct {
 
 // SourceConfig configures the database change-stream source.
 type SourceConfig struct {
-	// Type selects the backend (mongodb / couchdb / postgresql). Required.
+	// Type selects the backend (mongodb / postgresql). Required.
 	Type SourceType
 	// Entity selects which AAS entity to watch (aas / submodel /
 	// conceptdescription). Required.
@@ -151,11 +150,11 @@ func Load() (*Config, error) {
 // validate checks required fields and enum values.
 func (c *Config) validate() error {
 	switch c.Source.Type {
-	case SourceMongoDB, SourceCouchDB, SourcePostgreSQL:
+	case SourceMongoDB, SourcePostgreSQL:
 	case "":
 		return fmt.Errorf("config: SOURCE_TYPE is required")
 	default:
-		return fmt.Errorf("config: invalid SOURCE_TYPE %q (want mongodb, couchdb or postgresql)", c.Source.Type)
+		return fmt.Errorf("config: invalid SOURCE_TYPE %q (want mongodb or postgresql)", c.Source.Type)
 	}
 	switch c.Source.Entity {
 	case EntityAAS, EntitySubmodel, EntityConceptDescription:
