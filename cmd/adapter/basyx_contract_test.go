@@ -191,7 +191,7 @@ func runBasyxContractCase(ctx context.Context, t *testing.T, c basyxEntityCase, 
 	verifyNormalizedElements(t, entity)
 
 	// Verify the real document shape BaSyx persists, confirming the cdc decode
-	// assumptions hold against a live BaSyx server (see TODO(#49) in cdc.go).
+	// assumptions hold against a live BaSyx server (see TODO(#86) in cdc.go).
 	verifyPersistedShape(ctx, t, mongoURI, c.collName, c.entityID)
 }
 
@@ -240,7 +240,7 @@ func verifyPersistedShape(ctx context.Context, t *testing.T, mongoURI, collName,
 	}
 
 	// AAS payload at the document root (idShort), not nested under a custom
-	// field — resolves the payload-nesting concern behind TODO(#49) in cdc.go.
+	// field — resolves the payload-nesting concern behind TODO(#86) in cdc.go.
 	if idShort, _ := doc["idShort"].(string); idShort == "" {
 		t.Errorf("persisted %s document has no idShort at root — payload may be nested", collName)
 	}

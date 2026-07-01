@@ -1,4 +1,4 @@
-// Package postgres will host the BaSyx Go Components / PostgreSQL change-data-
+// Package postgres hosts the BaSyx Go Components / PostgreSQL change-data-
 // capture source adapters — the AAS (#17), Submodel (#18) and
 // ConceptDescription (#19) listeners, plus the BasicEventElement scanner
 // (#37) — built on PostgreSQL logical replication (pgoutput) consumed via
@@ -19,10 +19,17 @@
 //     default`. For aas/submodel/submodel_element that PK is the surrogate
 //     bigint, not the business identifier, so the listener must map it back
 //     (surrogate→identifier cache, or `REPLICA IDENTITY FULL`/USING INDEX).
+//
+// # Implemented adapters
+//
+//   - postgres/aas: AAS repository WAL listener (#17) — implemented.
+//   - postgres/submodel: Submodel repository WAL listener (#18) — planned.
+//   - postgres/conceptdescription: ConceptDescription (#19) — planned.
+//   - postgres/cdc: shared pgoutput decoding and transaction grouping.
 package postgres
 
 import (
-	// Pinned for the upcoming WAL listener (#17/#18/#19/#37); see package doc.
+	// Pinned for the WAL listeners; see package doc.
 	_ "github.com/jackc/pglogrepl"
 	_ "github.com/jackc/pgx/v5"
 )

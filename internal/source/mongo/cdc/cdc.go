@@ -86,7 +86,7 @@ var reservedKeys = map[string]struct{}{
 //
 // The real BaSyx aas-environment contract test (#66) confirmed BaSyx persists
 // the AAS payload at the document root (no custom-field wrapping), so the
-// earlier payload-nesting concern that drove TODO(#49) does not arise.
+// earlier payload-nesting concern that drove TODO(#86) does not arise.
 func DecodeDocument(doc bson.Raw) (map[string]any, error) {
 	if len(doc) == 0 {
 		return nil, errors.New("fullDocument is empty")

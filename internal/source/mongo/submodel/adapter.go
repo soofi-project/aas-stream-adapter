@@ -21,7 +21,7 @@
 //
 // SubmodelElement-level differential events (SME_CREATED / SME_UPDATED /
 // SME_DELETED) are not yet emitted; they require pre-image diffing against
-// the BaSyx MongoDB document schema and are deferred (cf. #49).
+// the BaSyx MongoDB document schema and are deferred (cf. #86).
 package submodel
 
 import (
@@ -160,7 +160,7 @@ func (a *Adapter) Close() error {
 // pump drains the change stream and forwards decoded events to ch. It
 // closes both ch and stream on exit.
 //
-// TODO(#49): classify resumable vs fatal errors and resume the change
+// TODO(#86): classify resumable vs fatal errors and resume the change
 // stream with the last resume token on transient failures instead of
 // terminating. For now any error from stream.Err() is treated as terminal.
 func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<- mirror.StreamItem) {
