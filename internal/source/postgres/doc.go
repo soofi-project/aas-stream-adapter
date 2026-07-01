@@ -23,7 +23,7 @@
 // # Implemented adapters
 //
 //   - postgres/aas: AAS repository WAL listener (#17) — implemented.
-//   - postgres/submodel: Submodel repository WAL listener (#18) — planned.
+//   - postgres/submodel: Submodel repository WAL listener (#18) — implemented.
 //   - postgres/conceptdescription: ConceptDescription (#19) — planned.
 //   - postgres/cdc: shared pgoutput decoding and transaction grouping.
 package postgres

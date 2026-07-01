@@ -11,16 +11,21 @@ import (
 
 // newSource for PostgreSQL must select the adapter matching the configured entity.
 func TestNewSourcePostgresIsWired(t *testing.T) {
-	_, err := newSource(context.Background(), config.SourceConfig{
-		Type:   config.SourcePostgreSQL,
-		Entity: config.EntityAAS,
-		URI:    "postgres://localhost:5432/aas?sslmode=disable",
-	}, slog.Default())
-	if err == nil {
-		t.Fatal("expected connection error for unreachable database")
-	}
-	if strings.Contains(err.Error(), "not yet implemented") {
-		t.Errorf("postgres source should be wired, got: %v", err)
+	cases := []config.SourceEntity{config.EntityAAS, config.EntitySubmodel}
+	for _, entity := range cases {
+		t.Run(string(entity), func(t *testing.T) {
+			_, err := newSource(context.Background(), config.SourceConfig{
+				Type:   config.SourcePostgreSQL,
+				Entity: entity,
+				URI:    "postgres://localhost:5432/aas?sslmode=disable",
+			}, slog.Default())
+			if err == nil {
+				t.Fatal("expected connection error for unreachable database")
+			}
+			if strings.Contains(err.Error(), "not yet implemented") {
+				t.Errorf("postgres source for %q should be wired, got: %v", entity, err)
+			}
+		})
 	}
 }
 
