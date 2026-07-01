@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pglogrepl"
@@ -21,6 +23,34 @@ type WalStreamer struct {
 	tables      []string
 	processor   *MessageProcessor
 	log         *slog.Logger
+
+	// confirmedLSN is the highest LSN that a downstream consumer has reported
+	// as durably stored, and therefore the only position safe to acknowledge to
+	// Postgres as flushed. It is updated via ConfirmLSN and read (atomically)
+	// when building the standby status update.
+	confirmedLSN atomic.Uint64
+}
+
+// ConfirmLSN records that everything up to and including lsn has been durably
+// stored downstream (published and checkpointed). It advances the flush
+// position monotonically; a lower or equal lsn is ignored so the acknowledged
+// position never moves backwards.
+func (s *WalStreamer) ConfirmLSN(lsn pglogrepl.LSN) {
+	for {
+		cur := s.confirmedLSN.Load()
+		if uint64(lsn) <= cur {
+			return
+		}
+		if s.confirmedLSN.CompareAndSwap(cur, uint64(lsn)) {
+			return
+		}
+	}
+}
+
+// flushLSN is the position reported to Postgres as durably flushed. It is the
+// last confirmed (stored) LSN — never an in-flight transaction's position.
+func (s *WalStreamer) flushLSN() pglogrepl.LSN {
+	return pglogrepl.LSN(s.confirmedLSN.Load())
 }
 
 type TxGroup struct {
@@ -95,7 +125,19 @@ func (s *WalStreamer) QueryPool() *pgxpool.Pool {
 }
 
 func (s *WalStreamer) CreateSlot(ctx context.Context) error {
-	_, err := pglogrepl.CreateReplicationSlot(ctx, s.replConn, s.slotName, "pgoutput",
+	// A persistent slot is meant to outlive process restarts. After an unclean
+	// shutdown the slot still exists, so creation must be idempotent — otherwise
+	// startup fails with "slot already exists" and the process crash-loops.
+	exists, err := s.slotExists(ctx)
+	if err != nil {
+		return fmt.Errorf("cdc: check slot %q: %w", s.slotName, err)
+	}
+	if exists {
+		s.log.Info("cdc: reusing existing replication slot", "slot", s.slotName)
+		return nil
+	}
+
+	_, err = pglogrepl.CreateReplicationSlot(ctx, s.replConn, s.slotName, "pgoutput",
 		pglogrepl.CreateReplicationSlotOptions{
 			Temporary: false,
 			Mode:      pglogrepl.LogicalReplication,
@@ -107,6 +149,15 @@ func (s *WalStreamer) CreateSlot(ctx context.Context) error {
 	return nil
 }
 
+func (s *WalStreamer) slotExists(ctx context.Context) (bool, error) {
+	var exists bool
+	err := s.queryPool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = $1)`,
+		s.slotName,
+	).Scan(&exists)
+	return exists, err
+}
+
 func (s *WalStreamer) DropSlot(ctx context.Context) error {
 	return pglogrepl.DropReplicationSlot(ctx, s.replConn, s.slotName,
 		pglogrepl.DropReplicationSlotOptions{Wait: true},
@@ -114,12 +165,32 @@ func (s *WalStreamer) DropSlot(ctx context.Context) error {
 }
 
 func (s *WalStreamer) CreatePublication(ctx context.Context) error {
-	sql := fmt.Sprintf("CREATE PUBLICATION %s FOR TABLE %s", s.publication, commaSep(s.tables))
-	_, err := s.replConn.Exec(ctx, sql).ReadAll()
+	// Like the slot, a publication left behind by a previous run must be reused
+	// rather than re-created (CREATE PUBLICATION has no IF NOT EXISTS), so that
+	// restart after an unclean shutdown does not fail with "already exists".
+	exists, err := s.publicationExists(ctx)
 	if err != nil {
+		return fmt.Errorf("cdc: check publication %q: %w", s.publication, err)
+	}
+	if exists {
+		s.log.Info("cdc: reusing existing publication", "publication", s.publication)
+		return nil
+	}
+
+	sql := fmt.Sprintf("CREATE PUBLICATION %s FOR TABLE %s", s.publication, strings.Join(s.tables, ", "))
+	if _, err := s.replConn.Exec(ctx, sql).ReadAll(); err != nil {
 		return fmt.Errorf("cdc: create publication %q: %w", s.publication, err)
 	}
 	return nil
+}
+
+func (s *WalStreamer) publicationExists(ctx context.Context) (bool, error) {
+	var exists bool
+	err := s.queryPool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = $1)`,
+		s.publication,
+	).Scan(&exists)
+	return exists, err
 }
 
 func (s *WalStreamer) DropPublication(ctx context.Context) error {
@@ -128,6 +199,11 @@ func (s *WalStreamer) DropPublication(ctx context.Context) error {
 }
 
 func (s *WalStreamer) Stream(ctx context.Context, startLSN pglogrepl.LSN, handler func(TxGroup) error) error {
+	// Until a change is confirmed as stored, the safe flush position is the
+	// point we are resuming from — reporting anything ahead of it could let
+	// Postgres recycle WAL we still need to replay after a restart.
+	s.ConfirmLSN(startLSN)
+
 	opts := pglogrepl.StartReplicationOptions{
 		PluginArgs: []string{
 			"proto_version '1'",
@@ -217,12 +293,8 @@ func (s *WalStreamer) handleMessage(ctx context.Context, msg pglogrepl.Message, 
 }
 
 func (s *WalStreamer) sendStandbyUpdate(ctx context.Context) error {
-	var writePos pglogrepl.LSN
-	if s.processor.Current != nil {
-		writePos = s.processor.Current.BeginLSN
-	}
 	ssu := pglogrepl.StandbyStatusUpdate{
-		WALWritePosition: writePos,
+		WALWritePosition: s.flushLSN(),
 	}
 	return pglogrepl.SendStandbyStatusUpdate(ctx, s.replConn, ssu)
 }
@@ -236,13 +308,3 @@ func (s *WalStreamer) Close() {
 	}
 }
 
-func commaSep(items []string) string {
-	result := ""
-	for i, item := range items {
-		if i > 0 {
-			result += ", "
-		}
-		result += item
-	}
-	return result
-}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
+	"github.com/FriedJannik/aas-go-sdk/stringification"
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -164,17 +165,27 @@ func queryReferenceKeys(ctx context.Context, pool *pgxpool.Pool, refID int64) ([
 
 	var keys []any
 	for rows.Next() {
-		var kt, val string
+		var kt int
+		var val string
 		if err := rows.Scan(&kt, &val); err != nil {
 			return nil, err
 		}
 		key := map[string]any{
-			"type":  kt,
+			"type":  keyTypeName(kt),
 			"value": val,
 		}
 		keys = append(keys, key)
 	}
 	return keys, nil
+}
+
+// keyTypeName maps the BaSyx-Go integer reference key `type` (persisted as
+// int(aastypes.KeyTypes)) to the spec KeyTypes literal, via the SDK's own table.
+func keyTypeName(t int) string {
+	if s, ok := stringification.KeyTypesToString(aastypes.KeyTypes(t)); ok {
+		return s
+	}
+	return "GlobalReference"
 }
 
 // --- helpers ---
