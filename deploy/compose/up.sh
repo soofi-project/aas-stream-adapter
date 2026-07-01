@@ -15,12 +15,10 @@ export ADAPTER_IMAGE_VERSION="$(git -C "$REPO_ROOT" rev-parse --short HEAD)"
 #
 #   aas-java-mongo       — MongoDB   + BaSyx Java V2
 #   aas-go-postgres      — PostgreSQL + BaSyx Go Components
-#   aas-python-couchdb   — CouchDB   + BaSyx Python SDK Server
 resolve_source() {
   case "$1" in
     aas-java-mongo|java-mongo|java|mongo)            echo "aas-java-mongo" ;;
     aas-go-postgres|go-postgres|go|postgresql|postgres)  echo "aas-go-postgres" ;;
-    aas-python-couchdb|python-couchdb|python|couchdb)    echo "aas-python-couchdb" ;;
     *)  return 1 ;;
   esac
 }
@@ -42,7 +40,6 @@ start multiple profiles in parallel.
 Sources (each brings up the matching BaSyx V3 runtime + database):
   aas-java-mongo      aliases: java-mongo, java, mongo
   aas-go-postgres     aliases: go-postgres, go, postgresql, postgres
-  aas-python-couchdb  aliases: python-couchdb, python, couchdb
 
 Sinks:
   nats
@@ -53,7 +50,6 @@ Sinks:
 Examples:
   ${0##*/} --source mongo --sink nats
   ${0##*/} --source aas-go-postgres --sink kafka
-  ${0##*/} --source python --sink mqtt
   ${0##*/} --source mongo --sink http
   ${0##*/} --source mongo --source postgresql --sink nats --sink kafka
 EOF
@@ -70,8 +66,8 @@ while [ $# -gt 0 ]; do
       [ $# -gt 0 ] || { echo "Error: --source requires an argument" >&2; usage; }
       resolved="$(resolve_source "$1")" || {
         echo "Error: unknown source '$1'." >&2
-        echo "Valid sources: aas-java-mongo, aas-go-postgres, aas-python-couchdb" >&2
-        echo "(aliases: mongo/postgresql/couchdb, java/go/python, etc.)" >&2
+        echo "Valid sources: aas-java-mongo, aas-go-postgres" >&2
+        echo "(aliases: mongo/postgresql, java/go, etc.)" >&2
         exit 1
       }
       SOURCES+=("$resolved")
@@ -184,12 +180,6 @@ for profile in "${SOURCES[@]}" "${SINKS[@]}"; do
       echo "    AAS Environment:    http://localhost:8091"
       echo "    PostgreSQL:         localhost:5432"
       echo "    Adminer UI:         http://localhost:8085"
-      ;;
-    aas-python-couchdb)
-      echo "  [BaSyx Python SDK Server + CouchDB]"
-      echo "    BaSyx Python Server: http://localhost:8071"
-      echo "    CouchDB:             localhost:5984"
-      echo "    Fauxton UI:          http://localhost:5984/_utils"
       ;;
     nats)
       echo "  [NATS]"

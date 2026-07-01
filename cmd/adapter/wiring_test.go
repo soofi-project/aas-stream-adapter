@@ -13,7 +13,7 @@ import (
 // composition root, with a clear "not yet implemented" message rather than a
 // nil panic downstream.
 func TestNewSourceUnimplementedBackends(t *testing.T) {
-	for _, typ := range []config.SourceType{config.SourceCouchDB, config.SourcePostgreSQL} {
+	for _, typ := range []config.SourceType{config.SourcePostgreSQL} {
 		t.Run(string(typ), func(t *testing.T) {
 			_, err := newSource(context.Background(), config.SourceConfig{
 				Type:   typ,
@@ -178,7 +178,7 @@ func TestNewCheckpointStoreKafka(t *testing.T) {
 // the process exits non-zero and Kubernetes restarts it.
 func TestRunReturnsBuildSourceError(t *testing.T) {
 	cfg := &config.Config{
-		Source:     config.SourceConfig{Type: config.SourceCouchDB, Entity: config.EntityAAS, URI: "x"},
+		Source:     config.SourceConfig{Type: config.SourcePostgreSQL, Entity: config.EntityAAS, URI: "x"},
 		Sink:       config.SinkConfig{Type: config.SinkKafka, URL: "x"},
 		Checkpoint: config.CheckpointConfig{Type: config.SinkKafka},
 		Encoding:   config.EncodingJSON,

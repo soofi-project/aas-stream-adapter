@@ -21,13 +21,13 @@ import (
 // newSource constructs the SourceAdapter selected by the configuration.
 //
 // Only the MongoDB backend is wired so far (implementation priority: MongoDB
-// first); CouchDB and PostgreSQL are accepted by config validation but rejected
-// here until their adapters land.
+// first); PostgreSQL is accepted by config validation but rejected here until
+// its adapter lands.
 func newSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger) (mirror.SourceAdapter, error) {
 	switch cfg.Type {
 	case config.SourceMongoDB:
 		return newMongoSource(ctx, cfg, logger)
-	case config.SourceCouchDB, config.SourcePostgreSQL:
+	case config.SourcePostgreSQL:
 		return nil, fmt.Errorf("source backend %q is not yet implemented", cfg.Type)
 	default:
 		return nil, fmt.Errorf("unknown source backend %q", cfg.Type)

@@ -7,16 +7,14 @@ name: aas-stream-adapter
 #
 # Profile → file:
 #   aas-java-mongo       → MongoDB    + BaSyx Java V2      (database.mongo.yml)
-#   aas-go-postgres      → PostgreSQL + BaSyx Go Components (database.go.yml)
-#   aas-python-couchdb   → CouchDB    + BaSyx Python SDK   (database.couchdb.yml)
+#   aas-go-postgres      → PostgreSQL + BaSyx Go Components (database.postgres.yml)
 #   nats / mqtt / kafka  → message brokers + web UIs       (broker.{nats,mqtt,kafka}.yml)
 #
 # Adapter combos stay as `-f` overlays (adapter.mongo-*.yml), NOT includes:
 # they share service names and must be selected one-per-run.
 include:
   - docker-compose.database.mongo.yml
-  - docker-compose.database.go.yml
-  - docker-compose.database.couchdb.yml
+  - docker-compose.database.postgres.yml
   - docker-compose.broker.nats.yml
   - docker-compose.broker.mqtt.yml
   - docker-compose.broker.kafka.yml
