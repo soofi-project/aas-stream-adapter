@@ -110,6 +110,28 @@ func TestLoad_CheckpointDefaultsToSink(t *testing.T) {
 	}
 }
 
+func TestLoad_HTTPSinkNeedsNoCheckpoint(t *testing.T) {
+	t.Setenv("SOURCE_TYPE", "mongodb")
+	t.Setenv("SOURCE_ENTITY", "aas")
+	t.Setenv("SOURCE_URI", "mongodb://localhost:27017/aas")
+	t.Setenv("SINK_TYPE", "http")
+	t.Setenv("SINK_URL", "http://localhost:8080/events")
+	// no CHECKPOINT_TYPE set
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error for http sink without checkpoint: %v", err)
+	}
+	if cfg.Sink.Type != config.SinkHTTP {
+		t.Errorf("Sink.Type = %q, want %q", cfg.Sink.Type, config.SinkHTTP)
+	}
+	// The http sink is eventing/fire-and-forget: no checkpoint backend must be
+	// derived from the sink type.
+	if cfg.Checkpoint.Type != "" {
+		t.Errorf("Checkpoint.Type = %q, want empty for the http sink", cfg.Checkpoint.Type)
+	}
+}
+
 func TestLoad_NormalizesCaseAndWhitespace(t *testing.T) {
 	t.Setenv("SOURCE_TYPE", "  MongoDB  ")
 	t.Setenv("SOURCE_ENTITY", "  Submodel ")
@@ -163,6 +185,9 @@ func TestLoad_Errors(t *testing.T) {
 		{"invalid sink type", map[string]string{"SINK_TYPE": "rabbitmq"}, "invalid SINK_TYPE"},
 		{"missing sink url", map[string]string{"SINK_URL": ""}, "SINK_URL is required"},
 		{"invalid checkpoint type", map[string]string{"CHECKPOINT_TYPE": "rabbitmq"}, "invalid CHECKPOINT_TYPE"},
+		{"http not a checkpoint backend", map[string]string{"CHECKPOINT_TYPE": "http"}, "invalid CHECKPOINT_TYPE"},
+		{"http sink missing url", map[string]string{"SINK_TYPE": "http", "SINK_URL": ""}, "SINK_URL is required"},
+		{"checkpoint set for http sink", map[string]string{"SINK_TYPE": "http", "CHECKPOINT_TYPE": "kafka"}, "must not be set for the http sink"},
 		{"invalid encoding", map[string]string{"PAYLOAD_ENCODING": "xml"}, "invalid PAYLOAD_ENCODING"},
 		{"invalid log level", map[string]string{"LOG_LEVEL": "verbose"}, "invalid LOG_LEVEL"},
 	}

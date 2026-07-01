@@ -72,6 +72,13 @@ Aliases are accepted by `--source` for convenience.
 | `nats`  | NATS with JetStream                  |
 | `mqtt`  | Eclipse Mosquitto                    |
 | `kafka` | Confluent Kafka (KRaft, no ZooKeeper)|
+| `http`  | HTTP REST push — **eventing**, no broker |
+
+`nats`/`mqtt`/`kafka` are durable, checkpointed mirrors. `http` is different: an
+**eventing / fire-and-forget** sink (IDTA HTTP REST push) with **no broker and no
+checkpoint**. It has no standalone broker service — its receiver (`http-echo`,
+which just logs every POST) is bundled in the `mongo-http` adapter overlay, so
+`http` is only meaningful together with `--source mongo`.
 
 ## Services and Ports
 
@@ -93,6 +100,10 @@ collisions (Java `8xxx`, Go `809x`, Python `807x`, infra `27017/5432/5984`).
 | `nats`              | NATS                     | 4222  | Monitoring → http://localhost:8222                |
 | `mqtt`              | Mosquitto                | 1883  | WebSocket → localhost:9001                        |
 | `kafka`             | Kafka                    | 9093  | AKHQ → http://localhost:8086                      |
+| `http`†             | http-echo (receiver)     | 8089  | logs POSTs → `docker logs -f aas-http-echo`       |
+
+† `http-echo` is part of the `mongo-http` adapter overlay, not a standalone
+broker profile — it starts with `--source mongo --sink http`.
 
 ### Web UIs
 
@@ -137,6 +148,11 @@ overlay is included. `up.sh` selects the right overlay automatically.
 | `aas-java-mongo` | `nats`  | `docker-compose.adapter.mongo-nats.yml`   | ready  |
 | `aas-java-mongo` | `kafka` | `docker-compose.adapter.mongo-kafka.yml`  | ready  |
 | `aas-java-mongo` | `mqtt`  | `docker-compose.adapter.mongo-mqtt.yml`   | ready  |
+| `aas-java-mongo` | `http`  | `docker-compose.adapter.mongo-http.yml`   | ready  |
+
+The `mongo-http` overlay is the odd one out: besides the three adapters it also
+bundles the `http-echo` receiver (the POST target), and the adapters run the
+**eventing** path (fire-and-forget, no checkpoint) rather than the mirror path.
 
 Adapter environment variables (set in the overlay files):
 
@@ -145,12 +161,14 @@ Adapter environment variables (set in the overlay files):
 | `SOURCE_TYPE`      | Source backend: `mongodb`                        |
 | `SOURCE_ENTITY`    | AAS entity type: `aas`, `submodel`, `conceptdescription` |
 | `SOURCE_URI`       | MongoDB connection URI (from `.env`)             |
-| `SINK_TYPE`        | Sink backend: `nats`, `mqtt`, `kafka`            |
-| `SINK_URL`         | Broker URL (e.g. `nats://nats:4222`)             |
-| `SINK_TOPIC`       | Target topic / subject                           |
+| `SINK_TYPE`        | Sink backend: `nats`, `mqtt`, `kafka`, `http`    |
+| `SINK_URL`         | Broker URL (e.g. `nats://nats:4222`) or, for `http`, the target endpoint (e.g. `http://http-echo:8080`) |
+| `SINK_TOPIC`       | Target topic / subject (ignored by `http`)       |
 | `PAYLOAD_ENCODING` | Encoding: `json` or `json+blob`                  |
 | `SINK_MQTT_QOS`    | MQTT QoS level (0, 1, 2 — default: 1, MQTT only)|
-| `CHECKPOINT_TYPE`  | Checkpoint backend (defaults to `SINK_TYPE`)     |
+| `SINK_HTTP_TIMEOUT` | Per-request timeout, Go duration (default `10s`, http only) |
+| `SINK_HTTP_MAX_ATTEMPTS` | Total POST attempts incl. retries on 429/5xx (default `4`, http only) |
+| `CHECKPOINT_TYPE`  | Checkpoint backend (defaults to `SINK_TYPE`; **not set for `http`** — eventing has no checkpoint) |
 | `CHECKPOINT_TOPIC` | Checkpoint topic/bucket prefix (broker default when empty) |
 | `LOG_LEVEL`        | Log verbosity: `debug`, `info`, `warn`, `error`  |
 
@@ -206,6 +224,13 @@ docker compose \
   -f docker-compose.yml \
   -f docker-compose.adapter.mongo-mqtt.yml \
   --profile aas-java-mongo --profile mqtt \
+  up -d
+
+# MongoDB + BaSyx Java V2 → HTTP REST (eventing; bundles the http-echo receiver)
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.adapter.mongo-http.yml \
+  --profile aas-java-mongo \
   up -d
 
 # Infrastructure only (no adapter)

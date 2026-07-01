@@ -27,7 +27,7 @@ resolve_source() {
 
 resolve_sink() {
   case "$1" in
-    nats|mqtt|kafka)  echo "$1" ;;
+    nats|mqtt|kafka|http)  echo "$1" ;;
     *)  return 1 ;;
   esac
 }
@@ -48,11 +48,13 @@ Sinks:
   nats
   mqtt
   kafka
+  http                (eventing / fire-and-forget; bundles an http-echo receiver)
 
 Examples:
   ${0##*/} --source mongo --sink nats
   ${0##*/} --source aas-go-postgres --sink kafka
   ${0##*/} --source python --sink mqtt
+  ${0##*/} --source mongo --sink http
   ${0##*/} --source mongo --source postgresql --sink nats --sink kafka
 EOF
   exit 1
@@ -110,6 +112,7 @@ COMPOSE_FILES=(-f "$COMPOSE_FILE")
 COMPOSE_FILE_ADAPTER_KAFKA="$SCRIPT_DIR/docker-compose.adapter.mongo-kafka.yml"
 COMPOSE_FILE_ADAPTER_NATS="$SCRIPT_DIR/docker-compose.adapter.mongo-nats.yml"
 COMPOSE_FILE_ADAPTER_MQTT="$SCRIPT_DIR/docker-compose.adapter.mongo-mqtt.yml"
+COMPOSE_FILE_ADAPTER_HTTP="$SCRIPT_DIR/docker-compose.adapter.mongo-http.yml"
 ADAPTER_ACTIVATED=""
 for src in "${SOURCES[@]}"; do
   if [ "$src" = "aas-java-mongo" ]; then
@@ -131,6 +134,13 @@ for src in "${SOURCES[@]}"; do
       if [ "$snk" = "mqtt" ]; then
         COMPOSE_FILES+=(-f "$COMPOSE_FILE_ADAPTER_MQTT")
         ADAPTER_ACTIVATED="mongo-mqtt"
+        break 2
+      fi
+    done
+    for snk in "${SINKS[@]}"; do
+      if [ "$snk" = "http" ]; then
+        COMPOSE_FILES+=(-f "$COMPOSE_FILE_ADAPTER_HTTP")
+        ADAPTER_ACTIVATED="mongo-http"
         break 2
       fi
     done
@@ -222,4 +232,11 @@ if [ "$ADAPTER_ACTIVATED" = "mongo-mqtt" ]; then
   echo "    adapter-submodel:           topic submodel-events"
   echo "    adapter-conceptdescription: topic conceptdescription-events"
   echo "    checkpoint prefix:          aas-stream-adapter/checkpoints (retained, shared)"
+fi
+if [ "$ADAPTER_ACTIVATED" = "mongo-http" ]; then
+  echo "  [AAS Stream Adapter: MongoDB -> HTTP REST (eventing, fire-and-forget)]"
+  echo "    adapter-aas / -submodel / -conceptdescription  ->  POST http://http-echo:8080"
+  echo "    http-echo receiver (logs POSTs): http://localhost:8089"
+  echo "                                     docker logs -f aas-http-echo"
+  echo "    no checkpoints:             eventing sink, live tail on restart"
 fi

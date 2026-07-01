@@ -110,6 +110,24 @@ func TestNewPublisherMQTTIsWired(t *testing.T) {
 	}
 }
 
+// The HTTP sink is wired: newPublisher must construct a real publisher
+// (net/http connects lazily, so this does no network I/O) rather than the
+// not-implemented error path. SINK_HTTP_TIMEOUT / SINK_HTTP_MAX_ATTEMPTS are
+// read by the sink itself, not threaded through newPublisher.
+func TestNewPublisherHTTP(t *testing.T) {
+	pub, err := newPublisher(context.Background(), config.SinkConfig{
+		Type: config.SinkHTTP,
+		URL:  "http://localhost:8080/events",
+	}, config.EncodingJSON, slog.Default())
+	if err != nil {
+		t.Fatalf("newPublisher(http): %v", err)
+	}
+	defer pub.Close()
+	if !strings.Contains(pub.Name(), "http") {
+		t.Errorf("Name() = %q, want an http publisher", pub.Name())
+	}
+}
+
 // The MQTT checkpoint store is now wired: newCheckpointStore must attempt a real
 // connection rather than returning "not yet implemented". Paho connects eagerly,
 // so with no broker running this yields a connect error — that is expected; the

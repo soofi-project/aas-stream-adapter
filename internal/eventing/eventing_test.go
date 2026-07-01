@@ -1,0 +1,161 @@
+package eventing_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/eventing"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+)
+
+// stubEvent is a minimal event.Event for driving the eventing loop.
+type stubEvent struct {
+	changeType string
+}
+
+func (e stubEvent) ChangeType() string    { return e.changeType }
+func (e stubEvent) OccurredAt() time.Time { return time.Unix(0, 0) }
+
+// scriptedSource emits a fixed sequence of StreamItems, then closes the channel.
+// It records the checkpoint it was resumed from and can fail Start.
+type scriptedSource struct {
+	items    []mirror.StreamItem
+	from     mirror.Checkpoint
+	startErr error
+}
+
+func (s *scriptedSource) Name() string { return "scripted" }
+
+func (s *scriptedSource) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
+	s.from = from
+	if s.startErr != nil {
+		return nil, s.startErr
+	}
+	ch := make(chan mirror.StreamItem, len(s.items))
+	for _, it := range s.items {
+		ch <- it
+	}
+	close(ch)
+	return ch, nil
+}
+
+// fakePublisher records published events; it returns an error for events whose
+// ChangeType is in failOn.
+type fakePublisher struct {
+	published []string
+	failOn    map[string]bool
+}
+
+var errPublish = errors.New("publish failed")
+
+func (p *fakePublisher) Name() string { return "fake" }
+
+func (p *fakePublisher) Publish(ctx context.Context, ev event.Event) error {
+	// A real publisher returns the context error on a cancelled context.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if p.failOn[ev.ChangeType()] {
+		return errPublish
+	}
+	p.published = append(p.published, ev.ChangeType())
+	return nil
+}
+
+func (p *fakePublisher) Close() error { return nil }
+
+func item(name string) mirror.StreamItem {
+	return mirror.StreamItem{Event: stubEvent{changeType: name}, Checkpoint: mirror.Checkpoint(name)}
+}
+
+func TestRunPublishesAllEventsAtLiveTail(t *testing.T) {
+	src := &scriptedSource{items: []mirror.StreamItem{
+		item("AAS_CREATED"), item("AAS_UPDATED"), item("AAS_DELETED"),
+	}}
+	pub := &fakePublisher{}
+
+	if err := eventing.Run(context.Background(), src, pub, nil); err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	want := []string{"AAS_CREATED", "AAS_UPDATED", "AAS_DELETED"}
+	if len(pub.published) != len(want) {
+		t.Fatalf("published %v, want %v", pub.published, want)
+	}
+	for i := range want {
+		if pub.published[i] != want[i] {
+			t.Errorf("published[%d] = %q, want %q", i, pub.published[i], want[i])
+		}
+	}
+	// Eventing has no checkpoint: the source must be started at the live tail.
+	if src.from != nil {
+		t.Errorf("source resumed from %v, want nil (live tail, no checkpoint)", src.from)
+	}
+}
+
+func TestRunDropsFailedEventAndContinues(t *testing.T) {
+	src := &scriptedSource{items: []mirror.StreamItem{
+		item("AAS_CREATED"), item("AAS_UPDATED"), item("AAS_DELETED"),
+	}}
+	pub := &fakePublisher{failOn: map[string]bool{"AAS_UPDATED": true}}
+
+	// A publish failure must not halt the loop (fire-and-forget): Run returns nil
+	// and the surrounding events are still delivered.
+	if err := eventing.Run(context.Background(), src, pub, nil); err != nil {
+		t.Fatalf("Run returned error %v, want nil (failed publish is dropped, not fatal)", err)
+	}
+	want := []string{"AAS_CREATED", "AAS_DELETED"}
+	if len(pub.published) != len(want) {
+		t.Fatalf("published %v, want %v (failed event dropped)", pub.published, want)
+	}
+	for i := range want {
+		if pub.published[i] != want[i] {
+			t.Errorf("published[%d] = %q, want %q", i, pub.published[i], want[i])
+		}
+	}
+}
+
+func TestRunReturnsStartError(t *testing.T) {
+	wantErr := errors.New("source unavailable")
+	src := &scriptedSource{startErr: wantErr}
+
+	err := eventing.Run(context.Background(), src, &fakePublisher{}, nil)
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("Run error = %v, want it to wrap %v", err, wantErr)
+	}
+}
+
+func TestRunReturnsCtxErrOnCancel(t *testing.T) {
+	src := &scriptedSource{} // empty stream, closes immediately
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := eventing.Run(ctx, src, &fakePublisher{}, nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("Run error = %v, want context.Canceled", err)
+	}
+}
+
+func TestRunStopsQuietlyOnCancelMidStream(t *testing.T) {
+	src := &scriptedSource{items: []mirror.StreamItem{item("AAS_CREATED"), item("AAS_UPDATED")}}
+	pub := &fakePublisher{} // returns context.Canceled once ctx is cancelled
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	// On a cancelled context the publish error is the context error, which must
+	// be treated as shutdown (break), not a fire-and-forget drop.
+	if err := eventing.Run(ctx, src, pub, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run error = %v, want context.Canceled", err)
+	}
+	if len(pub.published) != 0 {
+		t.Errorf("published %v, want none (cancelled before delivery)", pub.published)
+	}
+}
+
+func TestRunReturnsNilWhenStreamEnds(t *testing.T) {
+	src := &scriptedSource{items: []mirror.StreamItem{item("AAS_CREATED")}}
+	if err := eventing.Run(context.Background(), src, &fakePublisher{}, nil); err != nil {
+		t.Errorf("Run returned %v, want nil on clean stream end", err)
+	}
+}

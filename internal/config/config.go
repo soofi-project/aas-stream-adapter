@@ -42,6 +42,10 @@ const (
 	SinkNATS  SinkType = "nats"
 	SinkMQTT  SinkType = "mqtt"
 	SinkKafka SinkType = "kafka"
+	// SinkHTTP is the IDTA HTTP REST push sink. Unlike the broker sinks it is an
+	// eventing (fire-and-forget) transport with no checkpoint store, so it is
+	// valid for SINK_TYPE but not as a CHECKPOINT_TYPE backend.
+	SinkHTTP SinkType = "http"
 )
 
 // Encoding selects the wire encoding of the published IDTA event payload.
@@ -81,12 +85,13 @@ type SourceConfig struct {
 
 // SinkConfig configures the message-broker sink.
 type SinkConfig struct {
-	// Type selects the broker (nats / mqtt / kafka). Required.
+	// Type selects the sink (nats / mqtt / kafka / http). Required.
 	Type SinkType
-	// URL is the broker connection URL. Required.
+	// URL is the sink connection URL (broker URL, or the HTTP target endpoint
+	// for the http sink). Required.
 	URL string
 	// Topic is the subject/topic/stream events are published to. Empty means
-	// "use the sink default".
+	// "use the sink default". Ignored by the http sink.
 	Topic string
 }
 
@@ -124,7 +129,10 @@ func Load() (*Config, error) {
 		Encoding: Encoding(enumDefault("PAYLOAD_ENCODING", string(EncodingJSON))),
 	}
 
-	if cfg.Checkpoint.Type == "" {
+	// The HTTP sink is a fire-and-forget eventing transport with no checkpoint
+	// store, so its checkpoint type is left unset (and not validated). Broker
+	// sinks default the checkpoint store to their own broker.
+	if cfg.Checkpoint.Type == "" && cfg.Sink.Type != SinkHTTP {
 		cfg.Checkpoint.Type = cfg.Sink.Type
 	}
 
@@ -160,13 +168,21 @@ func (c *Config) validate() error {
 		return fmt.Errorf("config: SOURCE_URI is required")
 	}
 
-	if err := validateSinkType("SINK_TYPE", c.Sink.Type); err != nil {
+	if err := validateSinkType("SINK_TYPE", c.Sink.Type, true); err != nil {
 		return err
 	}
 	if c.Sink.URL == "" {
 		return fmt.Errorf("config: SINK_URL is required")
 	}
-	if err := validateSinkType("CHECKPOINT_TYPE", c.Checkpoint.Type); err != nil {
+	// The HTTP sink has no checkpoint store (eventing/fire-and-forget). Broker
+	// sinks require a broker checkpoint backend; the http sink must not carry
+	// one — an explicitly set CHECKPOINT_TYPE is a misconfiguration (the user
+	// likely expects durability they won't get) rather than silently ignored.
+	if c.Sink.Type == SinkHTTP {
+		if c.Checkpoint.Type != "" {
+			return fmt.Errorf("config: CHECKPOINT_TYPE must not be set for the http sink (it is fire-and-forget, no checkpoint)")
+		}
+	} else if err := validateSinkType("CHECKPOINT_TYPE", c.Checkpoint.Type, false); err != nil {
 		return err
 	}
 
@@ -178,13 +194,24 @@ func (c *Config) validate() error {
 	return nil
 }
 
-func validateSinkType(envName string, t SinkType) error {
+// validateSinkType validates a sink/checkpoint backend selector. allowHTTP
+// permits the eventing HTTP sink, which is a valid SINK_TYPE but not a valid
+// CHECKPOINT_TYPE (it has no checkpoint store).
+func validateSinkType(envName string, t SinkType, allowHTTP bool) error {
 	switch t {
 	case SinkNATS, SinkMQTT, SinkKafka:
 		return nil
+	case SinkHTTP:
+		if allowHTTP {
+			return nil
+		}
+		return fmt.Errorf("config: invalid %s %q (want nats, mqtt or kafka)", envName, t)
 	case "":
 		return fmt.Errorf("config: %s is required", envName)
 	default:
+		if allowHTTP {
+			return fmt.Errorf("config: invalid %s %q (want nats, mqtt, kafka or http)", envName, t)
+		}
 		return fmt.Errorf("config: invalid %s %q (want nats, mqtt or kafka)", envName, t)
 	}
 }
