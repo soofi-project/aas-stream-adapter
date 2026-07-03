@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strconv"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	"github.com/FriedJannik/aas-go-sdk/stringification"
@@ -36,17 +37,17 @@ func assembleSubmodelMap(ctx context.Context, pool *pgxpool.Pool, smID string) (
 }
 
 type submodelRow struct {
-	ID                              int64
-	IDShort                         string
-	Category                        string
-	Kind                            int
-	DescriptionPayload              *string
-	DisplayNamePayload              *string
+	ID                               int64
+	IDShort                          string
+	Category                         string
+	Kind                             int
+	DescriptionPayload               *string
+	DisplayNamePayload               *string
 	AdministrativeInformationPayload *string
 	EmbeddedDataSpecificationPayload *string
-	ExtensionsPayload               *string
-	QualifiersPayload               *string
-	SupplementalSemanticIDsPayload  *string
+	ExtensionsPayload                *string
+	QualifiersPayload                *string
+	SupplementalSemanticIDsPayload   *string
 }
 
 func queryCoreSubmodel(ctx context.Context, pool *pgxpool.Pool, smID string, root map[string]any) error {
@@ -557,6 +558,79 @@ func queryChildElements(ctx context.Context, pool *pgxpool.Pool, parentID int64)
 		return nil, fmt.Errorf("iterate child elements: %w", err)
 	}
 	return children, nil
+}
+
+// readSubmodelElement reconstructs a single SubmodelElement (and, for
+// structural types, its children) by its submodel_element.id, reusing
+// buildElementMap — the same per-element assembly readFullSubmodel already
+// uses when walking a submodel's element tree.
+func readSubmodelElement(ctx context.Context, pool *pgxpool.Pool, id string) (aastypes.ISubmodelElement, error) {
+	elemMap, err := assembleSubmodelElementMap(ctx, pool, id)
+	if err != nil {
+		return nil, err
+	}
+	return jsonization.SubmodelElementFromJsonable(elemMap)
+}
+
+func assembleSubmodelElementMap(ctx context.Context, pool *pgxpool.Pool, id string) (map[string]any, error) {
+	numericID, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("parse submodel_element id %q: %w", id, err)
+	}
+
+	row := pool.QueryRow(ctx, `
+		SELECT id_short, category, model_type FROM submodel_element WHERE id = $1
+	`, numericID)
+
+	var idShort, category string
+	var modelType int
+	if err := row.Scan(&idShort, &category, &modelType); err != nil {
+		return nil, fmt.Errorf("query submodel_element %d: %w", numericID, err)
+	}
+
+	return buildElementMap(ctx, pool, numericID, aastypes.ModelType(modelType), idShort, category)
+}
+
+// querySMEOwner resolves a submodel_element.id to its owning submodel's
+// business identifier and its root element's id (root_sme_id, which BaSyx Go
+// sets to the element's own id for a top-level element).
+func querySMEOwner(ctx context.Context, pool *pgxpool.Pool, smeID string) (submodelID, rootID string, err error) {
+	id, err := strconv.ParseInt(smeID, 10, 64)
+	if err != nil {
+		return "", "", fmt.Errorf("parse submodel_element id %q: %w", smeID, err)
+	}
+
+	// root_sme_id is nullable; NULL means the element is its own root. BaSyx
+	// Go's own resolver reads it with the same COALESCE.
+	row := pool.QueryRow(ctx, `
+		SELECT s.submodel_identifier, COALESCE(se.root_sme_id, se.id)
+		FROM submodel_element se
+		JOIN submodel s ON s.id = se.submodel_id
+		WHERE se.id = $1
+	`, id)
+
+	var rootIDNum int64
+	if err := row.Scan(&submodelID, &rootIDNum); err != nil {
+		return "", "", fmt.Errorf("resolve submodel_element %d owner: %w", id, err)
+	}
+	return submodelID, strconv.FormatInt(rootIDNum, 10), nil
+}
+
+// querySubmodelIdentifier resolves a submodel surrogate id to its business
+// identifier.
+func querySubmodelIdentifier(ctx context.Context, pool *pgxpool.Pool, surrogateID string) (string, error) {
+	id, err := strconv.ParseInt(surrogateID, 10, 64)
+	if err != nil {
+		return "", fmt.Errorf("parse submodel id %q: %w", surrogateID, err)
+	}
+
+	var submodelID string
+	if err := pool.QueryRow(ctx,
+		`SELECT submodel_identifier FROM submodel WHERE id = $1`, id,
+	).Scan(&submodelID); err != nil {
+		return "", fmt.Errorf("resolve submodel %d identifier: %w", id, err)
+	}
+	return submodelID, nil
 }
 
 func modellingKindName(kind int) string {
