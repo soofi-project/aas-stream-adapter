@@ -17,8 +17,9 @@
 //     `FOR ALL TABLES` publication would double-emit every change.
 //   - DELETE records carry only the primary key under `REPLICA IDENTITY
 //     default`. For aas/submodel/submodel_element that PK is the surrogate
-//     bigint, not the business identifier, so the listener must map it back
-//     (surrogate→identifier cache, or `REPLICA IDENTITY FULL`/USING INDEX).
+//     bigint, not the business identifier, so the listener maps it back via
+//     `REPLICA IDENTITY FULL` (self-describing DELETE tuples) instead of an
+//     unbounded surrogate→identifier cache.
 //
 // # Implemented adapters
 //
