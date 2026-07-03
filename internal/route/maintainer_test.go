@@ -1,0 +1,353 @@
+package route
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
+)
+
+// fakeScanner returns canned scan results.
+type fakeScanner struct {
+	elems []scanner.DiscoveredEventElement
+	token scanner.ResumeToken
+	err   error
+}
+
+func (f *fakeScanner) Scan(context.Context) ([]scanner.DiscoveredEventElement, scanner.ResumeToken, error) {
+	return f.elems, f.token, f.err
+}
+
+// fakeSource records the checkpoints Start is called with and serves items
+// from a test-fed channel. failFirst makes the first Start call fail, to
+// exercise the persisted-token fallback.
+type fakeSource struct {
+	items      chan mirror.StreamItem
+	starts     []mirror.Checkpoint
+	failFirst  error
+	onStart    func()
+	startCalls int
+}
+
+func newFakeSource() *fakeSource {
+	return &fakeSource{items: make(chan mirror.StreamItem, 16)}
+}
+
+func (f *fakeSource) Name() string { return "fake-source" }
+
+func (f *fakeSource) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
+	f.startCalls++
+	f.starts = append(f.starts, from)
+	if f.failFirst != nil && f.startCalls == 1 {
+		return nil, f.failFirst
+	}
+	if f.onStart != nil {
+		f.onStart()
+	}
+	out := make(chan mirror.StreamItem)
+	go func() {
+		defer close(out)
+		for {
+			select {
+			case item, ok := <-f.items:
+				if !ok {
+					return
+				}
+				select {
+				case out <- item:
+				case <-ctx.Done():
+					return
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out, nil
+}
+
+// memStore is an in-memory mirror.CheckpointStore recording every Store call.
+type memStore struct {
+	cp       mirror.Checkpoint
+	stored   []mirror.Checkpoint
+	storeErr error
+}
+
+func (m *memStore) Load(context.Context) (mirror.Checkpoint, error) { return m.cp, nil }
+
+func (m *memStore) Store(_ context.Context, cp mirror.Checkpoint) error {
+	if m.storeErr != nil {
+		return m.storeErr
+	}
+	m.stored = append(m.stored, cp)
+	m.cp = cp
+	return nil
+}
+
+func (m *memStore) Close() error { return nil }
+
+// newTestMaintainer wires a Maintainer from the given fakes with defaults for
+// the rest.
+func newTestMaintainer(t *testing.T, sc scanner.BasicEventElementScanner, src mirror.SourceAdapter, st mirror.CheckpointStore) (*Maintainer, *Index) {
+	t.Helper()
+	ix := NewIndex()
+	m, err := NewMaintainer(MaintainerConfig{Scanner: sc, Source: src, Store: st, Index: ix})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+	return m, ix
+}
+
+// runMaintainer starts m.Run in a goroutine and returns its error channel.
+func runMaintainer(ctx context.Context, m *Maintainer) <-chan error {
+	errCh := make(chan error, 1)
+	go func() { errCh <- m.Run(ctx) }()
+	return errCh
+}
+
+func awaitReady(t *testing.T, m *Maintainer, errCh <-chan error) {
+	t.Helper()
+	select {
+	case <-m.Ready():
+	case err := <-errCh:
+		t.Fatalf("Run returned before Ready: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Ready")
+	}
+}
+
+func awaitErr(t *testing.T, errCh <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-errCh:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Run to return")
+		return nil
+	}
+}
+
+func TestNewMaintainer_ValidatesDeps(t *testing.T) {
+	sc := &fakeScanner{}
+	src := newFakeSource()
+	st := &memStore{}
+	ix := NewIndex()
+
+	cases := []struct {
+		name string
+		cfg  MaintainerConfig
+	}{
+		{"nil scanner", MaintainerConfig{Source: src, Store: st, Index: ix}},
+		{"nil source", MaintainerConfig{Scanner: sc, Store: st, Index: ix}},
+		{"nil store", MaintainerConfig{Scanner: sc, Source: src, Index: ix}},
+		{"nil index", MaintainerConfig{Scanner: sc, Source: src, Store: st}},
+	}
+	for _, tc := range cases {
+		if _, err := NewMaintainer(tc.cfg); err == nil {
+			t.Errorf("NewMaintainer(%s) succeeded, want error", tc.name)
+		}
+	}
+
+	if _, err := NewMaintainer(MaintainerConfig{Scanner: sc, Source: src, Store: st, Index: ix}); err != nil {
+		t.Errorf("NewMaintainer with full config: %v", err)
+	}
+}
+
+func TestRun_BuildsIndexBeforeReady(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{
+		elems: []scanner.DiscoveredEventElement{mkElem("urn:sm:1", "Prop_A", "t1")},
+		token: []byte("scan-token"),
+	}
+	src := newFakeSource()
+	m, ix := newTestMaintainer(t, sc, src, &memStore{})
+
+	// The scan result must be in the index by the time the stream is opened.
+	sizeAtStart := -1
+	src.onStart = func() { sizeAtStart = ix.Size() }
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	if sizeAtStart != 1 {
+		t.Errorf("index size at Start = %d, want 1 (scan applied before stream open)", sizeAtStart)
+	}
+	assertTopics(t, ix.Lookup("urn:sm:1", "Prop_A"), "t1")
+
+	cancel()
+	if err := awaitErr(t, errCh); !errors.Is(err, context.Canceled) {
+		t.Errorf("Run = %v, want context.Canceled", err)
+	}
+}
+
+func TestRun_UsesPersistedCheckpoint(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{cp: mirror.Checkpoint("persisted-token")}
+	m, _ := newTestMaintainer(t, sc, src, st)
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	if len(src.starts) != 1 || string(src.starts[0]) != "persisted-token" {
+		t.Errorf("Start called with %q, want [persisted-token]", src.starts)
+	}
+	cancel()
+	awaitErr(t, errCh)
+}
+
+func TestRun_FallsBackToScanToken_WhenStoreEmpty(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	m, _ := newTestMaintainer(t, sc, src, &memStore{})
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	if len(src.starts) != 1 || string(src.starts[0]) != "scan-token" {
+		t.Errorf("Start called with %q, want [scan-token]", src.starts)
+	}
+	cancel()
+	awaitErr(t, errCh)
+}
+
+func TestRun_FallsBackToScanToken_WhenPersistedRejected(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	src.failFirst = errors.New("resume token no longer in the oplog")
+	st := &memStore{cp: mirror.Checkpoint("stale-token")}
+	m, _ := newTestMaintainer(t, sc, src, st)
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	if len(src.starts) != 2 {
+		t.Fatalf("Start called %d times, want 2 (stale token, then scan token)", len(src.starts))
+	}
+	if string(src.starts[0]) != "stale-token" || string(src.starts[1]) != "scan-token" {
+		t.Errorf("Start calls = %q, want [stale-token scan-token]", src.starts)
+	}
+	cancel()
+	awaitErr(t, errCh)
+}
+
+func TestRun_ScanTokenNotBytes_Errors(t *testing.T) {
+	sc := &fakeScanner{token: 12345} // not a []byte
+	m, _ := newTestMaintainer(t, sc, newFakeSource(), &memStore{})
+
+	if err := m.Run(context.Background()); err == nil {
+		t.Fatal("Run succeeded with a non-[]byte scan token, want error")
+	}
+}
+
+func TestRun_ScanError_Propagates(t *testing.T) {
+	scanErr := errors.New("scan failed")
+	sc := &fakeScanner{err: scanErr}
+	m, _ := newTestMaintainer(t, sc, newFakeSource(), &memStore{})
+
+	if err := m.Run(context.Background()); !errors.Is(err, scanErr) {
+		t.Fatalf("Run = %v, want wrapped %v", err, scanErr)
+	}
+}
+
+func TestRun_AppliesEventsAndStoresCheckpointPerEvent(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	m, ix := newTestMaintainer(t, sc, src, st)
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	src.items <- mirror.StreamItem{
+		Event: &event.SubmodelEvent{
+			Type:     event.SmCreated,
+			Submodel: submodelWithBEE("urn:sm:9", "Prop_X", "tx"),
+		},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+	src.items <- mirror.StreamItem{
+		Event: &event.SubmodelEvent{
+			Type:     event.SmUpdated,
+			Submodel: submodelWithBEE("urn:sm:9", "Prop_Y", "ty"),
+		},
+		Checkpoint: mirror.Checkpoint("cp-2"),
+	}
+
+	deadline := time.After(5 * time.Second)
+	for len(st.stored) < 2 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 2", len(st.stored))
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	// Events were applied in order: Prop_X was replaced by Prop_Y.
+	assertTopics(t, ix.Lookup("urn:sm:9", "Prop_X"))
+	assertTopics(t, ix.Lookup("urn:sm:9", "Prop_Y"), "ty")
+	if string(st.stored[0]) != "cp-1" || string(st.stored[1]) != "cp-2" {
+		t.Errorf("stored checkpoints = %q, want [cp-1 cp-2]", st.stored)
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+func TestRun_ReturnsOnStoreError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	storeErr := errors.New("disk full")
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{storeErr: storeErr}
+	m, _ := newTestMaintainer(t, sc, src, st)
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithBEE("urn:sm:1", "P", "t")},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+
+	if err := awaitErr(t, errCh); !errors.Is(err, storeErr) {
+		t.Fatalf("Run = %v, want wrapped %v", err, storeErr)
+	}
+}
+
+func TestRun_ReturnsErrorWhenStreamEnds(t *testing.T) {
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	m, _ := newTestMaintainer(t, sc, src, &memStore{})
+
+	errCh := runMaintainer(context.Background(), m)
+	awaitReady(t, m, errCh)
+
+	// The source's item channel closes without ctx being cancelled — the
+	// stream terminated irrecoverably. Run must surface that, not return nil.
+	close(src.items)
+
+	if err := awaitErr(t, errCh); !errors.Is(err, ErrStreamEnded) {
+		t.Fatalf("Run = %v, want ErrStreamEnded", err)
+	}
+}
