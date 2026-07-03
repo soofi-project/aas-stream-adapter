@@ -1,0 +1,70 @@
+// Package scanner defines the BasicEventElementScanner interface that all
+// database-backend scanner implementations must satisfy. Each backend
+// (MongoDB, PostgreSQL) provides its own implementation that discovers
+// BasicEventElements and returns a resume token for continuing the change
+// stream from the exact snapshot point.
+package scanner
+
+import (
+	"context"
+)
+
+// BasicEventElementScanner discovers all BasicEventElements from a database
+// backend at startup, returning a snapshot and an opaque resume token. The
+// token marks the database position at the time of the scan so the caller can
+// open a change stream from exactly that point, avoiding event loss or
+// duplication between the scan and the live stream.
+type BasicEventElementScanner interface {
+	// Scan returns every BasicEventElement found in the database and a resume
+	// token representing the database position at scan time.
+	//
+	// The caller must apply the discovered elements before processing any
+	// change stream events that follow the resume token. Otherwise a
+	// BasicEventElement created between the scan and the stream start could be
+	// missed.
+	Scan(ctx context.Context) ([]DiscoveredEventElement, ResumeToken, error)
+}
+
+// DiscoveredEventElement carries the relevant fields of a BasicEventElement
+// that the router needs to make subscription decisions.
+type DiscoveredEventElement struct {
+	// SubmodelID is the identifier of the Submodel that contains this
+	// BasicEventElement.
+	SubmodelID string
+
+	// ObservedIDShortPath is the idShort path from the Submodel root to the
+	// observed element within the Submodel, as specified by the
+	// BasicEventElement's "observed" reference. Example: "SMC_1.Property_1".
+	ObservedIDShortPath string
+
+	// ObservedSemanticID is the semantic ID of the observed element, if the
+	// BasicEventElement carries one on its "observed" reference. May be nil.
+	ObservedSemanticID *string
+
+	// MessageTopic is the value of the BasicEventElement's "messageTopic"
+	// attribute, specifying the topic to which events about the observed
+	// element should be published.
+	MessageTopic string
+
+	// MessageBroker is the value of the BasicEventElement's "messageBroker"
+	// attribute, a Reference to the external message broker definition. The
+	// format is backend-specific.
+	MessageBroker string
+
+	// ObservableSemanticID is the semantic ID of the observable element, if
+	// the BasicEventElement carries one. May be nil.
+	ObservableSemanticID *string
+}
+
+// ResumeToken is an opaque, backend-specific marker representing a position
+// in the database's change stream (e.g. a MongoDB resume token, a PostgreSQL
+// LSN). Backends define their own concrete types that satisfy this interface.
+// The caller treats the token as opaque — it only stores, passes, or compares
+// it for equality.
+type ResumeToken interface {
+	// ResumeToken is intentionally empty. Each backend serialises and
+	// deserialises its own token type. The scanner consumer never inspects the
+	// token; it only stores and later passes it back.
+
+	resumeToken()
+}
