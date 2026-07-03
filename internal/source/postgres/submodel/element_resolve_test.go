@@ -1,0 +1,682 @@
+package submodel
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/jackc/pglogrepl"
+
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
+)
+
+// newTestAdapter builds an Adapter whose live-query seams fail the test when
+// hit — tests that expect a lookup override them explicitly, everything else
+// is thereby proven to resolve from the WAL tuples alone.
+func newTestAdapter(t *testing.T) *Adapter {
+	t.Helper()
+	return &Adapter{
+		streamer:  &cdc.WalStreamer{},
+		surrogate: newSurrogateCache(),
+		log:       slog.Default(),
+		queryOwner: func(context.Context, string) (string, string, error) {
+			t.Error("unexpected queryOwner call")
+			return "", "", errors.New("unexpected queryOwner call")
+		},
+		queryIdent: func(context.Context, string) (string, error) {
+			t.Error("unexpected queryIdent call")
+			return "", errors.New("unexpected queryIdent call")
+		},
+		readElement: func(context.Context, string) (aastypes.ISubmodelElement, error) {
+			t.Error("unexpected readElement call")
+			return nil, errors.New("unexpected readElement call")
+		},
+	}
+}
+
+func change(table string, typ cdc.ChangeType, cols map[string]string) cdc.Change {
+	c := cdc.Change{Table: table, Type: typ, Columns: make(map[string][]byte)}
+	for k, v := range cols {
+		c.Columns[k] = []byte(v)
+	}
+	return c
+}
+
+// A value-only PATCH on a Property touches only property_element; the owning
+// element must be resolved with one live query (the row still exists).
+func TestResolveTouchedRoots_PropertyUpdateResolvesLive(t *testing.T) {
+	a := newTestAdapter(t)
+	a.queryOwner = func(_ context.Context, smeID string) (string, string, error) {
+		if smeID != "42" {
+			t.Errorf("queryOwner called with smeID %q, want 42", smeID)
+		}
+		return "https://example.com/sm/1", "42", nil
+	}
+
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("property_element", cdc.Update, map[string]string{"id": "42"}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 1 {
+		t.Fatalf("got %d resolved elements, want 1", len(got))
+	}
+	if got[0].rootID != "42" || got[0].smID != "https://example.com/sm/1" || got[0].typ != cdc.Update {
+		t.Errorf("got %+v", got[0])
+	}
+}
+
+// A submodel_element tuple carries the owner columns itself; only the
+// submodel surrogate→identifier lookup remains (served from the cache here).
+func TestResolveTouchedRoots_NewRootElementInsert(t *testing.T) {
+	a := newTestAdapter(t)
+	a.surrogate.Set("100", "https://example.com/sm/1")
+
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("submodel_element", cdc.Insert, map[string]string{
+			"id": "10", "submodel_id": "100", "root_sme_id": "10", "idshort_path": "temperature",
+		}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 1 {
+		t.Fatalf("got %d resolved elements, want 1", len(got))
+	}
+	if got[0].typ != cdc.Insert {
+		t.Errorf("typ = %c, want Insert (SmeCreated)", got[0].typ)
+	}
+	if got[0].smID != "https://example.com/sm/1" {
+		t.Errorf("smID = %q, want cached identifier", got[0].smID)
+	}
+}
+
+// A cold surrogate cache is served by one identifier query — the submodel row
+// still exists for every element-only change.
+func TestResolveTouchedRoots_ColdSurrogateCacheQueriesIdentifier(t *testing.T) {
+	a := newTestAdapter(t)
+	a.queryIdent = func(_ context.Context, surrogateID string) (string, error) {
+		if surrogateID != "100" {
+			t.Errorf("queryIdent called with %q, want 100", surrogateID)
+		}
+		return "https://example.com/sm/1", nil
+	}
+
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("submodel_element", cdc.Insert, map[string]string{
+			"id": "10", "submodel_id": "100", "root_sme_id": "10", "idshort_path": "temperature",
+		}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 1 {
+		t.Fatalf("got %d resolved elements, want 1", len(got))
+	}
+	if got[0].smID != "https://example.com/sm/1" {
+		t.Errorf("smID = %q, want queried identifier", got[0].smID)
+	}
+	if _, ok := a.surrogate.Get("100"); !ok {
+		t.Error("identifier not cached after live lookup")
+	}
+}
+
+// Under REPLICA IDENTITY FULL a delete tuple is self-describing: owner and
+// idshort_path come from the tuple, no cache warmed by earlier events needed.
+func TestResolveTouchedRoots_RootElementDeleteFromFullTuple(t *testing.T) {
+	a := newTestAdapter(t)
+	a.surrogate.Set("100", "https://example.com/sm/1")
+
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("submodel_element", cdc.Delete, map[string]string{
+			"id": "10", "submodel_id": "100", "root_sme_id": "10", "idshort_path": "temperature",
+		}),
+		// cascade delete of the detail row in the same commit
+		change("property_element", cdc.Delete, map[string]string{"id": "10"}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 1 {
+		t.Fatalf("got %d resolved elements, want 1", len(got))
+	}
+	if got[0].typ != cdc.Delete {
+		t.Errorf("typ = %c, want Delete (SmeDeleted)", got[0].typ)
+	}
+	if got[0].idShortPath != "temperature" {
+		t.Errorf("idShortPath = %q, want %q", got[0].idShortPath, "temperature")
+	}
+}
+
+// NULL root_sme_id (absent column) means the element is its own root —
+// mirroring BaSyx Go's COALESCE(root_sme_id, id).
+func TestResolveTouchedRoots_NullRootSmeIDIsOwnRoot(t *testing.T) {
+	a := newTestAdapter(t)
+	a.surrogate.Set("100", "https://example.com/sm/1")
+
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("submodel_element", cdc.Insert, map[string]string{
+			"id": "10", "submodel_id": "100", "idshort_path": "temperature",
+		}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 1 {
+		t.Fatalf("got %d resolved elements, want 1", len(got))
+	}
+	if got[0].rootID != "10" {
+		t.Errorf("rootID = %q, want own id 10", got[0].rootID)
+	}
+}
+
+// A delete tuple without owner columns (WAL backlog written before REPLICA
+// IDENTITY FULL took effect) is unresolvable and must not query the DB —
+// the row is gone.
+func TestResolveTouchedRoots_DeleteWithoutOwnerColumnsUnresolvable(t *testing.T) {
+	a := newTestAdapter(t)
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("submodel_element", cdc.Delete, map[string]string{"id": "99"}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 0 {
+		t.Fatalf("got %d resolved elements, want 0 (unresolvable pre-FULL delete)", len(got))
+	}
+}
+
+func TestResolveTouchedRoots_CollectionCreateDedupesToOneEvent(t *testing.T) {
+	a := newTestAdapter(t)
+	a.surrogate.Set("100", "https://example.com/sm/1")
+
+	// Collection (id=1, root of itself) with two children (id=2, id=3), all
+	// sharing root_sme_id=1, as BaSyx Go would write them in one transaction.
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("submodel_element", cdc.Insert, map[string]string{
+			"id": "1", "submodel_id": "100", "root_sme_id": "1", "idshort_path": "coll",
+		}),
+		change("submodel_element", cdc.Insert, map[string]string{
+			"id": "2", "submodel_id": "100", "root_sme_id": "1", "idshort_path": "coll.a",
+		}),
+		change("submodel_element", cdc.Insert, map[string]string{
+			"id": "3", "submodel_id": "100", "root_sme_id": "1", "idshort_path": "coll.b",
+		}),
+		change("property_element", cdc.Insert, map[string]string{"id": "2"}),
+		change("property_element", cdc.Insert, map[string]string{"id": "3"}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 1 {
+		t.Fatalf("got %d resolved elements, want 1 (deduped to the collection root)", len(got))
+	}
+	if got[0].rootID != "1" || got[0].typ != cdc.Insert {
+		t.Errorf("got %+v, want rootID=1, typ=Insert", got[0])
+	}
+}
+
+func TestResolveTouchedRoots_ChildUpdateResolvesToRootNotChild(t *testing.T) {
+	a := newTestAdapter(t)
+	// An existing collection (root id=1) with an existing child (id=2); only
+	// the child's property_element row changes in this transaction, so the
+	// owner comes from one live query.
+	a.queryOwner = func(_ context.Context, smeID string) (string, string, error) {
+		return "https://example.com/sm/1", "1", nil
+	}
+
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("property_element", cdc.Update, map[string]string{"id": "2"}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 1 {
+		t.Fatalf("got %d resolved elements, want 1", len(got))
+	}
+	if got[0].rootID != "1" {
+		t.Errorf("rootID = %q, want 1 (the collection root, not the child)", got[0].rootID)
+	}
+	if got[0].typ != cdc.Update {
+		t.Errorf("typ = %c, want Update (SmeUpdated) — the root's own row was not touched", got[0].typ)
+	}
+}
+
+// A submodel_element Update tuple (e.g. renaming an element's idShort) carries
+// the owner columns itself and defaults to SmeUpdated — same fast path as an
+// Insert, no live query.
+func TestResolveTouchedRoots_SubmodelElementUpdateUsesTupleOwner(t *testing.T) {
+	a := newTestAdapter(t)
+	a.surrogate.Set("100", "https://example.com/sm/1")
+
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("submodel_element", cdc.Update, map[string]string{
+			"id": "10", "submodel_id": "100", "root_sme_id": "10", "idshort_path": "temperature",
+		}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 1 {
+		t.Fatalf("got %d resolved elements, want 1", len(got))
+	}
+	if got[0].rootID != "10" || got[0].smID != "https://example.com/sm/1" {
+		t.Errorf("got %+v, want rootID=10 and the cached identifier", got[0])
+	}
+	if got[0].typ != cdc.Update {
+		t.Errorf("typ = %c, want Update (an Update tuple is not a root create/delete)", got[0].typ)
+	}
+}
+
+// If the submodel surrogate→identifier lookup fails (cold cache + query error),
+// the element is dropped silently rather than emitting an event with an empty
+// submodel id — exercises resolveSMEOwner's rowInfo-hit-but-!ok branch.
+func TestResolveTouchedRoots_DropsElementWhenIdentifierLookupFails(t *testing.T) {
+	a := newTestAdapter(t)
+	a.queryIdent = func(context.Context, string) (string, error) {
+		return "", errors.New("db unavailable")
+	}
+
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("submodel_element", cdc.Insert, map[string]string{
+			"id": "10", "submodel_id": "100", "root_sme_id": "10", "idshort_path": "temperature",
+		}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 0 {
+		t.Fatalf("got %d resolved elements, want 0 (identifier lookup failed)", len(got))
+	}
+}
+
+// A detail-table-only change whose owner live query fails is dropped, not
+// emitted with a stale/empty owner — exercises resolveSMEOwner's queryOwner
+// error branch.
+func TestResolveTouchedRoots_DropsElementWhenOwnerQueryFails(t *testing.T) {
+	a := newTestAdapter(t)
+	a.queryOwner = func(context.Context, string) (string, string, error) {
+		return "", "", errors.New("db unavailable")
+	}
+
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("property_element", cdc.Update, map[string]string{"id": "42"}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 0 {
+		t.Fatalf("got %d resolved elements, want 0 (owner query failed)", len(got))
+	}
+}
+
+// submodel_element_payload keys on submodel_element_id (separate FK, like
+// multilanguage_property_value); a change on it resolves to its element's root
+// via one live query.
+func TestResolveTouchedRoots_PayloadTableResolvesViaFKColumn(t *testing.T) {
+	a := newTestAdapter(t)
+	a.queryOwner = func(_ context.Context, smeID string) (string, string, error) {
+		if smeID != "8" {
+			t.Errorf("queryOwner called with smeID %q, want 8", smeID)
+		}
+		return "https://example.com/sm/1", "8", nil
+	}
+
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("submodel_element_payload", cdc.Update, map[string]string{
+			"submodel_element_id": "8",
+		}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 1 {
+		t.Fatalf("got %d resolved elements, want 1", len(got))
+	}
+	if got[0].rootID != "8" || got[0].typ != cdc.Update {
+		t.Errorf("got %+v, want rootID=8, typ=Update", got[0])
+	}
+}
+
+// submodel_element_semantic_id_reference_key keys on reference_id, which points
+// at submodel_element_semantic_id_reference.id — transitively the SME id (see
+// FINDINGS.md). A change resolves via that column through one live query.
+func TestResolveTouchedRoots_SemanticIDKeyTableResolvesViaReferenceID(t *testing.T) {
+	a := newTestAdapter(t)
+	a.queryOwner = func(_ context.Context, smeID string) (string, string, error) {
+		if smeID != "9" {
+			t.Errorf("queryOwner called with smeID %q, want 9", smeID)
+		}
+		return "https://example.com/sm/1", "9", nil
+	}
+
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("submodel_element_semantic_id_reference_key", cdc.Insert, map[string]string{
+			"reference_id": "9",
+		}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 1 {
+		t.Fatalf("got %d resolved elements, want 1", len(got))
+	}
+	if got[0].rootID != "9" {
+		t.Errorf("rootID = %q, want 9", got[0].rootID)
+	}
+}
+
+// With REPLICA IDENTITY FULL on multilanguage_property_value, a bare value
+// DELETE (reset to empty list) carries submodel_element_id; the element row
+// still exists, so one live query resolves it to an SmeUpdated on its root.
+func TestResolveTouchedRoots_MLPValueDeleteResolvesViaFKColumn(t *testing.T) {
+	a := newTestAdapter(t)
+	a.queryOwner = func(_ context.Context, smeID string) (string, string, error) {
+		if smeID != "5" {
+			t.Errorf("queryOwner called with smeID %q, want 5", smeID)
+		}
+		return "https://example.com/sm/1", "5", nil
+	}
+
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("multilanguage_property_value", cdc.Delete, map[string]string{
+			"id": "7", "submodel_element_id": "5", "language": "de", "text": "alt",
+		}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 1 {
+		t.Fatalf("got %d resolved elements, want 1", len(got))
+	}
+	if got[0].rootID != "5" || got[0].typ != cdc.Update {
+		t.Errorf("got %+v, want rootID=5, typ=Update", got[0])
+	}
+}
+
+// A pre-FULL MLP value DELETE tuple carries only its own per-language-row PK;
+// without the FK column it stays unresolvable and must not query.
+func TestResolveTouchedRoots_MLPValueDeleteWithoutFKColumnUnresolvable(t *testing.T) {
+	a := newTestAdapter(t)
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("multilanguage_property_value", cdc.Delete, map[string]string{"id": "7"}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 0 {
+		t.Fatalf("got %d resolved elements, want 0 (unresolvable MLP delete)", len(got))
+	}
+}
+
+func TestResolveTouchedRoots_UnmonitoredTableIgnored(t *testing.T) {
+	a := newTestAdapter(t)
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("some_other_table", cdc.Update, map[string]string{"id": "1"}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 0 {
+		t.Fatalf("got %d resolved elements, want 0 (unmonitored table)", len(got))
+	}
+}
+
+func TestHandleTransaction_SubmodelTableChange_SkipsElementResolution(t *testing.T) {
+	a := newTestAdapter(t)
+	// tg.Tables["submodel"] is true, but no Change actually targets the
+	// "submodel" table — this must take the existing root-table branch (which
+	// finds nothing and returns nil) rather than falling through to element
+	// resolution, and must not resolve anything (the query seams would fail
+	// the test).
+	tg := cdc.TxGroup{
+		Tables: map[string]bool{"submodel": true, "submodel_element": true},
+		Changes: []cdc.Change{
+			change("submodel_element", cdc.Insert, map[string]string{"id": "1"}),
+		},
+	}
+
+	ch := make(chan mirror.StreamItem)
+	var lastSent pglogrepl.LSN
+
+	done := make(chan error, 1)
+	go func() {
+		done <- a.handleTransaction(context.Background(), tg, ch, &lastSent)
+	}()
+
+	select {
+	case item := <-ch:
+		t.Fatalf("unexpected item sent: %+v", item)
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("handleTransaction returned error: %v", err)
+		}
+	}
+}
+
+// A commit resolving to several roots emits several StreamItems, but only the
+// LAST one may carry the commit's own LSN as checkpoint: mirror.Run stores
+// each item's checkpoint right after publishing it, so an earlier item
+// carrying the commit LSN would, after a crash between the items, resume PAST
+// the commit and permanently drop the remaining events. Earlier items must
+// carry the previous checkpoint so the whole commit is replayed instead
+// (at-least-once).
+func TestHandleElementChanges_OnlyLastItemCarriesCommitLSN(t *testing.T) {
+	a := newTestAdapter(t)
+	a.surrogate.Set("100", "https://example.com/sm/1")
+
+	// Two distinct roots deleted in one commit (delete events need no DB
+	// read-back). Reachable via e.g. PATCH /submodels/{id}/$value touching
+	// multiple top-level elements in one transaction.
+	tg := cdc.TxGroup{
+		CommitLSN: pglogrepl.LSN(600),
+		Changes: []cdc.Change{
+			change("submodel_element", cdc.Delete, map[string]string{
+				"id": "1", "submodel_id": "100", "root_sme_id": "1", "idshort_path": "a",
+			}),
+			change("submodel_element", cdc.Delete, map[string]string{
+				"id": "2", "submodel_id": "100", "root_sme_id": "2", "idshort_path": "b",
+			}),
+		},
+	}
+
+	ch := make(chan mirror.StreamItem, 2)
+	lastSent := pglogrepl.LSN(500) // checkpoint of the previous commit
+
+	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent); err != nil {
+		t.Fatalf("handleElementChanges returned error: %v", err)
+	}
+	close(ch)
+
+	var items []mirror.StreamItem
+	for item := range ch {
+		items = append(items, item)
+	}
+	if len(items) != 2 {
+		t.Fatalf("got %d items, want 2", len(items))
+	}
+
+	if got := cdc.LSNFromCheckpoint(items[0].Checkpoint); got != pglogrepl.LSN(500) {
+		t.Errorf("first item checkpoint = %s, want 500 (previous commit — replay-safe)", got)
+	}
+	if got := cdc.LSNFromCheckpoint(items[1].Checkpoint); got != pglogrepl.LSN(600) {
+		t.Errorf("last item checkpoint = %s, want 600 (the commit LSN)", got)
+	}
+	if lastSent != pglogrepl.LSN(600) {
+		t.Errorf("lastSent = %s, want 600 after the commit's final item", lastSent)
+	}
+
+	// The delete events must carry the element's idShort path so a deleted
+	// element is distinguishable from a deleted submodel on the wire.
+	first, ok := items[0].Event.(*event.SubmodelEvent)
+	if !ok {
+		t.Fatalf("item 0 is %T, want *event.SubmodelEvent", items[0].Event)
+	}
+	if first.Type != event.SmeDeleted || first.ElementIDShortPath != "a" {
+		t.Errorf("item 0 = {Type:%v Path:%q}, want SmeDeleted with path \"a\"", first.Type, first.ElementIDShortPath)
+	}
+}
+
+// handleElementChange builds an SmeCreated event from the element read back by
+// id after an Insert. The element carries its idShort so the payload reference
+// is submodel-id/idShort, not the bare submodel id.
+func TestHandleElementChange_InsertBuildsSmeCreated(t *testing.T) {
+	a := newTestAdapter(t)
+	idShort := "temperature"
+	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+	prop.SetIDShort(&idShort)
+	a.readElement = func(_ context.Context, rootID string) (aastypes.ISubmodelElement, error) {
+		if rootID != "10" {
+			t.Errorf("readElement called with rootID %q, want 10", rootID)
+		}
+		return prop, nil
+	}
+
+	ev, err := a.handleElementChange(context.Background(), resolvedElement{
+		rootID: "10", smID: "https://example.com/sm/1", typ: cdc.Insert,
+	}, time.Time{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	se, ok := ev.(*event.SubmodelEvent)
+	if !ok {
+		t.Fatalf("event is %T, want *event.SubmodelEvent", ev)
+	}
+	if se.Type != event.SmeCreated {
+		t.Errorf("Type = %v, want SmeCreated", se.Type)
+	}
+	if se.SubmodelID != "https://example.com/sm/1" {
+		t.Errorf("SubmodelID = %q, want the owning submodel", se.SubmodelID)
+	}
+	if se.Element != prop {
+		t.Error("Element not set to the read-back element")
+	}
+}
+
+// handleElementChange builds an SmeUpdated event for an Update — same read-back
+// path as Insert, different event type.
+func TestHandleElementChange_UpdateBuildsSmeUpdated(t *testing.T) {
+	a := newTestAdapter(t)
+	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+	a.readElement = func(context.Context, string) (aastypes.ISubmodelElement, error) {
+		return prop, nil
+	}
+
+	ev, err := a.handleElementChange(context.Background(), resolvedElement{
+		rootID: "10", smID: "https://example.com/sm/1", typ: cdc.Update,
+	}, time.Time{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	se, ok := ev.(*event.SubmodelEvent)
+	if !ok {
+		t.Fatalf("event is %T, want *event.SubmodelEvent", ev)
+	}
+	if se.Type != event.SmeUpdated {
+		t.Errorf("Type = %v, want SmeUpdated", se.Type)
+	}
+}
+
+// A read-back failure returns an error (not a silent drop): handleElementChanges
+// aborts the stream so the commit is replayed on restart, preserving
+// at-least-once — there is no minimal-element fallback to degrade to.
+func TestHandleElementChange_ReadFailureReturnsError(t *testing.T) {
+	a := newTestAdapter(t)
+	a.readElement = func(context.Context, string) (aastypes.ISubmodelElement, error) {
+		return nil, errors.New("row gone")
+	}
+
+	ev, err := a.handleElementChange(context.Background(), resolvedElement{
+		rootID: "10", smID: "https://example.com/sm/1", typ: cdc.Insert,
+	}, time.Time{})
+	if ev != nil {
+		t.Fatalf("event = %v, want nil", ev)
+	}
+	if err == nil {
+		t.Fatal("want error on read failure, got nil")
+	}
+}
+
+// A delete builds an SmeDeleted carrying the idShort path captured from the
+// delete tuple, and never reads the DB (the row is gone).
+func TestHandleElementChange_DeleteBuildsSmeDeletedWithPath(t *testing.T) {
+	a := newTestAdapter(t)
+
+	ev, err := a.handleElementChange(context.Background(), resolvedElement{
+		rootID: "10", smID: "https://example.com/sm/1", typ: cdc.Delete, idShortPath: "temperature",
+	}, time.Time{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	se, ok := ev.(*event.SubmodelEvent)
+	if !ok {
+		t.Fatalf("event is %T, want *event.SubmodelEvent", ev)
+	}
+	if se.Type != event.SmeDeleted {
+		t.Errorf("Type = %v, want SmeDeleted", se.Type)
+	}
+	if se.ElementIDShortPath != "temperature" {
+		t.Errorf("ElementIDShortPath = %q, want %q", se.ElementIDShortPath, "temperature")
+	}
+	if se.Element != nil {
+		t.Errorf("Element = %v, want nil for a delete", se.Element)
+	}
+}
+
+// A read-back failure mid-commit aborts before any item is emitted and leaves
+// lastSent unchanged: mirror's stored checkpoint still precedes this commit, so
+// a restart replays it (at-least-once) instead of advancing past it and losing
+// the event permanently.
+func TestHandleElementChanges_ReadFailureAbortsAndReplays(t *testing.T) {
+	a := newTestAdapter(t)
+	a.surrogate.Set("100", "https://example.com/sm/1")
+	a.readElement = func(context.Context, string) (aastypes.ISubmodelElement, error) {
+		return nil, errors.New("db unavailable")
+	}
+
+	tg := cdc.TxGroup{
+		CommitLSN: pglogrepl.LSN(600),
+		Changes: []cdc.Change{
+			change("submodel_element", cdc.Insert, map[string]string{
+				"id": "1", "submodel_id": "100", "root_sme_id": "1", "idshort_path": "a",
+			}),
+		},
+	}
+
+	ch := make(chan mirror.StreamItem, 1)
+	lastSent := pglogrepl.LSN(500)
+
+	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent); err == nil {
+		t.Fatal("want error (read failure must abort the stream for replay), got nil")
+	}
+	select {
+	case item := <-ch:
+		t.Fatalf("expected nothing emitted, got %+v", item)
+	default:
+	}
+	if lastSent != pglogrepl.LSN(500) {
+		t.Errorf("lastSent = %s, want 500 (must not advance past the failed commit)", lastSent)
+	}
+}
+
+// A commit whose changes resolve to no root element (e.g. only unmonitored
+// tables, or only pre-FULL backlog that can't be resolved) emits nothing and
+// advances no checkpoint — the next commit catches the position up.
+func TestHandleElementChanges_NoResolvableRootsEmitsNothing(t *testing.T) {
+	a := newTestAdapter(t)
+	tg := cdc.TxGroup{
+		CommitLSN: pglogrepl.LSN(600),
+		Changes: []cdc.Change{
+			change("some_other_table", cdc.Update, map[string]string{"id": "1"}),
+		},
+	}
+
+	ch := make(chan mirror.StreamItem, 1)
+	lastSent := pglogrepl.LSN(500)
+
+	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	select {
+	case item := <-ch:
+		t.Fatalf("expected no item, got %+v", item)
+	default:
+	}
+	if lastSent != pglogrepl.LSN(500) {
+		t.Errorf("lastSent = %s, want 500 (unchanged)", lastSent)
+	}
+}

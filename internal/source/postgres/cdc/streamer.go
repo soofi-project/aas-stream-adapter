@@ -174,12 +174,95 @@ func (s *WalStreamer) CreatePublication(ctx context.Context) error {
 	}
 	if exists {
 		s.log.Info("cdc: reusing existing publication", "publication", s.publication)
-		return nil
+		return s.reconcilePublicationTables(ctx)
 	}
 
 	sql := fmt.Sprintf("CREATE PUBLICATION %s FOR TABLE %s", s.publication, strings.Join(s.tables, ", "))
 	if _, err := s.replConn.Exec(ctx, sql).ReadAll(); err != nil {
 		return fmt.Errorf("cdc: create publication %q: %w", s.publication, err)
+	}
+	return nil
+}
+
+// reconcilePublicationTables aligns a reused publication's table set with the
+// configured one. A publication created by an older adapter version can cover
+// fewer tables; silently reusing it would mean changes on the newly monitored
+// tables never reach the slot — the adapter would run cleanly but drop them.
+func (s *WalStreamer) reconcilePublicationTables(ctx context.Context) error {
+	rows, err := s.queryPool.Query(ctx,
+		`SELECT tablename FROM pg_publication_tables WHERE pubname = $1`,
+		s.publication,
+	)
+	if err != nil {
+		return fmt.Errorf("cdc: read publication %q tables: %w", s.publication, err)
+	}
+	defer rows.Close()
+
+	var existing []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return fmt.Errorf("cdc: scan publication table: %w", err)
+		}
+		existing = append(existing, t)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("cdc: iterate publication tables: %w", err)
+	}
+
+	if sameTableSet(existing, s.tables) {
+		return nil
+	}
+
+	sql := fmt.Sprintf("ALTER PUBLICATION %s SET TABLE %s", s.publication, strings.Join(s.tables, ", "))
+	if _, err := s.replConn.Exec(ctx, sql).ReadAll(); err != nil {
+		return fmt.Errorf("cdc: alter publication %q: %w", s.publication, err)
+	}
+	s.log.Info("cdc: publication table set reconciled",
+		"publication", s.publication, "was", len(existing), "now", len(s.tables))
+	return nil
+}
+
+// sameTableSet reports whether both slices contain the same table names,
+// ignoring order.
+func sameTableSet(a, b []string) bool {
+	set := make(map[string]bool, len(a))
+	for _, t := range a {
+		set[t] = true
+	}
+	for _, t := range b {
+		if !set[t] {
+			return false
+		}
+		delete(set, t)
+	}
+	return len(set) == 0
+}
+
+// EnsureReplicaIdentityFull sets REPLICA IDENTITY FULL on the given tables if
+// they don't have it yet. With the default replica identity a DELETE's WAL
+// record carries only the old primary key, which is not enough to resolve the
+// deleted row to its business identifiers; FULL makes delete tuples
+// self-describing. The pre-check avoids re-running the ALTER (and taking its
+// ACCESS EXCLUSIVE lock) on every restart.
+func (s *WalStreamer) EnsureReplicaIdentityFull(ctx context.Context, tables ...string) error {
+	for _, table := range tables {
+		var ident string
+		err := s.queryPool.QueryRow(ctx,
+			`SELECT relreplident::text FROM pg_class WHERE oid = to_regclass($1)`,
+			table,
+		).Scan(&ident)
+		if err != nil {
+			return fmt.Errorf("cdc: check replica identity of %q: %w", table, err)
+		}
+		if ident == "f" {
+			continue
+		}
+		sql := fmt.Sprintf("ALTER TABLE %s REPLICA IDENTITY FULL", table)
+		if _, err := s.replConn.Exec(ctx, sql).ReadAll(); err != nil {
+			return fmt.Errorf("cdc: set replica identity full on %q: %w", table, err)
+		}
+		s.log.Info("cdc: replica identity set to FULL", "table", table)
 	}
 	return nil
 }

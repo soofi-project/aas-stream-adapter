@@ -51,13 +51,18 @@ func (t SubmodelEventType) String() string {
 // Depending on Type the relevant payload fields differ:
 //   - SmCreated, SmUpdated, SmDeleted: Submodel carries the affected Submodel.
 //   - SmeCreated, SmeUpdated, SmeDeleted: SubmodelID identifies the parent
-//     Submodel and Element the affected SubmodelElement.
+//     Submodel and Element the affected SubmodelElement. For SmeDeleted the
+//     element no longer exists, so Element is nil and ElementIDShortPath
+//     carries its idShort path within the Submodel instead — without it a
+//     deleted element would be indistinguishable from a deleted Submodel on
+//     the wire.
 type SubmodelEvent struct {
-	Type       SubmodelEventType
-	Submodel   aastypes.ISubmodel
-	SubmodelID string
-	Element    aastypes.ISubmodelElement
-	Timestamp  time.Time
+	Type               SubmodelEventType
+	Submodel           aastypes.ISubmodel
+	SubmodelID         string
+	Element            aastypes.ISubmodelElement
+	ElementIDShortPath string
+	Timestamp          time.Time
 }
 
 // ChangeType implements Event.

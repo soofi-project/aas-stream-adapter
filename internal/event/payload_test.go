@@ -155,6 +155,33 @@ func TestToIDTAPayload_SubmodelElementUpdated(t *testing.T) {
 	}
 }
 
+// A deleted element has no Element to take the idShort from; the reference
+// must come from ElementIDShortPath — falling back to the bare submodel id
+// would make an element delete indistinguishable from a submodel delete.
+func TestToIDTAPayload_SubmodelElementDeleted(t *testing.T) {
+	ts := time.Date(2026, 6, 23, 10, 0, 0, 0, time.UTC)
+	ev := &SubmodelEvent{
+		Type:               SmeDeleted,
+		SubmodelID:         "urn:sm:1",
+		ElementIDShortPath: "temperature",
+		Timestamp:          ts,
+	}
+
+	p, err := ToIDTAPayload(ev, testSemantics)
+	if err != nil {
+		t.Fatalf("ToIDTAPayload returned error: %v", err)
+	}
+	if p.SourceSemanticID != "D" {
+		t.Errorf("SourceSemanticID = %q, want %q (deleted)", p.SourceSemanticID, "D")
+	}
+	if p.ObservableReference != "urn:sm:1/temperature" {
+		t.Errorf("ObservableReference = %q, want %q", p.ObservableReference, "urn:sm:1/temperature")
+	}
+	if p.Payload != nil {
+		t.Errorf("Payload = %v, want nil for a delete", p.Payload)
+	}
+}
+
 func TestToIDTAPayload_ConceptDescriptionCreated(t *testing.T) {
 	ts := time.Date(2026, 6, 23, 10, 0, 0, 0, time.UTC)
 	ev := &ConceptDescriptionEvent{

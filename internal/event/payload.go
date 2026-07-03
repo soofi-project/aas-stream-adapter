@@ -123,13 +123,17 @@ func submodelChangeSemantic(t SubmodelEventType, sem ChangeTypeSemantics) (strin
 }
 
 // submodelElementRef references a changed SubmodelElement by its parent
-// submodel id and its idShort path. When the element or its idShort is absent
-// the reference falls back to the submodel id alone.
+// submodel id and its idShort path — taken from the Element itself, or from
+// ElementIDShortPath when the element no longer exists (SmeDeleted). Only if
+// both are absent does the reference fall back to the submodel id alone.
 func submodelElementRef(e *SubmodelEvent) string {
 	if e.Element != nil {
 		if idShort := e.Element.IDShort(); idShort != nil && *idShort != "" {
 			return e.SubmodelID + "/" + *idShort
 		}
+	}
+	if e.ElementIDShortPath != "" {
+		return e.SubmodelID + "/" + e.ElementIDShortPath
 	}
 	return e.SubmodelID
 }

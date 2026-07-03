@@ -19,9 +19,52 @@ import (
 const DefaultSlotName = "aas_stream_adapter_submodel"
 const DefaultPublicationName = "aas_stream_adapter_submodel_pub"
 
-var monitoredTables = []string{"submodel", "submodel_payload", "submodel_semantic_id_reference"}
+var monitoredTables = []string{
+	"submodel", "submodel_payload", "submodel_semantic_id_reference",
+	"submodel_element",
+	"property_element", "multilanguage_property_value", "range_element",
+	"file_element", "blob_element", "reference_element", "relationship_element",
+	"annotated_relationship_element", "entity_element", "operation_element",
+	"basic_event_element", "submodel_element_list",
+	"submodel_element_payload",
+	"submodel_element_semantic_id_reference", "submodel_element_semantic_id_reference_key",
+}
+
+// smeIDColumn maps each monitored SubmodelElement-family table to the column
+// that carries the owning submodel_element.id. Most detail tables share their
+// PK with submodel_element.id directly; multilanguage_property_value and
+// submodel_element_payload reference it via a separate submodel_element_id FK
+// column, and submodel_element_semantic_id_reference_key via reference_id
+// (which equals submodel_element_semantic_id_reference.id, i.e. the same id
+// transitively). See FINDINGS.md for the schema evidence.
+var smeIDColumn = map[string]string{
+	"submodel_element":                           "id",
+	"property_element":                           "id",
+	"range_element":                              "id",
+	"file_element":                               "id",
+	"blob_element":                               "id",
+	"reference_element":                          "id",
+	"relationship_element":                       "id",
+	"annotated_relationship_element":             "id",
+	"entity_element":                             "id",
+	"operation_element":                          "id",
+	"basic_event_element":                        "id",
+	"submodel_element_list":                      "id",
+	"submodel_element_semantic_id_reference":     "id",
+	"multilanguage_property_value":               "submodel_element_id",
+	"submodel_element_payload":                   "submodel_element_id",
+	"submodel_element_semantic_id_reference_key": "reference_id",
+}
 
 const SourceName = "postgresql-submodel-repo"
+
+// replicaIdentityFullTables are the tables whose DELETE tuples must be
+// self-describing (REPLICA IDENTITY FULL): submodel_element so an element
+// delete carries submodel_id/root_sme_id/idshort_path (no id→owner cache
+// needed, resolvable even for rows created before this process started), and
+// multilanguage_property_value so a value reset to an empty list (bare DELETE,
+// own-PK-only under the default identity) can be resolved to its element.
+var replicaIdentityFullTables = []string{"submodel_element", "multilanguage_property_value"}
 
 type Adapter struct {
 	streamer    *cdc.WalStreamer
@@ -29,6 +72,13 @@ type Adapter struct {
 	publication string
 	surrogate   *surrogateCache
 	log         *slog.Logger
+
+	// queryOwner, queryIdent and readElement are the live DB lookups element
+	// resolution and event construction need; New wires them to the
+	// reconstruct.go queries, tests stub them.
+	queryOwner  func(ctx context.Context, smeID string) (smID, rootID string, err error)
+	queryIdent  func(ctx context.Context, surrogateID string) (string, error)
+	readElement func(ctx context.Context, rootID string) (aastypes.ISubmodelElement, error)
 }
 
 type surrogateCache struct {
@@ -103,19 +153,38 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 		return nil, fmt.Errorf("postgres/submodel: %w", err)
 	}
 
+	if err := streamer.EnsureReplicaIdentityFull(ctx, replicaIdentityFullTables...); err != nil {
+		streamer.Close()
+		return nil, fmt.Errorf("postgres/submodel: %w", err)
+	}
+
 	if err := streamer.CreateSlot(ctx); err != nil {
+		// Publication is undone (a slot can't consume it), but REPLICA
+		// IDENTITY FULL is intentionally left in place: it is idempotent and
+		// wanted across restarts, so a later New re-applies it cheaply (the
+		// relreplident pre-check skips the ALTER).
 		_ = streamer.DropPublication(ctx)
 		streamer.Close()
 		return nil, fmt.Errorf("postgres/submodel: %w", err)
 	}
 
-	return &Adapter{
+	a := &Adapter{
 		streamer:    streamer,
 		slotName:    slotName,
 		publication: pubName,
 		surrogate:   newSurrogateCache(),
 		log:         logger,
-	}, nil
+	}
+	a.queryOwner = func(ctx context.Context, smeID string) (string, string, error) {
+		return querySMEOwner(ctx, streamer.QueryPool(), smeID)
+	}
+	a.queryIdent = func(ctx context.Context, surrogateID string) (string, error) {
+		return querySubmodelIdentifier(ctx, streamer.QueryPool(), surrogateID)
+	}
+	a.readElement = func(ctx context.Context, rootID string) (aastypes.ISubmodelElement, error) {
+		return readSubmodelElement(ctx, streamer.QueryPool(), rootID)
+	}
+	return a, nil
 }
 
 func (a *Adapter) Name() string { return SourceName }
@@ -130,9 +199,11 @@ func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mir
 func (a *Adapter) streamLoop(ctx context.Context, startLSN pglogrepl.LSN, ch chan<- mirror.StreamItem) {
 	defer close(ch)
 
-	// lastSent tracks the CommitLSN of the most recently emitted StreamItem.
-	// It is confirmed as durably stored only once the *next* item is accepted
-	// downstream (see handleTransaction).
+	// lastSent tracks the checkpoint LSN attached to the most recently emitted
+	// StreamItem — the commit's own LSN, except for the non-final items of a
+	// multi-event commit, which carry the previous checkpoint instead (see
+	// handleElementChanges). It is confirmed as durably stored only once the
+	// *next* item is accepted downstream (see handleTransaction).
 	lastSent := startLSN
 	handler := func(tg cdc.TxGroup) error {
 		return a.handleTransaction(ctx, tg, ch, &lastSent)
@@ -146,7 +217,10 @@ func (a *Adapter) streamLoop(ctx context.Context, startLSN pglogrepl.LSN, ch cha
 
 func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
 	if !tg.Tables["submodel"] {
-		return nil
+		// A full submodel rewrite (handled below) already reconstructs
+		// everything via readFullSubmodel, so element-only resolution only
+		// needs to run when the submodel row itself wasn't touched.
+		return a.handleElementChanges(ctx, tg, ch, lastSent)
 	}
 
 	var ev event.Event
@@ -222,6 +296,235 @@ func (a *Adapter) handleDelete(c cdc.Change, ts time.Time) event.Event {
 
 func newMinimalSubmodel(id string) aastypes.ISubmodel {
 	return aastypes.NewSubmodel(id)
+}
+
+// resolvedElement is one distinct root SubmodelElement touched by a
+// transaction, with the change type to report for it. idShortPath is only set
+// for deletes, where the element can no longer be read back for its idShort.
+type resolvedElement struct {
+	rootID      string
+	smID        string
+	typ         cdc.ChangeType
+	idShortPath string
+}
+
+// smeRowInfo is the owner information a submodel_element tuple carries in the
+// WAL. Insert/Update tuples always ship the full new row; Delete tuples do so
+// because the table has REPLICA IDENTITY FULL (see New).
+type smeRowInfo struct {
+	submodelSurrogate string
+	rootID            string
+	idShortPath       string
+}
+
+// handleElementChanges resolves WAL changes on SubmodelElement-family tables
+// to their owning root SubmodelElement (BaSyx Go never bumps the `submodel`
+// row for an element-only write — see FINDINGS.md) and emits one
+// SmeCreated/SmeUpdated/SmeDeleted event per distinct root element touched in
+// the transaction.
+func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
+	var events []event.Event
+	for _, re := range a.resolveTouchedRoots(ctx, tg) {
+		ev, err := a.handleElementChange(ctx, re, tg.CommitTime)
+		if err != nil {
+			// Abort before emitting anything for this commit. A read-back
+			// failure is the one place an element event could be silently
+			// lost in steady state: once a later commit's item advances the
+			// flush LSN past this one, Postgres recycles this commit's WAL and
+			// the event is gone for good. Returning the error terminates the
+			// WAL stream; on restart mirror resumes from the last durably-
+			// stored checkpoint — which precedes this commit, since nothing
+			// here has advanced it — and replays the whole commit
+			// (at-least-once). Duplicates from replay are acceptable.
+			return err
+		}
+		events = append(events, ev)
+	}
+
+	// All events of this commit become distinct StreamItems, but only the LAST
+	// one may carry the commit's own LSN as checkpoint: mirror.Run durably
+	// stores the checkpoint after each publish, so if an earlier item carried
+	// tg.CommitLSN, a crash between two items would resume past the commit and
+	// permanently drop the remaining events. Earlier items carry the previous
+	// item's checkpoint instead; a crash mid-commit then replays the whole
+	// commit, and duplicates are fine under the at-least-once contract.
+	prevLSN := *lastSent
+	for i, ev := range events {
+		cpLSN := prevLSN
+		if i == len(events)-1 {
+			cpLSN = tg.CommitLSN
+		}
+		item := mirror.StreamItem{
+			Event:      ev,
+			Checkpoint: cdc.LSNToCheckpoint(cpLSN),
+		}
+		select {
+		case ch <- item:
+			// See handleTransaction: once this send is accepted, the previous
+			// item's checkpoint has been durably stored.
+			a.streamer.ConfirmLSN(*lastSent)
+			*lastSent = cpLSN
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+// resolveTouchedRoots inspects tg for changes on SubmodelElement-family
+// tables and resolves each to its owning root element (submodel_element's
+// root_sme_id, which BaSyx Go sets to the element's own id for a top-level
+// element). Rows are deduplicated by root id, in first-seen order, so a
+// structural write that touches several rows under one root (e.g. creating a
+// SubmodelElementCollection with children) yields a single event.
+func (a *Adapter) resolveTouchedRoots(ctx context.Context, tg cdc.TxGroup) []resolvedElement {
+	// First pass over the commit's submodel_element tuples. They classify the
+	// event type (a direct Insert/Delete on an id that is itself a root wins;
+	// anything else defaults to SmeUpdated) and carry the owner columns, so
+	// most resolution needs no DB round-trip at all.
+	directRootType := make(map[string]cdc.ChangeType)
+	rowInfo := make(map[string]smeRowInfo)
+	for _, c := range tg.Changes {
+		if c.Table != "submodel_element" {
+			continue
+		}
+		id := string(c.Columns["id"])
+		if id == "" {
+			continue
+		}
+		if c.Type == cdc.Insert || c.Type == cdc.Delete {
+			directRootType[id] = c.Type
+		}
+		if surrogate := string(c.Columns["submodel_id"]); surrogate != "" {
+			rootID := string(c.Columns["root_sme_id"])
+			if rootID == "" {
+				// NULL root_sme_id: the element is its own root. BaSyx Go
+				// reads it the same way (COALESCE(root_sme_id, id)).
+				rootID = id
+			}
+			rowInfo[id] = smeRowInfo{
+				submodelSurrogate: surrogate,
+				rootID:            rootID,
+				idShortPath:       string(c.Columns["idshort_path"]),
+			}
+		}
+	}
+
+	rootIndex := make(map[string]bool)
+	var result []resolvedElement
+	for _, c := range tg.Changes {
+		col, monitored := smeIDColumn[c.Table]
+		if !monitored {
+			continue
+		}
+		smeID := string(c.Columns[col])
+		if smeID == "" {
+			// A DELETE tuple that carries only its own PK — possible for WAL
+			// written before REPLICA IDENTITY FULL took effect (a backlog from
+			// an older adapter version). Unresolvable, even live.
+			a.log.Debug("postgres/submodel: element change with empty owner id, skipping",
+				"table", c.Table, "type", c.Type)
+			continue
+		}
+
+		smID, rootID, ok := a.resolveSMEOwner(ctx, rowInfo, c, smeID)
+		if !ok || rootIndex[rootID] {
+			continue
+		}
+		rootIndex[rootID] = true
+
+		typ := cdc.Update
+		if t, isRootChange := directRootType[rootID]; isRootChange {
+			typ = t
+		}
+		re := resolvedElement{rootID: rootID, smID: smID, typ: typ}
+		if typ == cdc.Delete {
+			// The root's own delete tuple is in this commit (that is what
+			// classified it as Delete), so its idshort_path is available.
+			re.idShortPath = rowInfo[rootID].idShortPath
+		}
+		result = append(result, re)
+	}
+	return result
+}
+
+// resolveSMEOwner resolves a changed submodel_element.id to its owning
+// submodel's business identifier and its root element's id. If the commit
+// itself carries the element's submodel_element tuple (rowInfo), only the
+// surrogate→identifier lookup remains; otherwise one live query resolves the
+// element — its row still exists in every such case (a detail-table-only
+// change never deletes the submodel_element row; if it did, the row's own
+// delete tuple would be in rowInfo).
+func (a *Adapter) resolveSMEOwner(ctx context.Context, rowInfo map[string]smeRowInfo, c cdc.Change, smeID string) (smID, rootID string, ok bool) {
+	if info, has := rowInfo[smeID]; has {
+		smID, ok := a.submodelIdentifier(ctx, info.submodelSurrogate)
+		if !ok {
+			return "", "", false
+		}
+		return smID, info.rootID, true
+	}
+
+	if c.Table == "submodel_element" && c.Type == cdc.Delete {
+		// The row is gone and its delete tuple lacked the owner columns (WAL
+		// backlog from before REPLICA IDENTITY FULL) — nothing to query.
+		a.log.Warn("postgres/submodel: element delete without owner columns, dropping",
+			"sme_id", smeID)
+		return "", "", false
+	}
+
+	smID, rootID, err := a.queryOwner(ctx, smeID)
+	if err != nil {
+		a.log.Warn("postgres/submodel: failed to resolve element owner", "sme_id", smeID, "error", err)
+		return "", "", false
+	}
+	return smID, rootID, true
+}
+
+// submodelIdentifier resolves a submodel surrogate id to the business
+// identifier, via the surrogate cache with a live-query fallback. The
+// submodel row always still exists here: a commit that deletes it touches the
+// submodel table and takes the root branch, never element resolution.
+func (a *Adapter) submodelIdentifier(ctx context.Context, surrogateID string) (string, bool) {
+	if smID, ok := a.surrogate.Get(surrogateID); ok {
+		return smID, true
+	}
+	smID, err := a.queryIdent(ctx, surrogateID)
+	if err != nil {
+		a.log.Warn("postgres/submodel: failed to resolve submodel surrogate",
+			"surrogate_id", surrogateID, "error", err)
+		return "", false
+	}
+	a.surrogate.Set(surrogateID, smID)
+	return smID, true
+}
+
+// handleElementChange builds the SubmodelEvent for one resolved root
+// element. Deletes never re-query the DB (the row is gone); the idShort path
+// captured from the delete tuple identifies the element in the event. A
+// read failure on Insert/Update returns an error rather than emitting a
+// half-built element — there is no meaningful minimal-element fallback, so
+// handleElementChanges aborts the stream and replays the whole commit on
+// restart (at-least-once) instead of silently dropping the event.
+func (a *Adapter) handleElementChange(ctx context.Context, re resolvedElement, ts time.Time) (event.Event, error) {
+	if re.typ == cdc.Delete {
+		return &event.SubmodelEvent{
+			Type:               event.SmeDeleted,
+			SubmodelID:         re.smID,
+			ElementIDShortPath: re.idShortPath,
+			Timestamp:          ts,
+		}, nil
+	}
+
+	elemType := event.SmeUpdated
+	if re.typ == cdc.Insert {
+		elemType = event.SmeCreated
+	}
+
+	elem, err := a.readElement(ctx, re.rootID)
+	if err != nil {
+		return nil, fmt.Errorf("read element %s after change: %w", re.rootID, err)
+	}
+	return &event.SubmodelEvent{Type: elemType, SubmodelID: re.smID, Element: elem, Timestamp: ts}, nil
 }
 
 func (a *Adapter) Close() error {
