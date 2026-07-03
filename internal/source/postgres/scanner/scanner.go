@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/jackc/pglogrepl"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
 
@@ -48,6 +48,9 @@ var _ scanner.BasicEventElementScanner = (*postgresScanner)(nil)
 
 // New connects to PostgreSQL, pings it, and returns a postgresScanner.
 func New(ctx context.Context, cfg Config) (*postgresScanner, error) {
+	if ctx == nil {
+		return nil, errors.New("postgres/scanner: context is nil")
+	}
 	if cfg.URI == "" {
 		return nil, errors.New("postgres/scanner: Config.URI is required")
 	}
@@ -89,6 +92,7 @@ func (s *postgresScanner) Close() {
 // scanRow is the intermediate result of the SQL query before conversion to
 // scanner.DiscoveredEventElement.
 type scanRow struct {
+	SMEID         int64
 	SubmodelID    string
 	MessageTopic  *string
 	MessageBroker *string
@@ -102,7 +106,8 @@ type scanRow struct {
 // to discover all BasicEventElements. Each element's JSONB columns (observed,
 // messageBroker) are decoded and converted to DiscoveredEventElement. The LSN
 // is returned as the resume token so the caller can open a WAL stream from
-// exactly that position.
+// exactly that position. ObservableSemanticID is resolved by querying the
+// submodel_element_semantic_id_reference tables per element.
 func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventElement, scanner.ResumeToken, error) {
 	var lsn pglogrepl.LSN
 	if err := s.pool.QueryRow(ctx, "SELECT pg_current_wal_lsn()").Scan(&lsn); err != nil {
@@ -111,6 +116,7 @@ func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEl
 
 	query := fmt.Sprintf(`
 		SELECT
+			sme.id,
 			sm.submodel_identifier,
 			bee.message_topic,
 			bee.message_broker,
@@ -126,20 +132,17 @@ func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEl
 	}
 	defer rows.Close()
 
-	// TODO: Populate ObservableSemanticID for each element by querying
-	// submodel_element_semantic_id_reference + _key tables (similar to
-	// fillElementPayload in internal/source/postgres/submodel/reconstruct.go).
-	// This requires the numeric submodel_element.id — add it to the SELECT
-	// and scanRow struct.
-
 	var discovered []scanner.DiscoveredEventElement
 	for rows.Next() {
 		var r scanRow
-		if err := rows.Scan(&r.SubmodelID, &r.MessageTopic, &r.MessageBroker, &r.Observed); err != nil {
+		if err := rows.Scan(&r.SMEID, &r.SubmodelID, &r.MessageTopic, &r.MessageBroker, &r.Observed); err != nil {
 			s.log.Warn("postgres/scanner: skip row: scan failed", "error", err)
 			continue
 		}
 		d := rowToDiscovered(r)
+		if semID := s.resolveSemanticID(ctx, r.SMEID); semID != "" {
+			d.ObservableSemanticID = &semID
+		}
 		discovered = append(discovered, d)
 	}
 	if err := rows.Err(); err != nil {
@@ -151,7 +154,8 @@ func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEl
 
 // rowToDiscovered converts a scanRow into a DiscoveredEventElement by
 // decoding the JSONB columns (observed, messageBroker) into their
-// DiscoveredEventElement fields.
+// DiscoveredEventElement fields. Caller must set ObservableSemanticID
+// separately via resolveSemanticID.
 func rowToDiscovered(r scanRow) scanner.DiscoveredEventElement {
 	d := scanner.DiscoveredEventElement{
 		SubmodelID: r.SubmodelID,
@@ -162,7 +166,7 @@ func rowToDiscovered(r scanRow) scanner.DiscoveredEventElement {
 	if r.MessageBroker != nil && *r.MessageBroker != "" {
 		var ref map[string]any
 		if err := json.Unmarshal([]byte(*r.MessageBroker), &ref); err == nil {
-			d.MessageBroker = extractReferenceID(ref)
+			d.MessageBroker = aasref.ExtractReferenceID(ref)
 		} else {
 			d.MessageBroker = *r.MessageBroker
 		}
@@ -170,8 +174,8 @@ func rowToDiscovered(r scanRow) scanner.DiscoveredEventElement {
 	if r.Observed != nil && *r.Observed != "" {
 		var ref map[string]any
 		if err := json.Unmarshal([]byte(*r.Observed), &ref); err == nil {
-			d.ObservedIDShortPath = extractObservedPath(ref)
-			if semID := extractReferenceSemanticID(ref); semID != "" {
+			d.ObservedIDShortPath = aasref.ExtractObservedPath(ref)
+			if semID := aasref.ExtractReferenceSemanticID(ref); semID != "" {
 				d.ObservedSemanticID = &semID
 			}
 		}
@@ -179,69 +183,88 @@ func rowToDiscovered(r scanRow) scanner.DiscoveredEventElement {
 	return d
 }
 
-// extractObservedPath reads the AAS Reference's keys and returns the idShort
-// path (key values joined by "."), skipping the Submodel-level key.
-func extractObservedPath(ref map[string]any) string {
-	rawKeys, ok := ref["keys"].([]any)
-	if !ok {
+// resolveSemanticID queries submodel_element_semantic_id_reference and its
+// _key table to reconstruct the semanticId reference for the given element.
+// Returns the reference as a single-string identifier (via aasref.ExtractReferenceID),
+// or empty string if no semanticId is set.
+func (s *postgresScanner) resolveSemanticID(ctx context.Context, smeID int64) string {
+	var refType int
+	if err := s.pool.QueryRow(ctx, `
+		SELECT type FROM submodel_element_semantic_id_reference WHERE id = $1
+	`, smeID).Scan(&refType); err != nil {
 		return ""
 	}
-	var parts []string
-	for _, rk := range rawKeys {
-		key, ok := rk.(map[string]any)
-		if !ok {
-			continue
-		}
-		val, _ := key["value"].(string)
-		if val == "" {
-			continue
-		}
-		if keyType, _ := key["type"].(string); keyType == "Submodel" {
-			continue
-		}
-		parts = append(parts, val)
+
+	keyRows, err := s.pool.Query(ctx, `
+		SELECT type, value FROM submodel_element_semantic_id_reference_key
+		WHERE reference_id = $1 ORDER BY position
+	`, smeID)
+	if err != nil {
+		return ""
 	}
-	return strings.Join(parts, ".")
+	defer keyRows.Close()
+
+	var keys []any
+	for keyRows.Next() {
+		var kt int
+		var val string
+		if err := keyRows.Scan(&kt, &val); err != nil {
+			continue
+		}
+		keys = append(keys, map[string]any{"type": keyTypeName(kt), "value": val})
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+
+	ref := map[string]any{"type": referenceTypeName(refType), "keys": keys}
+	return aasref.ExtractReferenceID(ref)
 }
 
-// extractReferenceID serialises an AAS Reference map to a single-string
-// identifier. If the reference has a GlobalReference-type key, that key's
-// value is returned; otherwise the entire keys array is joined with "/".
-func extractReferenceID(ref map[string]any) string {
-	rawKeys, ok := ref["keys"].([]any)
-	if !ok || len(rawKeys) == 0 {
-		return ""
+// keyTypeName converts a KeyTypes integer enum to its spec string name.
+// Maps are from aas-go-sdk stringification.KeyTypesToString.
+func keyTypeName(kt int) string {
+	names := map[int]string{
+		0:  "Anonymous",
+		1:  "AssetAdministrationShell",
+		2:  "BasicEventElement",
+		3:  "Blob",
+		4:  "Capability",
+		5:  "ConceptDescription",
+		6:  "DataElement",
+		7:  "Entity",
+		8:  "EventElement",
+		9:  "File",
+		10: "FragmentReference",
+		11: "GlobalReference",
+		12: "Identifiable",
+		13: "MultiLanguageProperty",
+		14: "Operation",
+		15: "Property",
+		16: "Range",
+		17: "Referable",
+		18: "ReferenceElement",
+		19: "RelationshipElement",
+		20: "Submodel",
+		21: "SubmodelElement",
+		22: "SubmodelElementCollection",
+		23: "SubmodelElementList",
+		24: "SubmodelElementStruct",
 	}
-	for _, rk := range rawKeys {
-		key, ok := rk.(map[string]any)
-		if !ok {
-			continue
-		}
-		kt, _ := key["type"].(string)
-		if kt == "GlobalReference" {
-			if v, ok := key["value"].(string); ok {
-				return v
-			}
-		}
+	if name, ok := names[kt]; ok {
+		return name
 	}
-	var vals []string
-	for _, rk := range rawKeys {
-		key, ok := rk.(map[string]any)
-		if !ok {
-			continue
-		}
-		if v, ok := key["value"].(string); ok {
-			vals = append(vals, v)
-		}
-	}
-	return strings.Join(vals, "/")
+	return fmt.Sprintf("KeyTypes(%d)", kt)
 }
 
-// extractReferenceSemanticID reads the referredSemanticId from a Reference map.
-func extractReferenceSemanticID(ref map[string]any) string {
-	semID, ok := ref["referredSemanticId"].(map[string]any)
-	if !ok {
-		return ""
+// referenceTypeName converts a ReferenceTypes integer enum to its spec string name.
+func referenceTypeName(rt int) string {
+	switch rt {
+	case 0:
+		return "ExternalReference"
+	case 1:
+		return "ModelReference"
+	default:
+		return fmt.Sprintf("ReferenceTypes(%d)", rt)
 	}
-	return extractReferenceID(semID)
 }

@@ -1,125 +1,23 @@
 package scanner
 
 import (
+	"context"
 	"testing"
 
 	scanners "github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
 
+func TestNew_NilContext(t *testing.T) {
+	_, err := New(nil, Config{URI: "postgres://localhost:5432/test"})
+	if err == nil {
+		t.Fatal("expected error for nil context, got nil")
+	}
+}
+
 func TestNew_RequiresURI(t *testing.T) {
-	_, err := New(nil, Config{URI: ""})
+	_, err := New(context.Background(), Config{URI: ""})
 	if err == nil {
 		t.Fatal("expected error for empty URI, got nil")
-	}
-}
-
-func TestExtractObservedPath(t *testing.T) {
-	cases := []struct {
-		name string
-		ref  map[string]any
-		want string
-	}{
-		{
-			name: "simple property reference",
-			ref: map[string]any{
-				"keys": []any{
-					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
-					map[string]any{"type": "Property", "value": "P"},
-				},
-			},
-			want: "P",
-		},
-		{
-			name: "nested SMC path",
-			ref: map[string]any{
-				"keys": []any{
-					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
-					map[string]any{"type": "SubmodelElementCollection", "value": "SMC_1"},
-					map[string]any{"type": "Property", "value": "P"},
-				},
-			},
-			want: "SMC_1.P",
-		},
-		{
-			name: "empty keys",
-			ref: map[string]any{
-				"keys": []any{},
-			},
-			want: "",
-		},
-		{
-			name: "missing keys field",
-			ref:  map[string]any{},
-			want: "",
-		},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got := extractObservedPath(c.ref)
-			if got != c.want {
-				t.Errorf("extractObservedPath() = %q, want %q", got, c.want)
-			}
-		})
-	}
-}
-
-func TestExtractReferenceID(t *testing.T) {
-	cases := []struct {
-		name string
-		ref  map[string]any
-		want string
-	}{
-		{
-			name: "global reference",
-			ref: map[string]any{
-				"keys": []any{
-					map[string]any{"type": "GlobalReference", "value": "http://broker.example.com"},
-				},
-			},
-			want: "http://broker.example.com",
-		},
-		{
-			name: "model reference fallback",
-			ref: map[string]any{
-				"keys": []any{
-					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
-				},
-			},
-			want: "http://example.com/sm/1",
-		},
-		{
-			name: "empty keys",
-			ref:  map[string]any{"keys": []any{}},
-			want: "",
-		},
-		{
-			name: "missing keys",
-			ref:  map[string]any{},
-			want: "",
-		},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got := extractReferenceID(c.ref)
-			if got != c.want {
-				t.Errorf("extractReferenceID() = %q, want %q", got, c.want)
-			}
-		})
-	}
-}
-
-func TestExtractReferenceSemanticID(t *testing.T) {
-	ref := map[string]any{
-		"referredSemanticId": map[string]any{
-			"keys": []any{
-				map[string]any{"type": "GlobalReference", "value": "https://admin-shell.io/IDTA/12345"},
-			},
-		},
-	}
-	got := extractReferenceSemanticID(ref)
-	want := "https://admin-shell.io/IDTA/12345"
-	if got != want {
-		t.Errorf("extractReferenceSemanticID() = %q, want %q", got, want)
 	}
 }
 
