@@ -60,4 +60,11 @@ type DiscoveredEventElement struct {
 // in the database's change stream (e.g. a MongoDB resume token, a PostgreSQL
 // LSN). Backends define their own concrete types; the caller treats the token
 // as opaque — it only stores, passes, or compares it for equality.
+//
+// A scanner whose token is meant to seed a mirror.SourceAdapter.Start (the
+// scan-then-stream startup of the index maintainer, #39) must return a []byte
+// in the checkpoint wire format of the matching adapter — the MongoDB scanner
+// returns the raw resume-token document the submodel adapter accepts as
+// ResumeAfter. The PostgreSQL scanner still returns a pglogrepl.LSN; it is
+// converted when its streaming tier lands.
 type ResumeToken any

@@ -82,20 +82,41 @@ func New(ctx context.Context, cfg Config) (*mongoScanner, error) {
 
 // Scan implements scanner.BasicEventElementScanner.
 //
-// It captures the current cluster time via isMaster, runs an aggregation
-// pipeline that unwinds submodelElements and filters for BasicEventElements
-// (by _class), decodes each element, and returns the discovered elements
-// alongside the cluster time as the resume token.
+// It captures the collection's current change-stream position, runs an
+// aggregation pipeline that unwinds submodelElements and filters for
+// BasicEventElements (by _class), decodes each element, and returns the
+// discovered elements alongside the pre-scan position as the resume token.
+//
+// The token is the raw resume-token document ([]byte of {_data: ...}) as
+// emitted by ChangeStream.ResumeToken — the same wire format the submodel
+// source adapter produces as mirror.Checkpoint and accepts in Start
+// (ResumeAfter), so the scan result can directly seed the change stream.
 func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventElement, scanner.ResumeToken, error) {
-	var isMaster bson.M
-	if err := s.db.RunCommand(ctx, bson.D{{"hello", 1}}).Decode(&isMaster); err != nil {
-		return nil, nil, fmt.Errorf("mongo/scanner: hello: %w", err)
+	// Open a short-lived change stream purely to capture the current
+	// position, BEFORE the aggregation runs: replaying from this token
+	// re-delivers at most changes the scan below already saw (harmless for
+	// idempotent consumers), never misses one that arrived during the scan.
+	stream, err := s.coll.Watch(ctx, mongo.Pipeline{})
+	if err != nil {
+		return nil, nil, fmt.Errorf("mongo/scanner: open change stream for token capture: %w", err)
 	}
-	raw, ok := isMaster["operationTime"].(bson.Timestamp)
-	if !ok {
-		return nil, nil, errors.New("mongo/scanner: hello response missing operationTime")
+	defer stream.Close(ctx)
+
+	tok := stream.ResumeToken()
+	if len(tok) == 0 {
+		// No postBatchResumeToken in the initial batch; force one getMore.
+		// If TryNext consumes a real event its token still precedes the
+		// aggregation below, so the position remains safe.
+		_ = stream.TryNext(ctx)
+		if err := stream.Err(); err != nil {
+			return nil, nil, fmt.Errorf("mongo/scanner: capture resume token: %w", err)
+		}
+		tok = stream.ResumeToken()
 	}
-	token := raw
+	if len(tok) == 0 {
+		return nil, nil, errors.New("mongo/scanner: could not capture change-stream resume token")
+	}
+	token := []byte(tok)
 
 	pipeline := mongo.Pipeline{
 		{{"$unwind", bson.D{{"path", "$submodelElements"}}}},
