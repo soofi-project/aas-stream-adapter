@@ -119,12 +119,12 @@ func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEleme
 	token := []byte(tok)
 
 	pipeline := mongo.Pipeline{
-		{{"$unwind", bson.D{{"path", "$submodelElements"}}}},
-		{{"$match", bson.D{{"submodelElements._class", bson.D{{"$regex", "DefaultBasicEventElement$"}}}}}},
-		{{"$project", bson.D{
-			{"_id", 0},
-			{"submodelId", "$_id"},
-			{"element", "$submodelElements"},
+		{{Key: "$unwind", Value: bson.D{{Key: "path", Value: "$submodelElements"}}}},
+		{{Key: "$match", Value: bson.D{{Key: "submodelElements._class", Value: bson.D{{Key: "$regex", Value: "DefaultBasicEventElement$"}}}}}},
+		{{Key: "$project", Value: bson.D{
+			{Key: "_id", Value: 0},
+			{Key: "submodelId", Value: "$_id"},
+			{Key: "element", Value: "$submodelElements"},
 		}}},
 	}
 

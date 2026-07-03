@@ -127,6 +127,10 @@ func (m *Maintainer) Run(ctx context.Context) error {
 	close(m.ready)
 
 	for item := range items {
+		if item.Event == nil {
+			log.Warn("route: stream item with nil event, skipping")
+			continue
+		}
 		m.cfg.Index.Apply(item.Event)
 		if err := m.cfg.Store.Store(ctx, item.Checkpoint); err != nil {
 			return fmt.Errorf("route: store checkpoint: %w", err)
