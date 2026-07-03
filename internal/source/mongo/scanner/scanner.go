@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 )
@@ -151,98 +151,22 @@ func elementToDiscovered(submodelID string, elem map[string]any) scanner.Discove
 	if v, ok := elem["messageBroker"].(string); ok {
 		d.MessageBroker = v
 	} else if ref, ok := elem["messageBroker"].(map[string]any); ok {
-		d.MessageBroker = extractReferenceID(ref)
+		d.MessageBroker = aasref.ExtractReferenceID(ref)
 	}
 
-	if semID := extractSemanticID(elem); semID != "" {
+	if semID := aasref.ExtractSemanticID(elem); semID != "" {
 		s := semID
 		d.ObservableSemanticID = &s
 	}
 
 	if observed, ok := elem["observed"].(map[string]any); ok {
-		if path := extractObservedPath(observed); path != "" {
+		if path := aasref.ExtractObservedPath(observed); path != "" {
 			d.ObservedIDShortPath = path
 		}
-		if semID := extractReferenceSemanticID(observed); semID != "" {
+		if semID := aasref.ExtractReferenceSemanticID(observed); semID != "" {
 			d.ObservedSemanticID = &semID
 		}
 	}
 
 	return d
-}
-
-// extractObservedPath reads the AAS Reference's keys and returns the idShort
-// path (key values joined by "."), skipping the Submodel-level key.
-func extractObservedPath(ref map[string]any) string {
-	rawKeys, ok := ref["keys"].([]any)
-	if !ok {
-		return ""
-	}
-	var parts []string
-	for _, rk := range rawKeys {
-		key, ok := rk.(map[string]any)
-		if !ok {
-			continue
-		}
-		val, _ := key["value"].(string)
-		if val == "" {
-			continue
-		}
-		if keyType, _ := key["type"].(string); keyType == "Submodel" {
-			continue
-		}
-		parts = append(parts, val)
-	}
-	return strings.Join(parts, ".")
-}
-
-// extractReferenceID serialises an AAS Reference map to a single-string
-// identifier. If the reference has a GlobalReference-type key, that key's
-// value is returned; otherwise the entire keys array is joined with "/".
-func extractReferenceID(ref map[string]any) string {
-	rawKeys, ok := ref["keys"].([]any)
-	if !ok || len(rawKeys) == 0 {
-		return ""
-	}
-	for _, rk := range rawKeys {
-		key, ok := rk.(map[string]any)
-		if !ok {
-			continue
-		}
-		kt, _ := key["type"].(string)
-		if kt == "GlobalReference" {
-			if v, ok := key["value"].(string); ok {
-				return v
-			}
-		}
-	}
-	var vals []string
-	for _, rk := range rawKeys {
-		key, ok := rk.(map[string]any)
-		if !ok {
-			continue
-		}
-		if v, ok := key["value"].(string); ok {
-			vals = append(vals, v)
-		}
-	}
-	return strings.Join(vals, "/")
-}
-
-// extractReferenceSemanticID reads the referredSemanticId from a Reference map.
-func extractReferenceSemanticID(ref map[string]any) string {
-	semID, ok := ref["referredSemanticId"].(map[string]any)
-	if !ok {
-		return ""
-	}
-	return extractReferenceID(semID)
-}
-
-// extractSemanticID reads the semanticId from an AAS element map.
-func extractSemanticID(elem map[string]any) string {
-	semID, ok := elem["semanticId"].(map[string]any)
-	if !ok {
-		return ""
-	}
-	return extractReferenceID(semID)
 }
