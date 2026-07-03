@@ -46,3 +46,74 @@ func setField(doc *bson.D, key, val string) {
 	}
 	*doc = append(*doc, bson.E{Key: key, Value: val})
 }
+
+// springClass is the BaSyx-Java / Spring Data class-name prefix carried in
+// every document's "_class" type hint (see FINDINGS.md).
+const springClass = "org.eclipse.digitaltwin.aas4j.v3.model.impl."
+
+// SubmodelDoc builds a BaSyx-Java-shaped submodel document without any
+// BasicEventElement: the submodel payload at the root, "_id" as the submodel
+// id, Spring "_class" hints on every level, and Java enum names (see
+// FINDINGS.md) — the shape cdc.DecodeDocument normalizes.
+func SubmodelDoc(t *testing.T, submodelID string) bson.D {
+	t.Helper()
+
+	return bson.D{
+		{Key: "_id", Value: submodelID},
+		{Key: "idShort", Value: "TestSubmodel"},
+		{Key: "submodelElements", Value: bson.A{
+			bson.D{
+				{Key: "_class", Value: springClass + "DefaultProperty"},
+				{Key: "idShort", Value: "Temperature"},
+				{Key: "valueType", Value: "INT"},
+				{Key: "value", Value: "21"},
+			},
+		}},
+		{Key: "_class", Value: springClass + "DefaultSubmodel"},
+	}
+}
+
+// SubmodelWithBEEDoc builds a BaSyx-Java-shaped submodel document containing
+// one BasicEventElement that observes the property observedIDShort within the
+// same submodel and publishes to topic. The observed property itself is part
+// of the document so the submodel decodes to a spec-valid model.
+func SubmodelWithBEEDoc(t *testing.T, submodelID, observedIDShort, topic string) bson.D {
+	t.Helper()
+
+	return bson.D{
+		{Key: "_id", Value: submodelID},
+		{Key: "idShort", Value: "TestSubmodel"},
+		{Key: "submodelElements", Value: bson.A{
+			bson.D{
+				{Key: "_class", Value: springClass + "DefaultProperty"},
+				{Key: "idShort", Value: observedIDShort},
+				{Key: "valueType", Value: "INT"},
+				{Key: "value", Value: "21"},
+			},
+			bson.D{
+				{Key: "_class", Value: springClass + "DefaultBasicEventElement"},
+				{Key: "idShort", Value: "Event_" + observedIDShort},
+				{Key: "direction", Value: "OUTPUT"},
+				{Key: "state", Value: "ON"},
+				{Key: "messageTopic", Value: topic},
+				{Key: "observed", Value: bson.D{
+					{Key: "_class", Value: springClass + "DefaultReference"},
+					{Key: "type", Value: "MODEL_REFERENCE"},
+					{Key: "keys", Value: bson.A{
+						bson.D{
+							{Key: "_class", Value: springClass + "DefaultKey"},
+							{Key: "type", Value: "SUBMODEL"},
+							{Key: "value", Value: submodelID},
+						},
+						bson.D{
+							{Key: "_class", Value: springClass + "DefaultKey"},
+							{Key: "type", Value: "PROPERTY"},
+							{Key: "value", Value: observedIDShort},
+						},
+					}},
+				}},
+			},
+		}},
+		{Key: "_class", Value: springClass + "DefaultSubmodel"},
+	}
+}

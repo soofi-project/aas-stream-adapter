@@ -1,0 +1,281 @@
+package route
+
+import (
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
+)
+
+// mkElem builds a registration for tests; MessageTopic doubles as an
+// identity marker to tell registrations apart in assertions.
+func mkElem(submodelID, observedPath, topic string) scanner.DiscoveredEventElement {
+	return scanner.DiscoveredEventElement{
+		SubmodelID:          submodelID,
+		ObservedIDShortPath: observedPath,
+		MessageTopic:        topic,
+	}
+}
+
+func topics(elems []scanner.DiscoveredEventElement) []string {
+	out := make([]string, 0, len(elems))
+	for _, e := range elems {
+		out = append(out, e.MessageTopic)
+	}
+	return out
+}
+
+func assertTopics(t *testing.T, got []scanner.DiscoveredEventElement, want ...string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("got %d registrations %v, want %d %v", len(got), topics(got), len(want), want)
+	}
+	found := make(map[string]bool, len(got))
+	for _, e := range got {
+		found[e.MessageTopic] = true
+	}
+	for _, w := range want {
+		if !found[w] {
+			t.Fatalf("registrations %v missing %q", topics(got), w)
+		}
+	}
+}
+
+func TestKey(t *testing.T) {
+	if got := Key("urn:sm:1", "SMC_1.Property_1"); got != "urn:sm:1/SMC_1.Property_1" {
+		t.Fatalf("Key = %q, want %q", got, "urn:sm:1/SMC_1.Property_1")
+	}
+}
+
+func TestLookup_Empty(t *testing.T) {
+	ix := NewIndex()
+	if got := ix.Lookup("urn:sm:1", "Prop"); len(got) != 0 {
+		t.Fatalf("Lookup on empty index = %v, want empty", got)
+	}
+	if got := ix.Size(); got != 0 {
+		t.Fatalf("Size = %d, want 0", got)
+	}
+}
+
+func TestReplaceAll_ExactLookup(t *testing.T) {
+	ix := NewIndex()
+	ix.ReplaceAll([]scanner.DiscoveredEventElement{
+		mkElem("urn:sm:1", "Prop_A", "t1"),
+		mkElem("urn:sm:1", "Prop_A", "t2"),
+		mkElem("urn:sm:2", "Prop_B", "t3"),
+	})
+
+	assertTopics(t, ix.Lookup("urn:sm:1", "Prop_A"), "t1", "t2")
+	assertTopics(t, ix.Lookup("urn:sm:2", "Prop_B"), "t3")
+	assertTopics(t, ix.Lookup("urn:sm:1", "Prop_B"))
+	if got := ix.Size(); got != 3 {
+		t.Fatalf("Size = %d, want 3", got)
+	}
+
+	// A second ReplaceAll swaps the content completely.
+	ix.ReplaceAll([]scanner.DiscoveredEventElement{
+		mkElem("urn:sm:3", "Prop_C", "t4"),
+	})
+	assertTopics(t, ix.Lookup("urn:sm:1", "Prop_A"))
+	assertTopics(t, ix.Lookup("urn:sm:3", "Prop_C"), "t4")
+	if got := ix.Size(); got != 1 {
+		t.Fatalf("Size after second ReplaceAll = %d, want 1", got)
+	}
+}
+
+func TestLookup_AncestorMatch(t *testing.T) {
+	ix := NewIndex()
+	ix.ReplaceAll([]scanner.DiscoveredEventElement{
+		mkElem("urn:sm:1", "SMC_1", "container-observer"),
+		mkElem("urn:sm:1", "", "submodel-observer"),
+		mkElem("urn:sm:2", "SMC_1", "other-submodel"),
+	})
+
+	// A change at a leaf inside SMC_1 matches the SMC_1 observer and the
+	// whole-submodel observer, but never observers of another submodel.
+	assertTopics(t, ix.Lookup("urn:sm:1", "SMC_1.Property_1"),
+		"container-observer", "submodel-observer")
+	// A change at SMC_1 itself matches both, too.
+	assertTopics(t, ix.Lookup("urn:sm:1", "SMC_1"),
+		"container-observer", "submodel-observer")
+	// A change elsewhere in the submodel matches only the whole-submodel observer.
+	assertTopics(t, ix.Lookup("urn:sm:1", "Other.Path"), "submodel-observer")
+	// A submodel-level change (empty path) matches only the whole-submodel observer.
+	assertTopics(t, ix.Lookup("urn:sm:1", ""), "submodel-observer")
+}
+
+func TestLookupSubmodel(t *testing.T) {
+	ix := NewIndex()
+	ix.ReplaceAll([]scanner.DiscoveredEventElement{
+		mkElem("urn:sm:1", "Prop_A", "t1"),
+		mkElem("urn:sm:1", "SMC_1.Prop_B", "t2"),
+		mkElem("urn:sm:2", "Prop_C", "t3"),
+	})
+
+	assertTopics(t, ix.LookupSubmodel("urn:sm:1"), "t1", "t2")
+	assertTopics(t, ix.LookupSubmodel("urn:sm:2"), "t3")
+	assertTopics(t, ix.LookupSubmodel("urn:sm:missing"))
+}
+
+func TestSetSubmodel_ReplacesEntries(t *testing.T) {
+	ix := NewIndex()
+	ix.ReplaceAll([]scanner.DiscoveredEventElement{
+		mkElem("urn:sm:1", "Prop_A", "t1"),
+		mkElem("urn:sm:2", "Prop_B", "t2"),
+	})
+
+	// Replace sm:1's registrations: Prop_A drops out, Prop_New appears.
+	ix.SetSubmodel("urn:sm:1", []scanner.DiscoveredEventElement{
+		mkElem("urn:sm:1", "Prop_New", "t3"),
+	})
+	assertTopics(t, ix.Lookup("urn:sm:1", "Prop_A"))
+	assertTopics(t, ix.Lookup("urn:sm:1", "Prop_New"), "t3")
+	// Other submodels are untouched.
+	assertTopics(t, ix.Lookup("urn:sm:2", "Prop_B"), "t2")
+
+	// Empty set removes everything for the submodel (idempotent upsert).
+	ix.SetSubmodel("urn:sm:1", nil)
+	assertTopics(t, ix.Lookup("urn:sm:1", "Prop_New"))
+	assertTopics(t, ix.LookupSubmodel("urn:sm:1"))
+	if got := ix.Size(); got != 1 {
+		t.Fatalf("Size = %d, want 1", got)
+	}
+}
+
+func TestRemoveSubmodel(t *testing.T) {
+	ix := NewIndex()
+	ix.ReplaceAll([]scanner.DiscoveredEventElement{
+		mkElem("urn:sm:1", "Prop_A", "t1"),
+		mkElem("urn:sm:2", "Prop_B", "t2"),
+	})
+
+	ix.RemoveSubmodel("urn:sm:1")
+	assertTopics(t, ix.Lookup("urn:sm:1", "Prop_A"))
+	assertTopics(t, ix.Lookup("urn:sm:2", "Prop_B"), "t2")
+
+	// Removing an unknown submodel is a no-op.
+	ix.RemoveSubmodel("urn:sm:missing")
+	if got := ix.Size(); got != 1 {
+		t.Fatalf("Size = %d, want 1", got)
+	}
+}
+
+// submodelWithBEE builds an ISubmodel containing one BasicEventElement whose
+// observed reference points at observedPath and whose topic is topic.
+func submodelWithBEE(submodelID, observedPath, topic string) aastypes.ISubmodel {
+	keys := []aastypes.IKey{aastypes.NewKey(aastypes.KeyTypesSubmodel, submodelID)}
+	if observedPath != "" {
+		keys = append(keys, aastypes.NewKey(aastypes.KeyTypesProperty, observedPath))
+	}
+	bee := newBEE(modelRef(keys...))
+	bee.SetIDShort(strptr("Event_" + topic))
+	bee.SetMessageTopic(strptr(topic))
+
+	sm := aastypes.NewSubmodel(submodelID)
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{bee})
+	return sm
+}
+
+func TestApply_SmCreated_AddsRegistrations(t *testing.T) {
+	ix := NewIndex()
+	ix.Apply(&event.SubmodelEvent{
+		Type:      event.SmCreated,
+		Submodel:  submodelWithBEE("urn:sm:1", "Prop_A", "t1"),
+		Timestamp: time.Now(),
+	})
+	assertTopics(t, ix.Lookup("urn:sm:1", "Prop_A"), "t1")
+}
+
+func TestApply_SmUpdated_RemovesDroppedBEE(t *testing.T) {
+	ix := NewIndex()
+	ix.Apply(&event.SubmodelEvent{
+		Type:     event.SmCreated,
+		Submodel: submodelWithBEE("urn:sm:1", "Prop_A", "t1"),
+	})
+
+	// The updated submodel no longer contains any BasicEventElement.
+	sm := aastypes.NewSubmodel("urn:sm:1")
+	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+	prop.SetIDShort(strptr("JustAProperty"))
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{prop})
+
+	ix.Apply(&event.SubmodelEvent{Type: event.SmUpdated, Submodel: sm})
+	assertTopics(t, ix.Lookup("urn:sm:1", "Prop_A"))
+	if got := ix.Size(); got != 0 {
+		t.Fatalf("Size = %d, want 0", got)
+	}
+}
+
+func TestApply_SmDeleted_RemovesSubmodel(t *testing.T) {
+	ix := NewIndex()
+	ix.Apply(&event.SubmodelEvent{
+		Type:     event.SmCreated,
+		Submodel: submodelWithBEE("urn:sm:1", "Prop_A", "t1"),
+	})
+
+	// Deletes carry an id-only synthesised submodel (see mongo mapping).
+	ix.Apply(&event.SubmodelEvent{
+		Type:     event.SmDeleted,
+		Submodel: aastypes.NewSubmodel("urn:sm:1"),
+	})
+	assertTopics(t, ix.Lookup("urn:sm:1", "Prop_A"))
+}
+
+func TestApply_IgnoresOtherEvents(t *testing.T) {
+	ix := NewIndex()
+	ix.ReplaceAll([]scanner.DiscoveredEventElement{mkElem("urn:sm:1", "Prop_A", "t1")})
+
+	// Nil submodel must not panic and must not change the index.
+	ix.Apply(&event.SubmodelEvent{Type: event.SmUpdated, Submodel: nil})
+	// SME-level events are not applied (never emitted today, cf. #86).
+	ix.Apply(&event.SubmodelEvent{Type: event.SmeDeleted, SubmodelID: "urn:sm:1"})
+	// Non-submodel events are ignored.
+	ix.Apply(&event.AasEvent{})
+	ix.Apply(nil)
+
+	assertTopics(t, ix.Lookup("urn:sm:1", "Prop_A"), "t1")
+}
+
+func TestLookup_ReturnsCopy(t *testing.T) {
+	ix := NewIndex()
+	ix.ReplaceAll([]scanner.DiscoveredEventElement{
+		mkElem("urn:sm:1", "Prop_A", "t1"),
+		mkElem("urn:sm:1", "Prop_A", "t2"),
+	})
+
+	got := ix.Lookup("urn:sm:1", "Prop_A")
+	got[0].MessageTopic = "mutated"
+
+	assertTopics(t, ix.Lookup("urn:sm:1", "Prop_A"), "t1", "t2")
+}
+
+func TestIndex_ConcurrentAccess(t *testing.T) {
+	ix := NewIndex()
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(2)
+		smID := fmt.Sprintf("urn:sm:%d", i)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				ix.SetSubmodel(smID, []scanner.DiscoveredEventElement{
+					mkElem(smID, "Prop", fmt.Sprintf("t%d", j)),
+				})
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				ix.Lookup(smID, "Prop")
+				ix.LookupSubmodel(smID)
+				ix.Size()
+			}
+		}()
+	}
+	wg.Wait()
+}
