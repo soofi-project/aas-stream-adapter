@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/jackc/pglogrepl"
@@ -27,30 +26,7 @@ type Adapter struct {
 	streamer    *cdc.WalStreamer
 	slotName    string
 	publication string
-	surrogate   *surrogateCache
 	log         *slog.Logger
-}
-
-type surrogateCache struct {
-	mu sync.RWMutex
-	m  map[string]string
-}
-
-func newSurrogateCache() *surrogateCache {
-	return &surrogateCache{m: make(map[string]string)}
-}
-
-func (c *surrogateCache) Set(surrogateID, aasID string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.m[surrogateID] = aasID
-}
-
-func (c *surrogateCache) Get(surrogateID string) (string, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	v, ok := c.m[surrogateID]
-	return v, ok
 }
 
 type Config struct {
@@ -103,6 +79,11 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 		return nil, fmt.Errorf("postgres/aas: %w", err)
 	}
 
+	if err := streamer.EnsureReplicaIdentityFull(ctx, "aas"); err != nil {
+		streamer.Close()
+		return nil, fmt.Errorf("postgres/aas: %w", err)
+	}
+
 	if err := streamer.CreateSlot(ctx); err != nil {
 		_ = streamer.DropPublication(ctx)
 		streamer.Close()
@@ -113,7 +94,6 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 		streamer:    streamer,
 		slotName:    slotName,
 		publication: pubName,
-		surrogate:   newSurrogateCache(),
 		log:         logger,
 	}, nil
 }
@@ -188,7 +168,6 @@ func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan
 
 func (a *Adapter) handleInsert(ctx context.Context, c cdc.Change, ts time.Time) event.Event {
 	aasID := string(c.Columns["aas_id"])
-	a.surrogate.Set(string(c.Columns["id"]), aasID)
 
 	aas, err := readFullAAS(ctx, a.streamer.QueryPool(), aasID)
 	if err != nil {
@@ -200,7 +179,6 @@ func (a *Adapter) handleInsert(ctx context.Context, c cdc.Change, ts time.Time) 
 
 func (a *Adapter) handleUpdate(ctx context.Context, c cdc.Change, ts time.Time) event.Event {
 	aasID := string(c.Columns["aas_id"])
-	a.surrogate.Set(string(c.Columns["id"]), aasID)
 
 	aas, err := readFullAAS(ctx, a.streamer.QueryPool(), aasID)
 	if err != nil {
@@ -211,11 +189,10 @@ func (a *Adapter) handleUpdate(ctx context.Context, c cdc.Change, ts time.Time) 
 }
 
 func (a *Adapter) handleDelete(c cdc.Change, ts time.Time) event.Event {
-	surrogateID := string(c.Columns["id"])
-	aasID, ok := a.surrogate.Get(surrogateID)
-	if !ok {
+	aasID := string(c.Columns["aas_id"])
+	if aasID == "" {
 		a.log.Warn("postgres/aas: delete with unresolvable surrogate, emitting empty id",
-			"surrogate_id", surrogateID)
+			"surrogate_id", string(c.Columns["id"]))
 	}
 	return &event.AasEvent{Type: event.AasDeleted, AAS: newMinimalAAS(aasID), Timestamp: ts}
 }

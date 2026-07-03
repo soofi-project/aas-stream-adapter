@@ -59,12 +59,13 @@ var smeIDColumn = map[string]string{
 const SourceName = "postgresql-submodel-repo"
 
 // replicaIdentityFullTables are the tables whose DELETE tuples must be
-// self-describing (REPLICA IDENTITY FULL): submodel_element so an element
-// delete carries submodel_id/root_sme_id/idshort_path (no id→owner cache
-// needed, resolvable even for rows created before this process started), and
-// multilanguage_property_value so a value reset to an empty list (bare DELETE,
-// own-PK-only under the default identity) can be resolved to its element.
-var replicaIdentityFullTables = []string{"submodel_element", "multilanguage_property_value"}
+// self-describing (REPLICA IDENTITY FULL): submodel so a delete carries the
+// business identifier (no restart-unsafe surrogate→id cache); submodel_element
+// so an element delete carries submodel_id/root_sme_id/idshort_path (no
+// id→owner cache needed); and multilanguage_property_value so a value reset to
+// an empty list (bare DELETE, own-PK-only under the default identity) can be
+// resolved to its element.
+var replicaIdentityFullTables = []string{"submodel", "submodel_element", "multilanguage_property_value"}
 
 type Adapter struct {
 	streamer    *cdc.WalStreamer
@@ -285,11 +286,18 @@ func (a *Adapter) handleUpdate(ctx context.Context, c cdc.Change, ts time.Time) 
 }
 
 func (a *Adapter) handleDelete(c cdc.Change, ts time.Time) event.Event {
-	surrogateID := string(c.Columns["id"])
-	smID, ok := a.surrogate.Get(surrogateID)
-	if !ok {
-		a.log.Warn("postgres/submodel: delete with unresolvable surrogate, emitting empty id",
-			"surrogate_id", surrogateID)
+	smID := string(c.Columns["submodel_identifier"])
+	if smID == "" {
+		// Fall back to the surrogate cache for backlog DELETEs generated
+		// under REPLICA IDENTITY default — the business id is not in the
+		// tuple and the row is gone, so no live query can help.
+		surrogateID := string(c.Columns["id"])
+		var ok bool
+		smID, ok = a.surrogate.Get(surrogateID)
+		if !ok {
+			a.log.Warn("postgres/submodel: delete with unresolvable surrogate, emitting empty id",
+				"surrogate_id", surrogateID)
+		}
 	}
 	return &event.SubmodelEvent{Type: event.SmDeleted, Submodel: newMinimalSubmodel(smID), Timestamp: ts}
 }

@@ -1,82 +1,69 @@
 package aas
 
 import (
+	"io"
+	"log/slog"
 	"testing"
+	"time"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 )
 
 func TestAdapterImplementsSourceAdapter(t *testing.T) {
 	a := &Adapter{}
 	var _ mirror.SourceAdapter = a
-	// Compile-time check: if Adapter does not implement SourceAdapter,
-	// this file won't compile.
 }
 
-func TestSurrogateCacheSetGet(t *testing.T) {
-	c := newSurrogateCache()
-	c.Set("1", "https://example.com/aas/1")
-	c.Set("2", "https://example.com/aas/2")
+func TestHandleDeleteUnderFull(t *testing.T) {
+	a := &Adapter{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	ts := time.Date(2026, 7, 3, 8, 0, 0, 0, time.UTC)
 
-	val, ok := c.Get("1")
+	del := cdc.Change{
+		Type:  cdc.Delete,
+		Table: "aas",
+		Columns: map[string][]byte{
+			"id":     []byte("42"),
+			"aas_id": []byte("https://example.com/aas/1"),
+		},
+	}
+
+	ev := a.handleDelete(del, ts)
+	ae, ok := ev.(*event.AasEvent)
 	if !ok {
-		t.Fatal("expected to find key 1")
+		t.Fatalf("event is %T, want *event.AasEvent", ev)
 	}
-	if val != "https://example.com/aas/1" {
-		t.Errorf("got %q, want https://example.com/aas/1", val)
+	if ae.Type != event.AasDeleted {
+		t.Errorf("Type = %v, want AasDeleted", ae.Type)
 	}
-}
-
-func TestSurrogateCacheGetUnknown(t *testing.T) {
-	c := newSurrogateCache()
-	_, ok := c.Get("999")
-	if ok {
-		t.Error("expected false for unknown key")
+	if ae.AAS.ID() != "https://example.com/aas/1" {
+		t.Errorf("AAS id = %q, want https://example.com/aas/1", ae.AAS.ID())
+	}
+	if ae.Timestamp != ts {
+		t.Errorf("Timestamp = %v, want %v", ae.Timestamp, ts)
 	}
 }
 
-func TestSurrogateCacheOverwrite(t *testing.T) {
-	c := newSurrogateCache()
-	c.Set("1", "old-value")
-	c.Set("1", "new-value")
+func TestHandleDeleteBacklogDefaultIdentity(t *testing.T) {
+	a := &Adapter{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	ts := time.Date(2026, 7, 3, 8, 0, 0, 0, time.UTC)
 
-	val, ok := c.Get("1")
+	// DELETE under REPLICA IDENTITY default (only PK column).
+	del := cdc.Change{
+		Type:  cdc.Delete,
+		Table: "aas",
+		Columns: map[string][]byte{
+			"id": []byte("42"),
+		},
+	}
+
+	ev := a.handleDelete(del, ts)
+	ae, ok := ev.(*event.AasEvent)
 	if !ok {
-		t.Fatal("expected to find key 1 after overwrite")
+		t.Fatalf("event is %T, want *event.AasEvent", ev)
 	}
-	if val != "new-value" {
-		t.Errorf("got %q, want new-value", val)
-	}
-}
-
-func TestSurrogateCacheConcurrentSafe(t *testing.T) {
-	c := newSurrogateCache()
-	done := make(chan struct{})
-	go func() {
-		for i := 0; i < 100; i++ {
-			c.Set("key", "val")
-		}
-		done <- struct{}{}
-	}()
-	go func() {
-		for i := 0; i < 100; i++ {
-			c.Get("key")
-		}
-		done <- struct{}{}
-	}()
-	<-done
-	<-done
-}
-
-func TestSurrogateCacheEntryOrderPreserved(t *testing.T) {
-	c := newSurrogateCache()
-	c.Set("1", "first")
-	c.Set("2", "second")
-
-	v1, _ := c.Get("1")
-	v2, _ := c.Get("2")
-
-	if v1 != "first" || v2 != "second" {
-		t.Errorf("got %q/%q, want first/second", v1, v2)
+	if ae.AAS.ID() != "" {
+		t.Errorf("expected empty id for unresolvable backlog delete, got %q", ae.AAS.ID())
 	}
 }

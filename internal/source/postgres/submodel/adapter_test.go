@@ -1,9 +1,14 @@
 package submodel
 
 import (
+	"io"
+	"log/slog"
 	"testing"
+	"time"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 )
 
 func TestAdapterImplementsSourceAdapter(t *testing.T) {
@@ -64,4 +69,85 @@ func TestSurrogateCacheConcurrentSafe(t *testing.T) {
 	}()
 	<-done
 	<-done
+}
+
+func TestHandleDeleteUnderFull(t *testing.T) {
+	a := &Adapter{
+		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		surrogate: newSurrogateCache(),
+	}
+	ts := time.Date(2026, 7, 3, 8, 0, 0, 0, time.UTC)
+
+	del := cdc.Change{
+		Type:  cdc.Delete,
+		Table: "submodel",
+		Columns: map[string][]byte{
+			"id":                   []byte("42"),
+			"submodel_identifier": []byte("https://example.com/sm/1"),
+		},
+	}
+
+	ev := a.handleDelete(del, ts)
+	se, ok := ev.(*event.SubmodelEvent)
+	if !ok {
+		t.Fatalf("event is %T, want *event.SubmodelEvent", ev)
+	}
+	if se.Type != event.SmDeleted {
+		t.Errorf("Type = %v, want SmDeleted", se.Type)
+	}
+	if se.Submodel.ID() != "https://example.com/sm/1" {
+		t.Errorf("Submodel id = %q, want https://example.com/sm/1", se.Submodel.ID())
+	}
+}
+
+func TestHandleDeleteBacklogDefaultIdentity(t *testing.T) {
+	a := &Adapter{
+		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		surrogate: newSurrogateCache(),
+	}
+	ts := time.Date(2026, 7, 3, 8, 0, 0, 0, time.UTC)
+
+	del := cdc.Change{
+		Type:  cdc.Delete,
+		Table: "submodel",
+		Columns: map[string][]byte{
+			"id": []byte("42"),
+		},
+	}
+
+	ev := a.handleDelete(del, ts)
+	se, ok := ev.(*event.SubmodelEvent)
+	if !ok {
+		t.Fatalf("event is %T, want *event.SubmodelEvent", ev)
+	}
+	if se.Submodel.ID() != "" {
+		t.Errorf("expected empty id for unresolvable backlog delete, got %q", se.Submodel.ID())
+	}
+}
+
+func TestHandleDeleteWarmCacheFallback(t *testing.T) {
+	a := &Adapter{
+		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		surrogate: newSurrogateCache(),
+	}
+	// Pre-populate the cache from a prior insert/update in this session.
+	a.surrogate.Set("42", "https://example.com/sm/1")
+	ts := time.Date(2026, 7, 3, 8, 0, 0, 0, time.UTC)
+
+	del := cdc.Change{
+		Type:  cdc.Delete,
+		Table: "submodel",
+		Columns: map[string][]byte{
+			"id": []byte("42"),
+		},
+	}
+
+	ev := a.handleDelete(del, ts)
+	se, ok := ev.(*event.SubmodelEvent)
+	if !ok {
+		t.Fatalf("event is %T, want *event.SubmodelEvent", ev)
+	}
+	if se.Submodel.ID() != "https://example.com/sm/1" {
+		t.Errorf("Submodel id = %q, want https://example.com/sm/1", se.Submodel.ID())
+	}
 }
