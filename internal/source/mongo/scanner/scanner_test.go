@@ -1,11 +1,12 @@
 package scanner
 
 import (
+	"context"
 	"testing"
 )
 
 func TestNew_RequiresURI(t *testing.T) {
-	_, err := New(nil, Config{URI: ""})
+	_, err := New(context.Background(), Config{URI: ""})
 	if err == nil {
 		t.Fatal("expected error for empty URI, got nil")
 	}

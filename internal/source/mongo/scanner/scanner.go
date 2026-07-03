@@ -88,12 +88,12 @@ func New(ctx context.Context, cfg Config) (*mongoScanner, error) {
 // alongside the cluster time as the resume token.
 func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventElement, scanner.ResumeToken, error) {
 	var isMaster bson.M
-	if err := s.db.RunCommand(ctx, bson.D{{"isMaster", 1}}).Decode(&isMaster); err != nil {
-		return nil, nil, fmt.Errorf("mongo/scanner: isMaster: %w", err)
+	if err := s.db.RunCommand(ctx, bson.D{{"hello", 1}}).Decode(&isMaster); err != nil {
+		return nil, nil, fmt.Errorf("mongo/scanner: hello: %w", err)
 	}
 	raw, ok := isMaster["operationTime"].(bson.Timestamp)
 	if !ok {
-		return nil, nil, errors.New("mongo/scanner: isMaster response missing operationTime")
+		return nil, nil, errors.New("mongo/scanner: hello response missing operationTime")
 	}
 	token := raw
 
