@@ -19,18 +19,8 @@ func (m *mockScanner) Scan(_ context.Context) ([]DiscoveredEventElement, ResumeT
 	return m.elements, m.token, m.err
 }
 
-// mockToken is a concrete ResumeToken for testing.
-type mockToken struct {
-	value string
-}
-
-func (mockToken) resumeToken() {}
-
 // Compile-time assertions.
-var (
-	_ BasicEventElementScanner = (*mockScanner)(nil)
-	_ ResumeToken              = (*mockToken)(nil)
-)
+var _ BasicEventElementScanner = (*mockScanner)(nil)
 
 func TestDiscoveredEventElement_ZeroValues(t *testing.T) {
 	d := DiscoveredEventElement{}
@@ -90,7 +80,7 @@ func TestDiscoveredEventElement_Construction(t *testing.T) {
 func TestMockScanner_Scan(t *testing.T) {
 	ctx := context.Background()
 	semID := "https://example.com/semantic/test"
-	token := &mockToken{value: "lsn/0-12345678"}
+	token := ResumeToken("lsn/0-12345678")
 
 	elements := []DiscoveredEventElement{
 		{SubmodelID: "sm1", ObservedIDShortPath: "elem1", MessageTopic: "topic1"},
@@ -127,8 +117,8 @@ func TestMockScanner_ScanError(t *testing.T) {
 func TestResumeToken_BackendSpecific(t *testing.T) {
 	// Verify that different concrete types can serve as ResumeToken.
 	tokens := []ResumeToken{
-		&mockToken{value: "resume-1"},
-		&mockToken{value: "resume-2"},
+		"resume-1",
+		"resume-2",
 	}
 	if tokens[0] == tokens[1] {
 		t.Error("expected different token instances")

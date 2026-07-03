@@ -58,13 +58,6 @@ type DiscoveredEventElement struct {
 
 // ResumeToken is an opaque, backend-specific marker representing a position
 // in the database's change stream (e.g. a MongoDB resume token, a PostgreSQL
-// LSN). Backends define their own concrete types that satisfy this interface.
-// The caller treats the token as opaque — it only stores, passes, or compares
-// it for equality.
-type ResumeToken interface {
-	// ResumeToken is intentionally empty. Each backend serialises and
-	// deserialises its own token type. The scanner consumer never inspects the
-	// token; it only stores and later passes it back.
-
-	resumeToken()
-}
+// LSN). Backends define their own concrete types; the caller treats the token
+// as opaque — it only stores, passes, or compares it for equality.
+type ResumeToken any
