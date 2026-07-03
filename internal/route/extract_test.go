@@ -1,0 +1,162 @@
+package route
+
+import (
+	"testing"
+
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+)
+
+// newBEE builds a BasicEventElement observing the given reference.
+func newBEE(observed aastypes.IReference) *aastypes.BasicEventElement {
+	return aastypes.NewBasicEventElement(
+		observed,
+		aastypes.DirectionOutput,
+		aastypes.StateOfEventOn,
+	)
+}
+
+// modelRef builds a ModelReference from (type, value) key pairs.
+func modelRef(keys ...aastypes.IKey) aastypes.IReference {
+	return aastypes.NewReference(aastypes.ReferenceTypesModelReference, keys)
+}
+
+// globalRef builds an ExternalReference with a single GlobalReference key.
+func globalRef(value string) aastypes.IReference {
+	return aastypes.NewReference(
+		aastypes.ReferenceTypesExternalReference,
+		[]aastypes.IKey{aastypes.NewKey(aastypes.KeyTypesGlobalReference, value)},
+	)
+}
+
+func strptr(s string) *string { return &s }
+
+func TestDiscoverFromSubmodel_NoBasicEventElements(t *testing.T) {
+	sm := aastypes.NewSubmodel("urn:sm:1")
+	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+	prop.SetIDShort(strptr("Temperature"))
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{prop})
+
+	got := DiscoverFromSubmodel(sm)
+	if len(got) != 0 {
+		t.Fatalf("DiscoverFromSubmodel = %v, want empty", got)
+	}
+}
+
+func TestDiscoverFromSubmodel_TopLevelBEE_AllFields(t *testing.T) {
+	observed := modelRef(
+		aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:1"),
+		aastypes.NewKey(aastypes.KeyTypesSubmodelElementCollection, "SMC_1"),
+		aastypes.NewKey(aastypes.KeyTypesProperty, "Property_1"),
+	)
+	observed.SetReferredSemanticID(globalRef("urn:sem:observed"))
+
+	bee := newBEE(observed)
+	bee.SetIDShort(strptr("TempEvent"))
+	bee.SetMessageTopic(strptr("events/temperature"))
+	bee.SetMessageBroker(globalRef("urn:broker:mqtt"))
+	bee.SetSemanticID(globalRef("urn:sem:observable"))
+
+	sm := aastypes.NewSubmodel("urn:sm:1")
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{bee})
+
+	got := DiscoverFromSubmodel(sm)
+	if len(got) != 1 {
+		t.Fatalf("DiscoverFromSubmodel found %d elements, want 1", len(got))
+	}
+	d := got[0]
+	if d.SubmodelID != "urn:sm:1" {
+		t.Errorf("SubmodelID = %q, want %q", d.SubmodelID, "urn:sm:1")
+	}
+	if d.ObservedIDShortPath != "SMC_1.Property_1" {
+		t.Errorf("ObservedIDShortPath = %q, want %q", d.ObservedIDShortPath, "SMC_1.Property_1")
+	}
+	if d.ObservedSemanticID == nil || *d.ObservedSemanticID != "urn:sem:observed" {
+		t.Errorf("ObservedSemanticID = %v, want %q", d.ObservedSemanticID, "urn:sem:observed")
+	}
+	if d.MessageTopic != "events/temperature" {
+		t.Errorf("MessageTopic = %q, want %q", d.MessageTopic, "events/temperature")
+	}
+	if d.MessageBroker != "urn:broker:mqtt" {
+		t.Errorf("MessageBroker = %q, want %q", d.MessageBroker, "urn:broker:mqtt")
+	}
+	if d.ObservableSemanticID == nil || *d.ObservableSemanticID != "urn:sem:observable" {
+		t.Errorf("ObservableSemanticID = %v, want %q", d.ObservableSemanticID, "urn:sem:observable")
+	}
+}
+
+func TestDiscoverFromSubmodel_NestedBEE(t *testing.T) {
+	observed := modelRef(
+		aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:1"),
+		aastypes.NewKey(aastypes.KeyTypesProperty, "Inner"),
+	)
+	bee := newBEE(observed)
+	bee.SetIDShort(strptr("NestedEvent"))
+
+	smc := aastypes.NewSubmodelElementCollection()
+	smc.SetIDShort(strptr("Container"))
+	smc.SetValue([]aastypes.ISubmodelElement{bee})
+
+	sm := aastypes.NewSubmodel("urn:sm:1")
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{smc})
+
+	got := DiscoverFromSubmodel(sm)
+	if len(got) != 1 {
+		t.Fatalf("DiscoverFromSubmodel found %d elements, want 1 (nested BEE)", len(got))
+	}
+	if got[0].ObservedIDShortPath != "Inner" {
+		t.Errorf("ObservedIDShortPath = %q, want %q", got[0].ObservedIDShortPath, "Inner")
+	}
+}
+
+func TestDiscoverFromSubmodel_MinimalBEE(t *testing.T) {
+	// Observed reference with only the Submodel key (observes the whole
+	// submodel); no topic, broker, or semantic IDs anywhere.
+	observed := modelRef(aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:1"))
+	bee := newBEE(observed)
+
+	sm := aastypes.NewSubmodel("urn:sm:1")
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{bee})
+
+	got := DiscoverFromSubmodel(sm)
+	if len(got) != 1 {
+		t.Fatalf("DiscoverFromSubmodel found %d elements, want 1", len(got))
+	}
+	d := got[0]
+	if d.ObservedIDShortPath != "" {
+		t.Errorf("ObservedIDShortPath = %q, want empty", d.ObservedIDShortPath)
+	}
+	if d.ObservedSemanticID != nil {
+		t.Errorf("ObservedSemanticID = %v, want nil", d.ObservedSemanticID)
+	}
+	if d.MessageTopic != "" {
+		t.Errorf("MessageTopic = %q, want empty", d.MessageTopic)
+	}
+	if d.MessageBroker != "" {
+		t.Errorf("MessageBroker = %q, want empty", d.MessageBroker)
+	}
+	if d.ObservableSemanticID != nil {
+		t.Errorf("ObservableSemanticID = %v, want nil", d.ObservableSemanticID)
+	}
+}
+
+func TestDiscoverFromSubmodel_BrokerWithoutGlobalReferenceKey(t *testing.T) {
+	observed := modelRef(aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:1"))
+	bee := newBEE(observed)
+	bee.SetMessageBroker(modelRef(
+		aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:broker"),
+		aastypes.NewKey(aastypes.KeyTypesSubmodelElementCollection, "MqttConfig"),
+	))
+
+	sm := aastypes.NewSubmodel("urn:sm:1")
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{bee})
+
+	got := DiscoverFromSubmodel(sm)
+	if len(got) != 1 {
+		t.Fatalf("DiscoverFromSubmodel found %d elements, want 1", len(got))
+	}
+	// No GlobalReference key: all key values joined with "/", matching
+	// aasref.ExtractReferenceID.
+	if got[0].MessageBroker != "urn:sm:broker/MqttConfig" {
+		t.Errorf("MessageBroker = %q, want %q", got[0].MessageBroker, "urn:sm:broker/MqttConfig")
+	}
+}
