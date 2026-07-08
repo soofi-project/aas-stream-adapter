@@ -102,7 +102,7 @@ func TestRunResumesSourceFromLoadedCheckpoint(t *testing.T) {
 	src := &scriptedSource{}
 	store := &memStore{initial: Checkpoint("cp-T4")}
 
-	if err := Run(context.Background(), src, &recordingPublisher{}, store); err != nil {
+	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, store); err != nil {
 		t.Fatalf("Run returned error: %v", err)
 	}
 	if string(src.from) != "cp-T4" {
@@ -119,7 +119,7 @@ func TestRunPublishesInOrderThenCheckpointsAfterEach(t *testing.T) {
 	pub := &recordingPublisher{}
 	store := &memStore{}
 
-	if err := Run(context.Background(), src, pub, store); err != nil {
+	if err := Run(context.Background(), src, PassthroughRouter{}, pub, store); err != nil {
 		t.Fatalf("Run returned error: %v", err)
 	}
 
@@ -141,7 +141,7 @@ func TestRunReturnsPublishError(t *testing.T) {
 	pub := &recordingPublisher{failAt: 2}
 	store := &memStore{}
 
-	err := Run(context.Background(), src, pub, store)
+	err := Run(context.Background(), src, PassthroughRouter{}, pub, store)
 	if !errors.Is(err, errPublish) {
 		t.Fatalf("Run error = %v, want errPublish", err)
 	}
@@ -156,7 +156,78 @@ func TestRunReturnsNilWhenStreamEnds(t *testing.T) {
 	src := &scriptedSource{items: []StreamItem{
 		{Event: ev("AAS_CREATED"), Checkpoint: Checkpoint("cp-1")},
 	}}
-	if err := Run(context.Background(), src, &recordingPublisher{}, &memStore{}); err != nil {
+	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, &memStore{}); err != nil {
 		t.Errorf("Run returned %v, want nil on clean stream end", err)
+	}
+}
+
+// --- Router seam ---
+
+func TestPassthroughRouterReturnsEventUnchanged(t *testing.T) {
+	e := ev("AAS_CREATED")
+	out, err := PassthroughRouter{}.Route(context.Background(), e)
+	if err != nil {
+		t.Fatalf("Route error: %v", err)
+	}
+	if len(out) != 1 || out[0] != e {
+		t.Errorf("Route = %v, want [ev]", out)
+	}
+}
+
+// droppingRouter drops every event (a selective router with no matching
+// subscription, cf. the BasicEventElementRouter in #98).
+type droppingRouter struct{}
+
+func (droppingRouter) Route(context.Context, event.Event) ([]event.Event, error) {
+	return nil, nil
+}
+
+// A dropped event is not published, but the checkpoint still advances so the
+// change is not replayed after a restart.
+func TestRunDroppedEventsStillAdvanceCheckpoint(t *testing.T) {
+	src := &scriptedSource{items: []StreamItem{
+		{Event: ev("AAS_CREATED"), Checkpoint: Checkpoint("cp-1")},
+		{Event: ev("AAS_UPDATED"), Checkpoint: Checkpoint("cp-2")},
+	}}
+	pub := &recordingPublisher{}
+	store := &memStore{}
+
+	if err := Run(context.Background(), src, droppingRouter{}, pub, store); err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	if got := len(pub.published); got != 0 {
+		t.Errorf("published %d events, want 0", got)
+	}
+	wantCps := []string{"cp-1", "cp-2"}
+	if got := cpStrings(store.stored); !equalStrings(got, wantCps) {
+		t.Errorf("stored checkpoints = %v, want %v", got, wantCps)
+	}
+}
+
+// expandingRouter turns one observed change into two outgoing events (cascade
+// expansion, cf. #100).
+type expandingRouter struct{}
+
+func (expandingRouter) Route(_ context.Context, ev event.Event) ([]event.Event, error) {
+	return []event.Event{ev, ev}, nil
+}
+
+// An expanded change publishes every outgoing event but checkpoints only once
+// (per source item), preserving at-least-once delivery of each element.
+func TestRunExpandsEventsAndCheckpointsOnce(t *testing.T) {
+	src := &scriptedSource{items: []StreamItem{
+		{Event: ev("SME_DELETED"), Checkpoint: Checkpoint("cp-1")},
+	}}
+	pub := &recordingPublisher{}
+	store := &memStore{}
+
+	if err := Run(context.Background(), src, expandingRouter{}, pub, store); err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	if got := len(pub.published); got != 2 {
+		t.Errorf("published %d events, want 2", got)
+	}
+	if got := cpStrings(store.stored); !equalStrings(got, []string{"cp-1"}) {
+		t.Errorf("stored checkpoints = %v, want [cp-1]", got)
 	}
 }

@@ -285,7 +285,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		"encoding", string(cfg.Encoding),
 	)
 
-	err = mirror.Run(ctx, source, publisher, store)
+	err = mirror.Run(ctx, source, mirror.PassthroughRouter{}, publisher, store)
 	if err != nil {
 		logger.Error("adapter stopped with error", "error", err)
 		return err
