@@ -63,6 +63,17 @@ type Config struct {
 	Checkpoint CheckpointConfig
 	Encoding   Encoding
 	LogLevel   slog.Level
+
+	// AASRepoURL is the reachable URL of the AAS repository (BaSyx
+	// aas-environment). Used by downstream consumers of adapter events (e.g. the
+	// Neo4j knowledge-graph mirror) to resolve AAS API calls. Optional — the
+	// adapter does not consume this field itself.
+	AASRepoURL string
+	// SMRepoURL is the reachable URL of the Submodel repository (BaSyx
+	// submodel-service). Used by downstream consumers of adapter events (e.g.
+	// the Neo4j knowledge-graph mirror) to resolve Submodel API calls. Optional
+	// — the adapter does not consume this field itself.
+	SMRepoURL string
 }
 
 // SourceConfig configures the database change-stream source.
@@ -126,6 +137,9 @@ func Load() (*Config, error) {
 			Topic: trimmed("CHECKPOINT_TOPIC"),
 		},
 		Encoding: Encoding(enumDefault("PAYLOAD_ENCODING", string(EncodingJSON))),
+
+		AASRepoURL: trimmed("AAS_REPO_URL"),
+		SMRepoURL:  trimmed("SM_REPO_URL"),
 	}
 
 	// The HTTP sink is a fire-and-forget eventing transport with no checkpoint
