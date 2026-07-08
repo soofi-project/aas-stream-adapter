@@ -29,13 +29,24 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 		return err
 	}
 
+	// A routed topic override is only honored when the publisher supports
+	// per-message topics; otherwise the pipeline silently falls back to the
+	// sink's default topic (Run has no logger — routers that produce overrides
+	// warn about unmappable destinations themselves).
+	tp, _ := pub.(TopicPublisher)
+
 	for it := range items {
 		routed, err := router.Route(ctx, it.Event)
 		if err != nil {
 			return err
 		}
 		for _, out := range routed {
-			if err := pub.Publish(ctx, out); err != nil {
+			if out.Topic != "" && tp != nil {
+				err = tp.PublishTo(ctx, out.Topic, out.Event)
+			} else {
+				err = pub.Publish(ctx, out.Event)
+			}
+			if err != nil {
 				return err
 			}
 		}

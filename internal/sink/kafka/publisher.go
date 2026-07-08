@@ -129,8 +129,10 @@ func New(cfg Config) (*Publisher, error) {
 	}
 
 	w := &kafkago.Writer{
-		Addr:  kafkago.TCP(splitBrokers(cfg.URL)...),
-		Topic: cfg.Topic,
+		Addr: kafkago.TCP(splitBrokers(cfg.URL)...),
+		// Writer.Topic stays unset: kafka-go only allows a per-message topic
+		// when the writer has none, and PublishTo needs per-message topics.
+		// Publish sets the configured default topic on each message instead.
 		// Hash balancer partitions by message key → per-entity ordering.
 		Balancer:     &kafkago.Hash{},
 		RequiredAcks: acks,
@@ -163,6 +165,19 @@ func (p *Publisher) Name() string { return SinkName + ":" + p.topic }
 // acknowledged (per RequiredAcks); a non-nil error means the event was not
 // durably accepted and the caller must not advance the checkpoint.
 func (p *Publisher) Publish(ctx context.Context, ev event.Event) error {
+	return p.publish(ctx, p.topic, ev)
+}
+
+// PublishTo implements mirror.TopicPublisher: like Publish, but to topic
+// instead of the configured default topic. Only the default topic is
+// provisioned via EnsureTopic; routed topics rely on the writer's
+// AllowAutoTopicCreation (broker-side auto-create on first write).
+func (p *Publisher) PublishTo(ctx context.Context, topic string, ev event.Event) error {
+	return p.publish(ctx, topic, ev)
+}
+
+// publish is the shared map-encode-write path of Publish and PublishTo.
+func (p *Publisher) publish(ctx context.Context, topic string, ev event.Event) error {
 	payload, err := event.ToIDTAPayload(ev, p.sem)
 	if err != nil {
 		return fmt.Errorf("kafka: map event: %w", err)
@@ -173,11 +188,12 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event) error {
 	}
 
 	msg := kafkago.Message{
+		Topic: topic,
 		Key:   []byte(event.ObservableReferenceID(payload.ObservableReference)),
 		Value: value,
 	}
 	if err := p.w.WriteMessages(ctx, msg); err != nil {
-		return fmt.Errorf("kafka: publish to topic %q: %w", p.topic, err)
+		return fmt.Errorf("kafka: publish to topic %q: %w", topic, err)
 	}
 	return nil
 }
@@ -312,6 +328,6 @@ func splitBrokers(url string) []string {
 
 // Compile-time assertions.
 var (
-	_ mirror.Publisher = (*Publisher)(nil)
-	_ messageWriter    = (*kafkago.Writer)(nil)
+	_ mirror.TopicPublisher = (*Publisher)(nil)
+	_ messageWriter         = (*kafkago.Writer)(nil)
 )

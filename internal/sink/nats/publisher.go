@@ -145,6 +145,19 @@ func (p *Publisher) Name() string { return "nats:" + p.subject }
 // acknowledged; a non-nil error means the event was not durably accepted and
 // the caller must not advance the checkpoint.
 func (p *Publisher) Publish(ctx context.Context, ev event.Event) error {
+	return p.publish(ctx, p.subject, ev)
+}
+
+// PublishTo implements mirror.TopicPublisher: like Publish, but to subject
+// instead of the configured default subject. The stream provisioned by
+// EnsureStream only covers the default subject; a routed subject must be
+// matched by an existing stream for the publish to be acknowledged.
+func (p *Publisher) PublishTo(ctx context.Context, subject string, ev event.Event) error {
+	return p.publish(ctx, subject, ev)
+}
+
+// publish is the shared encode-and-publish path of Publish and PublishTo.
+func (p *Publisher) publish(ctx context.Context, subject string, ev event.Event) error {
 	payload, err := event.ToIDTAPayload(ev, p.sem)
 	if err != nil {
 		return fmt.Errorf("nats: map event: %w", err)
@@ -153,8 +166,8 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event) error {
 	if err != nil {
 		return fmt.Errorf("nats: encode payload: %w", err)
 	}
-	if _, err := p.pub.Publish(ctx, p.subject, data); err != nil {
-		return fmt.Errorf("nats: publish to subject %q: %w", p.subject, err)
+	if _, err := p.pub.Publish(ctx, subject, data); err != nil {
+		return fmt.Errorf("nats: publish to subject %q: %w", subject, err)
 	}
 	return nil
 }
@@ -250,4 +263,4 @@ func jsonBlobEncoder(p event.IDTAEventPayload) ([]byte, error) {
 }
 
 // Compile-time assertion.
-var _ mirror.Publisher = (*Publisher)(nil)
+var _ mirror.TopicPublisher = (*Publisher)(nil)

@@ -169,8 +169,11 @@ func TestPassthroughRouterReturnsEventUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Route error: %v", err)
 	}
-	if len(out) != 1 || out[0] != e {
+	if len(out) != 1 || out[0].Event != e {
 		t.Errorf("Route = %v, want [ev]", out)
+	}
+	if out[0].Topic != "" || out[0].BrokerRef != "" {
+		t.Errorf("Route destination = %q/%q, want default (empty)", out[0].Topic, out[0].BrokerRef)
 	}
 }
 
@@ -178,7 +181,7 @@ func TestPassthroughRouterReturnsEventUnchanged(t *testing.T) {
 // subscription, cf. the BasicEventElementRouter in #98).
 type droppingRouter struct{}
 
-func (droppingRouter) Route(context.Context, event.Event) ([]event.Event, error) {
+func (droppingRouter) Route(context.Context, event.Event) ([]RoutedEvent, error) {
 	return nil, nil
 }
 
@@ -208,8 +211,8 @@ func TestRunDroppedEventsStillAdvanceCheckpoint(t *testing.T) {
 // expansion, cf. #100).
 type expandingRouter struct{}
 
-func (expandingRouter) Route(_ context.Context, ev event.Event) ([]event.Event, error) {
-	return []event.Event{ev, ev}, nil
+func (expandingRouter) Route(_ context.Context, ev event.Event) ([]RoutedEvent, error) {
+	return []RoutedEvent{{Event: ev}, {Event: ev}}, nil
 }
 
 // An expanded change publishes every outgoing event but checkpoints only once
@@ -229,5 +232,79 @@ func TestRunExpandsEventsAndCheckpointsOnce(t *testing.T) {
 	}
 	if got := cpStrings(store.stored); !equalStrings(got, []string{"cp-1"}) {
 		t.Errorf("stored checkpoints = %v, want [cp-1]", got)
+	}
+}
+
+// --- topic-aware publishing ---
+
+// topicRouter routes every event to a fixed topic override.
+type topicRouter struct{ topic string }
+
+func (r topicRouter) Route(_ context.Context, ev event.Event) ([]RoutedEvent, error) {
+	return []RoutedEvent{{Event: ev, Topic: r.topic}}, nil
+}
+
+// recordingTopicPublisher extends recordingPublisher with PublishTo, recording
+// the topic of every publish ("" for plain Publish calls).
+type recordingTopicPublisher struct {
+	recordingPublisher
+	topics []string
+}
+
+func (p *recordingTopicPublisher) Publish(ctx context.Context, ev event.Event) error {
+	p.topics = append(p.topics, "")
+	return p.recordingPublisher.Publish(ctx, ev)
+}
+
+func (p *recordingTopicPublisher) PublishTo(ctx context.Context, topic string, ev event.Event) error {
+	p.topics = append(p.topics, topic)
+	return p.recordingPublisher.Publish(ctx, ev)
+}
+
+var _ TopicPublisher = (*recordingTopicPublisher)(nil)
+
+// A topic override reaches a TopicPublisher via PublishTo.
+func TestRunUsesPublishToForTopicOverrides(t *testing.T) {
+	src := &scriptedSource{items: []StreamItem{
+		{Event: ev("SM_UPDATED"), Checkpoint: Checkpoint("cp-1")},
+	}}
+	pub := &recordingTopicPublisher{}
+
+	if err := Run(context.Background(), src, topicRouter{topic: "bee/topic"}, pub, &memStore{}); err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	if !equalStrings(pub.topics, []string{"bee/topic"}) {
+		t.Errorf("publish topics = %v, want [bee/topic]", pub.topics)
+	}
+}
+
+// An empty topic keeps the sink default even on a TopicPublisher.
+func TestRunUsesPublishForDefaultDestination(t *testing.T) {
+	src := &scriptedSource{items: []StreamItem{
+		{Event: ev("SM_UPDATED"), Checkpoint: Checkpoint("cp-1")},
+	}}
+	pub := &recordingTopicPublisher{}
+
+	if err := Run(context.Background(), src, PassthroughRouter{}, pub, &memStore{}); err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	if !equalStrings(pub.topics, []string{""}) {
+		t.Errorf("publish topics = %v, want [\"\"] (default Publish)", pub.topics)
+	}
+}
+
+// A publisher without PublishTo still receives topic-routed events via Publish
+// (the override is dropped, not the event).
+func TestRunFallsBackToPublishWithoutTopicPublisher(t *testing.T) {
+	src := &scriptedSource{items: []StreamItem{
+		{Event: ev("SM_UPDATED"), Checkpoint: Checkpoint("cp-1")},
+	}}
+	pub := &recordingPublisher{}
+
+	if err := Run(context.Background(), src, topicRouter{topic: "bee/topic"}, pub, &memStore{}); err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	if got := changeTypes(pub.published); !equalStrings(got, []string{"SM_UPDATED"}) {
+		t.Errorf("published = %v, want [SM_UPDATED]", got)
 	}
 }

@@ -336,3 +336,34 @@ func TestNewAllowsAutoTopicCreation(t *testing.T) {
 		t.Error("Writer.AllowAutoTopicCreation = false, want true so the event topic is created on first publish")
 	}
 }
+
+// The writer no longer carries a topic (kafka-go forbids per-message topics
+// otherwise), so Publish must stamp the configured default topic on each
+// message.
+func TestPublishSetsDefaultTopicOnMessage(t *testing.T) {
+	w := &fakeWriter{}
+	p := testPublisher(w)
+
+	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if got := w.msgs[0].Topic; got != "aas-events" {
+		t.Errorf("message topic = %q, want %q", got, "aas-events")
+	}
+}
+
+// PublishTo writes to the given topic instead of the configured default.
+func TestPublishToOverridesTopic(t *testing.T) {
+	w := &fakeWriter{}
+	p := testPublisher(w)
+
+	if err := p.PublishTo(context.Background(), "bee-topic", sampleEvent()); err != nil {
+		t.Fatalf("PublishTo: %v", err)
+	}
+	if got := w.msgs[0].Topic; got != "bee-topic" {
+		t.Errorf("message topic = %q, want %q", got, "bee-topic")
+	}
+	if got := string(w.msgs[0].Key); got != "urn:aas:1" {
+		t.Errorf("message key = %q, want entity id %q", got, "urn:aas:1")
+	}
+}
