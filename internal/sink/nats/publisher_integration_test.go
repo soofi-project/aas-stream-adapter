@@ -130,3 +130,57 @@ func TestPublisher_Integration_Encodings(t *testing.T) {
 		}
 	})
 }
+
+// TestPublisher_Integration_PublishTo verifies the per-message subject path
+// against a real JetStream server: PublishTo publishes to a routed subject
+// (covered by its own pre-provisioned stream, as the wiring must ensure — cf.
+// #99) while the publisher's configured default subject stays untouched.
+func TestPublisher_Integration_PublishTo(t *testing.T) {
+	ctx := context.Background()
+	url := itest.StartNATS(ctx, t)
+
+	sem := event.ChangeTypeSemantics{
+		Created: event.IRIChangeTypeCreated,
+		Updated: event.IRIChangeTypeUpdated,
+		Deleted: event.IRIChangeTypeDeleted,
+	}
+
+	// Provision the routed subject's stream by constructing a throwaway
+	// publisher on it — the equivalent of the destination provisioning the
+	// bridge wiring will perform.
+	routed, err := New(Config{URL: url, Subject: "bee.routed", Semantics: sem})
+	if err != nil {
+		t.Fatalf("New (routed): %v", err)
+	}
+	if err := routed.EnsureStream(ctx); err != nil {
+		t.Fatalf("EnsureStream (routed): %v", err)
+	}
+	routed.Close()
+
+	p, err := New(Config{URL: url, Subject: "aas-events", Semantics: sem})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+	if err := p.EnsureStream(ctx); err != nil {
+		t.Fatalf("EnsureStream: %v", err)
+	}
+
+	ev := &event.AasEvent{
+		Type:      event.AasCreated,
+		AAS:       aastypes.NewAssetAdministrationShell("urn:aas:routed:1", aastypes.NewAssetInformation(aastypes.AssetKindInstance)),
+		Timestamp: time.Now().UTC(),
+	}
+	if err := p.PublishTo(ctx, "bee.routed", ev); err != nil {
+		t.Fatalf("PublishTo: %v", err)
+	}
+
+	data := itest.FindNATSMessage(t, url, "bee.routed", 10*time.Second)
+	var payload event.IDTAEventPayload
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatalf("routed message is not valid IDTA JSON: %v", err)
+	}
+	if got := event.ObservableReferenceID(payload.ObservableReference); got != "urn:aas:routed:1" {
+		t.Errorf("ObservableReference = %s, want urn:aas:routed:1", got)
+	}
+}

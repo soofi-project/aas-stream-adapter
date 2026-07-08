@@ -181,3 +181,60 @@ func TestPublisher_Integration_Encodings(t *testing.T) {
 		}
 	})
 }
+
+// TestPublisher_Integration_PublishTo verifies the per-message topic path
+// against a real broker: PublishTo delivers to the routed topic, not the
+// publisher's configured default topic.
+func TestPublisher_Integration_PublishTo(t *testing.T) {
+	ctx := context.Background()
+	url := itest.StartMQTT(ctx, t)
+
+	p, err := New(Config{
+		URL:   url,
+		Topic: "aas/events",
+		QoS:   1,
+		Semantics: event.ChangeTypeSemantics{
+			Created: event.IRIChangeTypeCreated,
+			Updated: event.IRIChangeTypeUpdated,
+			Deleted: event.IRIChangeTypeDeleted,
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	routedCh, cleanupRouted := itest.SubscribeMQTT(t, url, "bee/routed")
+	defer cleanupRouted()
+	defaultCh, cleanupDefault := itest.SubscribeMQTT(t, url, "aas/events")
+	defer cleanupDefault()
+
+	ev := &event.AasEvent{
+		Type:      event.AasCreated,
+		AAS:       aastypes.NewAssetAdministrationShell("urn:aas:routed:1", aastypes.NewAssetInformation(aastypes.AssetKindInstance)),
+		Timestamp: time.Now().UTC(),
+	}
+	if err := p.PublishTo(ctx, "bee/routed", ev); err != nil {
+		t.Fatalf("PublishTo: %v", err)
+	}
+
+	select {
+	case data := <-routedCh:
+		var payload event.IDTAEventPayload
+		if err := json.Unmarshal(data, &payload); err != nil {
+			t.Fatalf("routed message is not valid IDTA JSON: %v", err)
+		}
+		if got := event.ObservableReferenceID(payload.ObservableReference); got != "urn:aas:routed:1" {
+			t.Errorf("ObservableReference = %s, want urn:aas:routed:1", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no message on routed topic within 10s")
+	}
+
+	select {
+	case <-defaultCh:
+		t.Error("default topic received the routed event")
+	case <-time.After(2 * time.Second):
+		// expected: nothing on the default topic
+	}
+}

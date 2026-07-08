@@ -123,3 +123,53 @@ func TestPublisher_Integration_Encodings(t *testing.T) {
 		}
 	})
 }
+
+// TestPublisher_Integration_PublishTo verifies the per-message topic path
+// against a real broker: PublishTo writes to a topic that was NOT
+// pre-provisioned (routed topics rely on AllowAutoTopicCreation), while the
+// publisher's configured default topic stays untouched.
+func TestPublisher_Integration_PublishTo(t *testing.T) {
+	ctx := context.Background()
+	brokers := itest.StartKafka(ctx, t)
+
+	const defaultTopic = "pub-integration-default"
+	const routedTopic = "pub-integration-routed" // not pre-created on purpose
+	itest.CreateTopic(t, brokers, defaultTopic, 1)
+
+	p, err := New(Config{
+		URL:   brokers,
+		Topic: defaultTopic,
+		Semantics: event.ChangeTypeSemantics{
+			Created: event.IRIChangeTypeCreated,
+			Updated: event.IRIChangeTypeUpdated,
+			Deleted: event.IRIChangeTypeDeleted,
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	ev := &event.AasEvent{
+		Type:      event.AasCreated,
+		AAS:       aastypes.NewAssetAdministrationShell("urn:aas:routed:1", aastypes.NewAssetInformation(aastypes.AssetKindInstance)),
+		Timestamp: time.Now().UTC(),
+	}
+	itest.Eventually(t, 30*time.Second, func() error {
+		return p.PublishTo(ctx, routedTopic, ev)
+	})
+
+	msg := itest.FindKafkaMessageByKey(t, brokers, routedTopic, "urn:aas:routed:1", 15*time.Second)
+	var payload event.IDTAEventPayload
+	if err := json.Unmarshal(msg.Value, &payload); err != nil {
+		t.Fatalf("routed message is not valid IDTA JSON: %v", err)
+	}
+	if payload.SourceSemanticID != event.IRIChangeTypeCreated {
+		t.Errorf("SourceSemanticID = %q, want created IRI", payload.SourceSemanticID)
+	}
+
+	// The default topic must not have received the routed event.
+	if got := itest.DrainKafkaMessages(t, brokers, defaultTopic, 2*time.Second); len(got) != 0 {
+		t.Errorf("default topic received %d messages, want 0", len(got))
+	}
+}
