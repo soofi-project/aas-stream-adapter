@@ -27,8 +27,8 @@ func TestToIDTAPayload_AasCreated(t *testing.T) {
 	if p.SourceSemanticID != "C" {
 		t.Errorf("SourceSemanticID = %q, want %q (created)", p.SourceSemanticID, "C")
 	}
-	if p.ObservableReference != "urn:aas:1" {
-		t.Errorf("ObservableReference = %q, want %q", p.ObservableReference, "urn:aas:1")
+	if got := ObservableReferenceID(p.ObservableReference); got != "urn:aas:1" {
+		t.Errorf("ObservableReference = %s, want urn:aas:1", got)
 	}
 	if !p.Timestamp.Equal(ts) {
 		t.Errorf("Timestamp = %v, want %v", p.Timestamp, ts)
@@ -65,8 +65,8 @@ func TestToIDTAPayload_AasDeleted(t *testing.T) {
 	if p.SourceSemanticID != "D" {
 		t.Errorf("SourceSemanticID = %q, want %q (deleted)", p.SourceSemanticID, "D")
 	}
-	if p.ObservableReference != "urn:aas:1" {
-		t.Errorf("ObservableReference = %q, want %q", p.ObservableReference, "urn:aas:1")
+	if got := ObservableReferenceID(p.ObservableReference); got != "urn:aas:1" {
+		t.Errorf("ObservableReference = %s, want urn:aas:1", got)
 	}
 	if p.Payload != nil {
 		t.Errorf("Payload = %v, want nil for a delete", p.Payload)
@@ -88,8 +88,8 @@ func TestToIDTAPayload_SubmodelCreated(t *testing.T) {
 	if p.SourceSemanticID != "C" {
 		t.Errorf("SourceSemanticID = %q, want %q (created)", p.SourceSemanticID, "C")
 	}
-	if p.ObservableReference != "urn:sm:1" {
-		t.Errorf("ObservableReference = %q, want %q", p.ObservableReference, "urn:sm:1")
+	if got := ObservableReferenceID(p.ObservableReference); got != "urn:sm:1" {
+		t.Errorf("ObservableReference = %s, want urn:sm:1", got)
 	}
 	m, ok := p.Payload.(map[string]interface{})
 	if !ok {
@@ -115,8 +115,8 @@ func TestToIDTAPayload_SubmodelDeleted(t *testing.T) {
 	if p.SourceSemanticID != "D" {
 		t.Errorf("SourceSemanticID = %q, want %q (deleted)", p.SourceSemanticID, "D")
 	}
-	if p.ObservableReference != "urn:sm:1" {
-		t.Errorf("ObservableReference = %q, want %q", p.ObservableReference, "urn:sm:1")
+	if got := ObservableReferenceID(p.ObservableReference); got != "urn:sm:1" {
+		t.Errorf("ObservableReference = %s, want urn:sm:1", got)
 	}
 	if p.Payload != nil {
 		t.Errorf("Payload = %v, want nil for a delete", p.Payload)
@@ -142,9 +142,9 @@ func TestToIDTAPayload_SubmodelElementUpdated(t *testing.T) {
 	if p.SourceSemanticID != "U" {
 		t.Errorf("SourceSemanticID = %q, want %q (updated)", p.SourceSemanticID, "U")
 	}
-	// The changed element is referenced by submodel id + its idShort.
-	if p.ObservableReference != "urn:sm:1/temperature" {
-		t.Errorf("ObservableReference = %q, want %q", p.ObservableReference, "urn:sm:1/temperature")
+	// The changed element is referenced as a two-key Reference.
+	if got := ObservableReferenceID(p.ObservableReference); got != "urn:sm:1/temperature" {
+		t.Errorf("ObservableReference = %s, want urn:sm:1/temperature", got)
 	}
 	m, ok := p.Payload.(map[string]interface{})
 	if !ok {
@@ -174,8 +174,8 @@ func TestToIDTAPayload_SubmodelElementDeleted(t *testing.T) {
 	if p.SourceSemanticID != "D" {
 		t.Errorf("SourceSemanticID = %q, want %q (deleted)", p.SourceSemanticID, "D")
 	}
-	if p.ObservableReference != "urn:sm:1/temperature" {
-		t.Errorf("ObservableReference = %q, want %q", p.ObservableReference, "urn:sm:1/temperature")
+	if got := ObservableReferenceID(p.ObservableReference); got != "urn:sm:1/temperature" {
+		t.Errorf("ObservableReference = %s, want urn:sm:1/temperature", got)
 	}
 	if p.Payload != nil {
 		t.Errorf("Payload = %v, want nil for a delete", p.Payload)
@@ -197,8 +197,8 @@ func TestToIDTAPayload_ConceptDescriptionCreated(t *testing.T) {
 	if p.SourceSemanticID != "C" {
 		t.Errorf("SourceSemanticID = %q, want %q (created)", p.SourceSemanticID, "C")
 	}
-	if p.ObservableReference != "urn:cd:1" {
-		t.Errorf("ObservableReference = %q, want %q", p.ObservableReference, "urn:cd:1")
+	if got := ObservableReferenceID(p.ObservableReference); got != "urn:cd:1" {
+		t.Errorf("ObservableReference = %s, want urn:cd:1", got)
 	}
 	m, ok := p.Payload.(map[string]interface{})
 	if !ok {

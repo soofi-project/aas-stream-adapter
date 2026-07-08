@@ -26,8 +26,11 @@ type IDTAEventPayload struct {
 	SourceSemanticID string `json:"sourceSemanticId,omitempty"`
 
 	// ObservableReference is the Reference to the actually changed AAS
-	// element ("the actual new fact").
-	ObservableReference string `json:"observableReference"`
+	// element ("the actual new fact"). Serialised as a typed AAS Reference
+	// (type + keys array) so downstream consumers can disambiguate the
+	// entity type (AAS, Submodel, SubmodelElement, ConceptDescription)
+	// without relying on URL path heuristics (#94).
+	ObservableReference map[string]any `json:"observableReference"`
 
 	// ObservableSemanticID carries the semantic ID of the changed element
 	// (from data, not the change type). Filled by the mapper (#40).
