@@ -74,6 +74,23 @@ type Publisher interface {
 	Close() error
 }
 
+// Router is the routing-policy seam between the source and the publisher. For
+// each observed event it returns the outgoing events to publish, in publish
+// order: an empty slice drops the event, a single element passes it through,
+// and multiple elements expand one observed change into several.
+//
+// The mirror (cmd/adapter) uses a PassthroughRouter that emits every event
+// unchanged; a BasicEventElement-driven router (cmd/bridge) filters and/or
+// expands events based on the AAS model (#98, #100). Both flavours share the
+// identical source/publisher plumbing — only the Router policy differs (see
+// the development notes "Architecture & Project Split").
+type Router interface {
+	// Route derives the outgoing events for ev. They are published in order
+	// before the source checkpoint advances, so an expanded change keeps
+	// at-least-once delivery of every element while still checkpointing once.
+	Route(ctx context.Context, ev event.Event) ([]event.Event, error)
+}
+
 // CheckpointStore persists the last successfully published stream position, in
 // the broker itself (Kafka compacted topic, NATS JetStream KV, MQTT retained
 // message), so the adapter pod stays stateless across restarts.

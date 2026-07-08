@@ -90,7 +90,7 @@ func startPipelineWithSource(ctx context.Context, t *testing.T, source closableS
 
 	runCtx, cancel := context.WithCancel(ctx)
 	p := &pipeline{source: source, pub: pub, store: store, cancel: cancel, errCh: make(chan error, 1)}
-	go func() { p.errCh <- mirror.Run(runCtx, source, pub, store) }()
+	go func() { p.errCh <- mirror.Run(runCtx, source, mirror.PassthroughRouter{}, pub, store) }()
 
 	t.Cleanup(p.stop)
 	return p

@@ -6,17 +6,19 @@ import "context"
 // an error occurs.
 //
 // It loads the last stored checkpoint, starts the source resuming behind it,
-// then processes each StreamItem strictly in order: publish the event, and
-// only after the broker has acknowledged, store the item's checkpoint. The
-// checkpoint therefore never advances before a successful publish, which
-// bounds the crash window to at most one re-published event (at-least-once
-// delivery; consumers must apply changes idempotently).
+// then processes each StreamItem strictly in order: route the event through the
+// Router policy, publish every outgoing event the Router returned, and only
+// after the broker has acknowledged all of them store the item's checkpoint.
+// The checkpoint therefore never advances before a successful publish, which
+// bounds the crash window to at most one re-published change (at-least-once
+// delivery; consumers must apply changes idempotently). A dropped event (Router
+// returns nothing) still advances the checkpoint so it is not replayed.
 //
-// Any error from Load, Start, Publish or Store is returned to the caller so the
-// process can exit and be restarted (e.g. by Kubernetes), resuming from the
-// last stored checkpoint. Run returns nil when the source channel closes
+// Any error from Load, Start, Route, Publish or Store is returned to the caller
+// so the process can exit and be restarted (e.g. by Kubernetes), resuming from
+// the last stored checkpoint. Run returns nil when the source channel closes
 // cleanly without ctx being cancelled.
-func Run(ctx context.Context, src SourceAdapter, pub Publisher, store CheckpointStore) error {
+func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, store CheckpointStore) error {
 	from, err := store.Load(ctx)
 	if err != nil {
 		return err
@@ -28,8 +30,14 @@ func Run(ctx context.Context, src SourceAdapter, pub Publisher, store Checkpoint
 	}
 
 	for it := range items {
-		if err := pub.Publish(ctx, it.Event); err != nil {
+		routed, err := router.Route(ctx, it.Event)
+		if err != nil {
 			return err
+		}
+		for _, out := range routed {
+			if err := pub.Publish(ctx, out); err != nil {
+				return err
+			}
 		}
 		if err := store.Store(ctx, it.Checkpoint); err != nil {
 			return err

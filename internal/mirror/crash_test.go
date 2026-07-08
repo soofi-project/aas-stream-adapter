@@ -87,7 +87,7 @@ func TestCrashAfterPublishBeforeStoreReplaysExactlyOnce(t *testing.T) {
 	// First run: publishes EV1..EV3, then the 3rd Store crashes.
 	pub1 := &recordingPublisher{}
 	src1 := &resumableSource{log: log}
-	err := Run(context.Background(), src1, pub1, store)
+	err := Run(context.Background(), src1, PassthroughRouter{}, pub1, store)
 	if !errors.Is(err, errStore) {
 		t.Fatalf("first run error = %v, want errStore", err)
 	}
@@ -102,7 +102,7 @@ func TestCrashAfterPublishBeforeStoreReplaysExactlyOnce(t *testing.T) {
 	store.failStoreAt = 0
 	pub2 := &recordingPublisher{}
 	src2 := &resumableSource{log: log}
-	if err := Run(context.Background(), src2, pub2, store); err != nil {
+	if err := Run(context.Background(), src2, PassthroughRouter{}, pub2, store); err != nil {
 		t.Fatalf("second run error = %v, want nil", err)
 	}
 
@@ -139,7 +139,7 @@ func TestPublishFailureLosesNothingAcrossRestart(t *testing.T) {
 
 	// First run: EV2's publish fails. EV1 is published+checkpointed; EV2 is not.
 	pub1 := &recordingPublisher{failAt: 2}
-	err := Run(context.Background(), &resumableSource{log: log}, pub1, store)
+	err := Run(context.Background(), &resumableSource{log: log}, PassthroughRouter{}, pub1, store)
 	if !errors.Is(err, errPublish) {
 		t.Fatalf("first run error = %v, want errPublish", err)
 	}
@@ -152,7 +152,7 @@ func TestPublishFailureLosesNothingAcrossRestart(t *testing.T) {
 
 	// Restart: EV2 is re-delivered (no loss), then EV3.
 	pub2 := &recordingPublisher{}
-	if err := Run(context.Background(), &resumableSource{log: log}, pub2, store); err != nil {
+	if err := Run(context.Background(), &resumableSource{log: log}, PassthroughRouter{}, pub2, store); err != nil {
 		t.Fatalf("second run error = %v, want nil", err)
 	}
 	if got := changeTypes(pub2.published); !equalStrings(got, []string{"EV2", "EV3"}) {
