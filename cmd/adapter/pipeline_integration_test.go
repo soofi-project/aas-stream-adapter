@@ -172,8 +172,8 @@ func TestPipelineDeliversInsert(t *testing.T) {
 	if err := json.Unmarshal(msg.Value, &payload); err != nil {
 		t.Fatalf("decode published IDTA payload: %v", err)
 	}
-	if payload.ObservableReference != shellID {
-		t.Errorf("ObservableReference = %q, want %q", payload.ObservableReference, shellID)
+	if got := event.ObservableReferenceID(payload.ObservableReference); got != shellID {
+		t.Errorf("ObservableReference = %s, want %s", got, shellID)
 	}
 	if payload.SourceSemanticID == "" {
 		t.Error("SourceSemanticID is empty, want the change-type IRI")

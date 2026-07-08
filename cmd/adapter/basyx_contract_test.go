@@ -169,8 +169,8 @@ func runBasyxContractCase(ctx context.Context, t *testing.T, c basyxEntityCase, 
 	if err := json.Unmarshal(msg.Value, &payload); err != nil {
 		t.Fatalf("decode IDTA payload: %v", err)
 	}
-	if payload.ObservableReference != c.entityID {
-		t.Errorf("ObservableReference = %q, want %q", payload.ObservableReference, c.entityID)
+	if got := event.ObservableReferenceID(payload.ObservableReference); got != c.entityID {
+		t.Errorf("ObservableReference = %s, want %s", got, c.entityID)
 	}
 	if payload.SourceSemanticID == "" {
 		t.Error("SourceSemanticID is empty, want the change-type IRI")

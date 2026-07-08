@@ -2,6 +2,7 @@ package event
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
@@ -52,10 +53,14 @@ func aasPayload(e *AasEvent, sem ChangeTypeSemantics) (IDTAEventPayload, error) 
 
 	return IDTAEventPayload{
 		SourceSemanticID:    semID,
-		ObservableReference: e.AAS.ID(),
+		ObservableReference: aasObservableRef(e),
 		Timestamp:           e.OccurredAt(),
 		Payload:             payload,
 	}, nil
+}
+
+func aasObservableRef(e *AasEvent) map[string]any {
+	return modelReference("AssetAdministrationShell", e.AAS.ID())
 }
 
 func aasChangeSemantic(t AasEventType, sem ChangeTypeSemantics) (string, error) {
@@ -79,34 +84,47 @@ func submodelPayload(e *SubmodelEvent, sem ChangeTypeSemantics) (IDTAEventPayloa
 
 	// payload is `any` rather than map[string]interface{}; see the comment in
 	// aasPayload on why a nil map wrapped in `any` would break nil-checks.
-	var (
-		ref     string
-		payload any
-	)
+	var payload any
 	switch e.Type {
 	case SmCreated, SmUpdated:
-		ref = e.Submodel.ID()
 		if payload, err = jsonizable(e.Submodel); err != nil {
 			return IDTAEventPayload{}, err
 		}
-	case SmDeleted:
-		// id-only submodel synthesised by the source; no payload.
-		ref = e.Submodel.ID()
 	case SmeCreated, SmeUpdated:
-		ref = submodelElementRef(e)
 		if payload, err = jsonizable(e.Element); err != nil {
 			return IDTAEventPayload{}, err
 		}
-	case SmeDeleted:
-		ref = submodelElementRef(e)
 	}
 
 	return IDTAEventPayload{
 		SourceSemanticID:    semID,
-		ObservableReference: ref,
+		ObservableReference: submodelObservableRef(e),
 		Timestamp:           e.OccurredAt(),
 		Payload:             payload,
 	}, nil
+}
+
+func submodelObservableRef(e *SubmodelEvent) map[string]any {
+	switch e.Type {
+	case SmeCreated, SmeUpdated:
+		if e.Element != nil {
+			if idShort := e.Element.IDShort(); idShort != nil && *idShort != "" {
+				return modelReference("Submodel", e.SubmodelID, "SubmodelElement", *idShort)
+			}
+		}
+		if e.ElementIDShortPath != "" {
+			return modelReference("Submodel", e.SubmodelID, "SubmodelElement", e.ElementIDShortPath)
+		}
+		return modelReference("Submodel", e.SubmodelID)
+	case SmeDeleted:
+		if e.ElementIDShortPath != "" {
+			return modelReference("Submodel", e.SubmodelID, "SubmodelElement", e.ElementIDShortPath)
+		}
+		return modelReference("Submodel", e.SubmodelID)
+	default:
+		// SmCreated, SmUpdated, SmDeleted
+		return modelReference("Submodel", e.Submodel.ID())
+	}
 }
 
 func submodelChangeSemantic(t SubmodelEventType, sem ChangeTypeSemantics) (string, error) {
@@ -122,20 +140,46 @@ func submodelChangeSemantic(t SubmodelEventType, sem ChangeTypeSemantics) (strin
 	}
 }
 
-// submodelElementRef references a changed SubmodelElement by its parent
-// submodel id and its idShort path — taken from the Element itself, or from
-// ElementIDShortPath when the element no longer exists (SmeDeleted). Only if
-// both are absent does the reference fall back to the submodel id alone.
-func submodelElementRef(e *SubmodelEvent) string {
-	if e.Element != nil {
-		if idShort := e.Element.IDShort(); idShort != nil && *idShort != "" {
-			return e.SubmodelID + "/" + *idShort
+// modelReference builds a typed AAS Reference map with type "ModelReference"
+// and a keys array. keyTypesAndValues alternates between key type and key value
+// (e.g. "Submodel", "urn:sm:1", "SubmodelElement", "temperature").
+func modelReference(keyTypesAndValues ...string) map[string]any {
+	keys := make([]any, len(keyTypesAndValues)/2)
+	for i := 0; i < len(keyTypesAndValues); i += 2 {
+		keys[i/2] = map[string]any{
+			"type":  keyTypesAndValues[i],
+			"value": keyTypesAndValues[i+1],
 		}
 	}
-	if e.ElementIDShortPath != "" {
-		return e.SubmodelID + "/" + e.ElementIDShortPath
+	return map[string]any{
+		"type": "ModelReference",
+		"keys": keys,
 	}
-	return e.SubmodelID
+}
+
+// ObservableReferenceID extracts a string identifier from an observable
+// Reference map for use as a Kafka message key or logging. It joins all key
+// values with "/" (matching the pre-#94 plain-string format so Kafka partition
+// assignment and downstream consumers stay compatible).
+func ObservableReferenceID(ref map[string]any) string {
+	rawKeys, ok := ref["keys"].([]any)
+	if !ok || len(rawKeys) == 0 {
+		return ""
+	}
+	var vals []string
+	for _, rk := range rawKeys {
+		key, ok := rk.(map[string]any)
+		if !ok {
+			continue
+		}
+		if v, ok := key["value"].(string); ok {
+			vals = append(vals, v)
+		}
+	}
+	if len(vals) == 0 {
+		return ""
+	}
+	return strings.Join(vals, "/")
 }
 
 func conceptDescriptionPayload(e *ConceptDescriptionEvent, sem ChangeTypeSemantics) (IDTAEventPayload, error) {
@@ -155,10 +199,14 @@ func conceptDescriptionPayload(e *ConceptDescriptionEvent, sem ChangeTypeSemanti
 
 	return IDTAEventPayload{
 		SourceSemanticID:    semID,
-		ObservableReference: e.ConceptDescription.ID(),
+		ObservableReference: conceptDescriptionObservableRef(e),
 		Timestamp:           e.OccurredAt(),
 		Payload:             payload,
 	}, nil
+}
+
+func conceptDescriptionObservableRef(e *ConceptDescriptionEvent) map[string]any {
+	return modelReference("ConceptDescription", e.ConceptDescription.ID())
 }
 
 func conceptDescriptionChangeSemantic(t ConceptDescriptionEventType, sem ChangeTypeSemantics) (string, error) {

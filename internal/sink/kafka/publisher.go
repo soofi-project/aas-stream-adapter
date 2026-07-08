@@ -173,7 +173,7 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event) error {
 	}
 
 	msg := kafkago.Message{
-		Key:   []byte(payload.ObservableReference),
+		Key:   []byte(event.ObservableReferenceID(payload.ObservableReference)),
 		Value: value,
 	}
 	if err := p.w.WriteMessages(ctx, msg); err != nil {
@@ -243,9 +243,9 @@ func jsonEncoder(p event.IDTAEventPayload) ([]byte, error) {
 // with the Payload field replaced by a Blob (contentType + base64 value).
 // Kept local to the encoder so IDTAEventPayload stays transport-neutral.
 type blobEnvelope struct {
-	Source               string     `json:"source,omitempty"`
-	SourceSemanticID     string     `json:"sourceSemanticId,omitempty"`
-	ObservableReference  string     `json:"observableReference"`
+	Source               string         `json:"source,omitempty"`
+	SourceSemanticID     string         `json:"sourceSemanticId,omitempty"`
+	ObservableReference  map[string]any `json:"observableReference"`
 	ObservableSemanticID string     `json:"observableSemanticId,omitempty"`
 	Topic                string     `json:"topic,omitempty"`
 	SubjectID            string     `json:"subjectId,omitempty"`

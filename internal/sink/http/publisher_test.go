@@ -84,8 +84,8 @@ func TestPublishPostsIDTAPayloadAsJSON(t *testing.T) {
 	if payload.SourceSemanticID != event.IRIChangeTypeCreated {
 		t.Errorf("SourceSemanticID = %q, want created IRI", payload.SourceSemanticID)
 	}
-	if payload.ObservableReference != "urn:aas:1" {
-		t.Errorf("ObservableReference = %q, want %q", payload.ObservableReference, "urn:aas:1")
+	if got := event.ObservableReferenceID(payload.ObservableReference); got != "urn:aas:1" {
+		t.Errorf("ObservableReference = %s, want urn:aas:1", got)
 	}
 }
 

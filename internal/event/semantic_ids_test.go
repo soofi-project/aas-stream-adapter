@@ -83,7 +83,7 @@ func TestIDTAEventPayload_JSONTags(t *testing.T) {
 	p := IDTAEventPayload{
 		Source:               "src",
 		SourceSemanticID:     "ssId",
-		ObservableReference:  "obs",
+		ObservableReference:  modelReference("AssetAdministrationShell", "obs"),
 		ObservableSemanticID: "osId",
 		Topic:                "top",
 		SubjectID:            "sub",
