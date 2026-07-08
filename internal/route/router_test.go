@@ -138,18 +138,46 @@ func TestRouteDropsEventWithoutSubmodelID(t *testing.T) {
 	}
 }
 
-func TestRouteWithExplicitLoggerDoesNotPanic(t *testing.T) {
+// countingHandler counts emitted warn records.
+type countingHandler struct {
+	slog.Handler
+	warns *int
+}
+
+func (h countingHandler) Handle(ctx context.Context, rec slog.Record) error {
+	if rec.Level == slog.LevelWarn {
+		*h.warns++
+	}
+	return nil
+}
+
+func TestRouteWarnsOncePerUnmappedBrokerAndPublishesToDefault(t *testing.T) {
+	warns := 0
 	r := &BasicEventElementRouter{
 		Index: indexWith(scanner.DiscoveredEventElement{
 			SubmodelID:    "urn:sm:1",
 			MessageBroker: "urn:broker:unmapped",
 		}),
-		Log: slog.Default(),
+		Log: slog.New(countingHandler{Handler: slog.Default().Handler(), warns: &warns}),
 	}
-	// Route twice: the unmapped-broker warning is gated to once per reference.
+	// Route twice: the unmapped-broker warning is gated to once per reference,
+	// and the event is still routed (published to the default sink), not dropped.
 	routeDests(t, r, smEvent("urn:sm:1"))
 	out := routeDests(t, r, smEvent("urn:sm:1"))
 	if len(out) != 1 || out[0].BrokerRef != "urn:broker:unmapped" {
 		t.Fatalf("Route = %v, want 1 event with BrokerRef urn:broker:unmapped", out)
+	}
+	if warns != 1 {
+		t.Errorf("emitted %d warnings across two routes, want 1 (gated per reference)", warns)
+	}
+}
+
+func TestRouteNilEventDropsWithoutPanic(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(mkElem("urn:sm:1", "", "t1"))}
+	if out := routeDests(t, r, nil); len(out) != 0 {
+		t.Errorf("Route(nil) = %v, want drop", out)
+	}
+	if out := routeDests(t, r, (*event.SubmodelEvent)(nil)); len(out) != 0 {
+		t.Errorf("Route(typed-nil) = %v, want drop", out)
 	}
 }

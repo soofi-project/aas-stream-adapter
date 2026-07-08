@@ -2,6 +2,7 @@ package route
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sort"
 	"sync"
@@ -45,8 +46,11 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 
 	sme, ok := ev.(*event.SubmodelEvent)
 	if !ok || sme == nil {
+		// The drop path exists for unexpected inputs, so log the dynamic type
+		// instead of calling ChangeType() on a possibly nil event/typed-nil
+		// pointer (which would panic).
 		log.DebugContext(ctx, "route: dropping non-submodel event",
-			"change_type", ev.ChangeType())
+			"event_type", fmt.Sprintf("%T", ev))
 		return nil, nil
 	}
 
