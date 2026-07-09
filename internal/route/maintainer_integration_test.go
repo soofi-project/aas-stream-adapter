@@ -115,19 +115,30 @@ func TestMaintainer_MongoEndToEnd(t *testing.T) {
 	coll := connectColl(ctx, t, uri)
 
 	const (
-		smA = "https://example.com/sm/e2e-a"
-		smB = "https://example.com/sm/e2e-b"
+		smA       = "https://example.com/sm/e2e-a"
+		smB       = "https://example.com/sm/e2e-b"
+		smNested  = "https://example.com/sm/e2e-nested"
+		nestedObs = "Humidity"
 	)
 	if _, err := coll.InsertOne(ctx, itest.SubmodelWithBEEDoc(t, smA, "Temperature", "events/a")); err != nil {
 		t.Fatalf("InsertOne %s: %v", smA, err)
 	}
+	// Pre-#101 the scanner's aggregation unwound only top-level
+	// submodelElements, so this nested BEE was invisible to the startup scan
+	// (its registration only appeared once the submodel was next updated).
+	// Seeding it pre-scan proves the scan now descends the full SME tree.
+	if _, err := coll.InsertOne(ctx, itest.SubmodelWithNestedBEEDoc(t, smNested, nestedObs, "events/nested")); err != nil {
+		t.Fatalf("InsertOne %s: %v", smNested, err)
+	}
 
 	h := startMaintainer(ctx, t, uri, filepath.Join(t.TempDir(), "checkpoint"))
 
-	// Startup: the scanned BEE is in the index once Ready fires.
+	// Startup: the scanned BEEs are in the index once Ready fires — the
+	// top-level one (regression) and the nested one (#101).
 	assertTopics(t, h.index.Lookup(smA, "Temperature"), "events/a")
 	// Ancestor matching applies to scanned registrations, too.
 	assertTopics(t, h.index.Lookup(smA, "Temperature.SubPath"), "events/a")
+	assertTopics(t, h.index.Lookup(smNested, nestedObs), "events/nested")
 
 	// Live add: a new submodel with a BEE appears in the index.
 	if _, err := coll.InsertOne(ctx, itest.SubmodelWithBEEDoc(t, smB, "Pressure", "events/b")); err != nil {

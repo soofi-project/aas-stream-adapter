@@ -31,9 +31,9 @@ type Config struct {
 }
 
 // mongoScanner implements scanner.BasicEventElementScanner for MongoDB.
-// It scans the submodel collection for BasicEventElements using an
-// aggregation pipeline and returns them alongside a clusterTime-based
-// resume token.
+// It fetches every submodel document, walks the full SME tree for
+// BasicEventElements, and returns them alongside a clusterTime-based resume
+// token captured from a short-lived change stream.
 type mongoScanner struct {
 	client *mongo.Client
 	db     *mongo.Database
@@ -82,10 +82,13 @@ func New(ctx context.Context, cfg Config) (*mongoScanner, error) {
 
 // Scan implements scanner.BasicEventElementScanner.
 //
-// It captures the collection's current change-stream position, runs an
-// aggregation pipeline that unwinds submodelElements and filters for
-// BasicEventElements (by _class), decodes each element, and returns the
-// discovered elements alongside the pre-scan position as the resume token.
+// It captures the collection's current change-stream position, fetches every
+// submodel document that carries a submodelElements array, decodes each into
+// the normalised JSON-shaped map (cdc.DecodeDocument), and walks the full SME
+// tree to collect BasicEventElements — including those nested inside
+// SubmodelElementCollections/-Lists. The walk mirrors route.DiscoverFromSubmodel's
+// sm.Descend traversal, so the startup scan and the live change stream agree on
+// what counts as a discovered BEE (see #101).
 //
 // The token is the raw resume-token document ([]byte of {_data: ...}) as
 // emitted by ChangeStream.ResumeToken — the same wire format the submodel
@@ -93,9 +96,9 @@ func New(ctx context.Context, cfg Config) (*mongoScanner, error) {
 // (ResumeAfter), so the scan result can directly seed the change stream.
 func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventElement, scanner.ResumeToken, error) {
 	// Open a short-lived change stream purely to capture the current
-	// position, BEFORE the aggregation runs: replaying from this token
-	// re-delivers at most changes the scan below already saw (harmless for
-	// idempotent consumers), never misses one that arrived during the scan.
+	// position, BEFORE the find runs: replaying from this token re-delivers
+	// at most changes the scan below already saw (harmless for idempotent
+	// consumers), never misses one that arrived during the scan.
 	stream, err := s.coll.Watch(ctx, mongo.Pipeline{})
 	if err != nil {
 		return nil, nil, fmt.Errorf("mongo/scanner: open change stream for token capture: %w", err)
@@ -106,7 +109,7 @@ func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEleme
 	if len(tok) == 0 {
 		// No postBatchResumeToken in the initial batch; force one getMore.
 		// If TryNext consumes a real event its token still precedes the
-		// aggregation below, so the position remains safe.
+		// find below, so the position remains safe.
 		_ = stream.TryNext(ctx)
 		if err := stream.Err(); err != nil {
 			return nil, nil, fmt.Errorf("mongo/scanner: capture resume token: %w", err)
@@ -118,45 +121,80 @@ func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEleme
 	}
 	token := []byte(tok)
 
-	pipeline := mongo.Pipeline{
-		{{Key: "$unwind", Value: bson.D{{Key: "path", Value: "$submodelElements"}}}},
-		{{Key: "$match", Value: bson.D{{Key: "submodelElements._class", Value: bson.D{{Key: "$regex", Value: "DefaultBasicEventElement$"}}}}}},
-		{{Key: "$project", Value: bson.D{
-			{Key: "_id", Value: 0},
-			{Key: "submodelId", Value: "$_id"},
-			{Key: "element", Value: "$submodelElements"},
-		}}},
-	}
-
-	cur, err := s.coll.Aggregate(ctx, pipeline)
+	// Server-side prefilter: only documents that carry a non-empty
+	// submodelElements array. Whether any of those elements is a (possibly
+	// nested) BasicEventElement is decided by the Go-side tree walk below —
+	// MongoDB has no native recursive descent, and the array may nest
+	// arbitrarily deep through SMC/SML `value` arrays.
+	filter := bson.D{{
+		Key: "submodelElements",
+		Value: bson.D{
+			{Key: "$exists", Value: true},
+			{Key: "$ne", Value: bson.A{}},
+		},
+	}}
+	cur, err := s.coll.Find(ctx, filter)
 	if err != nil {
-		return nil, nil, fmt.Errorf("mongo/scanner: aggregate: %w", err)
+		return nil, nil, fmt.Errorf("mongo/scanner: find submodels: %w", err)
 	}
 	defer cur.Close(ctx)
 
-	var aggResults []struct {
-		SubmodelID string   `bson:"submodelId"`
-		Element    bson.Raw `bson:"element"`
-	}
-	if err := cur.All(ctx, &aggResults); err != nil {
-		return nil, nil, fmt.Errorf("mongo/scanner: decode aggregation results: %w", err)
+	var docs []bson.Raw
+	if err := cur.All(ctx, &docs); err != nil {
+		return nil, nil, fmt.Errorf("mongo/scanner: decode submodel documents: %w", err)
 	}
 
-	discovered := make([]scanner.DiscoveredEventElement, 0, len(aggResults))
-	for _, r := range aggResults {
-		elem, err := cdc.DecodeDocument(r.Element)
+	discovered := make([]scanner.DiscoveredEventElement, 0)
+	for _, doc := range docs {
+		normalized, err := cdc.DecodeDocument(doc)
 		if err != nil {
-			s.log.Warn("mongo/scanner: skipping BasicEventElement: decode failed",
-				"submodelId", r.SubmodelID,
-				"error", err,
-			)
+			s.log.Warn("mongo/scanner: skipping submodel: decode failed", "error", err)
 			continue
 		}
-		d := elementToDiscovered(r.SubmodelID, elem)
-		discovered = append(discovered, d)
+		submodelID, _ := normalized["id"].(string)
+		if submodelID == "" {
+			// cdc synthesises "id" from a string Mongo _id; a non-string _id
+			// (e.g. ObjectID from a non-BaSyx writer) leaves it empty and we
+			// cannot attribute BEEs to a submodel.
+			s.log.Warn("mongo/scanner: skipping submodel: no string id")
+			continue
+		}
+		walkBasicEventElements(normalized["submodelElements"], func(elem map[string]any) {
+			discovered = append(discovered, elementToDiscovered(submodelID, elem))
+		})
 	}
 
 	return discovered, token, nil
+}
+
+// walkBasicEventElements traverses the SubmodelElement tree rooted at v and
+// calls visit for every BasicEventElement found anywhere in the tree —
+// including elements nested in SubmodelElementCollections and -Lists (whose
+// children live under a `value` array). It mirrors route.DiscoverFromSubmodel's
+// sm.Descend traversal so the startup scan (#101) and the live change stream
+// agree on which BEEs exist.
+//
+// v is expected to be the post-cdc.DecodeDocument normalised form: plain Go
+// map/slice types with `modelType` synthesised from the Spring `_class` hint.
+// A nil or non-array v (e.g. a submodel with no submodelElements) yields no
+// visits. Leaves that are not BEEs (Property, Range, …) are not descended into.
+func walkBasicEventElements(v any, visit func(map[string]any)) {
+	elems, ok := v.([]any)
+	if !ok {
+		return
+	}
+	for _, e := range elems {
+		elem, ok := e.(map[string]any)
+		if !ok {
+			continue
+		}
+		switch elem["modelType"] {
+		case "BasicEventElement":
+			visit(elem)
+		case "SubmodelElementCollection", "SubmodelElementList":
+			walkBasicEventElements(elem["value"], visit)
+		}
+	}
 }
 
 // elementToDiscovered converts a decoded BasicEventElement map into a

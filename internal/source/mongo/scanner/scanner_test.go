@@ -109,3 +109,129 @@ func TestElementToDiscovered_Minimal(t *testing.T) {
 		t.Errorf("unexpected ObservableSemanticID: %v", d.ObservableSemanticID)
 	}
 }
+
+// idShorts collects the idShort of every element the walker visits. Since the
+// walker should only visit BasicEventElements, any non-BEE idShort in the
+// result signals a walker bug (e.g. descending into a leaf it should skip).
+func idShorts(elems []any) []string {
+	var got []string
+	walkBasicEventElements(elems, func(m map[string]any) {
+		s, _ := m["idShort"].(string)
+		got = append(got, s)
+	})
+	return got
+}
+
+func TestWalkBasicEventElements_TopLevelBEE(t *testing.T) {
+	elems := []any{
+		map[string]any{"modelType": "Property", "idShort": "P"},
+		map[string]any{"modelType": "BasicEventElement", "idShort": "E"},
+	}
+	if got := idShorts(elems); len(got) != 1 || got[0] != "E" {
+		t.Fatalf("got %v, want [E]", got)
+	}
+}
+
+func TestWalkBasicEventElements_NestedInCollection(t *testing.T) {
+	elems := []any{
+		map[string]any{
+			"modelType": "SubmodelElementCollection",
+			"idShort":   "SMC_1",
+			"value": []any{
+				map[string]any{"modelType": "Property", "idShort": "P"},
+				map[string]any{"modelType": "BasicEventElement", "idShort": "Nested"},
+			},
+		},
+	}
+	if got := idShorts(elems); len(got) != 1 || got[0] != "Nested" {
+		t.Fatalf("got %v, want [Nested]", got)
+	}
+}
+
+func TestWalkBasicEventElements_NestedInList(t *testing.T) {
+	elems := []any{
+		map[string]any{
+			"modelType": "SubmodelElementList",
+			"idShort":   "SML_1",
+			"value": []any{
+				map[string]any{"modelType": "BasicEventElement", "idShort": "InList"},
+			},
+		},
+	}
+	if got := idShorts(elems); len(got) != 1 || got[0] != "InList" {
+		t.Fatalf("got %v, want [InList]", got)
+	}
+}
+
+func TestWalkBasicEventElements_TwoLevelsDeep(t *testing.T) {
+	// SMC inside an SMC, BEE at the bottom — exercises arbitrary depth.
+	elems := []any{
+		map[string]any{
+			"modelType": "SubmodelElementCollection",
+			"idShort":   "Outer",
+			"value": []any{
+				map[string]any{
+					"modelType": "SubmodelElementCollection",
+					"idShort":   "Inner",
+					"value": []any{
+						map[string]any{"modelType": "BasicEventElement", "idShort": "Deep"},
+					},
+				},
+			},
+		},
+	}
+	if got := idShorts(elems); len(got) != 1 || got[0] != "Deep" {
+		t.Fatalf("got %v, want [Deep]", got)
+	}
+}
+
+func TestWalkBasicEventElements_MixedTopLevelAndNested(t *testing.T) {
+	// Both a top-level and a nested BEE in the same tree must be found, in
+	// document order.
+	elems := []any{
+		map[string]any{"modelType": "BasicEventElement", "idShort": "Top"},
+		map[string]any{
+			"modelType": "SubmodelElementCollection",
+			"idShort":   "SMC_1",
+			"value": []any{
+				map[string]any{"modelType": "BasicEventElement", "idShort": "Nested"},
+			},
+		},
+	}
+	got := idShorts(elems)
+	if len(got) != 2 || got[0] != "Top" || got[1] != "Nested" {
+		t.Fatalf("got %v, want [Top Nested]", got)
+	}
+}
+
+func TestWalkBasicEventElements_NoBEE(t *testing.T) {
+	elems := []any{
+		map[string]any{"modelType": "Property", "idShort": "P"},
+		map[string]any{
+			"modelType": "SubmodelElementCollection",
+			"idShort":   "SMC_1",
+			"value": []any{
+				map[string]any{"modelType": "Range", "idShort": "R"},
+			},
+		},
+	}
+	if got := idShorts(elems); len(got) != 0 {
+		t.Fatalf("got %v, want no visits", got)
+	}
+}
+
+func TestWalkBasicEventElements_EmptyAndNonArray(t *testing.T) {
+	// Nil, an empty array, and non-array values must not panic and must
+	// yield no visits — a submodel with no submodelElements hits the nil
+	// branch (the field is absent from the normalised map).
+	for _, v := range []any{nil, []any{}, "not an array", 42} {
+		var got []string
+		walkBasicEventElements(v, func(m map[string]any) {
+			s, _ := m["idShort"].(string)
+			got = append(got, s)
+		})
+		if len(got) != 0 {
+			t.Fatalf("got %v for %v, want no visits", got, v)
+		}
+	}
+}

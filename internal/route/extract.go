@@ -16,9 +16,9 @@ import (
 // BasicEventElement found anywhere in sm, including elements nested in
 // SubmodelElementCollections/-Lists (Descend traverses the full tree).
 //
-// Note: this is broader than the MongoDB scanner's aggregation, which only
-// unwinds top-level submodelElements — a nested BasicEventElement is found by
-// stream updates but missed by the startup scan (follow-up to #36).
+// This is the stream-side counterpart of the MongoDB scanner's Go-side tree
+// walk (walkBasicEventElements); both descend the full SME tree so the startup
+// scan and the live change stream agree on which BEEs exist (#101).
 //
 // The field mapping mirrors the scanners' map-based extraction
 // (internal/aasref, elementToDiscovered): the element's own semanticId feeds
