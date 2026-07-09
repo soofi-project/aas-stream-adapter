@@ -102,8 +102,8 @@ func TestCrashAfterPublishBeforeStoreReplaysExactlyOnce(t *testing.T) {
 	store.failStoreAt = 0
 	pub2 := &recordingPublisher{}
 	src2 := &resumableSource{log: log}
-	if err := Run(context.Background(), src2, PassthroughRouter{}, pub2, store); err != nil {
-		t.Fatalf("second run error = %v, want nil", err)
+	if err := Run(context.Background(), src2, PassthroughRouter{}, pub2, store); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("second run error = %v, want ErrSourceTerminated", err)
 	}
 
 	// EV3 is replayed exactly once, then processing continues at EV4.
@@ -152,8 +152,8 @@ func TestPublishFailureLosesNothingAcrossRestart(t *testing.T) {
 
 	// Restart: EV2 is re-delivered (no loss), then EV3.
 	pub2 := &recordingPublisher{}
-	if err := Run(context.Background(), &resumableSource{log: log}, PassthroughRouter{}, pub2, store); err != nil {
-		t.Fatalf("second run error = %v, want nil", err)
+	if err := Run(context.Background(), &resumableSource{log: log}, PassthroughRouter{}, pub2, store); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("second run error = %v, want ErrSourceTerminated", err)
 	}
 	if got := changeTypes(pub2.published); !equalStrings(got, []string{"EV2", "EV3"}) {
 		t.Errorf("second run published = %v, want [EV2 EV3]", got)

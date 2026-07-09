@@ -176,7 +176,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 				a.log.Error("mongo/aas: change stream terminated", "error", err)
 				return
 			}
-			continue
+			return
 		}
 
 		var raw bson.Raw

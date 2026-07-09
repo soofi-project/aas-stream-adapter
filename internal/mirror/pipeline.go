@@ -41,11 +41,13 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 			return err
 		}
 		for _, out := range routed {
+			pubCtx, cancel := context.WithTimeout(ctx, defaultPublishTimeout)
 			if out.Topic != "" && tp != nil {
-				err = tp.PublishTo(ctx, out.Topic, out.Event)
+				err = tp.PublishTo(pubCtx, out.Topic, out.Event)
 			} else {
-				err = pub.Publish(ctx, out.Event)
+				err = pub.Publish(pubCtx, out.Event)
 			}
+			cancel()
 			if err != nil {
 				return err
 			}
@@ -55,5 +57,12 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 		}
 	}
 
-	return ctx.Err()
+	// If the context is cancelled (e.g. SIGINT/SIGTERM) return nil so the
+	// process shuts down cleanly. Otherwise the source channel closed
+	// unexpectedly, meaning the backend stream dropped — return an error so
+	// the orchestrator restarts.
+	if ctx.Err() != nil {
+		return nil
+	}
+	return ErrSourceTerminated
 }
