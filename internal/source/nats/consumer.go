@@ -94,7 +94,7 @@ func New(cfg Config) (*Consumer, error) {
 	return &Consumer{
 		nc:  nc,
 		js:  js,
-		cfg: Config{Subject: cfg.Subject, Stream: stream},
+		cfg: Config{URL: cfg.URL, Subject: cfg.Subject, Stream: stream, Logger: logger},
 		log: logger,
 	}, nil
 }
@@ -172,7 +172,9 @@ func (c *Consumer) pump(ctx context.Context, cons jetstream.Consumer, ch chan<- 
 		case msgCh <- msg:
 		case <-ctx.Done():
 		}
-	})
+	}, jetstream.ConsumeErrHandler(func(consumeCtx jetstream.ConsumeContext, err error) {
+		c.log.Error("nats consumer: consume error", "error", err)
+	}))
 	if err != nil {
 		c.log.Error("nats consumer: start consume handler", "error", err)
 		close(ch)
