@@ -16,6 +16,21 @@ PostgreSQL     ┘
 
 This enables downstream consumers — such as a Neo4j graph mirror — to maintain a consistent, correctly-ordered view of the AAS model, which an AI agent can then query via Cypher without the multi-hop overhead of the AAS REST API.
 
+The module ships **two binaries** that share the same plumbing and differ only
+in routing policy:
+
+- **`cmd/adapter`** — passthrough mirror: every observed change is published.
+- **`cmd/bridge`** — BasicEventElement-driven: only changes that a
+  `BasicEventElement` in the AAS model subscribes to are published, addressed
+  at the `messageTopic` the element declares. It watches the submodel
+  collection (`SOURCE_ENTITY=submodel`), maintains a live index of
+  BasicEventElement registrations (initial scan + change stream), and persists
+  the index maintainer's stream position to `INDEX_CHECKPOINT_PATH`
+  (default `data/route-index-checkpoint`). Currently MongoDB-only.
+
+Both are built from the same Dockerfile; select with the `BINARY` build arg
+(`adapter`, default, or `bridge`).
+
 ## Supported Sources
 
 | Source     | Mechanism                  | AAS Backend         |

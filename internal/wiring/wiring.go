@@ -1,0 +1,222 @@
+// Package wiring builds the shared plumbing components (sources, publishers,
+// checkpoint stores) from the loaded configuration. It is the construction
+// layer both binaries compose on: cmd/adapter (passthrough mirror) and
+// cmd/bridge (BasicEventElement-driven routing) differ only in their routing
+// policy and composition root, not in how these components are built.
+package wiring
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/config"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	httpsink "github.com/soofi-project/aas-stream-adapter/internal/sink/http"
+	"github.com/soofi-project/aas-stream-adapter/internal/sink/kafka"
+	mqttsink "github.com/soofi-project/aas-stream-adapter/internal/sink/mqtt"
+	natssink "github.com/soofi-project/aas-stream-adapter/internal/sink/nats"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/aas"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/conceptdescription"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/submodel"
+	pgAAS "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/aas"
+	pgCD "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/conceptdescription"
+	pgSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
+)
+
+// NewSource constructs the SourceAdapter selected by the configuration.
+func NewSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger) (mirror.SourceAdapter, error) {
+	switch cfg.Type {
+	case config.SourceMongoDB:
+		return newMongoSource(ctx, cfg, logger)
+	case config.SourcePostgreSQL:
+		return newPostgresSource(ctx, cfg, logger)
+	default:
+		return nil, fmt.Errorf("unknown source backend %q", cfg.Type)
+	}
+}
+
+// newMongoSource selects the MongoDB adapter for the configured AAS entity.
+func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger) (mirror.SourceAdapter, error) {
+	switch cfg.Entity {
+	case config.EntityAAS:
+		return aas.New(ctx, aas.Config{
+			URI:            cfg.URI,
+			DatabaseName:   cfg.Database,
+			CollectionName: cfg.Collection,
+			Logger:         logger,
+		})
+	case config.EntitySubmodel:
+		return submodel.New(ctx, submodel.Config{
+			URI:            cfg.URI,
+			DatabaseName:   cfg.Database,
+			CollectionName: cfg.Collection,
+			Logger:         logger,
+		})
+	case config.EntityConceptDescription:
+		return conceptdescription.New(ctx, conceptdescription.Config{
+			URI:            cfg.URI,
+			DatabaseName:   cfg.Database,
+			CollectionName: cfg.Collection,
+			Logger:         logger,
+		})
+	default:
+		return nil, fmt.Errorf("unknown source entity %q", cfg.Entity)
+	}
+}
+
+// newPostgresSource selects the PostgreSQL source adapter for the configured
+// AAS entity.
+func newPostgresSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger) (mirror.SourceAdapter, error) {
+	switch cfg.Entity {
+	case config.EntityAAS:
+		return pgAAS.New(ctx, pgAAS.Config{
+			URI:    cfg.URI,
+			Logger: logger,
+		})
+	case config.EntitySubmodel:
+		return pgSubmodel.New(ctx, pgSubmodel.Config{
+			URI:    cfg.URI,
+			Logger: logger,
+		})
+	case config.EntityConceptDescription:
+		return pgCD.New(ctx, pgCD.Config{
+			URI:    cfg.URI,
+			Logger: logger,
+		})
+	default:
+		return nil, fmt.Errorf("unknown postgres source entity %q", cfg.Entity)
+	}
+}
+
+// NewPublisher constructs the Publisher selected by the configuration.
+//
+// Kafka (#22), NATS (#20) and MQTT (#21) are wired. Encoding (json/json+blob)
+// is passed through so the publisher can honor PAYLOAD_ENCODING. Sink-specific
+// tuning (e.g. MQTT QoS via SINK_MQTT_QOS) is loaded by the sink itself, not
+// threaded through this generic seam — same pattern as Kafka's Acks.
+func NewPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encoding, logger *slog.Logger) (mirror.Publisher, error) {
+	switch cfg.Type {
+	case config.SinkKafka:
+		return kafka.New(kafka.Config{
+			URL:      cfg.URL,
+			Topic:    cfg.Topic,
+			Encoding: kafka.Encoding(enc),
+			Logger:   logger,
+		})
+	case config.SinkNATS:
+		return natssink.New(natssink.Config{
+			URL:      cfg.URL,
+			Subject:  cfg.Topic,
+			Encoding: natssink.Encoding(enc),
+			Logger:   logger,
+		})
+	case config.SinkMQTT:
+		qos, err := mqttsink.LoadQoS()
+		if err != nil {
+			return nil, err
+		}
+		return mqttsink.New(mqttsink.Config{
+			URL:      cfg.URL,
+			Topic:    cfg.Topic,
+			QoS:      qos,
+			Encoding: mqttsink.Encoding(enc),
+			Logger:   logger,
+		})
+	case config.SinkHTTP:
+		timeout, err := httpsink.LoadTimeout()
+		if err != nil {
+			return nil, err
+		}
+		maxAttempts, err := httpsink.LoadMaxAttempts()
+		if err != nil {
+			return nil, err
+		}
+		return httpsink.New(httpsink.Config{
+			URL:         cfg.URL,
+			Encoding:    httpsink.Encoding(enc),
+			Timeout:     timeout,
+			MaxAttempts: maxAttempts,
+			Logger:      logger,
+		})
+	default:
+		return nil, fmt.Errorf("unknown sink backend %q", cfg.Type)
+	}
+}
+
+// NewCheckpointStore constructs the CheckpointStore selected by the
+// configuration. The store lives in the sink's broker, so sink is passed for
+// connection details. source is the checkpoint key (SourceAdapter.Name()) the
+// store reads and writes.
+func NewCheckpointStore(ctx context.Context, cfg config.CheckpointConfig, sink config.SinkConfig, source string, logger *slog.Logger) (mirror.CheckpointStore, error) {
+	switch cfg.Type {
+	case config.SinkKafka:
+		return kafka.NewCheckpointStore(kafka.CheckpointConfig{
+			URL:    sink.URL,  // checkpoint store lives in the sink's broker
+			Topic:  cfg.Topic, // empty -> kafka.DefaultCheckpointTopic
+			Source: source,
+			Logger: logger,
+		})
+	case config.SinkNATS:
+		return natssink.NewCheckpointStore(natssink.CheckpointConfig{
+			URL:    sink.URL,
+			Bucket: cfg.Topic, // empty → natssink.DefaultCheckpointBucket
+			Source: source,
+			Logger: logger,
+		})
+	case config.SinkMQTT:
+		return mqttsink.NewCheckpointStore(mqttsink.CheckpointConfig{
+			URL:         sink.URL,
+			TopicPrefix: cfg.Topic, // empty → mqttsink.DefaultCheckpointTopicPrefix
+			Source:      source,
+			Logger:      logger,
+		})
+	default:
+		return nil, fmt.Errorf("unknown checkpoint backend %q", cfg.Type)
+	}
+}
+
+// CheckpointProvisioner is the optional interface a CheckpointStore implements
+// when it can provision its own backing storage (e.g. create a compacted Kafka
+// topic). The composition roots call EnsureTopic best-effort at startup.
+type CheckpointProvisioner interface {
+	EnsureTopic(context.Context) error
+}
+
+// PublisherProvisioner is the optional interface a Publisher implements when it
+// can provision its own backing topic. The composition roots call EnsureTopic
+// best-effort at startup to avoid the race where auto-creation is triggered but
+// the first produce arrives before the leader is elected.
+type PublisherProvisioner interface {
+	EnsureTopic(context.Context) error
+}
+
+// StreamProvisioner is the optional interface a Publisher implements when it
+// can provision its own JetStream stream at startup.
+type StreamProvisioner interface {
+	EnsureStream(context.Context) error
+}
+
+// Provision runs the best-effort provisioning hooks of the checkpoint store and
+// publisher: explicit creation avoids relying on a broker's default,
+// non-compacted auto-creation (checkpoint topic) and the race where the first
+// produce arrives before an auto-created topic's leader is elected (event
+// topic/stream). A failure warns rather than blocking startup — the components
+// still work against pre-existing or auto-created storage.
+func Provision(ctx context.Context, store mirror.CheckpointStore, pub mirror.Publisher, logger *slog.Logger) {
+	if p, ok := store.(CheckpointProvisioner); ok {
+		if err := p.EnsureTopic(ctx); err != nil {
+			logger.Warn("could not provision checkpoint topic; relying on broker auto-create", "error", err)
+		}
+	}
+	if p, ok := pub.(PublisherProvisioner); ok {
+		if err := p.EnsureTopic(ctx); err != nil {
+			logger.Warn("could not provision event topic; relying on broker auto-create", "error", err)
+		}
+	}
+	if p, ok := pub.(StreamProvisioner); ok {
+		if err := p.EnsureStream(ctx); err != nil {
+			logger.Warn("could not provision event stream; stream may need to be created manually", "error", err)
+		}
+	}
+}

@@ -1,0 +1,249 @@
+//go:build integration
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+
+	natsclient "github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/config"
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/itest"
+
+	"log/slog"
+	"os"
+)
+
+const (
+	itestDatabase   = "aas-itest"
+	itestCollection = "submodel-service"
+)
+
+// tryFindNATSMessage is a non-fatal probe for a JetStream message on subject:
+// it returns an error (instead of failing the test) when the subject's stream
+// does not exist yet or no message arrives within timeout, so it can drive an
+// Eventually loop while the bridge is still warming up.
+func tryFindNATSMessage(url, subject string, timeout time.Duration) ([]byte, error) {
+	nc, err := natsclient.Connect(url)
+	if err != nil {
+		return nil, err
+	}
+	defer nc.Drain()
+
+	js, err := jetstream.New(nc)
+	if err != nil {
+		return nil, err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	// Routed streams carry sanitized, hash-suffixed names; resolve the stream
+	// from the subject instead of deriving the name.
+	stream, err := js.StreamNameBySubject(ctx, subject)
+	if err != nil {
+		return nil, fmt.Errorf("stream for subject %q: %w", subject, err)
+	}
+	cons, err := js.OrderedConsumer(ctx, stream, jetstream.OrderedConsumerConfig{
+		FilterSubjects: []string{subject},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ordered consumer on %q: %w", subject, err)
+	}
+	msg, err := cons.Next(jetstream.FetchMaxWait(timeout))
+	if err != nil {
+		return nil, fmt.Errorf("no message on %q: %w", subject, err)
+	}
+	return msg.Data(), nil
+}
+
+// streamMessageCount returns the number of messages in the stream covering
+// subject, or an error when the stream does not exist.
+func streamMessageCount(url, subject string) (uint64, error) {
+	nc, err := natsclient.Connect(url)
+	if err != nil {
+		return 0, err
+	}
+	defer nc.Drain()
+
+	js, err := jetstream.New(nc)
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Routed streams carry sanitized, hash-suffixed names; resolve the stream
+	// from the subject instead of deriving the name (see tryFindNATSMessage).
+	stream, err := js.StreamNameBySubject(ctx, subject)
+	if err != nil {
+		return 0, err
+	}
+	s, err := js.Stream(ctx, stream)
+	if err != nil {
+		return 0, err
+	}
+	info, err := s.Info(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return info.State.Msgs, nil
+}
+
+// connectColl opens a MongoDB client against the test database/collection and
+// registers its disconnect via t.Cleanup.
+func connectColl(ctx context.Context, t *testing.T, uri string) *mongo.Collection {
+	t.Helper()
+	client, err := mongo.Connect(options.Client().ApplyURI(uri))
+	if err != nil {
+		t.Fatalf("mongo.Connect: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Disconnect(context.Background()) })
+	return client.Database(itestDatabase).Collection(itestCollection)
+}
+
+// TestBridgeRoutesSubscribedChanges proves the full cmd/bridge composition
+// against real MongoDB and NATS: the scan-built index routes a change of a
+// subscribed submodel to the BasicEventElement's messageTopic; a submodel
+// without a BasicEventElement is dropped (nothing lands on the default
+// subject); a BasicEventElement created at runtime is picked up live by the
+// maintainer and its submodel's changes are routed from then on.
+func TestBridgeRoutesSubscribedChanges(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	mongoURI := itest.StartMongo(ctx, t)
+	natsURL := itest.StartNATS(ctx, t)
+	coll := connectColl(ctx, t, mongoURI)
+
+	const (
+		smSubscribed   = "https://example.com/sm/bridge-a"
+		smUnsubscribed = "https://example.com/sm/bridge-b"
+		smLive         = "https://example.com/sm/bridge-c"
+		topicA         = "bee.itest.a"
+		// MQTT-style slash topic: model authors write these in the wild; the
+		// routed stream name must be sanitized (routedStreamName).
+		topicC = "factory/line1/pressure"
+		defaultSubject = "bridge-events-itest"
+	)
+
+	// Seeded before startup → discovered by the scan.
+	if _, err := coll.InsertOne(ctx, itest.SubmodelWithBEEDoc(t, smSubscribed, "Temperature", topicA)); err != nil {
+		t.Fatalf("InsertOne %s: %v", smSubscribed, err)
+	}
+
+	t.Setenv("INDEX_CHECKPOINT_PATH", filepath.Join(t.TempDir(), "index-checkpoint"))
+	cfg := &config.Config{
+		Source: config.SourceConfig{
+			Type:       config.SourceMongoDB,
+			Entity:     config.EntitySubmodel,
+			URI:        mongoURI,
+			Database:   itestDatabase,
+			Collection: itestCollection,
+		},
+		Sink:       config.SinkConfig{Type: config.SinkNATS, URL: natsURL, Topic: defaultSubject},
+		Checkpoint: config.CheckpointConfig{Type: config.SinkNATS, Topic: "bridge-itest-checkpoints"},
+		Encoding:   config.EncodingJSON,
+	}
+
+	runCtx, stop := context.WithCancel(ctx)
+	errCh := make(chan error, 1)
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	go func() { errCh <- run(runCtx, cfg, logger) }()
+	t.Cleanup(func() {
+		stop()
+		select {
+		case <-errCh:
+		case <-time.After(15 * time.Second):
+		}
+	})
+
+	// Warm up: the pipeline live-tails, so keep touching the subscribed
+	// submodel until its change shows up on the BasicEventElement's
+	// messageTopic — that arrival is itself the routing proof. Each touch must
+	// actually modify the document: MongoDB skips no-op replaces/updates
+	// entirely (no oplog entry, no change event), so writing the identical
+	// document would never produce an event.
+	var routedMsg []byte
+	touch := 0
+	itest.Eventually(t, 90*time.Second, func() error {
+		touch++
+		if _, err := coll.UpdateOne(ctx, bson.D{{Key: "_id", Value: smSubscribed}},
+			bson.D{{Key: "$set", Value: bson.D{{Key: "submodelElements.0.value", Value: fmt.Sprint(touch)}}}}); err != nil {
+			return err
+		}
+		data, err := tryFindNATSMessage(natsURL, topicA, 2*time.Second)
+		if err != nil {
+			return err
+		}
+		routedMsg = data
+		return nil
+	})
+
+	// The routed message is the IDTA payload of the subscribed submodel.
+	var payload event.IDTAEventPayload
+	if err := json.Unmarshal(routedMsg, &payload); err != nil {
+		t.Fatalf("decode routed IDTA payload: %v", err)
+	}
+	if got := event.ObservableReferenceID(payload.ObservableReference); got != smSubscribed {
+		t.Errorf("ObservableReference = %s, want %s", got, smSubscribed)
+	}
+
+	// A submodel without a BasicEventElement is dropped: after its insert is
+	// processed (proven by a later subscribed change arriving), the default
+	// subject's stream must still be empty.
+	if _, err := coll.InsertOne(ctx, itest.SubmodelDoc(t, smUnsubscribed)); err != nil {
+		t.Fatalf("InsertOne %s: %v", smUnsubscribed, err)
+	}
+
+	// Live registration: a BasicEventElement created at runtime must reach the
+	// index via the maintainer's change stream, then route this submodel's
+	// changes. The insert itself may be processed by the pipeline before the
+	// maintainer catches up, so keep touching the submodel until routed.
+	if _, err := coll.InsertOne(ctx, itest.SubmodelWithBEEDoc(t, smLive, "Pressure", topicC)); err != nil {
+		t.Fatalf("InsertOne %s: %v", smLive, err)
+	}
+	itest.Eventually(t, 60*time.Second, func() error {
+		touch++
+		if _, err := coll.UpdateOne(ctx, bson.D{{Key: "_id", Value: smLive}},
+			bson.D{{Key: "$set", Value: bson.D{{Key: "submodelElements.0.value", Value: fmt.Sprint(touch)}}}}); err != nil {
+			return err
+		}
+		_, err := tryFindNATSMessage(natsURL, topicC, 2*time.Second)
+		return err
+	})
+
+	// Pipeline processing is strictly ordered, so by the time the smLive
+	// change was routed, the earlier unsubscribed insert has been processed
+	// (and dropped): nothing may have landed on the default subject. Its
+	// stream exists — the bridge provisions it at startup — but stays empty.
+	count, err := streamMessageCount(natsURL, defaultSubject)
+	if err != nil {
+		t.Fatalf("default subject stream: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("default subject carries %d messages, want 0 (unsubscribed events must be dropped)", count)
+	}
+
+	// Graceful shutdown: cancelling the context stops both maintainer and
+	// pipeline; the composition surfaces the cancellation, nothing else.
+	stop()
+	select {
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("run = %v, want nil or context.Canceled", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for bridge to stop")
+	}
+}

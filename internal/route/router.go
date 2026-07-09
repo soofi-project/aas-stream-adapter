@@ -68,8 +68,12 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 
 	regs := r.Index.LookupSubmodel(submodelID)
 	if len(regs) == 0 {
+		log.DebugContext(ctx, "route: no subscription, dropping submodel event",
+			"submodel_id", submodelID, "change_type", sme.ChangeType())
 		return nil, nil
 	}
+	log.DebugContext(ctx, "route: matched submodel event",
+		"submodel_id", submodelID, "registrations", len(regs))
 
 	type destination struct{ topic, broker string }
 	seen := make(map[destination]struct{}, len(regs))

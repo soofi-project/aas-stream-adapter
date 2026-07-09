@@ -1,0 +1,53 @@
+# AAS Event Bridge overlay — MongoDB -> NATS, BasicEventElement-driven.
+# One bridge process tailing the BaSyx submodel-service collection: it scans
+# and live-maintains a BasicEventElement index and publishes only subscribed
+# changes to the messageTopic each BasicEventElement declares (SINK_TOPIC is
+# the fallback subject for registrations without a messageTopic).
+#
+# Deployable alongside the adapter overlay (distinct service/container names):
+#   docker compose -f docker-compose.yml \
+#     -f docker-compose.adapter.mongo-nats.yml \
+#     -f docker-compose.bridge.mongo-nats.yml \
+#     --profile aas-java-mongo --profile nats up -d
+# or via `up.sh --source mongo --sink nats --bridge`.
+#
+# Checkpoints: the pipeline checkpoint uses its own KV bucket
+# (aas-stream-bridge-checkpoints) so it never collides with the adapter's
+# submodel checkpoint (same source name, shared default bucket). The index
+# maintainer checkpoint is file-based and persisted in the bridge-data volume.
+
+name: aas-stream-adapter
+
+services:
+
+  bridge-submodel:
+    build:
+      context: ../..
+      args:
+        BINARY: bridge
+    image: aas-stream-bridge:${ADAPTER_IMAGE_VERSION}
+    container_name: aas-bridge-submodel
+    restart: unless-stopped
+    environment:
+      SOURCE_TYPE: mongodb
+      SOURCE_ENTITY: submodel
+      SOURCE_URI: ${MONGODB_URI}
+      SINK_TYPE: nats
+      SINK_URL: nats://nats:4222
+      SINK_TOPIC: bridge-events
+      CHECKPOINT_TOPIC: aas-stream-bridge-checkpoints
+      INDEX_CHECKPOINT_PATH: /data/route-index-checkpoint
+      PAYLOAD_ENCODING: json
+      LOG_LEVEL: info
+    volumes:
+      - bridge-data:/data
+    depends_on:
+      mongo:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+volumes:
+  bridge-data:

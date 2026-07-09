@@ -253,3 +253,33 @@ func TestPublishToOverridesSubject(t *testing.T) {
 		t.Errorf("published to subject %q, want %q", got, "bee.topic")
 	}
 }
+
+// routedStreamName must produce valid JetStream stream names for arbitrary
+// model-supplied messageTopics (JetStream forbids ".", "/", "*", ">", spaces
+// in stream names) and must never map two distinct subjects to the same name —
+// a shared name would let CreateOrUpdateStream re-point the stream and break
+// acks for the earlier subject.
+func TestRoutedStreamName(t *testing.T) {
+	subjects := []string{
+		"bee.itest.a",
+		"factory/line1/temp", // MQTT-style topic from model data
+		"a.b",
+		"a-b", // must NOT collide with "a.b"
+		"A.b", // must NOT collide with "a.b"
+		"with space",
+	}
+	seen := map[string]string{}
+	for _, subject := range subjects {
+		name := routedStreamName(subject)
+		if strings.ContainsAny(name, "./*> \t") {
+			t.Errorf("routedStreamName(%q) = %q contains characters JetStream forbids", subject, name)
+		}
+		if prev, dup := seen[name]; dup {
+			t.Errorf("routedStreamName maps both %q and %q to %q", prev, subject, name)
+		}
+		seen[name] = subject
+	}
+	if a, b := routedStreamName("x.y"), routedStreamName("x.y"); a != b {
+		t.Errorf("routedStreamName is not deterministic: %q != %q", a, b)
+	}
+}
