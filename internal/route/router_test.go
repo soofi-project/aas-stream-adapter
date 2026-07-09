@@ -181,3 +181,272 @@ func TestRouteNilEventDropsWithoutPanic(t *testing.T) {
 		t.Errorf("Route(typed-nil) = %v, want drop", out)
 	}
 }
+
+// smeEventWithPath builds an SME-level event carrying both the parent submodel
+// id and the given element path.
+func smeEventWithPath(submodelID, path string) *event.SubmodelEvent {
+	return &event.SubmodelEvent{
+		Type:               event.SmeUpdated,
+		SubmodelID:         submodelID,
+		ElementIDShortPath: path,
+		Timestamp:          time.Now(),
+	}
+}
+
+func TestRoute_PathAware_SmeExactPathMatch(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(
+		mkElem("urn:sm:1", "Prop_A", "observer-a"),
+		mkElem("urn:sm:1", "Prop_B", "observer-b"),
+	)}
+	// SME event at "Prop_A" matches only the "Prop_A" observer.
+	out := routeDests(t, r, smeEventWithPath("urn:sm:1", "Prop_A"))
+	if len(out) != 1 || out[0].Topic != "observer-a" {
+		t.Fatalf("Route = %v, want [observer-a]", out)
+	}
+}
+
+func TestRoute_PathAware_SmeAncestorMatch(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(
+		mkElem("urn:sm:1", "SMC_1", "container-observer"),
+		mkElem("urn:sm:1", "", "submodel-observer"),
+		mkElem("urn:sm:2", "SMC_1", "other-submodel"),
+	)}
+	// SME event at "SMC_1.Property_1" matches the SMC_1 observer and the
+	// whole-submodel observer via ancestor expansion.
+	out := routeDests(t, r, smeEventWithPath("urn:sm:1", "SMC_1.Property_1"))
+	if len(out) != 2 {
+		t.Fatalf("Route = %v, want 2 routed events", out)
+	}
+	seen := map[string]bool{}
+	for _, e := range out {
+		seen[e.Topic] = true
+	}
+	if !seen["container-observer"] || !seen["submodel-observer"] {
+		t.Errorf("Route = %v, want container-observer and submodel-observer", out)
+	}
+}
+
+func TestRoute_PathAware_SmeNoMatchDrops(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(
+		mkElem("urn:sm:1", "Prop_A", "observer-a"),
+	)}
+	// SME event at "Prop_B" matches nothing because no BEE observes that path.
+	out := routeDests(t, r, smeEventWithPath("urn:sm:1", "Prop_B"))
+	if len(out) != 0 {
+		t.Errorf("Route = %v, want drop for non-matching path", out)
+	}
+}
+
+func TestRoute_PathAware_SmEventFallsBackToLookupSubmodel(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(
+		mkElem("urn:sm:1", "Prop_A", "observer-a"),
+		mkElem("urn:sm:1", "Prop_B", "observer-b"),
+		mkElem("urn:sm:2", "Prop_C", "other"),
+	)}
+	// SM-level event (empty path) falls back to LookupSubmodel and matches
+	// ALL registrations for the submodel, regardless of their observed path.
+	out := routeDests(t, r, smEvent("urn:sm:1"))
+	if len(out) != 2 {
+		t.Fatalf("Route = %v, want 2 (fallback to LookupSubmodel)", out)
+	}
+	seen := map[string]bool{}
+	for _, e := range out {
+		seen[e.Topic] = true
+	}
+	if !seen["observer-a"] || !seen["observer-b"] {
+		t.Errorf("Route = %v, want observer-a and observer-b", out)
+	}
+}
+
+func TestRoute_PathAware_SmeWithSMLIndexMatch(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(
+		mkElem("urn:sm:1", "SML_1", "list-observer"),
+		mkElem("urn:sm:1", "SML_1[0]", "element-observer"),
+		mkElem("urn:sm:1", "", "submodel-observer"),
+	)}
+	// SME event at "SML_1[0].P" matches element, list, and submodel observers.
+	out := routeDests(t, r, smeEventWithPath("urn:sm:1", "SML_1[0].P"))
+	if len(out) != 3 {
+		t.Fatalf("Route = %v, want 3 routed events", len(out))
+	}
+	seen := map[string]bool{}
+	for _, e := range out {
+		seen[e.Topic] = true
+	}
+	if !seen["list-observer"] || !seen["element-observer"] || !seen["submodel-observer"] {
+		t.Errorf("Route = %v, want list-observer, element-observer, submodel-observer", out)
+	}
+}
+
+// smWithTwoProperties builds a submodel containing two properties.
+func smWithTwoProperties(smID, propAID, propAVal, propBID, propBVal string) aastypes.ISubmodel {
+	sm := aastypes.NewSubmodel(smID)
+	propA := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+	propA.SetIDShort(strptr(propAID))
+	propA.SetValue(&propAVal)
+	propB := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+	propB.SetIDShort(strptr(propBID))
+	propB.SetValue(&propBVal)
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{propA, propB})
+	return sm
+}
+
+// TestRoute_SMEExpansion_CreatesSmeEvents proves that an SmUpdated with a
+// cache hit (previous version from SmCreated) triggers SME expansion and
+// routes per-element events.
+func TestRoute_SMEExpansion_CreatesSmeEvents(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(
+		mkElem("urn:sm:1", "Prop_A", "observer-a"),
+		mkElem("urn:sm:1", "Prop_B", "observer-b"),
+		mkElem("urn:sm:1", "", "submodel-observer"),
+	)}
+
+	// Seed the cache with an SmCreated.
+	created := &event.SubmodelEvent{
+		Type:      event.SmCreated,
+		Submodel:  smWithTwoProperties("urn:sm:1", "Prop_A", "old", "Prop_B", "old"),
+		Timestamp: time.Now(),
+	}
+	out, err := r.Route(context.Background(), created)
+	if err != nil {
+		t.Fatalf("Route for create: %v", err)
+	}
+	// SmCreated should route to all three registrations (LookupSubmodel).
+	if len(out) != 3 {
+		t.Fatalf("SmCreated routed %d events, want 3", len(out))
+	}
+
+	// Update Prop_A's value. This should trigger SME expansion.
+	updated := &event.SubmodelEvent{
+		Type:      event.SmUpdated,
+		Submodel:  smWithTwoProperties("urn:sm:1", "Prop_A", "new", "Prop_B", "old"),
+		Timestamp: time.Now(),
+	}
+	out, err = r.Route(context.Background(), updated)
+	if err != nil {
+		t.Fatalf("Route for update: %v", err)
+	}
+
+	// Only Prop_A changed, so we expect exactly one SmeUpdated event
+	// routed to Prop_A's observer AND the submodel-observer (ancestor match).
+	if len(out) != 2 {
+		t.Fatalf("SmeUpdated routed %d events, want 2 (observer-a + submodel-observer)", len(out))
+	}
+	seen := map[string]bool{}
+	for _, e := range out {
+		seen[e.Topic] = true
+		smEvent, ok := e.Event.(*event.SubmodelEvent)
+		if !ok {
+			t.Fatalf("Routed event is not *SubmodelEvent: %T", e.Event)
+		}
+		if smEvent.Type != event.SmeUpdated {
+			t.Errorf("Routed event type = %v, want SmeUpdated", smEvent.Type)
+		}
+	}
+	if !seen["observer-a"] {
+		t.Errorf("missing observer-a (Prop_A)")
+	}
+	if !seen["submodel-observer"] {
+		t.Errorf("missing submodel-observer")
+	}
+	// observer-b (Prop_B) must NOT be included — Prop_B did not change.
+	if seen["observer-b"] {
+		t.Errorf("observer-b (Prop_B) was incorrectly routed even though Prop_B did not change")
+	}
+}
+
+// TestRoute_SMEExpansion_NoChangesFallsBack proves that when no elements
+// changed, the router falls back to SmUpdated routing.
+func TestRoute_SMEExpansion_NoChangesFallsBack(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(
+		mkElem("urn:sm:1", "Prop_A", "observer-a"),
+	)}
+
+	// Seed cache.
+	sm := smWithTwoProperties("urn:sm:1", "Prop_A", "val", "Prop_B", "val")
+	_, _ = r.Route(context.Background(), &event.SubmodelEvent{
+		Type: event.SmCreated, Submodel: sm,
+	})
+
+	// Same content — no expansion.
+	out, err := r.Route(context.Background(), &event.SubmodelEvent{
+		Type: event.SmUpdated, Submodel: sm,
+	})
+	if err != nil {
+		t.Fatalf("Route: %v", err)
+	}
+	// No SME expansion: SmUpdated still matches via LookupSubmodel.
+	if len(out) != 1 {
+		t.Fatalf("Routed %d events, want 1 (SmUpdated fallback)", len(out))
+	}
+	smEvent, ok := out[0].Event.(*event.SubmodelEvent)
+	if !ok {
+		t.Fatalf("Event type = %T, want *event.SubmodelEvent", out[0].Event)
+	}
+	if smEvent.Type != event.SmUpdated {
+		t.Errorf("Event type = %v, want SmUpdated", smEvent.Type)
+	}
+}
+
+// TestRoute_SMEExpansion_CacheMissFallsBack proves that the first SmUpdated
+// without a cached previous version falls back to SmUpdated routing.
+func TestRoute_SMEExpansion_CacheMissFallsBack(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(
+		mkElem("urn:sm:1", "Prop_A", "observer-a"),
+		mkElem("urn:sm:1", "", "submodel-observer"),
+	)}
+
+	// No cache seeded — first update should fall back to SmUpdated.
+	sm := smWithTwoProperties("urn:sm:1", "Prop_A", "val", "Prop_B", "val")
+	out, err := r.Route(context.Background(), &event.SubmodelEvent{
+		Type: event.SmUpdated, Submodel: sm,
+	})
+	if err != nil {
+		t.Fatalf("Route: %v", err)
+	}
+	// Fallback: SmUpdated matches all registrations via LookupSubmodel.
+	if len(out) != 2 {
+		t.Fatalf("Routed %d events, want 2 (SmUpdated fallback)", len(out))
+	}
+	smEvent, ok := out[0].Event.(*event.SubmodelEvent)
+	if !ok {
+		t.Fatalf("Event type = %T, want *event.SubmodelEvent", out[0].Event)
+	}
+	if smEvent.Type != event.SmUpdated {
+		t.Errorf("Event type = %v, want SmUpdated", smEvent.Type)
+	}
+}
+
+// TestRoute_SMEExpansion_DeleteEvictsCache proves that an SmDeleted evicts the
+// cache, so a subsequent SmUpdated for the same submodel falls back.
+func TestRoute_SMEExpansion_DeleteEvictsCache(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(
+		mkElem("urn:sm:1", "Prop_A", "observer-a"),
+	)}
+
+	// Seed cache with create.
+	sm := smWithTwoProperties("urn:sm:1", "Prop_A", "val", "Prop_B", "val")
+	_, _ = r.Route(context.Background(), &event.SubmodelEvent{
+		Type: event.SmCreated, Submodel: sm,
+	})
+
+	// Delete evicts cache.
+	_, _ = r.Route(context.Background(), &event.SubmodelEvent{
+		Type: event.SmDeleted, Submodel: aastypes.NewSubmodel("urn:sm:1"),
+	})
+
+	// After eviction, update falls back (no expansion).
+	sm2 := smWithTwoProperties("urn:sm:1", "Prop_A", "new", "Prop_B", "val")
+	out, err := r.Route(context.Background(), &event.SubmodelEvent{
+		Type: event.SmUpdated, Submodel: sm2,
+	})
+	if err != nil {
+		t.Fatalf("Route: %v", err)
+	}
+	if len(out) != 1 {
+		t.Fatalf("Routed %d events, want 1 (SmUpdated fallback)", len(out))
+	}
+	if out[0].Event.(*event.SubmodelEvent).Type != event.SmUpdated {
+		t.Errorf("Event type = %v, want SmUpdated", out[0].Event.(*event.SubmodelEvent).Type)
+	}
+}

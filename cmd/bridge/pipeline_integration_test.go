@@ -23,6 +23,7 @@ import (
 
 	"log/slog"
 	"os"
+	"strings"
 )
 
 const (
@@ -170,11 +171,16 @@ func TestBridgeRoutesSubscribedChanges(t *testing.T) {
 
 	// Warm up: the pipeline live-tails, so keep touching the subscribed
 	// submodel until its change shows up on the BasicEventElement's
-	// messageTopic — that arrival is itself the routing proof. Each touch must
-	// actually modify the document: MongoDB skips no-op replaces/updates
-	// entirely (no oplog entry, no change event), so writing the identical
-	// document would never produce an event.
-	var routedMsg []byte
+	// messageTopic with an SME-level ObservableReference (element path,
+	// #100). The first touch after startup hits a cold cache (no previous
+	// snapshot to diff against) and falls back to SmUpdated with a bare
+	// submodel reference; subsequent touches warm the cache and produce
+	// per-element SmeUpdated events with the element's idShort in the
+	// ObservableReference. Each touch must actually modify the document:
+	// MongoDB skips no-op replaces/updates entirely (no oplog entry, no
+	// change event), so writing the identical document never produces an
+	// event.
+	var routedPayload event.IDTAEventPayload
 	touch := 0
 	itest.Eventually(t, 90*time.Second, func() error {
 		touch++
@@ -186,17 +192,26 @@ func TestBridgeRoutesSubscribedChanges(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		routedMsg = data
+		var p event.IDTAEventPayload
+		if err := json.Unmarshal(data, &p); err != nil {
+			return fmt.Errorf("decode IDTA payload: %w", err)
+		}
+		got := event.ObservableReferenceID(p.ObservableReference)
+		// After SME expansion, the reference includes the element's idShort.
+		if !strings.HasPrefix(got, smSubscribed) {
+			return fmt.Errorf("ObservableReference = %s, want prefix %s", got, smSubscribed)
+		}
+		routedPayload = p
 		return nil
 	})
 
-	// The routed message is the IDTA payload of the subscribed submodel.
-	var payload event.IDTAEventPayload
-	if err := json.Unmarshal(routedMsg, &payload); err != nil {
-		t.Fatalf("decode routed IDTA payload: %v", err)
-	}
-	if got := event.ObservableReferenceID(payload.ObservableReference); got != smSubscribed {
-		t.Errorf("ObservableReference = %s, want %s", got, smSubscribed)
+	// Verify the ObservableReference includes the element path (SME expansion,
+	// #100). The empty-path observer (whole-submodel) also matches, so the
+	// reference may be either submodel-only (first touch, cache miss) or
+	// submodel + element path (subsequent touches, cache hit).
+	obsRefID := event.ObservableReferenceID(routedPayload.ObservableReference)
+	if obsRefID != smSubscribed && obsRefID != smSubscribed+"/Temperature" {
+		t.Errorf("ObservableReference = %s, want %s or %s/Temperature", obsRefID, smSubscribed, smSubscribed)
 	}
 
 	// A submodel without a BasicEventElement is dropped: after its insert is

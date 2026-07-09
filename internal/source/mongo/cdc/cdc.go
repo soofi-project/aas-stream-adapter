@@ -19,7 +19,7 @@ import (
 
 // ChangeEvent is a partial decode of a MongoDB change-stream event document.
 // Only the fields used by the adapters are declared; everything else
-// (updateDescription, ns, etc.) is ignored.
+// (ns, etc.) is ignored.
 type ChangeEvent struct {
 	OperationType string   `bson:"operationType"`
 	FullDocument  bson.Raw `bson:"fullDocument"`
@@ -35,8 +35,23 @@ type ChangeEvent struct {
 	DocumentKey struct {
 		ID string `bson:"_id"`
 	} `bson:"documentKey"`
-	ClusterTime bson.Timestamp `bson:"clusterTime"`
-	WallTime    time.Time      `bson:"wallTime"`
+	ClusterTime       bson.Timestamp      `bson:"clusterTime"`
+	WallTime          time.Time           `bson:"wallTime"`
+	UpdateDescription *UpdateDescription `bson:"updateDescription"`
+}
+
+// UpdateDescription carries the per-field change details MongoDB includes for
+// "update" operation types. For "replace", "insert", and "delete" it is nil.
+type UpdateDescription struct {
+	// UpdatedFields maps dotted field paths to their new values. Only present
+	// for "update" operations.
+	UpdatedFields bson.Raw `bson:"updatedFields"`
+	// RemovedFields lists field paths that were unset. Only present for
+	// "update" operations.
+	RemovedFields []string `bson:"removedFields"`
+	// TruncatedArrays lists arrays that were truncated (e.g. $pull). Only
+	// present for "update" operations.
+	TruncatedArrays []bson.Raw `bson:"truncatedArrays"`
 }
 
 // DecodeChangeEvent decodes a raw MongoDB change-stream event (the document

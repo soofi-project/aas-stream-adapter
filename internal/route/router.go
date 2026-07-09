@@ -2,13 +2,18 @@ package route
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"sort"
 	"sync"
 
+	"github.com/FriedJannik/aas-go-sdk/jsonization"
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
 
 // BasicEventElementRouter is the routing policy of the bridge (cmd/bridge):
@@ -18,9 +23,19 @@ import (
 //
 // Only Submodel events are routable — BasicEventElement subscriptions refer to
 // submodels (or elements within them), so AAS and ConceptDescription events
-// are always dropped. Matching is at submodel granularity today, the only
-// granularity the sources emit (cf. #86); element-granular matching arrives
-// with the cascade expansion (#100).
+// are always dropped.
+//
+// Matching uses the event's element path when available (element-granular,
+// #100): an SME-level event carrying ElementIDShortPath is matched via
+// Index.Lookup with ancestor-path expansion. A submodel-level event (empty
+// path) falls back to Index.LookupSubmodel so registrations with a non-empty
+// observed path are not silently dropped.
+//
+// For SmUpdated events carrying a full submodel, the router attempts
+// cache-based SME expansion (#100): it diffs the current submodel elements
+// against the last-known version for that submodel ID and emits per-element
+// SmeUpdated events instead of a single SmUpdated. The cache is populated on
+// SmCreated / SmUpdated and evicted on SmDeleted.
 type BasicEventElementRouter struct {
 	// Index is the routing table of BasicEventElement registrations. Required.
 	Index *Index
@@ -30,6 +45,14 @@ type BasicEventElementRouter struct {
 	// warnedBrokers gates the unmapped-messageBroker warning to once per
 	// distinct reference, so a hot submodel does not flood the log.
 	warnedBrokers sync.Map
+
+	// submodelCache stores the last-known JSON-serialised submodel elements
+	// per submodel ID for change detection (SME expansion, #100). The cache
+	// is lost on restart, which causes the first updated event after restart
+	// to emit an SmUpdated (no previous state to diff against) — harmless
+	// under at-least-once delivery.
+	submodelCache   map[string]*submodelSnapshot
+	submodelCacheMu sync.RWMutex
 }
 
 // Route implements mirror.Router. Registrations with an identical destination
@@ -38,6 +61,12 @@ type BasicEventElementRouter struct {
 // reference cannot be mapped to a sink yet (there is exactly one configured
 // sink); it is surfaced as a warning and the event is published to the default
 // sink rather than dropped.
+//
+// For SmUpdated events carrying a full submodel, Route tries cache-based SME
+// expansion (#100): it diffs the current submodel elements against the
+// last-known state and emits per-element SmeUpdated instead of the collapsed
+// SmUpdated. On cache miss (first event after restart or SmCreated before
+// SmUpdated) it falls back to the original submodel-granular routing.
 func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]mirror.RoutedEvent, error) {
 	log := r.Log
 	if log == nil {
@@ -46,16 +75,11 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 
 	sme, ok := ev.(*event.SubmodelEvent)
 	if !ok || sme == nil {
-		// The drop path exists for unexpected inputs, so log the dynamic type
-		// instead of calling ChangeType() on a possibly nil event/typed-nil
-		// pointer (which would panic).
 		log.DebugContext(ctx, "route: dropping non-submodel event",
 			"event_type", fmt.Sprintf("%T", ev))
 		return nil, nil
 	}
 
-	// SME-level events carry the parent submodel id in SubmodelID; SM-level
-	// events carry it only inside the (possibly id-only synthesised) Submodel.
 	submodelID := sme.SubmodelID
 	if submodelID == "" && sme.Submodel != nil {
 		submodelID = sme.Submodel.ID()
@@ -66,14 +90,41 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 		return nil, nil
 	}
 
-	regs := r.Index.LookupSubmodel(submodelID)
+	// For SmUpdated: try cache-based SME expansion BEFORE updating the cache,
+	// so the old snapshot is still available for diffing.
+	if sme.Type == event.SmUpdated && sme.Submodel != nil {
+		if expanded := r.trySMEExpansion(ctx, sme, submodelID, log); expanded != nil {
+			r.maintainCache(sme, submodelID)
+			return expanded, nil
+		}
+	}
+
+	// Maintain the element-diff cache (store for Created/Updated, evict for
+	// Deleted). For SmUpdated this also updates the cache after the expansion
+	// attempt failed or was not applicable.
+	r.maintainCache(sme, submodelID)
+
+	// Fallback: submodel-granular routing.
+	return r.routeToDestinations(ctx, sme, submodelID, sme.ElementIDShortPath, log), nil
+}
+
+// routeToDestinations looks up registrations matching the submodel event,
+// deduplicates by destination, sorts deterministically, and returns
+// RoutedEvents with broker warning for unmapped references.
+func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *event.SubmodelEvent, submodelID, observedPath string, log *slog.Logger) []mirror.RoutedEvent {
+	var regs []scanner.DiscoveredEventElement
+	if observedPath == "" {
+		regs = r.Index.LookupSubmodel(submodelID)
+	} else {
+		regs = r.Index.Lookup(submodelID, observedPath)
+	}
 	if len(regs) == 0 {
 		log.DebugContext(ctx, "route: no subscription, dropping submodel event",
-			"submodel_id", submodelID, "change_type", sme.ChangeType())
-		return nil, nil
+			"submodel_id", submodelID, "change_type", sme.ChangeType(), "observed_path", observedPath)
+		return nil
 	}
 	log.DebugContext(ctx, "route: matched submodel event",
-		"submodel_id", submodelID, "registrations", len(regs))
+		"submodel_id", submodelID, "registrations", len(regs), "observed_path", observedPath)
 
 	type destination struct{ topic, broker string }
 	seen := make(map[destination]struct{}, len(regs))
@@ -86,7 +137,6 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 		seen[d] = struct{}{}
 		dests = append(dests, d)
 	}
-	// LookupSubmodel iterates a map; sort so the publish order is stable.
 	sort.Slice(dests, func(i, j int) bool {
 		if dests[i].topic != dests[j].topic {
 			return dests[i].topic < dests[j].topic
@@ -102,9 +152,138 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 					"message_broker", d.broker, "submodel_id", submodelID)
 			}
 		}
-		out = append(out, mirror.RoutedEvent{Event: ev, Topic: d.topic, BrokerRef: d.broker})
+		out = append(out, mirror.RoutedEvent{Event: sme, Topic: d.topic, BrokerRef: d.broker})
 	}
-	return out, nil
+	return out
+}
+
+// submodelSnapshot stores the JSON-serialised submodel elements keyed by
+// idShort, used for change detection in cache-based SME expansion.
+type submodelSnapshot struct {
+	elements map[string][]byte
+}
+
+// changedIDs returns the idShort values whose element differs between the
+// cached snapshot and other. Comparison is by raw JSON bytes.
+func (s *submodelSnapshot) changedIDs(other *submodelSnapshot) []string {
+	var changed []string
+	for id, newBytes := range other.elements {
+		oldBytes, exists := s.elements[id]
+		if !exists || len(oldBytes) != len(newBytes) {
+			changed = append(changed, id)
+			continue
+		}
+		// Compare byte-by-byte. Inlined to avoid bytes.Equal overhead at scale.
+		different := false
+		for i := range oldBytes {
+			if oldBytes[i] != newBytes[i] {
+				different = true
+				break
+			}
+		}
+		if different {
+			changed = append(changed, id)
+		}
+	}
+	return changed
+}
+
+// snapshotFromSubmodel builds a submodelSnapshot from an ISubmodel by
+// serialising each SubmodelElement to JSON via the SDK.
+func snapshotFromSubmodel(sm aastypes.ISubmodel) (*submodelSnapshot, error) {
+	elems := sm.SubmodelElements()
+	snap := &submodelSnapshot{
+		elements: make(map[string][]byte, len(elems)),
+	}
+	for _, el := range elems {
+		id := el.IDShort()
+		if id == nil || *id == "" {
+			continue
+		}
+		m, err := jsonization.ToJsonable(el)
+		if err != nil {
+			return nil, fmt.Errorf("jsonize element %s: %w", *id, err)
+		}
+		data, err := json.Marshal(m)
+		if err != nil {
+			return nil, fmt.Errorf("marshal element %s: %w", *id, err)
+		}
+		snap.elements[*id] = data
+	}
+	return snap, nil
+}
+
+// maintainCache updates the element-diff cache based on the event type:
+//   - SmCreated / SmUpdated with a full submodel → store snapshot
+//   - SmDeleted → evict
+//   - SME-level events → no-op (cache tracks submodel state, not element state)
+func (r *BasicEventElementRouter) maintainCache(sme *event.SubmodelEvent, submodelID string) {
+	switch {
+	case sme.Type == event.SmDeleted:
+		r.submodelCacheMu.Lock()
+		delete(r.submodelCache, submodelID)
+		r.submodelCacheMu.Unlock()
+
+	case (sme.Type == event.SmCreated || sme.Type == event.SmUpdated) && sme.Submodel != nil:
+		snap, err := snapshotFromSubmodel(sme.Submodel)
+		if err != nil {
+			return
+		}
+		r.submodelCacheMu.Lock()
+		if r.submodelCache == nil {
+			r.submodelCache = make(map[string]*submodelSnapshot)
+		}
+		r.submodelCache[submodelID] = snap
+		r.submodelCacheMu.Unlock()
+	}
+}
+
+// trySMEExpansion attempts cache-based SME expansion for an SmUpdated event.
+// It returns RoutedEvents for SME events of the changed elements, or nil if
+// expansion is not possible (no cache entry, no changes detected).
+func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *event.SubmodelEvent, submodelID string, log *slog.Logger) []mirror.RoutedEvent {
+	r.submodelCacheMu.RLock()
+	prev, ok := r.submodelCache[submodelID]
+	r.submodelCacheMu.RUnlock()
+	if !ok {
+		return nil
+	}
+
+	curr, err := snapshotFromSubmodel(sme.Submodel)
+	if err != nil {
+		return nil
+	}
+
+	changed := prev.changedIDs(curr)
+	if len(changed) == 0 {
+		return nil
+	}
+
+	log.DebugContext(ctx, "route: sme expansion detected changed elements",
+		"submodel_id", submodelID, "changed", changed)
+
+	var out []mirror.RoutedEvent
+	for _, idShort := range changed {
+		smEvent := &event.SubmodelEvent{
+			Type:               event.SmeUpdated,
+			SubmodelID:         submodelID,
+			ElementIDShortPath: idShort,
+			Timestamp:          sme.Timestamp,
+		}
+		// Find the element in the current submodel for the payload.
+		for _, el := range sme.Submodel.SubmodelElements() {
+			if el == nil {
+				continue
+			}
+			if s := el.IDShort(); s != nil && *s == idShort {
+				smEvent.Element = el
+				break
+			}
+		}
+		routed := r.routeToDestinations(ctx, smEvent, submodelID, idShort, log)
+		out = append(out, routed...)
+	}
+	return out
 }
 
 // Compile-time assertion that BasicEventElementRouter satisfies mirror.Router.
