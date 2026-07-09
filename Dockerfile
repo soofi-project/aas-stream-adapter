@@ -5,8 +5,9 @@
 # linux/amd64 + linux/arm64 without QEMU emulation.
 #
 # BINARY selects which entry point to build: "adapter" (passthrough mirror,
-# default) or "bridge" (BasicEventElement-driven routing). Both images share
-# this Dockerfile; the binary choice is the passthrough/BEE selector.
+# default), "bridge" (BasicEventElement-driven routing) or "importer"
+# (broker→AAS IN-mirror). All images share this Dockerfile; the binary choice
+# is the flavour selector.
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
