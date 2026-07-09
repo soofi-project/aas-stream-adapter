@@ -4,9 +4,10 @@
 //
 // The consumer reads JSON-encoded IDTAEventPayload messages from a JetStream
 // subject and emits them as IngestedEvent on the mirror pipeline. The NATS
-// stream sequence number is carried as StreamItem.Checkpoint (big-endian
-// uint64), so the caller can persist it via mirror.CheckpointStore for
-// at-least-once resume.
+// stream sequence number AFTER the message (sequence+1) is carried as
+// StreamItem.Checkpoint (big-endian uint64), so the caller can persist it via
+// mirror.CheckpointStore for at-least-once resume without replaying the
+// checkpointed event itself.
 //
 // A new ephemeral consumer is created on each Start call, positioned at
 // the checkpointed sequence or at the latest message (live tail) for a
@@ -105,9 +106,11 @@ func (c *Consumer) Name() string { return "nats-in:" + c.cfg.Subject }
 // Start implements mirror.SourceAdapter.
 //
 // It ensures the JetStream stream exists, creates a fresh consumer
-// positioned at the given checkpoint (big-endian uint64 stream sequence),
-// and emits one StreamItem per consumed message with the stream sequence as
-// Checkpoint. When from is nil the consumer starts at the latest message
+// positioned at the given checkpoint (big-endian uint64 stream sequence of
+// the first message still to deliver), and emits one StreamItem per consumed
+// message with the sequence AFTER it (sequence+1) as Checkpoint, so resuming
+// at a stored checkpoint never replays the checkpointed event (the
+// mirror.StreamItem contract). When from is nil the consumer starts at the latest message
 // (live tail; no replay of pre-existing messages). The returned channel is
 // closed when ctx is cancelled or the consumer encounters an error.
 func (c *Consumer) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
@@ -192,18 +195,22 @@ func (c *Consumer) pump(ctx context.Context, cons jetstream.Consumer, ch chan<- 
 			payload, err := decodeIDTAPayload(msg.Data())
 			if err != nil {
 				c.log.Error("nats consumer: decode payload, dropping message", "error", err)
+				c.ack(msg) // deliberately dropped — do not let JetStream redeliver it
 				continue
 			}
 
 			meta, err := msg.Metadata()
 			if err != nil {
 				c.log.Error("nats consumer: get metadata, dropping message", "error", err)
+				c.ack(msg)
 				continue
 			}
 
-			seq := meta.Sequence.Stream
+			// Checkpoint is the sequence AFTER this message: resuming at a
+			// stored checkpoint delivers the next unseen message, never a
+			// replay of the checkpointed one.
 			cp := make(mirror.Checkpoint, 8)
-			binary.BigEndian.PutUint64(cp, seq)
+			binary.BigEndian.PutUint64(cp, meta.Sequence.Stream+1)
 
 			item := mirror.StreamItem{
 				Event:      &event.IngestedEvent{Payload: payload},
@@ -212,10 +219,23 @@ func (c *Consumer) pump(ctx context.Context, cons jetstream.Consumer, ch chan<- 
 
 			select {
 			case ch <- item:
+				// The consumer uses AckExplicitPolicy; without an ack JetStream
+				// redelivers the message after AckWait forever. Handing the item
+				// to the pipeline is enough for the ack — resume-after-crash is
+				// the checkpoint store's job, not the ack floor's.
+				c.ack(msg)
 			case <-ctx.Done():
 				return
 			}
 		}
+	}
+}
+
+// ack acknowledges msg, logging (not failing) on error: a lost ack only means
+// one redelivery after AckWait, which the idempotent apply path absorbs.
+func (c *Consumer) ack(msg jetstream.Msg) {
+	if err := msg.Ack(); err != nil {
+		c.log.Warn("nats consumer: ack failed (message will be redelivered)", "error", err)
 	}
 }
 

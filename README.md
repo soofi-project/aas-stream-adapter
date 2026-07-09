@@ -110,8 +110,8 @@ reversed:
 
 The apply client's transport tuning is optional: `APPLY_BASYX_TIMEOUT`
 (default `10s`), `APPLY_BASYX_MAX_ATTEMPTS` (default `4`) and
-`APPLY_BASYX_SUPPRESS_NOOP` (default `true`; disables the no-op write
-suppression that terminates dual-adapter echo loops).
+`APPLY_BASYX_SUPPRESS_NOOP` (default `true`; the no-op write suppression that
+terminates dual-adapter echo loops — set to `false` to disable it).
 
 ## Deployment
 
