@@ -16,20 +16,27 @@ PostgreSQL     ┘
 
 This enables downstream consumers — such as a Neo4j graph mirror — to maintain a consistent, correctly-ordered view of the AAS model, which an AI agent can then query via Cypher without the multi-hop overhead of the AAS REST API.
 
-The module ships **two binaries** that share the same plumbing and differ only
-in routing policy:
+The module ships **three binaries** that share the same plumbing and differ
+only in routing policy and direction:
 
-- **`cmd/adapter`** — passthrough mirror: every observed change is published.
-- **`cmd/bridge`** — BasicEventElement-driven: only changes that a
+- **`cmd/adapter`** — passthrough mirror (OUT): every observed change is
+  published.
+- **`cmd/bridge`** — BasicEventElement-driven (OUT): only changes that a
   `BasicEventElement` in the AAS model subscribes to are published, addressed
   at the `messageTopic` the element declares. It watches the submodel
   collection (`SOURCE_ENTITY=submodel`), maintains a live index of
   BasicEventElement registrations (initial scan + change stream), and persists
   the index maintainer's stream position to `INDEX_CHECKPOINT_PATH`
   (default `data/route-index-checkpoint`). Currently MongoDB-only.
+- **`cmd/importer`** — passthrough IN-mirror: consumes the change events an
+  OUT adapter published to the broker and applies them to a **target** BaSyx
+  AAS environment via its REST API, with idempotent apply (safe under
+  at-least-once replay) and echo-loop suppression for the dual-adapter case.
+  The consumer offset is checkpointed in the source broker, so the pod stays
+  stateless. See [Importer Configuration](#importer-configuration).
 
-Both are built from the same Dockerfile; select with the `BINARY` build arg
-(`adapter`, default, or `bridge`).
+All are built from the same Dockerfile; select with the `BINARY` build arg
+(`adapter`, default, `bridge`, or `importer`).
 
 ## Supported Sources
 
@@ -84,6 +91,27 @@ export SOURCE_URI="mongodb://localhost:27017/aas"
 export SINK_TYPE=nats
 export SINK_URL="nats://localhost:4222"
 ```
+
+### Importer Configuration
+
+`cmd/importer` reads events **from** a broker and applies them **to** an AAS
+environment, so its configuration mirrors the adapter's with the roles
+reversed:
+
+| Variable           | Required | Default         | Description                                                                 |
+|--------------------|----------|-----------------|------------------------------------------------------------------------------|
+| `SOURCE_TYPE`      | yes      | —               | Broker to consume from: `kafka` or `nats` (the brokers with an IN consumer). |
+| `SOURCE_URL`       | yes      | —               | Broker connection URL (e.g. `nats://host:4222`, `host:9092`).                |
+| `SOURCE_TOPIC`     | yes      | —               | Topic/subject to consume — the OUT adapter's `SINK_TOPIC`.                  |
+| `TARGET_URL`       | yes      | —               | Root of the target BaSyx AAS environment API (serves `/shells`, `/submodels`, `/concept-descriptions`). |
+| `CHECKPOINT_TYPE`  | no       | = `SOURCE_TYPE` | Checkpoint store backend. Must match `SOURCE_TYPE` — the store lives in the source broker. |
+| `CHECKPOINT_TOPIC` | no       | store default   | Subject/topic/stream the consumer offset is stored in.                       |
+| `LOG_LEVEL`        | no       | `info`          | Log verbosity: `debug`, `info`, `warn` or `error`.                           |
+
+The apply client's transport tuning is optional: `APPLY_BASYX_TIMEOUT`
+(default `10s`), `APPLY_BASYX_MAX_ATTEMPTS` (default `4`) and
+`APPLY_BASYX_SUPPRESS_NOOP` (default `true`; the no-op write suppression that
+terminates dual-adapter echo loops — set to `false` to disable it).
 
 ## Deployment
 
