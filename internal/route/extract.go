@@ -65,18 +65,39 @@ func discoveredFromBEE(submodelID string, bee aastypes.IBasicEventElement) scann
 	return d
 }
 
-// observedPath returns the idShort path of a reference (key values joined by
-// "."), skipping Submodel-level keys and empty values. Counterpart of
-// aasref.ExtractObservedPath.
+// observedPath returns the idShort path of a reference, skipping
+// Submodel-level keys. Elements inside a SubmodelElementList use [index]
+// notation (AASd-128). Counterpart of aasref.ExtractObservedPath.
 func observedPath(ref aastypes.IReference) string {
-	var parts []string
+	var b strings.Builder
+	nextIsListIndex := false
+	first := true
 	for _, key := range ref.Keys() {
-		if key.Value() == "" || key.Type() == aastypes.KeyTypesSubmodel {
+		kt := key.Type()
+		if kt == aastypes.KeyTypesSubmodel {
 			continue
 		}
-		parts = append(parts, key.Value())
+		val := key.Value()
+		if val == "" {
+			continue
+		}
+		if nextIsListIndex {
+			b.WriteString("[")
+			b.WriteString(val)
+			b.WriteString("]")
+			nextIsListIndex = false
+		} else {
+			if !first {
+				b.WriteString(".")
+			}
+			b.WriteString(val)
+		}
+		first = false
+		if kt == aastypes.KeyTypesSubmodelElementList {
+			nextIsListIndex = true
+		}
 	}
-	return strings.Join(parts, ".")
+	return b.String()
 }
 
 // referenceID serialises a reference to a single-string identifier: the first

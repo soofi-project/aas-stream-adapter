@@ -109,6 +109,60 @@ func TestLookup_AncestorMatch(t *testing.T) {
 	assertTopics(t, ix.Lookup("urn:sm:1", ""), "submodel-observer")
 }
 
+func TestLookup_AncestorMatchWithSML(t *testing.T) {
+	ix := NewIndex()
+	ix.ReplaceAll([]scanner.DiscoveredEventElement{
+		mkElem("urn:sm:1", "SML_1", "list-observer"),
+		mkElem("urn:sm:1", "SML_1[0]", "element-observer"),
+		mkElem("urn:sm:1", "SML_1[0][1]", "nested-element-observer"),
+		mkElem("urn:sm:1", "", "submodel-observer"),
+	})
+
+	// Change at SML_1[0].P matches the element observer, the list-observer,
+	// and the submodel-observer.
+	assertTopics(t, ix.Lookup("urn:sm:1", "SML_1[0].P"),
+		"element-observer", "list-observer", "submodel-observer")
+
+	// Change at SML_1 matches the list and submodel observers.
+	assertTopics(t, ix.Lookup("urn:sm:1", "SML_1"),
+		"list-observer", "submodel-observer")
+
+	// Change at SML_1[0][1] matches nested, element, list, and submodel observers.
+	assertTopics(t, ix.Lookup("urn:sm:1", "SML_1[0][1]"),
+		"nested-element-observer", "element-observer", "list-observer", "submodel-observer")
+
+	// Other submodel is not matched.
+	assertTopics(t, ix.Lookup("urn:sm:2", "SML_1[0].P"))
+}
+
+func TestAncestorPaths(t *testing.T) {
+	tests := []struct {
+		input string
+		want  []string
+	}{
+		{"", []string{""}},
+		{"P", []string{"P", ""}},
+		{"SMC_1.P", []string{"SMC_1.P", "SMC_1", ""}},
+		{"SML_1[0]", []string{"SML_1[0]", "SML_1", ""}},
+		{"SML_1[0].P", []string{"SML_1[0].P", "SML_1[0]", "SML_1", ""}},
+		{"SML_1[0][1]", []string{"SML_1[0][1]", "SML_1[0]", "SML_1", ""}},
+		{"SML_1[0].SMC_1.P", []string{"SML_1[0].SMC_1.P", "SML_1[0].SMC_1", "SML_1[0]", "SML_1", ""}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			got := ancestorPaths(tt.input)
+			if len(got) != len(tt.want) {
+				t.Fatalf("ancestorPaths(%q) = %v (len=%d), want %v (len=%d)", tt.input, got, len(got), tt.want, len(tt.want))
+			}
+			for i := range got {
+				if got[i] != tt.want[i] {
+					t.Errorf("ancestorPaths(%q)[%d] = %q, want %q", tt.input, i, got[i], tt.want[i])
+				}
+			}
+		})
+	}
+}
+
 func TestLookupSubmodel(t *testing.T) {
 	ix := NewIndex()
 	ix.ReplaceAll([]scanner.DiscoveredEventElement{

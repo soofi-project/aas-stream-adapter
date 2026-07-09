@@ -5,28 +5,47 @@ package aasref
 import "strings"
 
 // ExtractObservedPath reads the AAS Reference's keys and returns the idShort
-// path (key values joined by "."), skipping the Submodel-level key.
+// path, skipping the Submodel-level key. Elements inside a
+// SubmodelElementList use [index] notation per AASd-128; all other
+// elements (SMC, Entity, etc.) use dot-separated idShorts.
 func ExtractObservedPath(ref map[string]any) string {
 	rawKeys, ok := ref["keys"].([]any)
 	if !ok {
 		return ""
 	}
-	var parts []string
+	var b strings.Builder
+	nextIsListIndex := false
+	first := true
 	for _, rk := range rawKeys {
 		key, ok := rk.(map[string]any)
 		if !ok {
+			continue
+		}
+		kt, _ := key["type"].(string)
+		if kt == "Submodel" {
 			continue
 		}
 		val, _ := key["value"].(string)
 		if val == "" {
 			continue
 		}
-		if keyType, _ := key["type"].(string); keyType == "Submodel" {
-			continue
+		if nextIsListIndex {
+			b.WriteString("[")
+			b.WriteString(val)
+			b.WriteString("]")
+			nextIsListIndex = false
+		} else {
+			if !first {
+				b.WriteString(".")
+			}
+			b.WriteString(val)
 		}
-		parts = append(parts, val)
+		first = false
+		if kt == "SubmodelElementList" {
+			nextIsListIndex = true
+		}
 	}
-	return strings.Join(parts, ".")
+	return b.String()
 }
 
 // ExtractReferenceID serialises an AAS Reference map to a single-string
