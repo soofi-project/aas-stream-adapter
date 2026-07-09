@@ -220,6 +220,22 @@ func TestWalkBasicEventElements_NoBEE(t *testing.T) {
 	}
 }
 
+func TestWalkBasicEventElements_NestedInEntity(t *testing.T) {
+	elems := []any{
+		map[string]any{
+			"modelType": "Entity",
+			"idShort":   "Entity_1",
+			"statements": []any{
+				map[string]any{"modelType": "Property", "idShort": "P"},
+				map[string]any{"modelType": "BasicEventElement", "idShort": "InEntity"},
+			},
+		},
+	}
+	if got := idShorts(elems); len(got) != 1 || got[0] != "InEntity" {
+		t.Fatalf("got %v, want [InEntity]", got)
+	}
+}
+
 func TestWalkBasicEventElements_EmptyAndNonArray(t *testing.T) {
 	// Nil, an empty array, and non-array values must not panic and must
 	// yield no visits — a submodel with no submodelElements hits the nil

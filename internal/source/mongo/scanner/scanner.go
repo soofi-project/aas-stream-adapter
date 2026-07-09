@@ -193,6 +193,8 @@ func walkBasicEventElements(v any, visit func(map[string]any)) {
 			visit(elem)
 		case "SubmodelElementCollection", "SubmodelElementList":
 			walkBasicEventElements(elem["value"], visit)
+		case "Entity":
+			walkBasicEventElements(elem["statements"], visit)
 		}
 	}
 }

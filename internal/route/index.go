@@ -167,8 +167,15 @@ func (ix *Index) remove(submodelID string) {
 }
 
 // ancestorPaths returns observedPath and all of its ancestors up to and
-// including the empty path (the whole-submodel observer): "A.B.C" yields
-// ["A.B.C", "A.B", "A", ""].
+// including the empty path (the whole-submodel observer):
+//
+//   - "A.B.C" yields ["A.B.C", "A.B", "A", ""]
+//   - "SML_1[0].P" yields ["SML_1[0].P", "SML_1[0]", "SML_1", ""]
+//   - "SML_1[0][1]" yields ["SML_1[0][1]", "SML_1[0]", "SML_1", ""]
+//
+// For SubmodelElementList references (AASd-128), the [index] notation is
+// stripped to produce the parent-list ancestor, so that a BEE observing the
+// whole list (path "SML_1") also matches changes to elements within it.
 func ancestorPaths(observedPath string) []string {
 	if observedPath == "" {
 		return []string{""}
@@ -176,11 +183,22 @@ func ancestorPaths(observedPath string) []string {
 	paths := []string{observedPath}
 	for {
 		i := strings.LastIndex(observedPath, ".")
+		if i >= 0 {
+			observedPath = observedPath[:i]
+			paths = append(paths, observedPath)
+		}
+		// Strip all [index] suffixes from the current ancestor (nested SMLs).
+		for strings.HasSuffix(observedPath, "]") {
+			j := strings.LastIndex(observedPath, "[")
+			if j < 0 {
+				break
+			}
+			observedPath = observedPath[:j]
+			paths = append(paths, observedPath)
+		}
 		if i < 0 {
 			break
 		}
-		observedPath = observedPath[:i]
-		paths = append(paths, observedPath)
 	}
 	return append(paths, "")
 }

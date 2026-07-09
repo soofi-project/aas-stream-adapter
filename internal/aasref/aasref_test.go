@@ -30,6 +30,74 @@ func TestExtractObservedPath(t *testing.T) {
 			want: "SMC_1.P",
 		},
 		{
+			name: "SubmodelElementList with index",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
+					map[string]any{"type": "SubmodelElementList", "value": "SML_1"},
+					map[string]any{"type": "Property", "value": "0"},
+				},
+			},
+			want: "SML_1[0]",
+		},
+		{
+			name: "SML then SMC then property",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
+					map[string]any{"type": "SubmodelElementList", "value": "SML_1"},
+					map[string]any{"type": "SubmodelElementCollection", "value": "0"},
+					map[string]any{"type": "Property", "value": "P"},
+				},
+			},
+			want: "SML_1[0].P",
+		},
+		{
+			name: "Entity with statements",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
+					map[string]any{"type": "Entity", "value": "Entity_1"},
+					map[string]any{"type": "Property", "value": "P"},
+				},
+			},
+			want: "Entity_1.P",
+		},
+		{
+			name: "nested SMLs",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
+					map[string]any{"type": "SubmodelElementList", "value": "SML_1"},
+					map[string]any{"type": "SubmodelElementList", "value": "0"},
+					map[string]any{"type": "Property", "value": "1"},
+				},
+			},
+			want: "SML_1[0][1]",
+		},
+		{
+			name: "Entity containing SML",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
+					map[string]any{"type": "Entity", "value": "E_Body"},
+					map[string]any{"type": "SubmodelElementList", "value": "SML_1"},
+					map[string]any{"type": "Property", "value": "0"},
+				},
+			},
+			want: "E_Body.SML_1[0]",
+		},
+		{
+			name: "SML as last key (observe list itself)",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
+					map[string]any{"type": "SubmodelElementList", "value": "SML_1"},
+				},
+			},
+			want: "SML_1",
+		},
+		{
 			name: "empty keys",
 			ref: map[string]any{
 				"keys": []any{},
