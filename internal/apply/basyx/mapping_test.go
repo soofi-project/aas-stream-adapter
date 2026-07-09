@@ -152,6 +152,24 @@ func TestMapOperation_SMEListNotation(t *testing.T) {
 	}
 }
 
+// TestMapOperation_DegenerateReferenceHazard pins a known, latent wire-format
+// ambiguity (see FINDINGS.md "IN-Pfad-Apply: degenerierte SME-/SmRef-Events"):
+// an SME event whose observableReference degenerated to a bare Submodel key
+// (the OUT mapper's fallback when no idShort/path is available) is
+// indistinguishable from a whole-Submodel operation and IS applied as one —
+// including DELETE of the entire Submodel. Today's sources always carry the
+// path, so this cannot fire; if this test breaks while touching #81/#86,
+// re-read the FINDINGS entry before "fixing" it.
+func TestMapOperation_DegenerateReferenceHazard(t *testing.T) {
+	op, err := MapOperation(payload(testSem.Deleted, ref("Submodel", "urn:sm:1"), nil), testSem)
+	if err != nil {
+		t.Fatalf("MapOperation: %v", err)
+	}
+	if op.Method != http.MethodDelete || op.Path != SubmodelPath("urn:sm:1") || op.EntityKind != EntitySubmodel {
+		t.Fatalf("pinned behavior changed: got %s %s (%s)", op.Method, op.Path, op.EntityKind)
+	}
+}
+
 func TestMapOperation_Skip(t *testing.T) {
 	body := map[string]any{"x": 1}
 	tests := []struct {

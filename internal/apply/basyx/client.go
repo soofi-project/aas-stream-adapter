@@ -187,6 +187,10 @@ func (a *Applier) Apply(ctx context.Context, op Operation) error {
 
 		status, body, err := a.do(ctx, op.Method, url, op.Body)
 		if err != nil {
+			// Note: a retried POST is not idempotent — if the first attempt
+			// succeeded but its response was lost, the retry yields a 409 for
+			// an event that WAS applied. #81 (idempotent apply) resolves this
+			// via the ErrConflict sentinel (409→PUT fallback).
 			// A cancelled/expired context is terminal, not a transient failure.
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return fmt.Errorf("basyx: %s %s: %w", op.Method, op.Path, ctxErr)
