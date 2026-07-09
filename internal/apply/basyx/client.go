@@ -39,6 +39,27 @@ const (
 // StatusError.
 const maxErrorBody = 2048
 
+// DefaultSuppressNoop is the default for no-op apply suppression (#82): before
+// a create/update the applier GETs the current state and skips the write when
+// it is semantically identical to the event payload, so a dual-adapter echo
+// loop terminates after exactly one echo event per direction.
+const DefaultSuppressNoop = true
+
+// LoadSuppressNoop reads APPLY_BASYX_SUPPRESS_NOOP and returns whether no-op
+// apply suppression is enabled, or DefaultSuppressNoop when unset. An invalid
+// value yields an error so misconfiguration surfaces at startup.
+func LoadSuppressNoop() (bool, error) {
+	s := strings.TrimSpace(os.Getenv("APPLY_BASYX_SUPPRESS_NOOP"))
+	if s == "" {
+		return DefaultSuppressNoop, nil
+	}
+	v, err := strconv.ParseBool(s)
+	if err != nil {
+		return false, fmt.Errorf("basyx: invalid APPLY_BASYX_SUPPRESS_NOOP %q (want a boolean like true/false)", s)
+	}
+	return v, nil
+}
+
 // LoadTimeout reads APPLY_BASYX_TIMEOUT (a Go duration, e.g. "10s") and
 // returns the resolved per-request timeout, or DefaultTimeout when unset. An
 // invalid or non-positive value yields an error so misconfiguration surfaces
@@ -83,6 +104,10 @@ type Config struct {
 	// MaxAttempts is the total number of request attempts (initial + retries).
 	// Defaults to DefaultMaxAttempts when <= 0.
 	MaxAttempts int
+	// DisableSuppressNoop turns off no-op apply suppression (#82). The zero
+	// value keeps suppression enabled (DefaultSuppressNoop); use
+	// LoadSuppressNoop to derive this field from the environment.
+	DisableSuppressNoop bool
 	// Semantics supplies the change-type IRIs matched against incoming
 	// SourceSemanticIDs. When zero, the values are loaded from the environment
 	// via event.LoadChangeTypeSemantics.
@@ -95,13 +120,14 @@ type Config struct {
 // IngestedEvent is mapped to a BaSyx REST operation and applied to the target
 // AAS environment. Use New to construct one; Close releases idle connections.
 type Applier struct {
-	client      *http.Client
-	baseURL     string
-	maxAttempts int
-	backoffBase time.Duration
-	backoffMax  time.Duration
-	sem         event.ChangeTypeSemantics
-	log         *slog.Logger
+	client       *http.Client
+	baseURL      string
+	maxAttempts  int
+	backoffBase  time.Duration
+	backoffMax   time.Duration
+	sem          event.ChangeTypeSemantics
+	suppressNoop bool
+	log          *slog.Logger
 }
 
 // New validates cfg and returns an Applier backed by an http.Client.
@@ -130,13 +156,14 @@ func New(cfg Config) (*Applier, error) {
 	}
 
 	return &Applier{
-		client:      &http.Client{Timeout: timeout},
-		baseURL:     strings.TrimRight(cfg.BaseURL, "/"),
-		maxAttempts: maxAttempts,
-		backoffBase: defaultBackoffBase,
-		backoffMax:  defaultBackoffMax,
-		sem:         sem,
-		log:         logger,
+		client:       &http.Client{Timeout: timeout},
+		baseURL:      strings.TrimRight(cfg.BaseURL, "/"),
+		maxAttempts:  maxAttempts,
+		backoffBase:  defaultBackoffBase,
+		backoffMax:   defaultBackoffMax,
+		sem:          sem,
+		suppressNoop: !cfg.DisableSuppressNoop,
+		log:          logger,
 	}, nil
 }
 
@@ -190,6 +217,12 @@ func (a *Applier) Publish(ctx context.Context, ev event.Event) error {
 //
 // Ops without a ChangeKind keep strict semantics.
 func (a *Applier) Apply(ctx context.Context, op Operation) error {
+	if a.shouldSuppress(ctx, op) {
+		a.log.Debug("basyx apply: no-op write suppressed (echo)",
+			"change", op.ChangeKind, "entity", op.EntityKind, "id", op.ID)
+		return nil
+	}
+
 	err := a.attempt(ctx, op.Method, op.Path, op.Body)
 	if err == nil || op.ChangeKind == "" {
 		return err
@@ -214,6 +247,51 @@ func (a *Applier) Apply(ctx context.Context, op Operation) error {
 		return nil
 	}
 	return err
+}
+
+// shouldSuppress implements no-op apply suppression (#82): for a create/update
+// it GETs the current state of the target resource and reports true when that
+// state is semantically identical to the event payload. Skipping the write
+// produces no DB change, hence no change event, so the dual-adapter echo loop
+// (CDC events carry no writer identity) terminates after exactly one echo
+// event per direction.
+//
+// Fail open: any GET failure or comparison mismatch returns false and the
+// write proceeds as usual — at worst a lost suppression costs one extra echo
+// cycle, never a lost write. The GET is a single request without the retry
+// loop: a transient failure just means "do not suppress".
+func (a *Applier) shouldSuppress(ctx context.Context, op Operation) bool {
+	if !a.suppressNoop || op.Body == nil {
+		return false
+	}
+	if op.ChangeKind != ChangeCreated && op.ChangeKind != ChangeUpdated {
+		return false
+	}
+	// PUT ops already address the resource; a POST create addresses the
+	// collection, so the GET goes to the id-addressed resource path instead
+	// (SubmodelElements never POST — their creates are upsert PUTs).
+	path := op.Path
+	if op.Method == http.MethodPost {
+		var ok bool
+		if path, ok = resourcePath(op.EntityKind, op.ID); !ok {
+			return false
+		}
+	}
+	current, ok := a.getCurrent(ctx, path)
+	if !ok {
+		return false
+	}
+	return equalEntity(op.EntityKind, current, op.Body)
+}
+
+// getCurrent issues a single GET (no retries) and returns the full response
+// body. ok is false on any network error or non-2xx status (404 included).
+func (a *Applier) getCurrent(ctx context.Context, path string) (body []byte, ok bool) {
+	status, respBody, err := a.do(ctx, http.MethodGet, a.baseURL+path, nil, -1)
+	if err != nil || status < 200 || status >= 300 {
+		return nil, false
+	}
+	return []byte(respBody), true
 }
 
 // resourcePath returns the id-addressed resource path for the PUT-upsert
@@ -245,7 +323,7 @@ func (a *Applier) attempt(ctx context.Context, method, path string, body []byte)
 			}
 		}
 
-		status, respBody, err := a.do(ctx, method, url, body)
+		status, respBody, err := a.do(ctx, method, url, body, maxErrorBody)
 		if err != nil {
 			// Note: a retried POST is not idempotent — if the first attempt
 			// succeeded but its response was lost, the retry yields a 409 for
@@ -272,10 +350,10 @@ func (a *Applier) attempt(ctx context.Context, method, path string, body []byte)
 	return fmt.Errorf("basyx: %s %s: exhausted %d attempts: %w", method, path, a.maxAttempts, lastErr)
 }
 
-// do issues a single request and returns the status code plus the beginning of
-// the response body (capped at maxErrorBody). The remainder of the body is
+// do issues a single request and returns the status code plus the response
+// body, capped at maxBody bytes (< 0 reads the whole body). Any remainder is
 // drained and closed so the underlying connection can be reused.
-func (a *Applier) do(ctx context.Context, method, url string, body []byte) (int, string, error) {
+func (a *Applier) do(ctx context.Context, method, url string, body []byte, maxBody int64) (int, string, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -292,9 +370,16 @@ func (a *Applier) do(ctx context.Context, method, url string, body []byte) (int,
 	if err != nil {
 		return 0, "", err
 	}
-	head, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+	var reader2 io.Reader = resp.Body
+	if maxBody >= 0 {
+		reader2 = io.LimitReader(resp.Body, maxBody)
+	}
+	head, readErr := io.ReadAll(reader2)
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
+	if readErr != nil {
+		return 0, "", readErr
+	}
 	return resp.StatusCode, string(head), nil
 }
 

@@ -23,6 +23,8 @@ type recordedRequest struct {
 // newApplier returns an Applier pointed at a httptest server whose handler
 // records each request and replies with the next status from statuses (the
 // last status repeats). Backoffs are shortened so retry tests stay fast.
+// No-op suppression is disabled so the status sequence maps 1:1 onto write
+// attempts; suppression behaviour is covered by newSuppressApplier tests.
 func newApplier(t *testing.T, statuses []int, reqs *[]recordedRequest) (*Applier, *httptest.Server) {
 	t.Helper()
 	var n atomic.Int64
@@ -38,9 +40,10 @@ func newApplier(t *testing.T, statuses []int, reqs *[]recordedRequest) (*Applier
 	t.Cleanup(srv.Close)
 
 	a, err := New(Config{
-		BaseURL:   srv.URL,
-		Semantics: testSem,
-		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		BaseURL:             srv.URL,
+		Semantics:           testSem,
+		DisableSuppressNoop: true,
+		Logger:              slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -329,6 +332,219 @@ func TestLoadMaxAttempts(t *testing.T) {
 		if _, err := LoadMaxAttempts(); err == nil {
 			t.Fatalf("%q: want error", bad)
 		}
+	}
+}
+
+// newSuppressApplier returns an Applier with no-op suppression enabled,
+// pointed at a server that answers GETs with getStatus/getBody and records
+// write requests (anything but GET), answering them with 200.
+func newSuppressApplier(t *testing.T, getStatus int, getBody string, writes *[]recordedRequest, gets *[]string) *Applier {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			*gets = append(*gets, r.URL.EscapedPath())
+			w.WriteHeader(getStatus)
+			_, _ = io.WriteString(w, getBody)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		*writes = append(*writes, recordedRequest{Method: r.Method, Path: r.URL.EscapedPath(), Body: string(body)})
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
+	a, err := New(Config{
+		BaseURL:   srv.URL,
+		Semantics: testSem,
+		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	a.backoffBase = time.Millisecond
+	a.backoffMax = 5 * time.Millisecond
+	return a
+}
+
+const suppressShellCanonical = `{"id":"urn:x:1","modelType":"AssetAdministrationShell","assetInformation":{"assetKind":"Instance"},"idShort":"S"}`
+
+// Same shell, different key order — as an aas4j-style server would return it.
+const suppressShellReordered = `{"idShort":"S","assetInformation":{"assetKind":"Instance"},"id":"urn:x:1","modelType":"AssetAdministrationShell"}`
+
+func TestApply_SuppressesNoopWrite(t *testing.T) {
+	tests := []struct {
+		name    string
+		op      Operation
+		wantGet string
+	}{
+		{"put update", Operation{
+			Method: http.MethodPut, Path: ShellPath("urn:x:1"), Body: []byte(suppressShellCanonical),
+			ChangeKind: ChangeUpdated, EntityKind: EntityShell, ID: "urn:x:1",
+		}, ShellPath("urn:x:1")},
+		{"post create resolves resource path", Operation{
+			Method: http.MethodPost, Path: ShellsCollection, Body: []byte(suppressShellCanonical),
+			ChangeKind: ChangeCreated, EntityKind: EntityShell, ID: "urn:x:1",
+		}, ShellPath("urn:x:1")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var writes []recordedRequest
+			var gets []string
+			a := newSuppressApplier(t, http.StatusOK, suppressShellReordered, &writes, &gets)
+			if err := a.Apply(context.Background(), tt.op); err != nil {
+				t.Fatalf("Apply: %v", err)
+			}
+			if len(writes) != 0 {
+				t.Fatalf("got %d write requests, want 0 (suppressed): %+v", len(writes), writes)
+			}
+			if len(gets) != 1 || gets[0] != tt.wantGet {
+				t.Fatalf("gets = %v, want one GET %s", gets, tt.wantGet)
+			}
+		})
+	}
+}
+
+func TestApply_DifferentStateIsWritten(t *testing.T) {
+	remote := `{"id":"urn:x:1","modelType":"AssetAdministrationShell","assetInformation":{"assetKind":"Instance"},"idShort":"Renamed"}`
+	var writes []recordedRequest
+	var gets []string
+	a := newSuppressApplier(t, http.StatusOK, remote, &writes, &gets)
+	op := Operation{
+		Method: http.MethodPut, Path: ShellPath("urn:x:1"), Body: []byte(suppressShellCanonical),
+		ChangeKind: ChangeUpdated, EntityKind: EntityShell, ID: "urn:x:1",
+	}
+	if err := a.Apply(context.Background(), op); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if len(writes) != 1 || writes[0].Method != http.MethodPut {
+		t.Fatalf("writes = %+v, want one PUT", writes)
+	}
+}
+
+func TestApply_SuppressFailsOpen(t *testing.T) {
+	tests := []struct {
+		name      string
+		getStatus int
+		getBody   string
+	}{
+		{"get 404 (create path)", http.StatusNotFound, ""},
+		{"get 5xx", http.StatusInternalServerError, ""},
+		{"unparseable remote", http.StatusOK, `{not json`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var writes []recordedRequest
+			var gets []string
+			a := newSuppressApplier(t, tt.getStatus, tt.getBody, &writes, &gets)
+			op := Operation{
+				Method: http.MethodPost, Path: ShellsCollection, Body: []byte(suppressShellCanonical),
+				ChangeKind: ChangeCreated, EntityKind: EntityShell, ID: "urn:x:1",
+			}
+			if err := a.Apply(context.Background(), op); err != nil {
+				t.Fatalf("Apply: %v", err)
+			}
+			if len(gets) != 1 {
+				t.Fatalf("got %d GETs, want 1 (no retry on the suppression GET)", len(gets))
+			}
+			if len(writes) != 1 || writes[0].Method != http.MethodPost {
+				t.Fatalf("writes = %+v, want one POST (fail open)", writes)
+			}
+		})
+	}
+}
+
+func TestApply_SuppressNetworkErrorFailsOpen(t *testing.T) {
+	// GETs go to a dead server; writes go to the live one. Simulated by an
+	// applier whose GET target is closed immediately: instead, point the whole
+	// applier at a server that hard-closes GET connections.
+	var writes []recordedRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				t.Error("server does not support hijacking")
+				return
+			}
+			conn, _, _ := hj.Hijack()
+			_ = conn.Close() // abort mid-response → network error on the GET
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		writes = append(writes, recordedRequest{Method: r.Method, Path: r.URL.EscapedPath(), Body: string(body)})
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
+	a, err := New(Config{
+		BaseURL:   srv.URL,
+		Semantics: testSem,
+		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	op := Operation{
+		Method: http.MethodPut, Path: ShellPath("urn:x:1"), Body: []byte(suppressShellCanonical),
+		ChangeKind: ChangeUpdated, EntityKind: EntityShell, ID: "urn:x:1",
+	}
+	if err := a.Apply(context.Background(), op); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if len(writes) != 1 || writes[0].Method != http.MethodPut {
+		t.Fatalf("writes = %+v, want one PUT (fail open on GET network error)", writes)
+	}
+}
+
+func TestApply_SuppressDisabledDoesNoGet(t *testing.T) {
+	var reqs []recordedRequest
+	a, _ := newApplier(t, []int{http.StatusOK}, &reqs) // suppression disabled
+	op := Operation{
+		Method: http.MethodPut, Path: ShellPath("urn:x:1"), Body: []byte(suppressShellCanonical),
+		ChangeKind: ChangeUpdated, EntityKind: EntityShell, ID: "urn:x:1",
+	}
+	if err := a.Apply(context.Background(), op); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if len(reqs) != 1 || reqs[0].Method != http.MethodPut {
+		t.Fatalf("reqs = %+v, want exactly one PUT and no GET", reqs)
+	}
+}
+
+func TestApply_DeleteDoesNoGet(t *testing.T) {
+	var writes []recordedRequest
+	var gets []string
+	a := newSuppressApplier(t, http.StatusOK, suppressShellReordered, &writes, &gets)
+	op := Operation{
+		Method: http.MethodDelete, Path: ShellPath("urn:x:1"),
+		ChangeKind: ChangeDeleted, EntityKind: EntityShell, ID: "urn:x:1",
+	}
+	if err := a.Apply(context.Background(), op); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if len(gets) != 0 {
+		t.Fatalf("gets = %v, want none for a delete", gets)
+	}
+	if len(writes) != 1 || writes[0].Method != http.MethodDelete {
+		t.Fatalf("writes = %+v, want one DELETE", writes)
+	}
+}
+
+func TestLoadSuppressNoop(t *testing.T) {
+	t.Setenv("APPLY_BASYX_SUPPRESS_NOOP", "")
+	if v, err := LoadSuppressNoop(); err != nil || v != DefaultSuppressNoop {
+		t.Fatalf("unset: got %v, %v", v, err)
+	}
+	t.Setenv("APPLY_BASYX_SUPPRESS_NOOP", "false")
+	if v, err := LoadSuppressNoop(); err != nil || v {
+		t.Fatalf("false: got %v, %v", v, err)
+	}
+	t.Setenv("APPLY_BASYX_SUPPRESS_NOOP", "true")
+	if v, err := LoadSuppressNoop(); err != nil || !v {
+		t.Fatalf("true: got %v, %v", v, err)
+	}
+	t.Setenv("APPLY_BASYX_SUPPRESS_NOOP", "nope")
+	if _, err := LoadSuppressNoop(); err == nil {
+		t.Fatal("invalid value: want error")
 	}
 }
 
