@@ -342,3 +342,16 @@ func TestLoadQoS(t *testing.T) {
 		})
 	}
 }
+
+// PublishTo publishes to the given topic instead of the configured default.
+func TestPublishToOverridesTopic(t *testing.T) {
+	fake := &fakePublisher{}
+	p := testPublisher(fake, jsonEncoder, 1)
+
+	if err := p.PublishTo(context.Background(), "bee/topic", sampleEvent()); err != nil {
+		t.Fatalf("PublishTo: %v", err)
+	}
+	if got := fake.calls[0].topic; got != "bee/topic" {
+		t.Errorf("published to topic %q, want %q", got, "bee/topic")
+	}
+}

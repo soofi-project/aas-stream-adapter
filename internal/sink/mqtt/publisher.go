@@ -227,6 +227,18 @@ func (p *Publisher) Name() string { return SinkName + ":" + p.topic }
 // honoring ctx cancellation. A non-nil error means the event was not accepted
 // and the caller must not advance the checkpoint.
 func (p *Publisher) Publish(ctx context.Context, ev event.Event) error {
+	return p.publish(ctx, p.topic, ev)
+}
+
+// PublishTo implements mirror.TopicPublisher: like Publish, but to topic
+// instead of the configured default topic. MQTT topics are created implicitly
+// on first publish, so routed topics need no provisioning.
+func (p *Publisher) PublishTo(ctx context.Context, topic string, ev event.Event) error {
+	return p.publish(ctx, topic, ev)
+}
+
+// publish is the shared encode-and-publish path of Publish and PublishTo.
+func (p *Publisher) publish(ctx context.Context, topic string, ev event.Event) error {
 	payload, err := event.ToIDTAPayload(ev, p.sem)
 	if err != nil {
 		return fmt.Errorf("mqtt: map event: %w", err)
@@ -236,18 +248,18 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event) error {
 		return fmt.Errorf("mqtt: encode payload: %w", err)
 	}
 
-	tok := p.pub.Publish(p.topic, p.qos, false, data)
+	tok := p.pub.Publish(topic, p.qos, false, data)
 	// Paho's Token has no context hook; wait on its Done channel and select
 	// on ctx so a shutdown signal aborts the wait. The token still completes
 	// later (on ack or on Disconnect), so no goroutine leaks past Close.
 	select {
 	case <-tok.Done():
 		if err := tok.Error(); err != nil {
-			return fmt.Errorf("mqtt: publish to topic %q: %w", p.topic, err)
+			return fmt.Errorf("mqtt: publish to topic %q: %w", topic, err)
 		}
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("mqtt: publish to topic %q: %w", p.topic, ctx.Err())
+		return fmt.Errorf("mqtt: publish to topic %q: %w", topic, ctx.Err())
 	}
 }
 
@@ -331,6 +343,6 @@ func jsonBlobEncoder(p event.IDTAEventPayload) ([]byte, error) {
 
 // Compile-time assertions.
 var (
-	_ mirror.Publisher = (*Publisher)(nil)
-	_ mqttPublisher    = (paho.Client)(nil)
+	_ mirror.TopicPublisher = (*Publisher)(nil)
+	_ mqttPublisher         = (paho.Client)(nil)
 )

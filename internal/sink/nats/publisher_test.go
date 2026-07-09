@@ -240,3 +240,16 @@ func TestNewRejectsUnknownEncoding(t *testing.T) {
 		t.Fatalf("expected unknown-encoding error, got %v", err)
 	}
 }
+
+// PublishTo publishes to the given subject instead of the configured default.
+func TestPublishToOverridesSubject(t *testing.T) {
+	fake := &fakeJSPublisher{}
+	p := testPublisher(fake)
+
+	if err := p.PublishTo(context.Background(), "bee.topic", sampleEvent()); err != nil {
+		t.Fatalf("PublishTo: %v", err)
+	}
+	if got := fake.calls[0].subj; got != "bee.topic" {
+		t.Errorf("published to subject %q, want %q", got, "bee.topic")
+	}
+}

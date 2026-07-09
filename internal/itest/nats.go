@@ -19,9 +19,10 @@ import (
 func StartNATS(ctx context.Context, t *testing.T) string {
 	t.Helper()
 
-	container, err := tcnats.Run(ctx, "nats:2.10",
-		tcnats.WithArgument("js", ""),
-	)
+	// The tcnats module already starts the server with "-DV -js" (JetStream
+	// enabled); do NOT add WithArgument("js", "") on top — it appends a bare
+	// empty argument that nats-server rejects with "unrecognized command".
+	container, err := tcnats.Run(ctx, "nats:2.10")
 	if err != nil {
 		t.Fatalf("itest: start nats: %v", err)
 	}

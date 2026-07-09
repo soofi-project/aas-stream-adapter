@@ -74,21 +74,53 @@ type Publisher interface {
 	Close() error
 }
 
+// TopicPublisher is an optional extension of Publisher for sinks that can
+// address a topic per message (Kafka topic, NATS subject, MQTT topic). The
+// pipeline uses PublishTo when a RoutedEvent carries a topic override and the
+// configured Publisher implements this interface; otherwise it falls back to
+// Publish on the sink's configured default topic.
+type TopicPublisher interface {
+	Publisher
+
+	// PublishTo behaves like Publish but publishes to topic instead of the
+	// sink's configured default topic.
+	PublishTo(ctx context.Context, topic string, ev event.Event) error
+}
+
+// RoutedEvent is one outgoing event produced by a Router, together with its
+// resolved destination.
+type RoutedEvent struct {
+	Event event.Event
+
+	// Topic overrides the sink's configured default topic; "" keeps the
+	// default. Resolved from the subscribing BasicEventElement's messageTopic
+	// by model-driven routers; always "" for the passthrough mirror.
+	Topic string
+
+	// BrokerRef is the resolved messageBroker reference of the subscribing
+	// BasicEventElement; "" means "the default sink". Informational until a
+	// multi-sink registry exists: today there is exactly one configured sink,
+	// and an unmapped reference is published to it (with a router-side
+	// warning) rather than dropped.
+	BrokerRef string
+}
+
 // Router is the routing-policy seam between the source and the publisher. For
 // each observed event it returns the outgoing events to publish, in publish
 // order: an empty slice drops the event, a single element passes it through,
 // and multiple elements expand one observed change into several.
 //
 // The mirror (cmd/adapter) uses a PassthroughRouter that emits every event
-// unchanged; a BasicEventElement-driven router (cmd/bridge) filters and/or
-// expands events based on the AAS model (#98, #100). Both flavours share the
-// identical source/publisher plumbing — only the Router policy differs (see
-// the development notes "Architecture & Project Split").
+// unchanged to the default destination; a BasicEventElement-driven router
+// (cmd/bridge) filters events based on the AAS model and resolves each match's
+// destination from the subscribing BasicEventElement (#98, #100). Both
+// flavours share the identical source/publisher plumbing — only the Router
+// policy differs (see the development notes "Architecture & Project Split").
 type Router interface {
 	// Route derives the outgoing events for ev. They are published in order
 	// before the source checkpoint advances, so an expanded change keeps
 	// at-least-once delivery of every element while still checkpointing once.
-	Route(ctx context.Context, ev event.Event) ([]event.Event, error)
+	Route(ctx context.Context, ev event.Event) ([]RoutedEvent, error)
 }
 
 // CheckpointStore persists the last successfully published stream position, in
