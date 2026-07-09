@@ -187,6 +187,23 @@ func (p *Publisher) EnsureStream(ctx context.Context) error {
 	return nil
 }
 
+// EnsureSubjectStream creates or updates a JetStream stream covering subject —
+// the routed-destination counterpart of EnsureStream. The bridge calls it
+// before the first PublishTo on a routed subject (BasicEventElement
+// messageTopic), since JetStream only acknowledges publishes on subjects an
+// existing stream matches. Idempotent per subject; the stream name is derived
+// the same way as the default stream's.
+func (p *Publisher) EnsureSubjectStream(ctx context.Context, subject string) error {
+	_, err := p.js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
+		Name:     defaultStream(subject),
+		Subjects: []string{subject},
+	})
+	if err != nil {
+		return fmt.Errorf("nats: ensure stream for routed subject %q: %w", subject, err)
+	}
+	return nil
+}
+
 // Close drains the NATS connection (flushes pending messages before
 // disconnecting) and releases all resources.
 func (p *Publisher) Close() error {

@@ -32,10 +32,14 @@ resolve_sink() {
 
 usage() {
   cat <<EOF
-Usage: ${0##*/} [--source SOURCE]... [--sink SINK]...
+Usage: ${0##*/} [--source SOURCE]... [--sink SINK]... [--bridge]
 
 At least one --source or --sink is required. Both flags may be repeated to
 start multiple profiles in parallel.
+
+--bridge additionally starts the BasicEventElement-driven event bridge
+(cmd/bridge) alongside the adapter. Currently wired for --source mongo with
+--sink nats only.
 
 Sources (each brings up the matching BaSyx V3 runtime + database):
   aas-java-mongo      aliases: java-mongo, java, mongo
@@ -49,6 +53,7 @@ Sinks:
 
 Examples:
   ${0##*/} --source mongo --sink nats
+  ${0##*/} --source mongo --sink nats --bridge
   ${0##*/} --source aas-go-postgres --sink kafka
   ${0##*/} --source mongo --sink http
   ${0##*/} --source mongo --source postgresql --sink nats --sink kafka
@@ -58,6 +63,7 @@ EOF
 
 SOURCES=()
 SINKS=()
+BRIDGE=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -80,6 +86,9 @@ while [ $# -gt 0 ]; do
         exit 1
       }
       SINKS+=("$resolved")
+      ;;
+    --bridge)
+      BRIDGE="yes"
       ;;
     -h|--help)
       usage
@@ -143,10 +152,25 @@ for src in "${SOURCES[@]}"; do
   fi
 done
 
+# Bridge overlay: BasicEventElement-driven routing alongside the adapter.
+# Only the mongo-nats combo is wired so far.
+COMPOSE_FILE_BRIDGE_NATS="$SCRIPT_DIR/docker-compose.bridge.mongo-nats.yml"
+BRIDGE_ACTIVATED=""
+if [ -n "$BRIDGE" ]; then
+  if [ "$ADAPTER_ACTIVATED" = "mongo-nats" ]; then
+    COMPOSE_FILES+=(-f "$COMPOSE_FILE_BRIDGE_NATS")
+    BRIDGE_ACTIVATED="mongo-nats"
+  else
+    echo "Error: --bridge currently requires --source mongo --sink nats" >&2
+    exit 1
+  fi
+fi
+
 echo "Starting aas-stream-adapter stack..."
 [ ${#SOURCES[@]} -gt 0 ] && echo "  Sources: ${SOURCES[*]}"
 [ ${#SINKS[@]}   -gt 0 ] && echo "  Sinks:   ${SINKS[*]}"
 [ -n "$ADAPTER_ACTIVATED" ] && echo "  Adapter: adapter-${ADAPTER_ACTIVATED} (image tag @${ADAPTER_IMAGE_VERSION})"
+[ -n "$BRIDGE_ACTIVATED" ] && echo "  Bridge:  bridge-${BRIDGE_ACTIVATED} (image tag @${ADAPTER_IMAGE_VERSION})"
 # All three overlay files define the same container names (aas-adapter-aas etc.),
 # so only one overlay can be active per invocation. When multiple sinks are
 # requested, only the first matching combo is wired; run up.sh again for the
@@ -199,6 +223,14 @@ for profile in "${SOURCES[@]}" "${SINKS[@]}"; do
       ;;
   esac
 done
+
+if [ -n "$BRIDGE_ACTIVATED" ]; then
+  echo "  [AAS Event Bridge: MongoDB -> NATS, BasicEventElement-driven]"
+  echo "    bridge-submodel:            routes to each BasicEventElement's messageTopic"
+  echo "                                (fallback subject: bridge-events)"
+  echo "    checkpoint KV bucket:       aas-stream-bridge-checkpoints"
+  echo "    index checkpoint:           volume bridge-data (/data/route-index-checkpoint)"
+fi
 
 # Not a resolved source/sink profile, so it can't be a case arm in the loop
 # above (that loop only ever sees entries from $SOURCES/$SINKS).

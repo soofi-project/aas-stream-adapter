@@ -1,0 +1,188 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"strings"
+
+	"golang.org/x/sync/errgroup"
+
+	checkpointfile "github.com/soofi-project/aas-stream-adapter/internal/checkpoint/file"
+	"github.com/soofi-project/aas-stream-adapter/internal/config"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/route"
+	mongoscanner "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/scanner"
+	"github.com/soofi-project/aas-stream-adapter/internal/wiring"
+)
+
+// defaultIndexCheckpointPath is where the route index maintainer persists its
+// change-stream position when INDEX_CHECKPOINT_PATH is not set. The path must
+// live on storage that survives restarts for the persisted position to widen
+// the replay window; the index itself is always rebuilt by a fresh scan.
+const defaultIndexCheckpointPath = "data/route-index-checkpoint"
+
+// loadIndexCheckpointPath reads INDEX_CHECKPOINT_PATH, falling back to
+// defaultIndexCheckpointPath when unset or blank.
+func loadIndexCheckpointPath() string {
+	if p := strings.TrimSpace(os.Getenv("INDEX_CHECKPOINT_PATH")); p != "" {
+		return p
+	}
+	return defaultIndexCheckpointPath
+}
+
+// validateBridgeConfig checks the constraints the bridge adds on top of the
+// shared configuration: only the constellation the BasicEventElement routing
+// tier supports so far is accepted, everything else fails fast at startup.
+func validateBridgeConfig(cfg *config.Config) error {
+	// The maintainer's scan-then-stream startup needs a scanner whose resume
+	// token seeds the source's change stream. Only the MongoDB scanner produces
+	// such a token today; the PostgreSQL scanner's streaming tier has not
+	// landed (#37).
+	if cfg.Source.Type != config.SourceMongoDB {
+		return fmt.Errorf("bridge: SOURCE_TYPE %q is not supported yet (only mongodb)", cfg.Source.Type)
+	}
+	// BasicEventElement subscriptions refer to submodels; AAS and
+	// ConceptDescription events are never routable, so watching those
+	// collections would only ever drop.
+	if cfg.Source.Entity != config.EntitySubmodel {
+		return fmt.Errorf("bridge: SOURCE_ENTITY must be submodel (got %q) — BasicEventElement routing only applies to submodel events", cfg.Source.Entity)
+	}
+	// The bridge runs the durable, checkpointed mirror pipeline with a routing
+	// policy; the HTTP sink is a fire-and-forget eventing transport without a
+	// checkpoint store and without per-message topic addressing.
+	if cfg.Sink.Type == config.SinkHTTP {
+		return fmt.Errorf("bridge: SINK_TYPE http is not supported (the bridge needs a broker sink with checkpoints and topic addressing)")
+	}
+	return nil
+}
+
+// run is the composition root of the bridge: it builds the route index
+// maintainer (scanner + dedicated submodel change stream + file checkpoint)
+// and the routing pipeline (submodel source + BasicEventElementRouter +
+// publisher + broker checkpoint store), starts the maintainer, waits until the
+// index is built, then drives the pipeline until ctx is cancelled or either
+// component fails.
+//
+// It returns the first construction or runtime error so main can exit non-zero
+// and let the orchestrator restart the process: the pipeline resumes from its
+// broker checkpoint, the maintainer rescans and rebuilds the index.
+func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
+	if err := validateBridgeConfig(cfg); err != nil {
+		return err
+	}
+
+	// Pipeline source: the change stream whose events are routed and published.
+	source, err := wiring.NewSource(ctx, cfg.Source, logger)
+	if err != nil {
+		return fmt.Errorf("build source: %w", err)
+	}
+	if c, ok := source.(io.Closer); ok {
+		defer c.Close()
+	}
+
+	// Maintainer source: a second, independent consumer of the same submodel
+	// change stream that keeps the index current. It has its own checkpoint
+	// (file-based) and its own stream position, so it must not share the
+	// pipeline's adapter instance (Start is one-shot per adapter).
+	maintSource, err := wiring.NewSource(ctx, cfg.Source, logger)
+	if err != nil {
+		return fmt.Errorf("build maintainer source: %w", err)
+	}
+	if c, ok := maintSource.(io.Closer); ok {
+		defer c.Close()
+	}
+
+	scanner, err := mongoscanner.New(ctx, mongoscanner.Config{
+		URI:            cfg.Source.URI,
+		DatabaseName:   cfg.Source.Database,
+		CollectionName: cfg.Source.Collection,
+		Logger:         logger,
+	})
+	if err != nil {
+		return fmt.Errorf("build scanner: %w", err)
+	}
+
+	indexCheckpointPath := loadIndexCheckpointPath()
+	indexStore, err := checkpointfile.New(indexCheckpointPath)
+	if err != nil {
+		return fmt.Errorf("build index checkpoint store: %w", err)
+	}
+
+	index := route.NewIndex()
+	maintainer, err := route.NewMaintainer(route.MaintainerConfig{
+		Scanner: scanner,
+		Source:  maintSource,
+		Store:   indexStore,
+		Index:   index,
+		Logger:  logger,
+	})
+	if err != nil {
+		return fmt.Errorf("build maintainer: %w", err)
+	}
+
+	publisher, err := wiring.NewPublisher(ctx, cfg.Sink, cfg.Encoding, logger)
+	if err != nil {
+		return fmt.Errorf("build publisher: %w", err)
+	}
+	defer publisher.Close()
+
+	// Routed destinations (BasicEventElement messageTopics) are dynamic, so
+	// per-destination provisioning happens lazily on first publish rather than
+	// at startup (see provisioningPublisher).
+	pipelinePublisher := wrapPublisher(publisher, logger)
+
+	store, err := wiring.NewCheckpointStore(ctx, cfg.Checkpoint, cfg.Sink, source.Name(), logger)
+	if err != nil {
+		return fmt.Errorf("build checkpoint store: %w", err)
+	}
+	defer store.Close()
+
+	wiring.Provision(ctx, store, publisher, logger)
+
+	logger.Info("bridge starting",
+		"source", source.Name(),
+		"sink", publisher.Name(),
+		"source_type", string(cfg.Source.Type),
+		"source_entity", string(cfg.Source.Entity),
+		"sink_type", string(cfg.Sink.Type),
+		"encoding", string(cfg.Encoding),
+		"index_checkpoint_path", indexCheckpointPath,
+	)
+
+	// Maintainer and pipeline share one errgroup: if either fails, gctx is
+	// cancelled and the other drains, so the process exits as a unit and the
+	// orchestrator restarts both together.
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		if err := maintainer.Run(gctx); err != nil {
+			return fmt.Errorf("index maintainer: %w", err)
+		}
+		return nil
+	})
+
+	// Routing before the index is built would silently drop every event, so
+	// the pipeline only starts once the scan-built index is live.
+	select {
+	case <-maintainer.Ready():
+	case <-gctx.Done():
+		err := g.Wait()
+		logger.Error("bridge stopped before index was ready", "error", err)
+		return err
+	}
+	logger.Info("route index ready", "registrations", index.Size())
+
+	g.Go(func() error {
+		router := &route.BasicEventElementRouter{Index: index, Log: logger}
+		return mirror.Run(gctx, source, router, pipelinePublisher, store)
+	})
+
+	if err := g.Wait(); err != nil {
+		logger.Error("bridge stopped with error", "error", err)
+		return err
+	}
+	logger.Info("bridge stopped cleanly")
+	return nil
+}

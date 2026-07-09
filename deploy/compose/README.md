@@ -23,6 +23,9 @@ combined via the [`up.sh`](up.sh) wrapper.
 # PostgreSQL + BaSyx Go Components → Kafka
 ./up.sh --source postgresql --sink kafka
 
+# MongoDB + BaSyx Java V2 → NATS, plus the BasicEventElement-driven bridge
+./up.sh --source mongo --sink nats --bridge
+
 # Stop everything
 ./down.sh
 
@@ -136,6 +139,11 @@ overlay is included. `up.sh` selects the right overlay automatically.
 | `aas-java-mongo` | `mqtt`  | `docker-compose.adapter.mongo-mqtt.yml`   | ready  |
 | `aas-java-mongo` | `http`  | `docker-compose.adapter.mongo-http.yml`   | ready  |
 
+The **bridge** overlay (`docker-compose.bridge.mongo-nats.yml`, see
+[Bridge](#bridge-basiceventelement-driven)) is additive: it defines its own
+service names, so it stacks on top of an adapter overlay instead of replacing
+it.
+
 The `mongo-http` overlay is the odd one out: besides the three adapters it also
 bundles the `http-echo` receiver (the POST target), and the adapters run the
 **eventing** path (fire-and-forget, no checkpoint) rather than the mirror path.
@@ -157,6 +165,32 @@ Adapter environment variables (set in the overlay files):
 | `CHECKPOINT_TYPE`  | Checkpoint backend (defaults to `SINK_TYPE`; **not set for `http`** — eventing has no checkpoint) |
 | `CHECKPOINT_TOPIC` | Checkpoint topic/bucket prefix (broker default when empty) |
 | `LOG_LEVEL`        | Log verbosity: `debug`, `info`, `warn`, `error`  |
+
+## Bridge (BasicEventElement-driven)
+
+`cmd/bridge` is the model-driven counterpart to the adapter: instead of
+mirroring every change, it publishes only what a `BasicEventElement` in a
+submodel subscribes to, addressed at the `messageTopic` the element declares.
+Its overlay (`docker-compose.bridge.mongo-nats.yml`) adds a single
+`bridge-submodel` service and can be combined with the adapter overlay — the
+service/container names are distinct:
+
+```sh
+./up.sh --source mongo --sink nats --bridge
+```
+
+The bridge understands the same environment variables as the adapter
+(`SOURCE_ENTITY` must be `submodel`; `SINK_TOPIC` is only the fallback for
+registrations without a `messageTopic`), plus:
+
+| Variable                | Description                                          |
+|-------------------------|------------------------------------------------------|
+| `INDEX_CHECKPOINT_PATH` | File path where the route-index maintainer persists its change-stream position (default `data/route-index-checkpoint`; the overlay mounts the `bridge-data` volume at `/data`) |
+
+The overlay pins `CHECKPOINT_TOPIC` to `aas-stream-bridge-checkpoints` so the
+bridge's pipeline checkpoint never collides with `adapter-submodel`'s (both
+share the source name `mongodb-submodel` and would otherwise use the same key
+in the shared default bucket).
 
 ## File layout
 
