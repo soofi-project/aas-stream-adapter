@@ -117,3 +117,62 @@ func SubmodelWithBEEDoc(t *testing.T, submodelID, observedIDShort, topic string)
 		{Key: "_class", Value: springClass + "DefaultSubmodel"},
 	}
 }
+
+// SubmodelWithNestedBEEDoc builds a BaSyx-Java-shaped submodel document whose
+// only BasicEventElement is nested inside a SubmodelElementCollection's `value`
+// array — the shape the pre-#101 scanner missed (its aggregation unwound only
+// top-level submodelElements). The BEE observes the top-level property
+// observedIDShort and publishes to topic; the wrapping SMC is named "Container".
+//
+// This mirrors the shape route.DiscoverFromSubmodel has always handled (via
+// sm.Descend); the scanner integration test uses it to prove the startup scan
+// now agrees (#101).
+func SubmodelWithNestedBEEDoc(t *testing.T, submodelID, observedIDShort, topic string) bson.D {
+	t.Helper()
+
+	container := func(idShort string, value bson.A) bson.D {
+		return bson.D{
+			{Key: "_class", Value: springClass + "DefaultSubmodelElementCollection"},
+			{Key: "idShort", Value: idShort},
+			{Key: "value", Value: value},
+		}
+	}
+	bee := bson.D{
+		{Key: "_class", Value: springClass + "DefaultBasicEventElement"},
+		{Key: "idShort", Value: "Event_" + observedIDShort},
+		{Key: "direction", Value: "OUTPUT"},
+		{Key: "state", Value: "ON"},
+		{Key: "messageTopic", Value: topic},
+		{Key: "observed", Value: bson.D{
+			{Key: "_class", Value: springClass + "DefaultReference"},
+			{Key: "type", Value: "MODEL_REFERENCE"},
+			{Key: "keys", Value: bson.A{
+				bson.D{
+					{Key: "_class", Value: springClass + "DefaultKey"},
+					{Key: "type", Value: "SUBMODEL"},
+					{Key: "value", Value: submodelID},
+				},
+				bson.D{
+					{Key: "_class", Value: springClass + "DefaultKey"},
+					{Key: "type", Value: "PROPERTY"},
+					{Key: "value", Value: observedIDShort},
+				},
+			}},
+		}},
+	}
+
+	return bson.D{
+		{Key: "_id", Value: submodelID},
+		{Key: "idShort", Value: "TestSubmodel"},
+		{Key: "submodelElements", Value: bson.A{
+			bson.D{
+				{Key: "_class", Value: springClass + "DefaultProperty"},
+				{Key: "idShort", Value: observedIDShort},
+				{Key: "valueType", Value: "INT"},
+				{Key: "value", Value: "21"},
+			},
+			container("Container", bson.A{bee}),
+		}},
+		{Key: "_class", Value: springClass + "DefaultSubmodel"},
+	}
+}
