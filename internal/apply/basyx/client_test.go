@@ -140,6 +140,99 @@ func TestApply_Sentinels(t *testing.T) {
 	}
 }
 
+func TestApply_CreateConflictFallsBackToPut(t *testing.T) {
+	tests := []struct {
+		entity  string
+		wantPut string
+	}{
+		{EntityShell, ShellPath("urn:x:1")},
+		{EntitySubmodel, SubmodelPath("urn:x:1")},
+		{EntityConceptDescription, ConceptDescriptionPath("urn:x:1")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.entity, func(t *testing.T) {
+			var reqs []recordedRequest
+			a, _ := newApplier(t, []int{http.StatusConflict, http.StatusNoContent}, &reqs)
+			op := Operation{
+				Method: http.MethodPost, Path: "/whatever", Body: []byte(`{"id":"urn:x:1"}`),
+				ChangeKind: ChangeCreated, EntityKind: tt.entity, ID: "urn:x:1",
+			}
+			if err := a.Apply(context.Background(), op); err != nil {
+				t.Fatalf("Apply: %v", err)
+			}
+			if len(reqs) != 2 {
+				t.Fatalf("got %d requests, want 2 (POST then PUT)", len(reqs))
+			}
+			if reqs[1].Method != http.MethodPut || reqs[1].Path != tt.wantPut {
+				t.Errorf("fallback = %s %s, want PUT %s", reqs[1].Method, reqs[1].Path, tt.wantPut)
+			}
+			if reqs[1].Body != string(op.Body) {
+				t.Errorf("fallback body = %q, want %q", reqs[1].Body, op.Body)
+			}
+		})
+	}
+}
+
+func TestApply_CreateConflictFallbackFailurePropagates(t *testing.T) {
+	var reqs []recordedRequest
+	a, _ := newApplier(t, []int{http.StatusConflict, http.StatusBadRequest}, &reqs)
+	op := Operation{
+		Method: http.MethodPost, Path: ShellsCollection, Body: []byte(`{"id":"urn:x:1"}`),
+		ChangeKind: ChangeCreated, EntityKind: EntityShell, ID: "urn:x:1",
+	}
+	err := a.Apply(context.Background(), op)
+	var se *StatusError
+	if !errors.As(err, &se) || se.Status != http.StatusBadRequest {
+		t.Fatalf("err = %v, want *StatusError with 400 from the PUT fallback", err)
+	}
+	if len(reqs) != 2 {
+		t.Fatalf("got %d requests, want 2", len(reqs))
+	}
+}
+
+func TestApply_DeleteNotFoundIsSuccess(t *testing.T) {
+	var reqs []recordedRequest
+	a, _ := newApplier(t, []int{http.StatusNotFound}, &reqs)
+	op := Operation{
+		Method: http.MethodDelete, Path: SubmodelPath("urn:sm:1"),
+		ChangeKind: ChangeDeleted, EntityKind: EntitySubmodel, ID: "urn:sm:1",
+	}
+	if err := a.Apply(context.Background(), op); err != nil {
+		t.Fatalf("Apply: replayed delete must be nil, got %v", err)
+	}
+	if len(reqs) != 1 {
+		t.Fatalf("got %d requests, want 1", len(reqs))
+	}
+}
+
+func TestApply_UpdateNotFoundIsDropped(t *testing.T) {
+	tests := []struct {
+		name string
+		op   Operation
+	}{
+		{"entity update after delete", Operation{
+			Method: http.MethodPut, Path: ShellPath("urn:x:1"), Body: []byte(`{}`),
+			ChangeKind: ChangeUpdated, EntityKind: EntityShell, ID: "urn:x:1",
+		}},
+		{"sme upsert with missing parent", Operation{
+			Method: http.MethodPut, Path: SubmodelElementPath("urn:sm:1", "temp"), Body: []byte(`{}`),
+			ChangeKind: ChangeCreated, EntityKind: EntitySubmodelElement, ID: "urn:sm:1/temp",
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var reqs []recordedRequest
+			a, _ := newApplier(t, []int{http.StatusNotFound}, &reqs)
+			if err := a.Apply(context.Background(), tt.op); err != nil {
+				t.Fatalf("Apply: 404 on %s must be dropped (nil), got %v", tt.op.ChangeKind, err)
+			}
+			if len(reqs) != 1 {
+				t.Fatalf("got %d requests, want 1", len(reqs))
+			}
+		})
+	}
+}
+
 func TestApply_ContextCancelDuringBackoff(t *testing.T) {
 	var reqs []recordedRequest
 	a, _ := newApplier(t, []int{http.StatusInternalServerError}, &reqs)

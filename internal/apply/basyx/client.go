@@ -174,26 +174,86 @@ func (a *Applier) Publish(ctx context.Context, ev event.Event) error {
 // network error or a 429/5xx response is retried with exponential backoff up
 // to MaxAttempts; any other non-2xx status is a permanent *StatusError (409
 // and 404 match ErrConflict/ErrNotFound via errors.Is).
+//
+// For ops carrying a ChangeKind (i.e. everything mapped from an IDTA event),
+// Apply is idempotent under at-least-once replay (#81):
+//
+//   - created + 409: the resource already exists (replay, or a POST whose
+//     response was lost) — the create is reissued as a PUT upsert on the
+//     resource path.
+//   - deleted + 404: already deleted — success.
+//   - created/updated + 404: the target is gone (a later delete was already
+//     applied, or the create never arrived) — logged and dropped so the
+//     checkpoint advances. No create-fallback: SME events carry only the
+//     idShortPath, not the parent structure, and recreating would resurrect
+//     deleted entities.
+//
+// Ops without a ChangeKind keep strict semantics.
 func (a *Applier) Apply(ctx context.Context, op Operation) error {
-	url := a.baseURL + op.Path
+	err := a.attempt(ctx, op.Method, op.Path, op.Body)
+	if err == nil || op.ChangeKind == "" {
+		return err
+	}
+
+	switch {
+	case op.ChangeKind == ChangeCreated && op.Method == http.MethodPost && errors.Is(err, ErrConflict):
+		path, ok := resourcePath(op.EntityKind, op.ID)
+		if !ok {
+			return err
+		}
+		a.log.Info("basyx apply: create conflict, falling back to PUT upsert",
+			"entity", op.EntityKind, "id", op.ID)
+		return a.attempt(ctx, http.MethodPut, path, op.Body)
+	case op.ChangeKind == ChangeDeleted && errors.Is(err, ErrNotFound):
+		a.log.Debug("basyx apply: delete of absent resource, treating as success",
+			"entity", op.EntityKind, "id", op.ID)
+		return nil
+	case errors.Is(err, ErrNotFound): // created (SME upsert PUT) or updated
+		a.log.Warn("basyx apply: target gone, dropping event",
+			"change", op.ChangeKind, "entity", op.EntityKind, "id", op.ID)
+		return nil
+	}
+	return err
+}
+
+// resourcePath returns the id-addressed resource path for the PUT-upsert
+// fallback of a conflicting create. SubmodelElements never take this route:
+// their creates are already PUTs.
+func resourcePath(entityKind, id string) (string, bool) {
+	switch entityKind {
+	case EntityShell:
+		return ShellPath(id), true
+	case EntitySubmodel:
+		return SubmodelPath(id), true
+	case EntityConceptDescription:
+		return ConceptDescriptionPath(id), true
+	}
+	return "", false
+}
+
+// attempt runs one operation through the retry loop: transient failures
+// (network errors, 429/5xx) back off and retry up to MaxAttempts, anything
+// else is terminal.
+func (a *Applier) attempt(ctx context.Context, method, path string, body []byte) error {
+	url := a.baseURL + path
 
 	var lastErr error
 	for attempt := 1; attempt <= a.maxAttempts; attempt++ {
 		if attempt > 1 {
 			if err := a.sleepBackoff(ctx, attempt); err != nil {
-				return fmt.Errorf("basyx: %s %s: %w", op.Method, op.Path, err)
+				return fmt.Errorf("basyx: %s %s: %w", method, path, err)
 			}
 		}
 
-		status, body, err := a.do(ctx, op.Method, url, op.Body)
+		status, respBody, err := a.do(ctx, method, url, body)
 		if err != nil {
 			// Note: a retried POST is not idempotent — if the first attempt
 			// succeeded but its response was lost, the retry yields a 409 for
-			// an event that WAS applied. #81 (idempotent apply) resolves this
-			// via the ErrConflict sentinel (409→PUT fallback).
+			// an event that WAS applied. Apply resolves this via the
+			// ErrConflict sentinel (409→PUT fallback, #81).
 			// A cancelled/expired context is terminal, not a transient failure.
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return fmt.Errorf("basyx: %s %s: %w", op.Method, op.Path, ctxErr)
+				return fmt.Errorf("basyx: %s %s: %w", method, path, ctxErr)
 			}
 			lastErr = err // network-level error → retry
 			continue
@@ -203,13 +263,13 @@ func (a *Applier) Apply(ctx context.Context, op Operation) error {
 		case status >= 200 && status < 300:
 			return nil
 		case status == http.StatusTooManyRequests || status >= 500:
-			lastErr = &StatusError{Method: op.Method, Path: op.Path, Status: status, Body: body}
+			lastErr = &StatusError{Method: method, Path: path, Status: status, Body: respBody}
 			continue
 		default:
-			return &StatusError{Method: op.Method, Path: op.Path, Status: status, Body: body}
+			return &StatusError{Method: method, Path: path, Status: status, Body: respBody}
 		}
 	}
-	return fmt.Errorf("basyx: %s %s: exhausted %d attempts: %w", op.Method, op.Path, a.maxAttempts, lastErr)
+	return fmt.Errorf("basyx: %s %s: exhausted %d attempts: %w", method, path, a.maxAttempts, lastErr)
 }
 
 // do issues a single request and returns the status code plus the beginning of
