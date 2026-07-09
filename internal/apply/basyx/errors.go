@@ -12,9 +12,10 @@ import (
 // failing, so a poison event cannot wedge the at-least-once pipeline.
 var ErrSkip = errors.New("basyx: event not mappable to an apply operation")
 
-// Sentinels matched by StatusError via errors.Is. #80 keeps strict-create
-// semantics; #81 (idempotent apply) hooks these to turn a conflicting POST
-// into a PUT and to tolerate deletes of already-absent resources.
+// Sentinels matched by StatusError via errors.Is. Apply hooks these for its
+// idempotent replay handling (#81): a conflicting POST becomes a PUT upsert,
+// deletes of already-absent resources succeed, and updates of gone targets
+// are dropped. Ops without a ChangeKind surface them as permanent errors.
 var (
 	// ErrConflict matches a 409 response (e.g. POST of an existing resource).
 	ErrConflict = errors.New("basyx: resource already exists")

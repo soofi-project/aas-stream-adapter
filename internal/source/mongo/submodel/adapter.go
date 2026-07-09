@@ -182,7 +182,11 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 				a.log.Error("mongo/submodel: change stream terminated", "error", err)
 				return
 			}
-			continue
+			// No error from Next(false) means the stream is dead (invalidate,
+			// drop, or other terminal event). Returning terminates the loop and
+			// closes the channel so the pipeline exits cleanly — an orchestrator
+			// restart will reconnect.
+			return
 		}
 
 		var raw bson.Raw

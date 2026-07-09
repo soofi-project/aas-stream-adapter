@@ -14,9 +14,23 @@ package mirror
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 )
+
+// ErrSourceTerminated is returned by Run when the source channel closed
+// unexpectedly (without ctx being cancelled), indicating the backend change
+// stream dropped. The caller should exit non-zero so the orchestrator
+// restarts the process from the last stored checkpoint.
+var ErrSourceTerminated = errors.New("source stream terminated unexpectedly")
+
+// defaultPublishTimeout limits how long each Publish (and PublishTo) call
+// is allowed to block before failing. If the broker does not acknowledge within
+// this window the pipeline returns an error and restarts, preserving
+// at-least-once delivery.
+const defaultPublishTimeout = 30 * time.Second
 
 // Checkpoint is an opaque, backend-specific position marker in a change stream
 // (MongoDB resume token, PostgreSQL LSN). The Publisher and

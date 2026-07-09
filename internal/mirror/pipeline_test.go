@@ -102,8 +102,8 @@ func TestRunResumesSourceFromLoadedCheckpoint(t *testing.T) {
 	src := &scriptedSource{}
 	store := &memStore{initial: Checkpoint("cp-T4")}
 
-	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, store); err != nil {
-		t.Fatalf("Run returned error: %v", err)
+	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, store); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 	if string(src.from) != "cp-T4" {
 		t.Errorf("source resumed from %q, want %q", string(src.from), "cp-T4")
@@ -119,8 +119,8 @@ func TestRunPublishesInOrderThenCheckpointsAfterEach(t *testing.T) {
 	pub := &recordingPublisher{}
 	store := &memStore{}
 
-	if err := Run(context.Background(), src, PassthroughRouter{}, pub, store); err != nil {
-		t.Fatalf("Run returned error: %v", err)
+	if err := Run(context.Background(), src, PassthroughRouter{}, pub, store); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 
 	wantEvents := []string{"AAS_CREATED", "AAS_UPDATED", "AAS_DELETED"}
@@ -152,12 +152,12 @@ func TestRunReturnsPublishError(t *testing.T) {
 	}
 }
 
-func TestRunReturnsNilWhenStreamEnds(t *testing.T) {
+func TestRunReturnsErrSourceTerminatedWhenStreamEndsUnexpectedly(t *testing.T) {
 	src := &scriptedSource{items: []StreamItem{
 		{Event: ev("AAS_CREATED"), Checkpoint: Checkpoint("cp-1")},
 	}}
-	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, &memStore{}); err != nil {
-		t.Errorf("Run returned %v, want nil on clean stream end", err)
+	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, &memStore{}); !errors.Is(err, ErrSourceTerminated) {
+		t.Errorf("Run error = %v, want ErrSourceTerminated", err)
 	}
 }
 
@@ -195,8 +195,8 @@ func TestRunDroppedEventsStillAdvanceCheckpoint(t *testing.T) {
 	pub := &recordingPublisher{}
 	store := &memStore{}
 
-	if err := Run(context.Background(), src, droppingRouter{}, pub, store); err != nil {
-		t.Fatalf("Run returned error: %v", err)
+	if err := Run(context.Background(), src, droppingRouter{}, pub, store); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 	if got := len(pub.published); got != 0 {
 		t.Errorf("published %d events, want 0", got)
@@ -224,8 +224,8 @@ func TestRunExpandsEventsAndCheckpointsOnce(t *testing.T) {
 	pub := &recordingPublisher{}
 	store := &memStore{}
 
-	if err := Run(context.Background(), src, expandingRouter{}, pub, store); err != nil {
-		t.Fatalf("Run returned error: %v", err)
+	if err := Run(context.Background(), src, expandingRouter{}, pub, store); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 	if got := len(pub.published); got != 2 {
 		t.Errorf("published %d events, want 2", got)
@@ -270,8 +270,8 @@ func TestRunUsesPublishToForTopicOverrides(t *testing.T) {
 	}}
 	pub := &recordingTopicPublisher{}
 
-	if err := Run(context.Background(), src, topicRouter{topic: "bee/topic"}, pub, &memStore{}); err != nil {
-		t.Fatalf("Run returned error: %v", err)
+	if err := Run(context.Background(), src, topicRouter{topic: "bee/topic"}, pub, &memStore{}); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 	if !equalStrings(pub.topics, []string{"bee/topic"}) {
 		t.Errorf("publish topics = %v, want [bee/topic]", pub.topics)
@@ -285,8 +285,8 @@ func TestRunUsesPublishForDefaultDestination(t *testing.T) {
 	}}
 	pub := &recordingTopicPublisher{}
 
-	if err := Run(context.Background(), src, PassthroughRouter{}, pub, &memStore{}); err != nil {
-		t.Fatalf("Run returned error: %v", err)
+	if err := Run(context.Background(), src, PassthroughRouter{}, pub, &memStore{}); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 	if !equalStrings(pub.topics, []string{""}) {
 		t.Errorf("publish topics = %v, want [\"\"] (default Publish)", pub.topics)
@@ -301,8 +301,8 @@ func TestRunFallsBackToPublishWithoutTopicPublisher(t *testing.T) {
 	}}
 	pub := &recordingPublisher{}
 
-	if err := Run(context.Background(), src, topicRouter{topic: "bee/topic"}, pub, &memStore{}); err != nil {
-		t.Fatalf("Run returned error: %v", err)
+	if err := Run(context.Background(), src, topicRouter{topic: "bee/topic"}, pub, &memStore{}); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 	if got := changeTypes(pub.published); !equalStrings(got, []string{"SM_UPDATED"}) {
 		t.Errorf("published = %v, want [SM_UPDATED]", got)
