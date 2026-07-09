@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -169,6 +170,12 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	case <-maintainer.Ready():
 	case <-gctx.Done():
 		err := g.Wait()
+		if ctx.Err() != nil {
+			// Root-context cancellation (SIGINT/SIGTERM during the initial
+			// scan) is a normal shutdown, not a failure.
+			logger.Info("bridge stopped during startup")
+			return nil
+		}
 		logger.Error("bridge stopped before index was ready", "error", err)
 		return err
 	}
@@ -179,7 +186,8 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		return mirror.Run(gctx, source, router, pipelinePublisher, store)
 	})
 
-	if err := g.Wait(); err != nil {
+	err = g.Wait()
+	if err != nil && !(ctx.Err() != nil && errors.Is(err, context.Canceled)) {
 		logger.Error("bridge stopped with error", "error", err)
 		return err
 	}

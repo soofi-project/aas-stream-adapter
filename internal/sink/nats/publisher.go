@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"strings"
 	"time"
@@ -191,11 +192,10 @@ func (p *Publisher) EnsureStream(ctx context.Context) error {
 // the routed-destination counterpart of EnsureStream. The bridge calls it
 // before the first PublishTo on a routed subject (BasicEventElement
 // messageTopic), since JetStream only acknowledges publishes on subjects an
-// existing stream matches. Idempotent per subject; the stream name is derived
-// the same way as the default stream's.
+// existing stream matches. Idempotent per subject.
 func (p *Publisher) EnsureSubjectStream(ctx context.Context, subject string) error {
 	_, err := p.js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
-		Name:     defaultStream(subject),
+		Name:     routedStreamName(subject),
 		Subjects: []string{subject},
 	})
 	if err != nil {
@@ -215,6 +215,28 @@ func (p *Publisher) Close() error {
 // stream identifier (no dots allowed in stream names).
 func defaultStream(subject string) string {
 	return strings.ToUpper(strings.NewReplacer(".", "-").Replace(subject))
+}
+
+// routedStreamName derives a valid, collision-free JetStream stream name for a
+// routed subject. Routed subjects come from model data (BasicEventElement
+// messageTopic), not configuration, so they may carry characters JetStream
+// forbids in stream names (e.g. "/" in MQTT-style topics) — those are replaced
+// — and two distinct subjects must never map to the same stream name (a shared
+// name would make CreateOrUpdateStream re-point the stream and break acks for
+// the earlier subject), so an FNV hash of the original subject is appended.
+func routedStreamName(subject string) string {
+	h := fnv.New32a()
+	h.Write([]byte(subject))
+
+	var b strings.Builder
+	for _, r := range strings.ToUpper(subject) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	return fmt.Sprintf("ROUTED-%s-%08X", b.String(), h.Sum32())
 }
 
 // encoderFor selects the payload encoder for enc.

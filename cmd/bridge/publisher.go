@@ -53,6 +53,8 @@ func wrapPublisher(pub mirror.Publisher, logger *slog.Logger) mirror.Publisher {
 // warning — the publish itself decides whether the destination is usable, and
 // its error is the one that stops the pipeline.
 func (p *provisioningPublisher) PublishTo(ctx context.Context, topic string, ev event.Event) error {
+	// Check-then-act is fine here: mirror.Run publishes from a single
+	// goroutine, and EnsureSubjectStream is idempotent anyway.
 	if _, done := p.provisioned.Load(topic); !done {
 		if err := p.prov.EnsureSubjectStream(ctx, topic); err != nil {
 			p.log.Warn("could not provision routed destination; publish may fail", "topic", topic, "error", err)

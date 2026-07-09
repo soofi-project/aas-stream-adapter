@@ -27,5 +27,9 @@ RUN apk add --no-cache ca-certificates && \
     adduser -D -u 10001 adapter && \
     mkdir -p /data && chown adapter /data
 USER adapter
+# Pin the bridge's index-maintainer checkpoint to the writable /data explicitly
+# (the in-binary default is a relative path and would depend on the workdir).
+# The adapter binary ignores this variable.
+ENV INDEX_CHECKPOINT_PATH=/data/route-index-checkpoint
 COPY --from=build /out/app /app
 ENTRYPOINT ["/app"]

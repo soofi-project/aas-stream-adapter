@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -50,7 +49,12 @@ func tryFindNATSMessage(url, subject string, timeout time.Duration) ([]byte, err
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	stream := strings.ToUpper(strings.NewReplacer(".", "-").Replace(subject))
+	// Routed streams carry sanitized, hash-suffixed names; resolve the stream
+	// from the subject instead of deriving the name.
+	stream, err := js.StreamNameBySubject(ctx, subject)
+	if err != nil {
+		return nil, fmt.Errorf("stream for subject %q: %w", subject, err)
+	}
 	cons, err := js.OrderedConsumer(ctx, stream, jetstream.OrderedConsumerConfig{
 		FilterSubjects: []string{subject},
 	})
@@ -80,12 +84,17 @@ func streamMessageCount(url, subject string) (uint64, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	name := strings.ToUpper(strings.NewReplacer(".", "-").Replace(subject))
-	stream, err := js.Stream(ctx, name)
+	// Routed streams carry sanitized, hash-suffixed names; resolve the stream
+	// from the subject instead of deriving the name (see tryFindNATSMessage).
+	stream, err := js.StreamNameBySubject(ctx, subject)
 	if err != nil {
 		return 0, err
 	}
-	info, err := stream.Info(ctx)
+	s, err := js.Stream(ctx, stream)
+	if err != nil {
+		return 0, err
+	}
+	info, err := s.Info(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -122,7 +131,9 @@ func TestBridgeRoutesSubscribedChanges(t *testing.T) {
 		smUnsubscribed = "https://example.com/sm/bridge-b"
 		smLive         = "https://example.com/sm/bridge-c"
 		topicA         = "bee.itest.a"
-		topicC         = "bee.itest.c"
+		// MQTT-style slash topic: model authors write these in the wild; the
+		// routed stream name must be sanitized (routedStreamName).
+		topicC = "factory/line1/pressure"
 		defaultSubject = "bridge-events-itest"
 	)
 
