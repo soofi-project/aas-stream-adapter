@@ -39,6 +39,11 @@ const (
 // StatusError.
 const maxErrorBody = 2048
 
+// maxEntityBody caps how much of a GET response body getCurrent reads for the
+// no-op comparison (#82). An entity larger than this fails the JSON parse of
+// the truncated body and falls open to a normal write.
+const maxEntityBody = 8 << 20
+
 // DefaultSuppressNoop is the default for no-op apply suppression (#82): before
 // a create/update the applier GETs the current state and skips the write when
 // it is semantically identical to the event payload, so a dual-adapter echo
@@ -281,13 +286,23 @@ func (a *Applier) shouldSuppress(ctx context.Context, op Operation) bool {
 	if !ok {
 		return false
 	}
-	return equalEntity(op.EntityKind, current, op.Body)
+	equal, err := equalEntity(op.EntityKind, current, op.Body)
+	if err != nil {
+		// Surface canonicalisation failures distinctly: a remote body the SDK
+		// rejects means suppression silently never fires, which would be
+		// indistinguishable from a genuine content mismatch at Debug level.
+		a.log.Warn("basyx apply: cannot compare states, suppression inactive (fail open)",
+			"reason", err, "entity", op.EntityKind, "id", op.ID)
+		return false
+	}
+	return equal
 }
 
-// getCurrent issues a single GET (no retries) and returns the full response
-// body. ok is false on any network error or non-2xx status (404 included).
+// getCurrent issues a single GET (no retries) and returns the response body,
+// capped at maxEntityBody. ok is false on any network error or non-2xx status
+// (404 included).
 func (a *Applier) getCurrent(ctx context.Context, path string) (body []byte, ok bool) {
-	status, respBody, err := a.do(ctx, http.MethodGet, a.baseURL+path, nil, -1)
+	status, respBody, err := a.do(ctx, http.MethodGet, a.baseURL+path, nil, maxEntityBody)
 	if err != nil || status < 200 || status >= 300 {
 		return nil, false
 	}

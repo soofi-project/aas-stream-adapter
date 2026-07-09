@@ -2,6 +2,7 @@ package basyx
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
@@ -20,24 +21,27 @@ import (
 //
 // Any parse or canonicalisation error yields false (fail open): the caller
 // then performs the write as usual, which is always safe.
-func equalEntity(entityKind string, remote, local []byte) bool {
-	r, ok := canonicalize(entityKind, remote)
-	if !ok {
-		return false
+// A non-nil error is returned when a side could not be canonicalised — the
+// caller can surface it, since a remote body the SDK rejects means suppression
+// silently never fires (indistinguishable from a genuine mismatch otherwise).
+func equalEntity(entityKind string, remote, local []byte) (bool, error) {
+	r, err := canonicalize(entityKind, remote)
+	if err != nil {
+		return false, fmt.Errorf("remote state: %w", err)
 	}
-	l, ok := canonicalize(entityKind, local)
-	if !ok {
-		return false
+	l, err := canonicalize(entityKind, local)
+	if err != nil {
+		return false, fmt.Errorf("event payload: %w", err)
 	}
-	return reflect.DeepEqual(r, l)
+	return reflect.DeepEqual(r, l), nil
 }
 
 // canonicalize unmarshals raw JSON and round-trips it through the SDK type
 // matching entityKind, returning the canonical jsonable representation.
-func canonicalize(entityKind string, raw []byte) (map[string]any, bool) {
+func canonicalize(entityKind string, raw []byte) (map[string]any, error) {
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, false
+		return nil, fmt.Errorf("unmarshal: %w", err)
 	}
 
 	var (
@@ -54,15 +58,15 @@ func canonicalize(entityKind string, raw []byte) (map[string]any, bool) {
 	case EntitySubmodelElement:
 		obj, err = jsonization.SubmodelElementFromJsonable(m)
 	default:
-		return nil, false
+		return nil, fmt.Errorf("unknown entity kind %q", entityKind)
 	}
 	if err != nil {
-		return nil, false
+		return nil, fmt.Errorf("sdk parse %s: %w", entityKind, err)
 	}
 
 	canon, err := jsonization.ToJsonable(obj)
 	if err != nil {
-		return nil, false
+		return nil, fmt.Errorf("sdk jsonize %s: %w", entityKind, err)
 	}
-	return canon, true
+	return canon, nil
 }
