@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
@@ -216,15 +217,21 @@ func snapshotFromSubmodel(sm aastypes.ISubmodel) (*submodelSnapshot, error) {
 // maintainCache updates the element-diff cache based on the event type:
 //   - SmCreated / SmUpdated with a full submodel → store snapshot
 //   - SmDeleted → evict
-//   - SME-level events → no-op (cache tracks submodel state, not element state)
+//   - SME-level events → patch the cached element (sources may emit them
+//     natively, e.g. the MongoDB pre-image expansion #86 and the PostgreSQL
+//     WAL adapter; without patching, a later SmUpdated would be diffed
+//     against a stale snapshot and re-report those element changes)
 func (r *BasicEventElementRouter) maintainCache(sme *event.SubmodelEvent, submodelID string) {
-	switch {
-	case sme.Type == event.SmDeleted:
+	switch sme.Type {
+	case event.SmDeleted:
 		r.submodelCacheMu.Lock()
 		delete(r.submodelCache, submodelID)
 		r.submodelCacheMu.Unlock()
 
-	case (sme.Type == event.SmCreated || sme.Type == event.SmUpdated) && sme.Submodel != nil:
+	case event.SmCreated, event.SmUpdated:
+		if sme.Submodel == nil {
+			return
+		}
 		snap, err := snapshotFromSubmodel(sme.Submodel)
 		if err != nil {
 			return
@@ -235,7 +242,52 @@ func (r *BasicEventElementRouter) maintainCache(sme *event.SubmodelEvent, submod
 		}
 		r.submodelCache[submodelID] = snap
 		r.submodelCacheMu.Unlock()
+
+	case event.SmeCreated, event.SmeUpdated, event.SmeDeleted:
+		r.patchCachedElement(sme, submodelID)
 	}
+}
+
+// patchCachedElement keeps an existing snapshot in sync with a native SME
+// event. The snapshot is keyed by top-level idShort, so a nested element path
+// cannot be patched — the whole snapshot is evicted instead (the next
+// SmUpdated then falls back to submodel-granular routing rather than diffing
+// against stale state). A missing snapshot stays missing: the cache is only
+// populated from full-submodel events.
+func (r *BasicEventElementRouter) patchCachedElement(sme *event.SubmodelEvent, submodelID string) {
+	path := sme.ElementIDShortPath
+	if path == "" {
+		return
+	}
+	r.submodelCacheMu.Lock()
+	defer r.submodelCacheMu.Unlock()
+	snap, ok := r.submodelCache[submodelID]
+	if !ok {
+		return
+	}
+	if strings.ContainsAny(path, "./") {
+		delete(r.submodelCache, submodelID)
+		return
+	}
+	if sme.Type == event.SmeDeleted {
+		delete(snap.elements, path)
+		return
+	}
+	if sme.Element == nil {
+		delete(r.submodelCache, submodelID)
+		return
+	}
+	m, err := jsonization.ToJsonable(sme.Element)
+	if err != nil {
+		delete(r.submodelCache, submodelID)
+		return
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		delete(r.submodelCache, submodelID)
+		return
+	}
+	snap.elements[path] = data
 }
 
 // trySMEExpansion attempts cache-based SME expansion for an SmUpdated event.

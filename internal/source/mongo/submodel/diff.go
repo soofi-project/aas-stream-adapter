@@ -121,6 +121,11 @@ func elementSnapshot(sm aastypes.ISubmodel) (map[string][]byte, error) {
 		if id == nil || *id == "" {
 			return nil, fmt.Errorf("submodel %s: element without idShort", sm.ID())
 		}
+		if _, dup := snap[*id]; dup {
+			// Spec-illegal but possible in stored data; keying by idShort
+			// would silently drop one of the duplicates, so fall back.
+			return nil, fmt.Errorf("submodel %s: duplicate element idShort %q", sm.ID(), *id)
+		}
 		m, err := jsonization.ToJsonable(el)
 		if err != nil {
 			return nil, fmt.Errorf("jsonize element %s: %w", *id, err)

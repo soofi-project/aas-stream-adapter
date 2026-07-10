@@ -450,3 +450,95 @@ func TestRoute_SMEExpansion_DeleteEvictsCache(t *testing.T) {
 		t.Errorf("Event type = %v, want SmUpdated", out[0].Event.(*event.SubmodelEvent).Type)
 	}
 }
+
+// TestRoute_SMEExpansion_NativeSmeEventPatchesCache proves that a native
+// SME-level event (emitted directly by a source, e.g. the MongoDB pre-image
+// expansion #86) keeps the element-diff cache in sync: a later SmUpdated
+// carrying the same element state must not re-report the element as changed.
+func TestRoute_SMEExpansion_NativeSmeEventPatchesCache(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(
+		mkElem("urn:sm:1", "Prop_A", "observer-a"),
+		mkElem("urn:sm:1", "", "submodel-observer"),
+	)}
+
+	// Seed cache with the old state.
+	_, _ = r.Route(context.Background(), &event.SubmodelEvent{
+		Type: event.SmCreated, Submodel: smWithTwoProperties("urn:sm:1", "Prop_A", "old", "Prop_B", "old"),
+	})
+
+	// A native SmeUpdated for Prop_A (new value) arrives from the source.
+	newSm := smWithTwoProperties("urn:sm:1", "Prop_A", "new", "Prop_B", "old")
+	_, err := r.Route(context.Background(), &event.SubmodelEvent{
+		Type:               event.SmeUpdated,
+		SubmodelID:         "urn:sm:1",
+		ElementIDShortPath: "Prop_A",
+		Element:            newSm.SubmodelElements()[0],
+	})
+	if err != nil {
+		t.Fatalf("Route native SmeUpdated: %v", err)
+	}
+
+	// A later SmUpdated with exactly the state the SME event already
+	// reported: the cache must have been patched, so no element counts as
+	// changed and the router falls back to submodel-granular SmUpdated.
+	out, err := r.Route(context.Background(), &event.SubmodelEvent{
+		Type: event.SmUpdated, Submodel: newSm,
+	})
+	if err != nil {
+		t.Fatalf("Route SmUpdated: %v", err)
+	}
+	if len(out) != 2 {
+		t.Fatalf("Routed %d events, want 2 (SmUpdated fallback via LookupSubmodel)", len(out))
+	}
+	for _, ro := range out {
+		if got := ro.Event.(*event.SubmodelEvent).Type; got != event.SmUpdated {
+			t.Errorf("Event type = %v, want SmUpdated (no spurious SME re-report)", got)
+		}
+	}
+}
+
+// TestRoute_SMEExpansion_NativeSmeDeleteEvictsElement proves that a native
+// SmeDeleted removes the element from the cached snapshot.
+func TestRoute_SMEExpansion_NativeSmeDeleteEvictsElement(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(
+		mkElem("urn:sm:1", "Prop_A", "observer-a"),
+		mkElem("urn:sm:1", "", "submodel-observer"),
+	)}
+
+	_, _ = r.Route(context.Background(), &event.SubmodelEvent{
+		Type: event.SmCreated, Submodel: smWithTwoProperties("urn:sm:1", "Prop_A", "v", "Prop_B", "v"),
+	})
+
+	// Native SmeDeleted for Prop_A.
+	_, err := r.Route(context.Background(), &event.SubmodelEvent{
+		Type:               event.SmeDeleted,
+		SubmodelID:         "urn:sm:1",
+		ElementIDShortPath: "Prop_A",
+	})
+	if err != nil {
+		t.Fatalf("Route native SmeDeleted: %v", err)
+	}
+
+	// SmUpdated with only Prop_B left: Prop_A must not be re-reported.
+	smAfter := aastypes.NewSubmodel("urn:sm:1")
+	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+	prop.SetIDShort(strptr("Prop_B"))
+	v := "v"
+	prop.SetValue(&v)
+	smAfter.SetSubmodelElements([]aastypes.ISubmodelElement{prop})
+
+	out, err := r.Route(context.Background(), &event.SubmodelEvent{
+		Type: event.SmUpdated, Submodel: smAfter,
+	})
+	if err != nil {
+		t.Fatalf("Route SmUpdated: %v", err)
+	}
+	if len(out) != 2 {
+		t.Fatalf("Routed %d events, want 2 (SmUpdated fallback via LookupSubmodel)", len(out))
+	}
+	for _, ro := range out {
+		if got := ro.Event.(*event.SubmodelEvent).Type; got != event.SmUpdated {
+			t.Errorf("Event type = %v, want SmUpdated", got)
+		}
+	}
+}

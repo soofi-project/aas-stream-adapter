@@ -54,12 +54,23 @@ func mapChangeEvents(raw bson.Raw, log *slog.Logger) ([]event.Event, error) {
 		}}, nil
 
 	case "delete":
-		// For deletes MongoDB does not provide fullDocument. We synthesise
-		// a minimal AAS carrying only the id so downstream consumers can
-		// identify which shell was removed.
+		// Deletes carry no fullDocument, but with pre-images enabled the
+		// removed document arrives as fullDocumentBeforeChange — use it so
+		// AAS_DELETED carries the full entity. Without it (or when it does
+		// not decode) we synthesise a minimal AAS carrying only the id so
+		// downstream consumers can still identify which shell was removed.
+		shell := aastypes.IAssetAdministrationShell(nil)
+		if len(ce.FullDocumentBeforeChange) > 0 {
+			if pre, err := decodeAAS(ce.FullDocumentBeforeChange); err == nil {
+				shell = pre
+			}
+		}
+		if shell == nil {
+			shell = aastypes.NewAssetAdministrationShell(ce.DocumentKey.ID, nil)
+		}
 		return []event.Event{&event.AasEvent{
 			Type:      event.AasDeleted,
-			AAS:       aastypes.NewAssetAdministrationShell(ce.DocumentKey.ID, nil),
+			AAS:       shell,
 			Timestamp: ts,
 		}}, nil
 
@@ -96,7 +107,9 @@ func tryDiff(ce cdc.ChangeEvent, post aastypes.IAssetAdministrationShell, ts tim
 	}
 	pre, err := decodeAAS(ce.FullDocumentBeforeChange)
 	if err != nil {
-		log.Debug("mongo/aas: pre-image undecodable, falling back to AAS_UPDATED",
+		// Warn (not debug): a persistently undecodable pre-image silently
+		// disables all differential events and should be discoverable.
+		log.Warn("mongo/aas: pre-image undecodable, falling back to AAS_UPDATED",
 			"aas_id", post.ID(), "error", err)
 		return nil
 	}

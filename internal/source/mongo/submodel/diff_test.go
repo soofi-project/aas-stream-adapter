@@ -183,3 +183,40 @@ func TestDiff_UndecodablePreImageFallsBack(t *testing.T) {
 		t.Errorf("Type = %v, want SmUpdated fallback", events[0].Type)
 	}
 }
+
+func TestDelete_WithPreImageCarriesFullSubmodel(t *testing.T) {
+	wallTime := time.Date(2026, 7, 10, 9, 0, 0, 0, time.UTC)
+	doc := submodelWithElements(propJSON("Temperature", "20"))
+	fix := bson.D{
+		{Key: "_id", Value: bson.D{{Key: "_data", Value: "tok"}}},
+		{Key: "operationType", Value: "delete"},
+		{Key: "fullDocumentBeforeChange", Value: bson.Raw(submodelJSONToBSONDoc(doc))},
+		{Key: "documentKey", Value: bson.D{{Key: "_id", Value: "https://example.com/sm/submodel-1"}}},
+		{Key: "wallTime", Value: wallTime},
+	}
+
+	events := mapEvents(t, fix)
+	if len(events) != 1 {
+		t.Fatalf("expected 1 event, got %d", len(events))
+	}
+	if events[0].Type != event.SmDeleted {
+		t.Errorf("Type = %v, want SmDeleted", events[0].Type)
+	}
+	if events[0].Submodel == nil || len(events[0].Submodel.SubmodelElements()) != 1 {
+		t.Error("SmDeleted should carry the full pre-image submodel including its elements")
+	}
+}
+
+func TestDiff_DuplicateIDShortFallsBack(t *testing.T) {
+	wallTime := time.Date(2026, 7, 10, 9, 0, 0, 0, time.UTC)
+	pre := submodelWithElements(propJSON("Temperature", "20"))
+	post := submodelWithElements(propJSON("Temperature", "21") + "," + propJSON("Temperature", "22"))
+
+	events := mapEvents(t, makeUpdateEventWithPreImage(pre, post, wallTime))
+	if len(events) != 1 {
+		t.Fatalf("expected 1 fallback event, got %d", len(events))
+	}
+	if events[0].Type != event.SmUpdated {
+		t.Errorf("Type = %v, want SmUpdated fallback", events[0].Type)
+	}
+}

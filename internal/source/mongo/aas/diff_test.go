@@ -201,3 +201,26 @@ func TestDiff_UndecodablePreImageFallsBack(t *testing.T) {
 		t.Errorf("Type = %v, want AasUpdated fallback", events[0].Type)
 	}
 }
+
+func TestDelete_WithPreImageCarriesFullShell(t *testing.T) {
+	wallTime := time.Date(2026, 7, 10, 9, 0, 0, 0, time.UTC)
+	doc := shellWith("Instance", "https://example.com/asset/test-1", smRefJSON("https://example.com/sm/a"))
+	fix := bson.D{
+		{Key: "_id", Value: bson.D{{Key: "_data", Value: "tok"}}},
+		{Key: "operationType", Value: "delete"},
+		{Key: "fullDocumentBeforeChange", Value: bson.Raw(shellJSONToBSONDoc(doc))},
+		{Key: "documentKey", Value: bson.D{{Key: "_id", Value: "https://example.com/aas/shell-1"}}},
+		{Key: "wallTime", Value: wallTime},
+	}
+
+	events := mapEvents(t, fix)
+	if len(events) != 1 {
+		t.Fatalf("expected 1 event, got %d", len(events))
+	}
+	if events[0].Type != event.AasDeleted {
+		t.Errorf("Type = %v, want AasDeleted", events[0].Type)
+	}
+	if events[0].AAS == nil || len(events[0].AAS.Submodels()) != 1 {
+		t.Error("AasDeleted should carry the full pre-image shell including submodel refs")
+	}
+}

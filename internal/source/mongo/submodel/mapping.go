@@ -55,12 +55,23 @@ func mapChangeEvents(raw bson.Raw, log *slog.Logger) ([]event.Event, error) {
 		}}, nil
 
 	case "delete":
-		// For deletes MongoDB does not provide fullDocument. We synthesise a
-		// minimal Submodel carrying only the id so downstream consumers can
-		// identify which submodel was removed.
+		// Deletes carry no fullDocument, but with pre-images enabled the
+		// removed document arrives as fullDocumentBeforeChange — use it so
+		// SM_DELETED carries the full entity. Without it (or when it does not
+		// decode) we synthesise a minimal Submodel carrying only the id so
+		// downstream consumers can still identify which submodel was removed.
+		sm := aastypes.ISubmodel(nil)
+		if len(ce.FullDocumentBeforeChange) > 0 {
+			if pre, err := decodeSubmodel(ce.FullDocumentBeforeChange); err == nil {
+				sm = pre
+			}
+		}
+		if sm == nil {
+			sm = aastypes.NewSubmodel(ce.DocumentKey.ID)
+		}
 		return []event.Event{&event.SubmodelEvent{
 			Type:      event.SmDeleted,
-			Submodel:  aastypes.NewSubmodel(ce.DocumentKey.ID),
+			Submodel:  sm,
 			Timestamp: ts,
 		}}, nil
 
@@ -97,7 +108,9 @@ func tryDiff(ce cdc.ChangeEvent, post aastypes.ISubmodel, ts time.Time, log *slo
 	}
 	pre, err := decodeSubmodel(ce.FullDocumentBeforeChange)
 	if err != nil {
-		log.Debug("mongo/submodel: pre-image undecodable, falling back to SM_UPDATED",
+		// Warn (not debug): a persistently undecodable pre-image silently
+		// disables all differential events and should be discoverable.
+		log.Warn("mongo/submodel: pre-image undecodable, falling back to SM_UPDATED",
 			"submodel_id", post.ID(), "error", err)
 		return nil
 	}

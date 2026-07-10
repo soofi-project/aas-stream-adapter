@@ -158,7 +158,7 @@ func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mir
 	}
 
 	ch := make(chan mirror.StreamItem)
-	go a.pump(ctx, stream, ch)
+	go a.pump(ctx, stream, ch, from)
 	return ch, nil
 }
 
@@ -179,9 +179,13 @@ func (a *Adapter) Close() error {
 // TODO: classify resumable vs fatal errors and resume the change
 // stream with the last resume token on transient failures instead of
 // terminating. For now any error from stream.Err() is treated as terminal.
-func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<- mirror.StreamItem) {
+func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<- mirror.StreamItem, from mirror.Checkpoint) {
 	defer close(ch)
 	defer stream.Close(context.Background())
+
+	// prevToken is the checkpoint carried by non-final items of a multi-event
+	// expansion (see below); it starts at the token the stream resumed from.
+	prevToken := from
 
 	for {
 		// Honor ctx cancellation between Next calls; Next also takes
@@ -220,14 +224,22 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			continue
 		}
 
-		// All events expanded from one change-stream event share its resume
-		// token: a crash mid-expansion re-emits the whole event on resume
-		// (at-least-once, #86).
+		// The pipeline stores the checkpoint after every published item, so
+		// only the LAST event of a multi-event expansion may carry this
+		// change's resume token — if every item carried it, a crash between
+		// two items would resume past the change and drop the remaining
+		// events. Non-final items carry the previous token instead, so a
+		// crash mid-expansion re-emits the whole change on resume
+		// (at-least-once, #86; same pattern as the postgres adapter).
 		resumeToken := stream.ResumeToken()
-		for _, ev := range events {
+		for i, ev := range events {
+			cp := mirror.Checkpoint(resumeToken)
+			if i < len(events)-1 {
+				cp = prevToken
+			}
 			item := mirror.StreamItem{
 				Event:      ev,
-				Checkpoint: mirror.Checkpoint(resumeToken),
+				Checkpoint: cp,
 			}
 			select {
 			case ch <- item:
@@ -235,5 +247,6 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 				return
 			}
 		}
+		prevToken = mirror.Checkpoint(resumeToken)
 	}
 }
