@@ -14,8 +14,12 @@
 //   - other (drop, invalidate, dropDatabase, rename) → ignored
 //
 // Differential events (SM_REF_ADDED / SM_REF_DELETED / ASSET_INFORMATION_SET)
-// are not yet emitted; they require pre-image diffing against the BaSyx Java
-// MongoDB document schema and are tracked in task #11 follow-up / #49.
+// are expanded from update/replace changes via change-stream pre-image
+// diffing (#86): New enables changeStreamPreAndPostImages on the collection
+// (best-effort) and Start opens the stream with fullDocumentBeforeChange, so
+// pre and post document arrive in one event and are diffed. Without a
+// pre-image the adapter falls back to whole-entity AasUpdated events. See
+// FINDINGS.md → "Differentielle Events aus MongoDB".
 package aas
 
 import (
@@ -98,9 +102,16 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 		return nil, fmt.Errorf("mongo/aas: ping: %w", err)
 	}
 
+	db := client.Database(cfg.DatabaseName)
+	// Best-effort: without pre-images the adapter still works, it just emits
+	// whole-entity AasUpdated instead of differential events (#86).
+	if err := cdc.EnablePreImages(ctx, db, cfg.CollectionName); err != nil {
+		logger.Warn("mongo/aas: could not enable change-stream pre-images; differential events disabled", "error", err)
+	}
+
 	return &Adapter{
 		client: client,
-		coll:   client.Database(cfg.DatabaseName).Collection(cfg.CollectionName),
+		coll:   db.Collection(cfg.CollectionName),
 		log:    logger,
 	}, nil
 }
@@ -121,7 +132,11 @@ func (a *Adapter) Name() string { return SourceName }
 // The returned channel is closed when ctx is cancelled or the underlying
 // change stream terminates irrecoverably.
 func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
-	opts := options.ChangeStream().SetFullDocument(options.UpdateLookup)
+	opts := options.ChangeStream().
+		SetFullDocument(options.UpdateLookup).
+		// WhenAvailable (not Required): events without a pre-image degrade to
+		// whole-entity AasUpdated instead of erroring the stream (#86).
+		SetFullDocumentBeforeChange(options.WhenAvailable)
 	if len(from) > 0 {
 		var tok any
 		if err := bson.Unmarshal(from, &tok); err != nil {
@@ -136,7 +151,7 @@ func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mir
 	}
 
 	ch := make(chan mirror.StreamItem)
-	go a.pump(ctx, stream, ch)
+	go a.pump(ctx, stream, ch, from)
 	return ch, nil
 }
 
@@ -154,12 +169,16 @@ func (a *Adapter) Close() error {
 // pump drains the change stream and forwards decoded events to ch. It
 // closes both ch and stream on exit.
 //
-// TODO(#86): classify resumable vs fatal errors and resume the change
+// TODO: classify resumable vs fatal errors and resume the change
 // stream with the last resume token on transient failures instead of
 // terminating. For now any error from stream.Err() is treated as terminal.
-func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<- mirror.StreamItem) {
+func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<- mirror.StreamItem, from mirror.Checkpoint) {
 	defer close(ch)
 	defer stream.Close(context.Background())
+
+	// prevToken is the checkpoint carried by non-final items of a multi-event
+	// expansion (see below); it starts at the token the stream resumed from.
+	prevToken := from
 
 	for {
 		// Honor ctx cancellation between Next calls; Next also takes
@@ -188,24 +207,35 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			continue
 		}
 
-		ev, err := mapChangeEvent(raw)
+		events, err := mapChangeEvents(raw, a.log)
 		if err != nil {
 			a.log.Error("mongo/aas: failed to map change-stream event, dropping it", "error", err)
 			continue
 		}
-		if ev == nil {
-			continue
-		}
 
+		// The pipeline stores the checkpoint after every published item, so
+		// only the LAST event of a multi-event expansion may carry this
+		// change's resume token — if every item carried it, a crash between
+		// two items would resume past the change and drop the remaining
+		// events. Non-final items carry the previous token instead, so a
+		// crash mid-expansion re-emits the whole change on resume
+		// (at-least-once, #86; same pattern as the postgres adapter).
 		resumeToken := stream.ResumeToken()
-		item := mirror.StreamItem{
-			Event:      ev,
-			Checkpoint: mirror.Checkpoint(resumeToken),
+		for i, ev := range events {
+			cp := mirror.Checkpoint(resumeToken)
+			if i < len(events)-1 {
+				cp = prevToken
+			}
+			item := mirror.StreamItem{
+				Event:      ev,
+				Checkpoint: cp,
+			}
+			select {
+			case ch <- item:
+			case <-ctx.Done():
+				return
+			}
 		}
-		select {
-		case ch <- item:
-		case <-ctx.Done():
-			return
-		}
+		prevToken = mirror.Checkpoint(resumeToken)
 	}
 }

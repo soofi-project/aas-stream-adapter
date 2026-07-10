@@ -93,17 +93,24 @@ func mustBSONMarshal(v any) bson.Raw {
 	return raw
 }
 
+// mapOne runs mapChangeEvents and asserts exactly one event came out.
+func mapOne(t *testing.T, raw bson.Raw) event.Event {
+	t.Helper()
+	evs, err := mapChangeEvents(raw, nil, false)
+	if err != nil {
+		t.Fatalf("mapChangeEvents returned error: %v", err)
+	}
+	if len(evs) != 1 {
+		t.Fatalf("expected exactly 1 event, got %d", len(evs))
+	}
+	return evs[0]
+}
+
 func TestMapChangeEvent_Insert(t *testing.T) {
 	wallTime := time.Date(2026, 6, 22, 10, 30, 0, 0, time.UTC)
 	raw := mustBSONMarshal(makeInsertEvent(sampleSubmodelJSON, wallTime))
 
-	ev, err := mapChangeEvent(raw)
-	if err != nil {
-		t.Fatalf("mapChangeEvent returned error: %v", err)
-	}
-	if ev == nil {
-		t.Fatal("expected non-nil event for insert")
-	}
+	ev := mapOne(t, raw)
 	smEv, ok := ev.(*event.SubmodelEvent)
 	if !ok {
 		t.Fatalf("expected *event.SubmodelEvent, got %T", ev)
@@ -130,13 +137,7 @@ func testUpdateOrReplace(t *testing.T, op string, fixture bson.D) {
 	wallTime := time.Date(2026, 6, 22, 11, 0, 0, 0, time.UTC)
 	raw := mustBSONMarshal(fixture)
 
-	ev, err := mapChangeEvent(raw)
-	if err != nil {
-		t.Fatalf("mapChangeEvent returned error for %s: %v", op, err)
-	}
-	if ev == nil {
-		t.Fatalf("expected non-nil event for %s", op)
-	}
+	ev := mapOne(t, raw)
 	smEv, ok := ev.(*event.SubmodelEvent)
 	if !ok {
 		t.Fatalf("expected *event.SubmodelEvent for %s, got %T", op, ev)
@@ -169,13 +170,7 @@ func TestMapChangeEvent_Delete(t *testing.T) {
 	wallTime := time.Date(2026, 6, 22, 12, 0, 0, 0, time.UTC)
 	raw := mustBSONMarshal(makeDeleteEvent(wallTime))
 
-	ev, err := mapChangeEvent(raw)
-	if err != nil {
-		t.Fatalf("mapChangeEvent returned error: %v", err)
-	}
-	if ev == nil {
-		t.Fatal("expected non-nil event for delete")
-	}
+	ev := mapOne(t, raw)
 	smEv, ok := ev.(*event.SubmodelEvent)
 	if !ok {
 		t.Fatalf("expected *event.SubmodelEvent, got %T", ev)
@@ -198,19 +193,19 @@ func TestMapChangeEvent_IgnoredOperations(t *testing.T) {
 	for _, op := range []string{"drop", "dropDatabase", "invalidate", "rename"} {
 		t.Run(op, func(t *testing.T) {
 			raw := mustBSONMarshal(makeIgnoredEvent(op))
-			ev, err := mapChangeEvent(raw)
+			evs, err := mapChangeEvents(raw, nil, false)
 			if err != nil {
 				t.Errorf("%s: unexpected error: %v", op, err)
 			}
-			if ev != nil {
-				t.Errorf("%s: expected nil event, got %T (%v)", op, ev, ev.ChangeType())
+			if len(evs) != 0 {
+				t.Errorf("%s: expected no events, got %d", op, len(evs))
 			}
 		})
 	}
 }
 
 func TestMapChangeEvent_InvalidBSON(t *testing.T) {
-	_, err := mapChangeEvent(bson.Raw{0x00, 0x01, 0x02})
+	_, err := mapChangeEvents(bson.Raw{0x00, 0x01, 0x02}, nil, false)
 	if err == nil {
 		t.Fatal("expected error for invalid BSON, got nil")
 	}
@@ -225,7 +220,7 @@ func TestMapChangeEvent_InsertWithEmptyFullDocument(t *testing.T) {
 	}
 	raw := mustBSONMarshal(fix)
 
-	_, err := mapChangeEvent(raw)
+	_, err := mapChangeEvents(raw, nil, false)
 	if err == nil {
 		t.Fatal("expected error for insert with empty fullDocument, got nil")
 	}

@@ -87,8 +87,10 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	// Maintainer source: a second, independent consumer of the same submodel
 	// change stream that keeps the index current. It has its own checkpoint
 	// (file-based) and its own stream position, so it must not share the
-	// pipeline's adapter instance (Start is one-shot per adapter).
-	maintSource, err := wiring.NewSource(ctx, cfg.Source, logger)
+	// pipeline's adapter instance (Start is one-shot per adapter). It runs in
+	// whole-entity mode: Index.Apply re-extracts registrations from the full
+	// submodel, so differential SME events (#86) would leave the index stale.
+	maintSource, err := wiring.NewWholeEntitySubmodelSource(ctx, cfg.Source, logger)
 	if err != nil {
 		return fmt.Errorf("build maintainer source: %w", err)
 	}

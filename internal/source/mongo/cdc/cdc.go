@@ -23,6 +23,12 @@ import (
 type ChangeEvent struct {
 	OperationType string   `bson:"operationType"`
 	FullDocument  bson.Raw `bson:"fullDocument"`
+	// FullDocumentBeforeChange carries the pre-image of the document for
+	// update/replace/delete operations. It is only populated when the change
+	// stream was opened with fullDocumentBeforeChange and the collection has
+	// changeStreamPreAndPostImages enabled (see EnablePreImages); otherwise it
+	// is empty and differential diffing is skipped for the event (#86).
+	FullDocumentBeforeChange bson.Raw `bson:"fullDocumentBeforeChange"`
 	// DocumentKey carries the _id of the affected document.
 	//
 	// BaSyx Java stores entities (AAS shells, submodels) with the entity id
@@ -31,7 +37,7 @@ type ChangeEvent struct {
 	// top-level bson.Unmarshal in DecodeChangeEvent: if the _id ever turns
 	// out to be a non-string BSON type (e.g. an ObjectID) in some deployment,
 	// that Unmarshal call fails for EVERY operation type, not just delete —
-	// the adapter would stop emitting events entirely. See #49.
+	// the adapter would stop emitting events entirely. See #86.
 	DocumentKey struct {
 		ID string `bson:"_id"`
 	} `bson:"documentKey"`
@@ -101,7 +107,7 @@ var reservedKeys = map[string]struct{}{
 //
 // The real BaSyx aas-environment contract test (#66) confirmed BaSyx persists
 // the AAS payload at the document root (no custom-field wrapping), so the
-// earlier payload-nesting concern that drove TODO(#86) does not arise.
+// earlier payload-nesting concern does not arise.
 func DecodeDocument(doc bson.Raw) (map[string]any, error) {
 	if len(doc) == 0 {
 		return nil, errors.New("fullDocument is empty")
@@ -126,7 +132,7 @@ func DecodeDocument(doc bson.Raw) (map[string]any, error) {
 // #66). Since stripReservedKeys removes _id, the Identifiable.id the AAS spec
 // and the SDK require would otherwise be lost. A non-string _id (e.g. an
 // ObjectID from a non-BaSyx writer) and an already-present "id" are left
-// untouched, so documents that already carry "id" (the #49 controlled-insert
+// untouched, so documents that already carry "id" (the #86 controlled-insert
 // fixtures) are unaffected.
 func synthesizeIDFromMongoID(m map[string]any) {
 	if _, ok := m["id"]; ok {
@@ -143,7 +149,7 @@ func synthesizeIDFromMongoID(m map[string]any) {
 // collection and the Spring _class), but the AAS Go SDK jsonization helpers
 // require it (the Referable contract, DotAAS Part 1). Each per-entity mapping
 // calls this with its own ModelType. An already-present "modelType" (e.g. the
-// #49 controlled-insert fixtures) is left untouched. See #66.
+// #86 controlled-insert fixtures) is left untouched. See #66.
 func EnsureModelType(m map[string]any, modelType string) {
 	if _, ok := m["modelType"]; !ok {
 		m["modelType"] = modelType
@@ -189,7 +195,7 @@ var modelTypeClasses = map[string]struct{}{
 //
 // The aas4j impl class name is the modelType prefixed with "Default" (e.g.
 // "…impl.DefaultProperty" → "Property"). The simple name is the segment after
-// the last '.'. A map that already has modelType (e.g. the #49 controlled-insert
+// the last '.'. A map that already has modelType (e.g. the #86 controlled-insert
 // fixtures) is left untouched. This MUST run before stripReservedKeys, which
 // removes _class.
 func synthesizeModelTypeFromClass(v any) {
@@ -317,7 +323,7 @@ func canonicalizeEnum(s string) string {
 // spec value by canonical form is replaced with that spec value; values that
 // match nothing are left untouched (no silent data loss — the SDK surfaces the
 // real error downstream). Already-canonical values map to themselves, so
-// documents from other writers (e.g. the #49 controlled-insert fixtures) are
+// documents from other writers (e.g. the #86 controlled-insert fixtures) are
 // unaffected.
 func normalizeEnums(v any) {
 	switch x := v.(type) {

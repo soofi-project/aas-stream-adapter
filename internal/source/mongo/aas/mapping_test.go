@@ -95,13 +95,7 @@ func TestMapChangeEvent_Insert(t *testing.T) {
 	wallTime := time.Date(2026, 6, 22, 10, 30, 0, 0, time.UTC)
 	raw := mustBSONMarshal(makeInsertEvent(sampleShellJSON, wallTime))
 
-	ev, err := mapChangeEvent(raw)
-	if err != nil {
-		t.Fatalf("mapChangeEvent returned error: %v", err)
-	}
-	if ev == nil {
-		t.Fatal("expected non-nil event for insert")
-	}
+	ev := mapOne(t, raw)
 	aasEv, ok := ev.(*event.AasEvent)
 	if !ok {
 		t.Fatalf("expected *event.AasEvent, got %T", ev)
@@ -128,13 +122,7 @@ func testUpdateOrReplace(t *testing.T, op string, fixture bson.D) {
 	wallTime := time.Date(2026, 6, 22, 11, 0, 0, 0, time.UTC)
 	raw := mustBSONMarshal(fixture)
 
-	ev, err := mapChangeEvent(raw)
-	if err != nil {
-		t.Fatalf("mapChangeEvent returned error for %s: %v", op, err)
-	}
-	if ev == nil {
-		t.Fatalf("expected non-nil event for %s", op)
-	}
+	ev := mapOne(t, raw)
 	aasEv, ok := ev.(*event.AasEvent)
 	if !ok {
 		t.Fatalf("expected *event.AasEvent for %s, got %T", op, ev)
@@ -167,13 +155,7 @@ func TestMapChangeEvent_Delete(t *testing.T) {
 	wallTime := time.Date(2026, 6, 22, 12, 0, 0, 0, time.UTC)
 	raw := mustBSONMarshal(makeDeleteEvent(wallTime))
 
-	ev, err := mapChangeEvent(raw)
-	if err != nil {
-		t.Fatalf("mapChangeEvent returned error: %v", err)
-	}
-	if ev == nil {
-		t.Fatal("expected non-nil event for delete")
-	}
+	ev := mapOne(t, raw)
 	aasEv, ok := ev.(*event.AasEvent)
 	if !ok {
 		t.Fatalf("expected *event.AasEvent, got %T", ev)
@@ -196,12 +178,12 @@ func TestMapChangeEvent_IgnoredOperations(t *testing.T) {
 	for _, op := range []string{"drop", "dropDatabase", "invalidate", "rename"} {
 		t.Run(op, func(t *testing.T) {
 			raw := mustBSONMarshal(makeIgnoredEvent(op))
-			ev, err := mapChangeEvent(raw)
+			evs, err := mapChangeEvents(raw, nil)
 			if err != nil {
 				t.Errorf("%s: unexpected error: %v", op, err)
 			}
-			if ev != nil {
-				t.Errorf("%s: expected nil event, got %T (%v)", op, ev, ev.ChangeType())
+			if len(evs) != 0 {
+				t.Errorf("%s: expected no events, got %d", op, len(evs))
 			}
 		})
 	}
@@ -213,10 +195,7 @@ func TestMapChangeEvent_WallTimePreferredOverClusterTime(t *testing.T) {
 	wallTime := time.Date(2026, 6, 22, 10, 30, 0, 0, time.UTC)
 	raw := mustBSONMarshal(makeInsertEvent(sampleShellJSON, wallTime))
 
-	ev, err := mapChangeEvent(raw)
-	if err != nil {
-		t.Fatalf("mapChangeEvent returned error: %v", err)
-	}
+	ev := mapOne(t, raw)
 	aasEv := ev.(*event.AasEvent)
 	if !aasEv.Timestamp.Equal(wallTime) {
 		t.Errorf("Timestamp = %v, want WallTime %v", aasEv.Timestamp, wallTime)
@@ -235,10 +214,7 @@ func TestMapChangeEvent_FallsBackToClusterTime(t *testing.T) {
 	}
 	raw := mustBSONMarshal(fix)
 
-	ev, err := mapChangeEvent(raw)
-	if err != nil {
-		t.Fatalf("mapChangeEvent returned error: %v", err)
-	}
+	ev := mapOne(t, raw)
 	aasEv := ev.(*event.AasEvent)
 	want := time.Unix(1719000000, 0).UTC()
 	if !aasEv.Timestamp.Equal(want) {
@@ -248,7 +224,7 @@ func TestMapChangeEvent_FallsBackToClusterTime(t *testing.T) {
 
 func TestMapChangeEvent_InvalidBSON(t *testing.T) {
 	// Truncated bytes are not a valid BSON document.
-	_, err := mapChangeEvent(bson.Raw{0x00, 0x01, 0x02})
+	_, err := mapChangeEvents(bson.Raw{0x00, 0x01, 0x02}, nil)
 	if err == nil {
 		t.Fatal("expected error for invalid BSON, got nil")
 	}
@@ -265,7 +241,7 @@ func TestMapChangeEvent_InsertWithEmptyFullDocument(t *testing.T) {
 	}
 	raw := mustBSONMarshal(fix)
 
-	_, err := mapChangeEvent(raw)
+	_, err := mapChangeEvents(raw, nil)
 	if err == nil {
 		t.Fatal("expected error for insert with empty fullDocument, got nil")
 	}
@@ -274,6 +250,19 @@ func TestMapChangeEvent_InsertWithEmptyFullDocument(t *testing.T) {
 // Compile-time assertion that NewAssetAdministrationShell is available in
 // the AAS Go SDK version pinned in go.mod (used in the delete branch).
 var _ aastypes.IAssetAdministrationShell = aastypes.NewAssetAdministrationShell("id", nil)
+
+// mapOne runs mapChangeEvents and asserts exactly one event came out.
+func mapOne(t *testing.T, raw bson.Raw) event.Event {
+	t.Helper()
+	evs, err := mapChangeEvents(raw, nil)
+	if err != nil {
+		t.Fatalf("mapChangeEvents returned error: %v", err)
+	}
+	if len(evs) != 1 {
+		t.Fatalf("expected exactly 1 event, got %d", len(evs))
+	}
+	return evs[0]
+}
 
 // mustBSONMarshal marshals v to BSON or panics. Test-only.
 func mustBSONMarshal(v any) bson.Raw {
