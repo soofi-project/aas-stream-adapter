@@ -1,0 +1,44 @@
+{
+  "submodels": [
+    {
+      "modelType": "Submodel",
+      "id": "urn:submodel:mir100:001:operationaldata",
+      "idShort": "MiR100OperationalData",
+      "kind": "Instance",
+      "description": [
+        {
+          "language": "en",
+          "text": "Demo submodel for the aas-stream-adapter bridge: the BasicEventElement BatteryLevelChanged subscribes to changes of the BatteryLevel property, so updates to this submodel are routed to the declared messageTopic by the BasicEventElementRouter. A BasicEventElement must live in the submodel it observes (the router indexes registrations under the containing submodel's id)."
+        }
+      ],
+      "submodelElements": [
+        {
+          "modelType": "Property",
+          "idShort": "BatteryLevel",
+          "valueType": "xs:double",
+          "value": "87.5"
+        },
+        {
+          "modelType": "BasicEventElement",
+          "idShort": "BatteryLevelChanged",
+          "observed": {
+            "type": "ModelReference",
+            "keys": [
+              {
+                "type": "Submodel",
+                "value": "urn:submodel:mir100:001:operationaldata"
+              },
+              {
+                "type": "Property",
+                "value": "BatteryLevel"
+              }
+            ]
+          },
+          "direction": "output",
+          "state": "on",
+          "messageTopic": "events/mir100/batterylevel"
+        }
+      ]
+    }
+  ]
+}

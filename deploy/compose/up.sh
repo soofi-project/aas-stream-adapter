@@ -208,7 +208,7 @@ for profile in "${SOURCES[@]}" "${SINKS[@]}"; do
     nats)
       echo "  [NATS]"
       echo "    NATS:                localhost:4222"
-      echo "    NATS monitoring:     http://localhost:8222"
+      echo "    NATS NUI web UI:     http://localhost:31311"
       ;;
     mqtt)
       echo "  [MQTT]"
@@ -223,6 +223,10 @@ for profile in "${SOURCES[@]}" "${SINKS[@]}"; do
       ;;
   esac
 done
+
+echo "  [AAS Web UI]"
+echo "    BaSyx GUI (AAS browser): http://localhost:18099"
+echo ""
 
 if [ -n "$BRIDGE_ACTIVATED" ]; then
   echo "  [AAS Event Bridge: MongoDB -> NATS, BasicEventElement-driven]"

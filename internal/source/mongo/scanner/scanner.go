@@ -15,8 +15,10 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 )
 
-// DefaultCollectionName is the default MongoDB collection for submodels.
-const DefaultCollectionName = "submodel-service"
+// DefaultCollectionName is the submodel repository collection used by the
+// BaSyx AAS Environment. Override via SOURCE_COLLECTION for the standalone
+// submodel-service ("submodel-service").
+const DefaultCollectionName = "submodel-repo"
 
 // Config configures the MongoDB BasicEventElement scanner.
 type Config struct {
