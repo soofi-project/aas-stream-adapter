@@ -28,9 +28,11 @@ import (
 //
 // Matching uses the event's element path when available (element-granular,
 // #100): an SME-level event carrying ElementIDShortPath is matched via
-// Index.Lookup with ancestor-path expansion. A submodel-level event (empty
-// path) falls back to Index.LookupSubmodel so registrations with a non-empty
-// observed path are not silently dropped.
+// Index.Lookup with ancestor- and descendant-path expansion (#104) — an event
+// at container granularity also reaches registrations observing deeper paths
+// below it, delivered at the event's native granularity. A submodel-level
+// event (empty path) falls back to Index.LookupSubmodel so registrations with
+// a non-empty observed path are not silently dropped.
 //
 // For SmUpdated events carrying a full submodel, the router attempts
 // cache-based SME expansion (#100): it diffs the current submodel elements

@@ -43,10 +43,21 @@ func NewIndex() *Index {
 }
 
 // Lookup returns the registrations subscribed to a change at observedPath
-// within submodelID: exact matches plus ancestor observers — a
-// BasicEventElement observing "SMC_1" matches a change at "SMC_1.Property_1",
-// and one with an empty observed path (observing the whole submodel) matches
-// every path in it. The result is a copy; callers may modify it freely.
+// within submodelID, matching in both directions along the path hierarchy:
+//
+//   - exact and ancestor observers — a BasicEventElement observing "SMC_1"
+//     matches a change at "SMC_1.Property_1", and one with an empty observed
+//     path (observing the whole submodel) matches every path in it;
+//   - descendant observers (#104) — a change reported at container
+//     granularity "SMC_1" also matches a BasicEventElement observing
+//     "SMC_1.Property_1", because sources emit differential events at
+//     top-level idShort granularity and would otherwise never reach deep
+//     registrations. This may fire a deep observer when only a sibling child
+//     changed — accepted at-least-once semantics; consumers must be
+//     idempotent. An empty observedPath matches every registration of the
+//     submodel (consistent with LookupSubmodel).
+//
+// The result is a copy; callers may modify it freely.
 func (ix *Index) Lookup(submodelID, observedPath string) []scanner.DiscoveredEventElement {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
@@ -54,6 +65,24 @@ func (ix *Index) Lookup(submodelID, observedPath string) []scanner.DiscoveredEve
 	var out []scanner.DiscoveredEventElement
 	for _, path := range ancestorPaths(observedPath) {
 		out = append(out, ix.entries[Key(submodelID, path)]...)
+	}
+	// Descendant scan: include registrations strictly below observedPath.
+	// Ancestry is tested segment-aware via ancestorPaths (a naive string
+	// prefix would wrongly match "SMC_1" against "SMC_10.P"); the exact match
+	// is already covered by the loop above. Registration counts per submodel
+	// are small, so O(keys × depth) under RLock is fine.
+	prefix := submodelID + "/"
+	for key := range ix.bySubmodel[submodelID] {
+		regPath := strings.TrimPrefix(key, prefix)
+		if regPath == observedPath {
+			continue
+		}
+		for _, anc := range ancestorPaths(regPath) {
+			if anc == observedPath {
+				out = append(out, ix.entries[key]...)
+				break
+			}
+		}
 	}
 	return out
 }

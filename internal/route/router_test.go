@@ -226,6 +226,20 @@ func TestRoute_PathAware_SmeAncestorMatch(t *testing.T) {
 	}
 }
 
+func TestRoute_PathAware_SmeDescendantMatch(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(
+		mkElem("urn:sm:1", "SMC_1.Property_1", "deep-observer"),
+		mkElem("urn:sm:1", "SMC_2.Property_1", "sibling-deep-observer"),
+	)}
+	// SME event at container granularity "SMC_1" (the granularity the sources
+	// emit for differential events, #104) matches the deep observer below it
+	// via descendant expansion, but not deep observers under other containers.
+	out := routeDests(t, r, smeEventWithPath("urn:sm:1", "SMC_1"))
+	if len(out) != 1 || out[0].Topic != "deep-observer" {
+		t.Fatalf("Route = %v, want [deep-observer]", out)
+	}
+}
+
 func TestRoute_PathAware_SmeNoMatchDrops(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(
 		mkElem("urn:sm:1", "Prop_A", "observer-a"),

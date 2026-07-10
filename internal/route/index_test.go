@@ -105,8 +105,9 @@ func TestLookup_AncestorMatch(t *testing.T) {
 		"container-observer", "submodel-observer")
 	// A change elsewhere in the submodel matches only the whole-submodel observer.
 	assertTopics(t, ix.Lookup("urn:sm:1", "Other.Path"), "submodel-observer")
-	// A submodel-level change (empty path) matches only the whole-submodel observer.
-	assertTopics(t, ix.Lookup("urn:sm:1", ""), "submodel-observer")
+	// A submodel-level change (empty path) matches every registration of the
+	// submodel — descendant matching (#104), consistent with LookupSubmodel.
+	assertTopics(t, ix.Lookup("urn:sm:1", ""), "container-observer", "submodel-observer")
 }
 
 func TestLookup_AncestorMatchWithSML(t *testing.T) {
@@ -123,9 +124,11 @@ func TestLookup_AncestorMatchWithSML(t *testing.T) {
 	assertTopics(t, ix.Lookup("urn:sm:1", "SML_1[0].P"),
 		"element-observer", "list-observer", "submodel-observer")
 
-	// Change at SML_1 matches the list and submodel observers.
+	// Change at SML_1 matches the list and submodel observers plus, via
+	// descendant matching (#104), the observers of elements inside the list.
 	assertTopics(t, ix.Lookup("urn:sm:1", "SML_1"),
-		"list-observer", "submodel-observer")
+		"list-observer", "submodel-observer",
+		"element-observer", "nested-element-observer")
 
 	// Change at SML_1[0][1] matches nested, element, list, and submodel observers.
 	assertTopics(t, ix.Lookup("urn:sm:1", "SML_1[0][1]"),
@@ -133,6 +136,60 @@ func TestLookup_AncestorMatchWithSML(t *testing.T) {
 
 	// Other submodel is not matched.
 	assertTopics(t, ix.Lookup("urn:sm:2", "SML_1[0].P"))
+}
+
+func TestLookup_DescendantMatch(t *testing.T) {
+	ix := NewIndex()
+	ix.ReplaceAll([]scanner.DiscoveredEventElement{
+		mkElem("urn:sm:1", "SMC_1.Property_1", "deep-observer"),
+		mkElem("urn:sm:2", "SMC_1.Property_1", "other-submodel"),
+	})
+
+	// An event at the container SMC_1 matches the deep observer below it
+	// (descendant-wise matching, #104).
+	assertTopics(t, ix.Lookup("urn:sm:1", "SMC_1"), "deep-observer")
+	// An event at submodel granularity (empty path) matches every registration.
+	assertTopics(t, ix.Lookup("urn:sm:1", ""), "deep-observer")
+	// A different top-level container does not match.
+	assertTopics(t, ix.Lookup("urn:sm:1", "SMC_2"))
+	// A sibling deep path does not match.
+	assertTopics(t, ix.Lookup("urn:sm:1", "SMC_1.Other"))
+	// Another submodel is never matched.
+	assertTopics(t, ix.Lookup("urn:sm:3", "SMC_1"))
+}
+
+func TestLookup_DescendantMatch_SegmentBoundary(t *testing.T) {
+	ix := NewIndex()
+	ix.ReplaceAll([]scanner.DiscoveredEventElement{
+		mkElem("urn:sm:1", "SMC_10.P", "smc10-observer"),
+	})
+
+	// "SMC_1" is a string prefix of "SMC_10.P" but not a path ancestor.
+	assertTopics(t, ix.Lookup("urn:sm:1", "SMC_1"))
+	assertTopics(t, ix.Lookup("urn:sm:1", "SMC_10"), "smc10-observer")
+}
+
+func TestLookup_DescendantMatch_SML(t *testing.T) {
+	ix := NewIndex()
+	ix.ReplaceAll([]scanner.DiscoveredEventElement{
+		mkElem("urn:sm:1", "SML_1[0].P", "sml-deep-observer"),
+	})
+
+	// An event at the list SML_1 matches the deep observer inside it.
+	assertTopics(t, ix.Lookup("urn:sm:1", "SML_1"), "sml-deep-observer")
+	assertTopics(t, ix.Lookup("urn:sm:1", "SML_1[0]"), "sml-deep-observer")
+	// SML_1[1] is a sibling list element, not an ancestor.
+	assertTopics(t, ix.Lookup("urn:sm:1", "SML_1[1]"))
+}
+
+func TestLookup_ExactMatchNotDuplicated(t *testing.T) {
+	ix := NewIndex()
+	ix.ReplaceAll([]scanner.DiscoveredEventElement{
+		mkElem("urn:sm:1", "SMC_1", "container-observer"),
+	})
+
+	// Exact match must appear exactly once, not again via the descendant scan.
+	assertTopics(t, ix.Lookup("urn:sm:1", "SMC_1"), "container-observer")
 }
 
 func TestAncestorPaths(t *testing.T) {
