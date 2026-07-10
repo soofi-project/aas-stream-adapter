@@ -12,4 +12,4 @@
 /deploy/compose/aasx/*
 !/deploy/compose/aasx/.gitkeep
 
-local-tools.sh
+local-tools.sh!/deploy/compose/aasx/event-subscriptions.json
