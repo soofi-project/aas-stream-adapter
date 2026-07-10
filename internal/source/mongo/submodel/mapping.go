@@ -2,6 +2,8 @@ package submodel
 
 import (
 	"fmt"
+	"log/slog"
+	"time"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
@@ -11,23 +13,28 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 )
 
-// mapChangeEvent converts a raw MongoDB change-stream event (the document
-// returned by ChangeStream.Decode) into an event.Event, or returns nil for
-// operations that do not map to a Submodel lifecycle event (drop, invalidate,
-// dropDatabase, rename).
+// mapChangeEvents converts a raw MongoDB change-stream event (the document
+// returned by ChangeStream.Decode) into one or more event.Events, or returns
+// nil for operations that do not map to a Submodel lifecycle event (drop,
+// invalidate, dropDatabase, rename).
 //
-// Mapping (see task #57):
+// Mapping (see tasks #57, #86):
 //
 //   - insert  → SmCreated
 //   - delete  → SmDeleted
-//   - update  → SmUpdated
-//   - replace → SmUpdated
+//   - update  → differential SME events (with pre-image), else SmUpdated
+//   - replace → differential SME events (with pre-image), else SmUpdated
 //   - other   → nil
 //
-// SubmodelElement-level differential events (SME_CREATED / SME_UPDATED /
-// SME_DELETED) are not emitted by the source; they are expanded from
-// SmUpdated by the bridge router using cache-based diffing (see #100).
-func mapChangeEvent(raw bson.Raw) (event.Event, error) {
+// For update/replace with a pre-image available (change stream opened with
+// fullDocumentBeforeChange, pre-images enabled on the collection — see
+// cdc.EnablePreImages), the pre and post submodels are diffed into
+// element-granular SmeCreated / SmeUpdated / SmeDeleted events plus a
+// trailing SmUpdated when non-element parts changed (#86). Without a
+// pre-image, when the diff fails, or when it detects no change, the mapping
+// falls back to a single whole-entity SmUpdated so no change is ever
+// swallowed. The fallback is logged at debug level via log (nil-safe).
+func mapChangeEvents(raw bson.Raw, log *slog.Logger) ([]event.Event, error) {
 	ce, err := cdc.DecodeChangeEvent(raw)
 	if err != nil {
 		return nil, err
@@ -41,37 +48,71 @@ func mapChangeEvent(raw bson.Raw) (event.Event, error) {
 		if err != nil {
 			return nil, fmt.Errorf("decode fullDocument for insert: %w", err)
 		}
-		return &event.SubmodelEvent{
+		return []event.Event{&event.SubmodelEvent{
 			Type:      event.SmCreated,
 			Submodel:  sm,
 			Timestamp: ts,
-		}, nil
+		}}, nil
 
 	case "delete":
 		// For deletes MongoDB does not provide fullDocument. We synthesise a
 		// minimal Submodel carrying only the id so downstream consumers can
 		// identify which submodel was removed.
-		return &event.SubmodelEvent{
+		return []event.Event{&event.SubmodelEvent{
 			Type:      event.SmDeleted,
 			Submodel:  aastypes.NewSubmodel(ce.DocumentKey.ID),
 			Timestamp: ts,
-		}, nil
+		}}, nil
 
 	case "update", "replace":
 		sm, err := decodeSubmodel(ce.FullDocument)
 		if err != nil {
 			return nil, fmt.Errorf("decode fullDocument for %s: %w", ce.OperationType, err)
 		}
-		return &event.SubmodelEvent{
+		if events := tryDiff(ce, sm, ts, log); events != nil {
+			return events, nil
+		}
+		return []event.Event{&event.SubmodelEvent{
 			Type:      event.SmUpdated,
 			Submodel:  sm,
 			Timestamp: ts,
-		}, nil
+		}}, nil
 
 	default:
 		// drop, dropDatabase, invalidate, rename → not Submodel lifecycle events.
 		return nil, nil
 	}
+}
+
+// tryDiff attempts pre-image-based differential expansion (#86) of an
+// update/replace change. It returns nil when expansion is not possible — no
+// pre-image on the event, pre-image undecodable, an element without idShort,
+// or a no-op write — in which case the caller emits a whole-entity SmUpdated.
+func tryDiff(ce cdc.ChangeEvent, post aastypes.ISubmodel, ts time.Time, log *slog.Logger) []event.Event {
+	if len(ce.FullDocumentBeforeChange) == 0 {
+		return nil
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	pre, err := decodeSubmodel(ce.FullDocumentBeforeChange)
+	if err != nil {
+		log.Debug("mongo/submodel: pre-image undecodable, falling back to SM_UPDATED",
+			"submodel_id", post.ID(), "error", err)
+		return nil
+	}
+	events, err := diffEvents(pre, post, ts)
+	if err != nil {
+		log.Debug("mongo/submodel: differential expansion not possible, falling back to SM_UPDATED",
+			"submodel_id", post.ID(), "error", err)
+		return nil
+	}
+	if len(events) == 0 {
+		// No detectable difference (no-op write): fall back rather than
+		// swallowing the event.
+		return nil
+	}
+	return events
 }
 
 // decodeSubmodel converts the fullDocument of a change event (BSON) into an
