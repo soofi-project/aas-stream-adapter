@@ -66,6 +66,13 @@ type Config struct {
 	// Logger receives warnings for change-stream events that could not be
 	// decoded or mapped. Defaults to slog.Default() when nil.
 	Logger *slog.Logger
+	// WholeEntityEvents disables the pre-image based differential expansion
+	// (#86): the adapter emits only whole-entity SmCreated / SmUpdated /
+	// SmDeleted and does not enable pre-images on the collection. Consumers
+	// that need the full document on every change — e.g. the bridge's index
+	// maintainer, which re-extracts BasicEventElement registrations from the
+	// whole submodel — set this; the event pipelines leave it false.
+	WholeEntityEvents bool
 }
 
 // Adapter implements mirror.SourceAdapter for the BaSyx submodel service
@@ -73,9 +80,10 @@ type Config struct {
 //
 // Use New to construct an Adapter; Close releases the underlying client.
 type Adapter struct {
-	client *mongo.Client
-	coll   *mongo.Collection
-	log    *slog.Logger
+	client      *mongo.Client
+	coll        *mongo.Collection
+	log         *slog.Logger
+	wholeEntity bool
 }
 
 // Compile-time assertion that Adapter satisfies mirror.SourceAdapter.
@@ -112,14 +120,17 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	db := client.Database(cfg.DatabaseName)
 	// Best-effort: without pre-images the adapter still works, it just emits
 	// whole-entity SmUpdated instead of differential SME events (#86).
-	if err := cdc.EnablePreImages(ctx, db, cfg.CollectionName); err != nil {
-		logger.Warn("mongo/submodel: could not enable change-stream pre-images; differential SME events disabled", "error", err)
+	if !cfg.WholeEntityEvents {
+		if err := cdc.EnablePreImages(ctx, db, cfg.CollectionName); err != nil {
+			logger.Warn("mongo/submodel: could not enable change-stream pre-images; differential SME events disabled", "error", err)
+		}
 	}
 
 	return &Adapter{
-		client: client,
-		coll:   db.Collection(cfg.CollectionName),
-		log:    logger,
+		client:      client,
+		coll:        db.Collection(cfg.CollectionName),
+		log:         logger,
+		wholeEntity: cfg.WholeEntityEvents,
 	}, nil
 }
 
@@ -218,7 +229,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			continue
 		}
 
-		events, err := mapChangeEvents(raw, a.log)
+		events, err := mapChangeEvents(raw, a.log, a.wholeEntity)
 		if err != nil {
 			a.log.Error("mongo/submodel: failed to map change-stream event, dropping it", "error", err)
 			continue

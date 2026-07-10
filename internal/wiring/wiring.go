@@ -36,6 +36,26 @@ func NewSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger
 	}
 }
 
+// NewWholeEntitySubmodelSource builds the MongoDB submodel source in
+// whole-entity mode (Config.WholeEntityEvents): no pre-image based
+// differential expansion, every change carries the full submodel. The
+// bridge's index maintainer uses it — re-extracting BasicEventElement
+// registrations needs the whole document, and an SME-level event would leave
+// the index stale (#86). The configuration must select the
+// mongodb/submodel constellation (the bridge validates this).
+func NewWholeEntitySubmodelSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger) (mirror.SourceAdapter, error) {
+	if cfg.Type != config.SourceMongoDB || cfg.Entity != config.EntitySubmodel {
+		return nil, fmt.Errorf("whole-entity source requires mongodb/submodel, got %s/%s", cfg.Type, cfg.Entity)
+	}
+	return submodel.New(ctx, submodel.Config{
+		URI:               cfg.URI,
+		DatabaseName:      cfg.Database,
+		CollectionName:    cfg.Collection,
+		Logger:            logger,
+		WholeEntityEvents: true,
+	})
+}
+
 // newMongoSource selects the MongoDB adapter for the configured AAS entity.
 func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger) (mirror.SourceAdapter, error) {
 	switch cfg.Entity {

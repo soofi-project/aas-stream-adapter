@@ -40,7 +40,7 @@ func propJSON(idShort, value string) string {
 
 func mapEvents(t *testing.T, fixture bson.D) []*event.SubmodelEvent {
 	t.Helper()
-	evs, err := mapChangeEvents(mustBSONMarshal(fixture), nil)
+	evs, err := mapChangeEvents(mustBSONMarshal(fixture), nil, false)
 	if err != nil {
 		t.Fatalf("mapChangeEvents returned error: %v", err)
 	}
@@ -218,5 +218,26 @@ func TestDiff_DuplicateIDShortFallsBack(t *testing.T) {
 	}
 	if events[0].Type != event.SmUpdated {
 		t.Errorf("Type = %v, want SmUpdated fallback", events[0].Type)
+	}
+}
+
+func TestWholeEntityModeSkipsDiff(t *testing.T) {
+	wallTime := time.Date(2026, 7, 10, 9, 0, 0, 0, time.UTC)
+	pre := submodelWithElements(propJSON("Temperature", "20"))
+	post := submodelWithElements(propJSON("Temperature", "21"))
+
+	evs, err := mapChangeEvents(mustBSONMarshal(makeUpdateEventWithPreImage(pre, post, wallTime)), nil, true)
+	if err != nil {
+		t.Fatalf("mapChangeEvents returned error: %v", err)
+	}
+	if len(evs) != 1 {
+		t.Fatalf("expected 1 whole-entity event, got %d", len(evs))
+	}
+	smEv := evs[0].(*event.SubmodelEvent)
+	if smEv.Type != event.SmUpdated {
+		t.Errorf("Type = %v, want SmUpdated (differential expansion disabled)", smEv.Type)
+	}
+	if smEv.Submodel == nil {
+		t.Error("whole-entity SmUpdated carries no Submodel payload")
 	}
 }

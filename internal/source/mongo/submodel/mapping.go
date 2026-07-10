@@ -33,8 +33,9 @@ import (
 // trailing SmUpdated when non-element parts changed (#86). Without a
 // pre-image, when the diff fails, or when it detects no change, the mapping
 // falls back to a single whole-entity SmUpdated so no change is ever
-// swallowed. The fallback is logged at debug level via log (nil-safe).
-func mapChangeEvents(raw bson.Raw, log *slog.Logger) ([]event.Event, error) {
+// swallowed. The fallback is logged via log (nil-safe). wholeEntity skips the
+// differential expansion entirely (see Config.WholeEntityEvents).
+func mapChangeEvents(raw bson.Raw, log *slog.Logger, wholeEntity bool) ([]event.Event, error) {
 	ce, err := cdc.DecodeChangeEvent(raw)
 	if err != nil {
 		return nil, err
@@ -80,8 +81,10 @@ func mapChangeEvents(raw bson.Raw, log *slog.Logger) ([]event.Event, error) {
 		if err != nil {
 			return nil, fmt.Errorf("decode fullDocument for %s: %w", ce.OperationType, err)
 		}
-		if events := tryDiff(ce, sm, ts, log); events != nil {
-			return events, nil
+		if !wholeEntity {
+			if events := tryDiff(ce, sm, ts, log); events != nil {
+				return events, nil
+			}
 		}
 		return []event.Event{&event.SubmodelEvent{
 			Type:      event.SmUpdated,

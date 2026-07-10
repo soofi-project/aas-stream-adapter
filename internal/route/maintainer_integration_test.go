@@ -51,6 +51,9 @@ func startMaintainer(ctx context.Context, t *testing.T, uri, checkpointPath stri
 		URI:            uri,
 		DatabaseName:   itestDatabase,
 		CollectionName: itestCollection,
+		// The maintainer needs the full submodel on every change (#86); see
+		// wiring.NewWholeEntitySubmodelSource.
+		WholeEntityEvents: true,
 	})
 	if err != nil {
 		t.Fatalf("submodel.New: %v", err)
