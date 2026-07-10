@@ -1,5 +1,6 @@
 # AAS Event Bridge overlay — MongoDB -> NATS, BasicEventElement-driven.
-# One bridge process tailing the BaSyx submodel-service collection: it scans
+# One bridge process tailing the BaSyx AAS Environment's submodel-repo
+# collection (the submodel adapter's default): it scans
 # and live-maintains a BasicEventElement index and publishes only subscribed
 # changes to the messageTopic each BasicEventElement declares (SINK_TOPIC is
 # the fallback subject for registrations without a messageTopic).

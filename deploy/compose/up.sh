@@ -208,7 +208,7 @@ for profile in "${SOURCES[@]}" "${SINKS[@]}"; do
     nats)
       echo "  [NATS]"
       echo "    NATS:                localhost:4222"
-      echo "    NATS monitoring:     http://localhost:31311"
+      echo "    NATS NUI web UI:     http://localhost:31311"
       ;;
     mqtt)
       echo "  [MQTT]"
