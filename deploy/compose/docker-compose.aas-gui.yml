@@ -1,0 +1,57 @@
+# Eclipse BaSyx AAS Web UI (aas-gui) — browses whichever BaSyx flavor is
+# active. Two service blocks, each gated on the existing backend profile so the
+# GUI comes up automatically without a separate `--profile` flag.
+
+services:
+
+  aas-gui:
+    image: eclipsebasyx/aas-gui:${AAS_WEBUI_VERSION}
+    hostname: aas-gui
+    container_name: aas-basyx-gui
+    restart: unless-stopped
+    profiles:
+      - aas-java-mongo
+    ports:
+      - "18099:3000"
+    environment:
+      CHOKIDAR_USEPOLLING: "true"
+      AAS_DISCOVERY_PATH: http://localhost:9100
+      AAS_REGISTRY_PATH: http://localhost:8083
+      SUBMODEL_REGISTRY_PATH: http://localhost:8082
+      AAS_REPO_PATH: http://localhost:8081/shells
+      SUBMODEL_REPO_PATH: http://localhost:8081/submodels
+      CD_REPO_PATH: http://localhost:8081/concept-descriptions
+    depends_on:
+      aas-registry:
+        condition: service_healthy
+      submodel-registry:
+        condition: service_healthy
+      aas-discovery:
+        condition: service_healthy
+      aas-environment:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+  aas-gui-go:
+    image: eclipsebasyx/aas-gui:${AAS_WEBUI_VERSION}
+    hostname: aas-gui
+    container_name: aas-basyx-gui
+    restart: unless-stopped
+    profiles:
+      - aas-go-postgres
+    ports:
+      - "18099:3000"
+    environment:
+      CHOKIDAR_USEPOLLING: "true"
+      AAS_DISCOVERY_PATH: http://localhost:8091
+      AAS_REGISTRY_PATH: http://localhost:8091
+      SUBMODEL_REGISTRY_PATH: http://localhost:8091
+      AAS_REPO_PATH: http://localhost:8091/shells
+      SUBMODEL_REPO_PATH: http://localhost:8091/submodels
+      CD_REPO_PATH: http://localhost:8091/concept-descriptions
+    depends_on:
+      aas-environment-go:
+        condition: service_started
+    networks:
+      - aas-network

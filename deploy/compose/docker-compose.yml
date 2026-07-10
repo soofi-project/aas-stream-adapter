@@ -18,6 +18,7 @@ include:
   - docker-compose.broker.nats.yml
   - docker-compose.broker.mqtt.yml
   - docker-compose.broker.kafka.yml
+  - docker-compose.aas-gui.yml
 
 # `aas-network` is defined once here; included files reference it project-wide
 # after the merge. Per-backend volumes live in the file that uses them.

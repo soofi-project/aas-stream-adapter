@@ -85,8 +85,10 @@ collisions (Java `8xxx`, Go `809x`, infra `27017/5432`).
 |                     | AAS Discovery            | 9100  | http://localhost:9100                            |
 |                     | Submodel Service         | 8087  | http://localhost:8087                            |
 |                     | MongoDB                  | 27017 | mongo-express → http://localhost:8084            |
+|                     | AAS GUI                  | 18099 | http://localhost:18099 — browser + editor       |
 | `aas-go-postgres`   | AAS Environment (Go)     | 8091  | http://localhost:8091                            |
 |                     | PostgreSQL               | 5432  | Adminer → http://localhost:8085                   |
+|                     | AAS GUI                  | 18099 | http://localhost:18099 — browser + editor       |
 | `nats`              | NATS                     | 4222  | Monitoring → http://localhost:8222                |
 | `mqtt`              | Mosquitto                | 1883  | WebSocket → localhost:9001                        |
 | `kafka`             | Kafka                    | 9093  | AKHQ → http://localhost:8086                      |
@@ -100,14 +102,40 @@ broker profile — it starts with `--source mongo --sink http`.
 Lightweight web UIs are started automatically with their parent profile — no
 extra configuration needed.
 
-| UI             | Profile             | Port | Default Login                            |
-|----------------|---------------------|------|------------------------------------------|
-| mongo-express  | `aas-java-mongo`    | 8084 | read from `.env` (`MONGODB_ROOT_*`)      |
-| Adminer        | `aas-go-postgres`   | 8085 | enter on login page (system: PostgreSQL) |
-| AKHQ           | `kafka`             | 8086 | none (read-only browse)                  |
+| UI             | Profile             | Port  | Default Login                            |
+|----------------|---------------------|-------|------------------------------------------|
+| AAS GUI        | `aas-java-mongo` / `aas-go-postgres` | 18099 | none — browse & edit AAS data in-browser |
+| mongo-express  | `aas-java-mongo`    | 8084  | read from `.env` (`MONGODB_ROOT_*`)      |
+| Adminer        | `aas-go-postgres`   | 8085  | enter on login page (system: PostgreSQL) |
+| AKHQ           | `kafka`             | 8086  | none (read-only browse)                  |
 
 **Adminer login:** select "PostgreSQL" as system, use `postgresql` as server,
 and the credentials from `.env` (`POSTGRES_USER` / `POSTGRES_PASSWORD`).
+
+### AAS GUI
+
+The [Eclipse BaSyx AAS GUI](https://github.com/eclipse-basyx/basyx-java-gui)
+(`http://localhost:18099`) provides a graphical browser for all loaded AAS
+structures — shells, submodels, concept descriptions, and their elements. It
+also includes a **built-in editor** that lets you modify property values, add
+submodel elements, and trigger changes that the adapter or bridge will pick up
+in real time.
+
+### Broker Monitoring
+
+When running with a sink profile, the broker's web UI lets you inspect messages
+as they pass through:
+
+| Sink   | UI          | Port  | What you can see                        |
+|--------|-------------|-------|-----------------------------------------|
+| `kafka`| AKHQ        | 8086  | Browse topics, view message payloads    |
+| `mqtt` | MQTTUI      | 8088  | Subscribe to topics, inspect live MQTT  |
+| `nats` | NATS monitor| 8222  | Server metrics and account stats        |
+| `http` | http-echo   | 8089  | `docker logs -f aas-http-echo` oder curl direkt – jeder POST wird als JSON geloggt |
+
+For a full agent-platform setup with end-to-end monitoring (including
+OpenWebUI, LiteLLM, and LangGraph agents) see the
+[**soofi-agent**](<internal-gitlab>) project.
 
 ## AASX Files
 
@@ -155,6 +183,7 @@ Adapter environment variables (set in the overlay files):
 | `SOURCE_TYPE`      | Source backend: `mongodb`                        |
 | `SOURCE_ENTITY`    | AAS entity type: `aas`, `submodel`, `conceptdescription` |
 | `SOURCE_URI`       | MongoDB connection URI (from `.env`)             |
+| `SOURCE_COLLECTION` | Override the watched MongoDB collection name. Defaults to `<entity>-repo` for `aas`/`submodel`/`conceptdescription`. Set to `submodel-service` when deploying against the standalone BaSyx `submodel-service` instead of the AAS Environment. |
 | `SINK_TYPE`        | Sink backend: `nats`, `mqtt`, `kafka`, `http`    |
 | `SINK_URL`         | Broker URL (e.g. `nats://nats:4222`) or, for `http`, the target endpoint (e.g. `http://http-echo:8080`) |
 | `SINK_TOPIC`       | Target topic / subject (ignored by `http`)       |

@@ -22,3 +22,22 @@ services:
       retries: 5
     networks:
       - aas-network
+
+  nats-nui:
+    image: ghcr.io/nats-nui/nui:${NATS_NUI_VERSION}
+    container_name: aas-nats-nui
+    restart: unless-stopped
+    profiles:
+      - nats
+    ports:
+      - "31311:31311"
+    volumes:
+      - nui_data:/db
+      - ./nui-contexts:/clicontexts:ro
+    networks:
+      - aas-network
+    depends_on:
+      - nats
+
+volumes:
+  nui_data:
