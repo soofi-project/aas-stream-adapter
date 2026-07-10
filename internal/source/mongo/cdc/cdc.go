@@ -121,6 +121,7 @@ func DecodeDocument(doc bson.Raw) (map[string]any, error) {
 	synthesizeModelTypeFromClass(normalized)
 	stripReservedKeys(normalized)
 	normalizeEnums(normalized)
+	pruneEmptyContainers(normalized)
 	return normalized, nil
 }
 
@@ -360,6 +361,33 @@ func stripReservedKeys(v any) {
 	case []any:
 		for _, item := range x {
 			stripReservedKeys(item)
+		}
+	}
+}
+
+// pruneEmptyContainers recursively removes map entries whose values are empty
+// slices or empty maps, and removes empty entries from slices. Empty containers
+// carry no information in the AAS JSON model (e.g. description: [], qualifiers: [])
+// but bloat the wire format, so we strip them after all other processing.
+func pruneEmptyContainers(v any) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, vv := range x {
+			pruneEmptyContainers(vv)
+			switch val := x[k].(type) {
+			case []any:
+				if len(val) == 0 {
+					delete(x, k)
+				}
+			case map[string]any:
+				if len(val) == 0 {
+					delete(x, k)
+				}
+			}
+		}
+	case []any:
+		for _, item := range x {
+			pruneEmptyContainers(item)
 		}
 	}
 }
