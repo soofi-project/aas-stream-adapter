@@ -186,3 +186,5 @@ path is present but skipped until the NATS publisher (#20) and checkpoint store
 > (`"Started" matched 0 times`), set `TESTCONTAINERS_RYUK_DISABLED=true`. The
 > tests terminate their own containers via `t.Cleanup`, so the reaper is not
 > required.
+
+
