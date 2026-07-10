@@ -1,11 +1,13 @@
-// Package submodel implements mirror.SourceAdapter for the BaSyx submodel
-// service MongoDB backend.
+// Package submodel implements mirror.SourceAdapter for BaSyx submodels in
+// MongoDB.
 //
-// The submodel service is a single-entity service backed by its own MongoDB
-// collection of submodel documents. From a change-stream perspective it is
-// identical to a repository (a collection of submodel documents), so the
-// adapter is collection-agnostic and mirrors the AAS repository adapter,
-// emitting event.SubmodelEvent instead of event.AasEvent.
+// The adapter defaults to the "submodel-repo" collection used by the BaSyx
+// AAS Environment (Spring Data repository name). The standalone BaSyx
+// submodel-service uses "submodel-service" — override via SOURCE_COLLECTION
+// when deploying against that service. From a change-stream perspective the
+// two collections are identical, so the adapter is collection-agnostic and
+// mirrors the AAS repository adapter, emitting event.SubmodelEvent instead
+// of event.AasEvent.
 //
 // The adapter opens a change stream on the configured collection, decodes
 // each change event to an event.SubmodelEvent, and emits it on a channel
@@ -43,15 +45,14 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 )
 
-// DefaultCollectionName is the submodel service collection.
-//
-// This matches the submodel-service compose profile's collection. If a
-// deployment overrides the collection name, pass the matching name via
-// Config.CollectionName.
-const DefaultCollectionName = "submodel-service"
+// DefaultCollectionName is the submodel repository collection used by the
+// BaSyx AAS Environment. The standalone submodel-service uses
+// "submodel-service" instead — override via SOURCE_COLLECTION when deploying
+// against that service.
+const DefaultCollectionName = "submodel-repo"
 
 // SourceName is returned by Adapter.Name() for logging and metrics.
-const SourceName = "mongodb-submodel-service"
+const SourceName = "mongodb-submodel-repo"
 
 // Config configures the MongoDB submodel source adapter.
 type Config struct {
