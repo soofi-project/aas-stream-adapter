@@ -33,8 +33,8 @@ func TestToIDTAPayload_AasCreated(t *testing.T) {
 	if !p.Timestamp.Equal(ts) {
 		t.Errorf("Timestamp = %v, want %v", p.Timestamp, ts)
 	}
-	if p.Source != "" {
-		t.Errorf("Source = %q, want empty (DB-mirror case)", p.Source)
+	if p.Source != nil {
+		t.Errorf("Source = %v, want nil (DB-mirror case)", p.Source)
 	}
 
 	// Payload is the AAS object's JSON-able map and must carry the id.
@@ -226,6 +226,109 @@ func TestToIDTAPayload_ConceptDescriptionDeleted(t *testing.T) {
 	}
 	if p.Payload != nil {
 		t.Errorf("Payload = %v, want nil for a delete", p.Payload)
+	}
+}
+
+func TestToIDTAPayload_SourceReferenceEmitted(t *testing.T) {
+	src := ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt")
+	ev := &SubmodelEvent{
+		Type:            SmCreated,
+		Submodel:        aastypes.NewSubmodel("urn:sm:1"),
+		SourceReference: src,
+	}
+
+	p, err := ToIDTAPayload(ev, testSemantics)
+	if err != nil {
+		t.Fatalf("ToIDTAPayload returned error: %v", err)
+	}
+	if got := ObservableReferenceID(p.Source); got != "urn:sm:1/Evt" {
+		t.Errorf("Source = %v, want reference to the BEE", p.Source)
+	}
+}
+
+func TestToIDTAPayload_ObservableOverrideWins(t *testing.T) {
+	override := ModelReference("Submodel", "urn:sm:1", "SubmodelElement", "SMC_1.Observed")
+	ev := &SubmodelEvent{
+		Type:               SmeUpdated,
+		SubmodelID:         "urn:sm:1",
+		ElementIDShortPath: "SomethingElse",
+		ObservableOverride: override,
+	}
+
+	p, err := ToIDTAPayload(ev, testSemantics)
+	if err != nil {
+		t.Fatalf("ToIDTAPayload returned error: %v", err)
+	}
+	if got := ObservableReferenceID(p.ObservableReference); got != "urn:sm:1/SMC_1.Observed" {
+		t.Errorf("ObservableReference = %v, want the override", p.ObservableReference)
+	}
+}
+
+// A deep SME event must reference the element by its full idShort path, not
+// the leaf idShort — otherwise "SMC_1.P" would collapse to "P" and misaddress
+// the reference.
+func TestToIDTAPayload_DeepElementUsesFullPath(t *testing.T) {
+	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+	idShort := "P"
+	prop.SetIDShort(&idShort)
+	ev := &SubmodelEvent{
+		Type:               SmeUpdated,
+		SubmodelID:         "urn:sm:1",
+		Element:            prop,
+		ElementIDShortPath: "SMC_1.P",
+	}
+
+	p, err := ToIDTAPayload(ev, testSemantics)
+	if err != nil {
+		t.Fatalf("ToIDTAPayload returned error: %v", err)
+	}
+	if got := ObservableReferenceID(p.ObservableReference); got != "urn:sm:1/SMC_1.P" {
+		t.Errorf("ObservableReference = %s, want urn:sm:1/SMC_1.P", got)
+	}
+}
+
+// Synthesized Sm* events (observable-perspective translation, #115) carry only
+// the submodel ID; the mapper must not dereference the nil Submodel.
+func TestToIDTAPayload_SmEventNilSubmodelFallsBackToSubmodelID(t *testing.T) {
+	ev := &SubmodelEvent{
+		Type:       SmUpdated,
+		SubmodelID: "urn:sm:1",
+	}
+
+	p, err := ToIDTAPayload(ev, testSemantics)
+	if err != nil {
+		t.Fatalf("ToIDTAPayload returned error: %v", err)
+	}
+	if got := ObservableReferenceID(p.ObservableReference); got != "urn:sm:1" {
+		t.Errorf("ObservableReference = %s, want urn:sm:1", got)
+	}
+	if p.Payload != nil {
+		t.Errorf("Payload = %v, want nil (no submodel, no element)", p.Payload)
+	}
+}
+
+// A synthesized SmCreated/SmUpdated may carry the observable's state in
+// Element (extracted from the post-image); it becomes the payload.
+func TestToIDTAPayload_SmEventElementFallbackPayload(t *testing.T) {
+	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+	idShort := "Observed"
+	prop.SetIDShort(&idShort)
+	ev := &SubmodelEvent{
+		Type:       SmUpdated,
+		SubmodelID: "urn:sm:1",
+		Element:    prop,
+	}
+
+	p, err := ToIDTAPayload(ev, testSemantics)
+	if err != nil {
+		t.Fatalf("ToIDTAPayload returned error: %v", err)
+	}
+	m, ok := p.Payload.(map[string]interface{})
+	if !ok {
+		t.Fatalf("Payload is %T, want map[string]interface{}", p.Payload)
+	}
+	if m["idShort"] != "Observed" {
+		t.Errorf("Payload idShort = %v, want %q", m["idShort"], "Observed")
 	}
 }
 

@@ -139,6 +139,26 @@ func TestPublishEncodesIDTAPayloadAsJSONBlob(t *testing.T) {
 	}
 }
 
+// The blob envelope must carry the typed source Reference (#115) unchanged.
+func TestJSONBlobEncoderRoundTripsSourceReference(t *testing.T) {
+	src := event.ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt")
+	data, err := jsonBlobEncoder(event.IDTAEventPayload{
+		Source:              src,
+		ObservableReference: event.ModelReference("Submodel", "urn:sm:1"),
+		Timestamp:           time.Unix(1700000000, 0).UTC(),
+	})
+	if err != nil {
+		t.Fatalf("jsonBlobEncoder: %v", err)
+	}
+	var got event.IDTAEventPayload
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("envelope is not valid JSON: %v", err)
+	}
+	if ref := event.ObservableReferenceID(got.Source); ref != "urn:sm:1/Evt" {
+		t.Errorf("source = %v, want reference to the BEE", got.Source)
+	}
+}
+
 func TestPublishUsesConfiguredSubject(t *testing.T) {
 	fake := &fakeJSPublisher{}
 	p := testPublisher(fake)

@@ -15,10 +15,11 @@ import "time"
 //
 //	https://industrialdigitaltwin.org/en/content/digital-twin/
 type IDTAEventPayload struct {
-	// Source is a Reference to the BasicEventElement (subscription
+	// Source is a typed Reference (type + keys array, like
+	// ObservableReference) to the BasicEventElement (subscription
 	// definition), not the changed element. Omitted when no EventElement
-	// exists (DB-mirror case).
-	Source string `json:"source,omitempty"`
+	// exists (DB-mirror case) or its idShort path is unknown.
+	Source map[string]any `json:"source,omitempty"`
 
 	// SourceSemanticID carries the change-type IRI (create/update/delete),
 	// i.e. the HasSemantics of the EventElement. Always set, even when

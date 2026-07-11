@@ -261,7 +261,7 @@ func jsonEncoder(p event.IDTAEventPayload) ([]byte, error) {
 // with the Payload field replaced by a Blob (contentType + base64 value).
 // Kept local to the encoder so IDTAEventPayload stays transport-neutral.
 type blobEnvelope struct {
-	Source               string         `json:"source,omitempty"`
+	Source               map[string]any `json:"source,omitempty"`
 	SourceSemanticID     string         `json:"sourceSemanticId,omitempty"`
 	ObservableReference  map[string]any `json:"observableReference"`
 	ObservableSemanticID string     `json:"observableSemanticId,omitempty"`
