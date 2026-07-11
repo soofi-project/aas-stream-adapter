@@ -104,11 +104,26 @@ func relativePath(observedPath, changePath string) (string, bool) {
 // (Annotations). It returns nil when any segment is missing — the existence
 // check of matrix cases 7–10. An empty relPath addresses no element.
 func findElementAtPath(elems []aastypes.ISubmodelElement, relPath string) aastypes.ISubmodelElement {
+	return walkSegments(nil, elems, splitPathSegments(relPath))
+}
+
+// findElementBelow resolves relPath against the subtree rooted at root — used
+// when the post-image is a single changed element rather than a whole
+// submodel. A relPath starting with an "[i]" segment indexes into root itself
+// (root is the changed SubmodelElementList).
+func findElementBelow(root aastypes.ISubmodelElement, relPath string) aastypes.ISubmodelElement {
 	segs := splitPathSegments(relPath)
+	if len(segs) == 0 || root == nil {
+		return nil
+	}
+	return walkSegments(root, childElements(root), segs)
+}
+
+// walkSegments descends the segment list from (current, its children elems).
+func walkSegments(current aastypes.ISubmodelElement, elems []aastypes.ISubmodelElement, segs []string) aastypes.ISubmodelElement {
 	if len(segs) == 0 {
 		return nil
 	}
-	var current aastypes.ISubmodelElement
 	for _, seg := range segs {
 		if strings.HasPrefix(seg, "[") {
 			sml, ok := current.(aastypes.ISubmodelElementList)
