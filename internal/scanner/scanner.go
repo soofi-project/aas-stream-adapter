@@ -54,6 +54,14 @@ type DiscoveredEventElement struct {
 	// ObservableSemanticID is the semantic ID of the observable element, if
 	// the BasicEventElement carries one. May be nil.
 	ObservableSemanticID *string
+
+	// EventElementIDShortPath is the idShort path of the BasicEventElement
+	// itself within its Submodel (AASd-128 bracket notation for
+	// SubmodelElementList children, e.g. "SMC_1.Events[0]"). It identifies the
+	// subscription and feeds the outgoing event's `source` reference. Empty
+	// when the backend cannot reconstruct it — `source` is then omitted on
+	// the wire.
+	EventElementIDShortPath string
 }
 
 // ResumeToken is an opaque, backend-specific marker representing a position

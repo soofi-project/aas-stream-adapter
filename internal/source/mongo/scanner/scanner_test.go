@@ -115,11 +115,76 @@ func TestElementToDiscovered_Minimal(t *testing.T) {
 // result signals a walker bug (e.g. descending into a leaf it should skip).
 func idShorts(elems []any) []string {
 	var got []string
-	walkBasicEventElements(elems, func(m map[string]any) {
+	walkBasicEventElements(elems, "", func(_ string, m map[string]any) {
 		s, _ := m["idShort"].(string)
 		got = append(got, s)
 	})
 	return got
+}
+
+// beePaths collects the idShort path of every BEE the walker visits.
+func beePaths(elems []any) []string {
+	var got []string
+	walkBasicEventElements(elems, "", func(path string, _ map[string]any) {
+		got = append(got, path)
+	})
+	return got
+}
+
+func TestWalkBasicEventElements_PathTopLevel(t *testing.T) {
+	elems := []any{
+		map[string]any{"modelType": "BasicEventElement", "idShort": "E"},
+	}
+	if got := beePaths(elems); len(got) != 1 || got[0] != "E" {
+		t.Fatalf("got %v, want [E]", got)
+	}
+}
+
+func TestWalkBasicEventElements_PathNestedInCollection(t *testing.T) {
+	elems := []any{
+		map[string]any{
+			"modelType": "SubmodelElementCollection",
+			"idShort":   "SMC_1",
+			"value": []any{
+				map[string]any{"modelType": "BasicEventElement", "idShort": "Nested"},
+			},
+		},
+	}
+	if got := beePaths(elems); len(got) != 1 || got[0] != "SMC_1.Nested" {
+		t.Fatalf("got %v, want [SMC_1.Nested]", got)
+	}
+}
+
+func TestWalkBasicEventElements_PathInListUsesBrackets(t *testing.T) {
+	// SML children carry no own idShort on the path — AASd-128 index brackets.
+	elems := []any{
+		map[string]any{
+			"modelType": "SubmodelElementList",
+			"idShort":   "SML_1",
+			"value": []any{
+				map[string]any{"modelType": "Property", "idShort": "P"},
+				map[string]any{"modelType": "BasicEventElement", "idShort": "InList"},
+			},
+		},
+	}
+	if got := beePaths(elems); len(got) != 1 || got[0] != "SML_1[1]" {
+		t.Fatalf("got %v, want [SML_1[1]]", got)
+	}
+}
+
+func TestWalkBasicEventElements_PathInEntityStatements(t *testing.T) {
+	elems := []any{
+		map[string]any{
+			"modelType": "Entity",
+			"idShort":   "Entity_1",
+			"statements": []any{
+				map[string]any{"modelType": "BasicEventElement", "idShort": "InEntity"},
+			},
+		},
+	}
+	if got := beePaths(elems); len(got) != 1 || got[0] != "Entity_1.InEntity" {
+		t.Fatalf("got %v, want [Entity_1.InEntity]", got)
+	}
 }
 
 func TestWalkBasicEventElements_TopLevelBEE(t *testing.T) {
@@ -242,7 +307,7 @@ func TestWalkBasicEventElements_EmptyAndNonArray(t *testing.T) {
 	// branch (the field is absent from the normalised map).
 	for _, v := range []any{nil, []any{}, "not an array", 42} {
 		var got []string
-		walkBasicEventElements(v, func(m map[string]any) {
+		walkBasicEventElements(v, "", func(_ string, m map[string]any) {
 			s, _ := m["idShort"].(string)
 			got = append(got, s)
 		})
