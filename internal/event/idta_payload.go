@@ -34,7 +34,7 @@ type IDTAEventPayload struct {
 	ObservableReference map[string]any `json:"observableReference"`
 
 	// ObservableSemanticID carries the semantic ID of the element
-	// ObservableReference points at (from data, not the change type). Set by
+	// ObservableReference points at (not the change type). Set by
 	// the observable-perspective translation stage from the registration's
 	// observed reference (#120); empty in change mode and passthrough, where
 	// the changed element's own semanticId lives in Payload.
