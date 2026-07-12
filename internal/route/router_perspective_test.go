@@ -165,6 +165,38 @@ func TestRoute_ObservableMode_DedupesPerObservableAndDestination(t *testing.T) {
 	}
 }
 
+// Observable mode enriches the translated event with the registered
+// observable's semantic ID; change mode leaves the field empty (#120).
+func TestRoute_ObservableMode_CarriesObservableSemanticID(t *testing.T) {
+	reg := beeElem("urn:sm:1", "Prop_A", "Evt", "t")
+	semID := "urn:sem:observable"
+	reg.ObservedSemanticID = &semID
+	r := &BasicEventElementRouter{Index: indexWith(reg), Perspective: PerspectiveObservable}
+	out := routeDests(t, r, smeEventWithPath("urn:sm:1", "Prop_A"))
+	if len(out) != 1 {
+		t.Fatalf("Route = %v, want 1 routed event", out)
+	}
+	got := out[0].Event.(*event.SubmodelEvent)
+	if got.ObservableSemanticID != semID {
+		t.Errorf("ObservableSemanticID = %q, want %q", got.ObservableSemanticID, semID)
+	}
+}
+
+func TestRoute_ChangeMode_NoObservableSemanticID(t *testing.T) {
+	reg := beeElem("urn:sm:1", "Prop_A", "Evt", "t")
+	semID := "urn:sem:observable"
+	reg.ObservedSemanticID = &semID
+	r := &BasicEventElementRouter{Index: indexWith(reg)}
+	out := routeDests(t, r, smeEventWithPath("urn:sm:1", "Prop_A"))
+	if len(out) != 1 {
+		t.Fatalf("Route = %v, want 1 routed event", out)
+	}
+	got := out[0].Event.(*event.SubmodelEvent)
+	if got.ObservableSemanticID != "" {
+		t.Errorf("ObservableSemanticID = %q, want empty in change mode", got.ObservableSemanticID)
+	}
+}
+
 // smWithSMC builds a submodel containing SMC_1 with a single property P.
 func smWithSMC(smID, propVal string) aastypes.ISubmodel {
 	sm := aastypes.NewSubmodel(smID)

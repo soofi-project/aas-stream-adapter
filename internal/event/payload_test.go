@@ -264,6 +264,23 @@ func TestToIDTAPayload_ObservableOverrideWins(t *testing.T) {
 	}
 }
 
+func TestToIDTAPayload_ObservableSemanticIDCarriedOver(t *testing.T) {
+	ev := &SubmodelEvent{
+		Type:                 SmeUpdated,
+		SubmodelID:           "urn:sm:1",
+		ElementIDShortPath:   "P",
+		ObservableSemanticID: "urn:sem:observable",
+	}
+
+	p, err := ToIDTAPayload(ev, testSemantics)
+	if err != nil {
+		t.Fatalf("ToIDTAPayload returned error: %v", err)
+	}
+	if p.ObservableSemanticID != "urn:sem:observable" {
+		t.Errorf("ObservableSemanticID = %q, want urn:sem:observable", p.ObservableSemanticID)
+	}
+}
+
 // A deep SME event must reference the element by its full idShort path, not
 // the leaf idShort — otherwise "SMC_1.P" would collapse to "P" and misaddress
 // the reference.

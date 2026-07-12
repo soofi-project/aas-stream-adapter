@@ -74,6 +74,13 @@ type SubmodelEvent struct {
 	// The observable-perspective translation stage (#115) uses it to point at
 	// the registered observable instead of the actually changed element.
 	ObservableOverride map[string]any
+
+	// ObservableSemanticID, when set, is emitted as the payload's
+	// `observableSemanticId`. The observable-perspective translation stage
+	// (#120) fills it with the registered observable's semantic ID (the
+	// observed reference's referredSemanticId); empty in change mode and
+	// passthrough, where the field is omitted on the wire.
+	ObservableSemanticID string
 }
 
 // ChangeType implements Event.

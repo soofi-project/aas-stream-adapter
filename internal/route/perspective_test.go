@@ -255,6 +255,32 @@ func TestTranslate_MissingPostImage_CountsAsAbsent(t *testing.T) {
 	wantType(t, gotSm, event.SmeDeleted, regDeep)
 }
 
+// The translated event carries the registered observable's semantic ID from
+// the observed reference's referredSemanticId (#120) — including deleted
+// lifecycles, where the registration is the only surviving source.
+func TestTranslate_ObservableSemanticID_FromRegistration(t *testing.T) {
+	reg := regObserving("P")
+	semID := "urn:sem:observable"
+	reg.ObservedSemanticID = &semID
+
+	got := translateObservable(smeChange(event.SmeUpdated, "P", buildProp("P")), "urn:sm:1", "P", reg)
+	if got.ObservableSemanticID != semID {
+		t.Errorf("ObservableSemanticID = %q, want %q", got.ObservableSemanticID, semID)
+	}
+
+	gotDel := translateObservable(smeChange(event.SmeDeleted, "P", nil), "urn:sm:1", "P", reg)
+	if gotDel.ObservableSemanticID != semID {
+		t.Errorf("deleted lifecycle: ObservableSemanticID = %q, want %q", gotDel.ObservableSemanticID, semID)
+	}
+}
+
+func TestTranslate_ObservableSemanticID_AbsentStaysEmpty(t *testing.T) {
+	got := translateObservable(smeChange(event.SmeUpdated, "P", buildProp("P")), "urn:sm:1", "P", regObserving("P"))
+	if got.ObservableSemanticID != "" {
+		t.Errorf("ObservableSemanticID = %q, want empty without a registered semantic ID", got.ObservableSemanticID)
+	}
+}
+
 func TestObservableReference_RegisteredObservable(t *testing.T) {
 	if ref := event.ObservableReferenceID(observableReference(regObserving("SMC_1.P"))); ref != "urn:sm:1/SMC_1.P" {
 		t.Errorf("observableReference = %q, want urn:sm:1/SMC_1.P", ref)

@@ -111,11 +111,12 @@ func submodelPayload(e *SubmodelEvent, sem ChangeTypeSemantics) (IDTAEventPayloa
 	}
 
 	return IDTAEventPayload{
-		Source:              e.SourceReference,
-		SourceSemanticID:    semID,
-		ObservableReference: submodelObservableRef(e),
-		Timestamp:           e.OccurredAt(),
-		Payload:             payload,
+		Source:               e.SourceReference,
+		SourceSemanticID:     semID,
+		ObservableReference:  submodelObservableRef(e),
+		ObservableSemanticID: e.ObservableSemanticID,
+		Timestamp:            e.OccurredAt(),
+		Payload:              payload,
 	}, nil
 }
 
