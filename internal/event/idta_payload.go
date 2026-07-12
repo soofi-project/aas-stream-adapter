@@ -33,8 +33,11 @@ type IDTAEventPayload struct {
 	// without relying on URL path heuristics (#94).
 	ObservableReference map[string]any `json:"observableReference"`
 
-	// ObservableSemanticID carries the semantic ID of the changed element
-	// (from data, not the change type). Filled by the mapper (#40).
+	// ObservableSemanticID carries the semantic ID of the element
+	// ObservableReference points at (not the change type). Set by
+	// the observable-perspective translation stage from the registration's
+	// observed reference (#120); empty in change mode and passthrough, where
+	// the changed element's own semanticId lives in Payload.
 	ObservableSemanticID string `json:"observableSemanticId,omitempty"`
 
 	// Topic names the logical topic the event belongs to. Broker-specific

@@ -140,6 +140,11 @@ func translateObservable(sme *event.SubmodelEvent, submodelID, changePath string
 		Timestamp:          sme.Timestamp,
 		ObservableOverride: observableReference(reg),
 	}
+	// The registered observable's semantic ID (observed.referredSemanticId)
+	// survives deletes, so even deleted lifecycles carry it (#120).
+	if reg.ObservedSemanticID != nil {
+		out.ObservableSemanticID = *reg.ObservedSemanticID
+	}
 
 	smLevel := reg.ObservedIDShortPath == ""
 	switch life {
