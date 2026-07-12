@@ -63,6 +63,17 @@ type SubmodelEvent struct {
 	Element            aastypes.ISubmodelElement
 	ElementIDShortPath string
 	Timestamp          time.Time
+
+	// SourceReference, when set, is emitted as the payload's `source` — a
+	// typed Reference to the BasicEventElement whose registration matched
+	// this event. The router sets it on a per-registration shallow copy;
+	// nil (the passthrough/mirror case) omits `source` on the wire.
+	SourceReference map[string]any
+
+	// ObservableOverride, when set, replaces the derived observableReference.
+	// The observable-perspective translation stage (#115) uses it to point at
+	// the registered observable instead of the actually changed element.
+	ObservableOverride map[string]any
 }
 
 // ChangeType implements Event.

@@ -247,6 +247,91 @@ func TestDiscoverFromSubmodel_EntityContainingSML(t *testing.T) {
 	}
 }
 
+func TestDiscoverFromSubmodel_EventElementPath_TopLevel(t *testing.T) {
+	bee := newBEE(modelRef(aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:1")))
+	bee.SetIDShort(strptr("TempEvent"))
+
+	sm := aastypes.NewSubmodel("urn:sm:1")
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{bee})
+
+	got := DiscoverFromSubmodel(sm)
+	if len(got) != 1 {
+		t.Fatalf("DiscoverFromSubmodel found %d elements, want 1", len(got))
+	}
+	if got[0].EventElementIDShortPath != "TempEvent" {
+		t.Errorf("EventElementIDShortPath = %q, want %q", got[0].EventElementIDShortPath, "TempEvent")
+	}
+}
+
+func TestDiscoverFromSubmodel_EventElementPath_NestedSMC(t *testing.T) {
+	bee := newBEE(modelRef(aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:1")))
+	bee.SetIDShort(strptr("NestedEvent"))
+
+	inner := aastypes.NewSubmodelElementCollection()
+	inner.SetIDShort(strptr("Inner"))
+	inner.SetValue([]aastypes.ISubmodelElement{bee})
+
+	outer := aastypes.NewSubmodelElementCollection()
+	outer.SetIDShort(strptr("Outer"))
+	outer.SetValue([]aastypes.ISubmodelElement{inner})
+
+	sm := aastypes.NewSubmodel("urn:sm:1")
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{outer})
+
+	got := DiscoverFromSubmodel(sm)
+	if len(got) != 1 {
+		t.Fatalf("DiscoverFromSubmodel found %d elements, want 1", len(got))
+	}
+	if got[0].EventElementIDShortPath != "Outer.Inner.NestedEvent" {
+		t.Errorf("EventElementIDShortPath = %q, want %q", got[0].EventElementIDShortPath, "Outer.Inner.NestedEvent")
+	}
+}
+
+func TestDiscoverFromSubmodel_EventElementPath_SMLBrackets(t *testing.T) {
+	bee := newBEE(modelRef(aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:1")))
+	bee.SetIDShort(strptr("ListEvent"))
+
+	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+	prop.SetIDShort(strptr("P"))
+
+	sml := aastypes.NewSubmodelElementList(aastypes.AASSubmodelElementsSubmodelElement)
+	sml.SetIDShort(strptr("SML_1"))
+	sml.SetValue([]aastypes.ISubmodelElement{prop, bee})
+
+	sm := aastypes.NewSubmodel("urn:sm:1")
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{sml})
+
+	got := DiscoverFromSubmodel(sm)
+	if len(got) != 1 {
+		t.Fatalf("DiscoverFromSubmodel found %d elements, want 1", len(got))
+	}
+	if got[0].EventElementIDShortPath != "SML_1[1]" {
+		t.Errorf("EventElementIDShortPath = %q, want %q", got[0].EventElementIDShortPath, "SML_1[1]")
+	}
+}
+
+func TestDiscoverFromSubmodel_EventElementPath_EntityStatements(t *testing.T) {
+	bee := newBEE(modelRef(aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:1")))
+	bee.SetIDShort(strptr("EntityEvent"))
+
+	entity := aastypes.NewEntity()
+	entity.SetIDShort(strptr("Entity_1"))
+	entityType := aastypes.EntityTypeCoManagedEntity
+	entity.SetEntityType(&entityType)
+	entity.SetStatements([]aastypes.ISubmodelElement{bee})
+
+	sm := aastypes.NewSubmodel("urn:sm:1")
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{entity})
+
+	got := DiscoverFromSubmodel(sm)
+	if len(got) != 1 {
+		t.Fatalf("DiscoverFromSubmodel found %d elements, want 1", len(got))
+	}
+	if got[0].EventElementIDShortPath != "Entity_1.EntityEvent" {
+		t.Errorf("EventElementIDShortPath = %q, want %q", got[0].EventElementIDShortPath, "Entity_1.EntityEvent")
+	}
+}
+
 func TestDiscoverFromSubmodel_BrokerWithoutGlobalReferenceKey(t *testing.T) {
 	observed := modelRef(aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:1"))
 	bee := newBEE(observed)

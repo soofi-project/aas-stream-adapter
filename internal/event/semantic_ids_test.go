@@ -81,9 +81,9 @@ func TestLoadChangeTypeSemantics_PartialOverride(t *testing.T) {
 
 func TestIDTAEventPayload_JSONTags(t *testing.T) {
 	p := IDTAEventPayload{
-		Source:               "src",
+		Source:               ModelReference("Submodel", "urn:sm:src", "BasicEventElement", "Evt"),
 		SourceSemanticID:     "ssId",
-		ObservableReference:  modelReference("AssetAdministrationShell", "obs"),
+		ObservableReference:  ModelReference("AssetAdministrationShell", "obs"),
 		ObservableSemanticID: "osId",
 		Topic:                "top",
 		SubjectID:            "sub",

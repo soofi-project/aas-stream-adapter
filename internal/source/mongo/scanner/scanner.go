@@ -161,8 +161,10 @@ func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEleme
 			s.log.Warn("mongo/scanner: skipping submodel: no string id")
 			continue
 		}
-		walkBasicEventElements(normalized["submodelElements"], func(elem map[string]any) {
-			discovered = append(discovered, elementToDiscovered(submodelID, elem))
+		walkBasicEventElements(normalized["submodelElements"], "", func(path string, elem map[string]any) {
+			d := elementToDiscovered(submodelID, elem)
+			d.EventElementIDShortPath = path
+			discovered = append(discovered, d)
 		})
 	}
 
@@ -173,14 +175,15 @@ func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEleme
 // calls visit for every BasicEventElement found anywhere in the tree —
 // including elements nested in SubmodelElementCollections and -Lists (whose
 // children live under a `value` array). It mirrors route.DiscoverFromSubmodel's
-// sm.Descend traversal so the startup scan (#101) and the live change stream
-// agree on which BEEs exist.
+// walkElements traversal so the startup scan (#101) and the live change stream
+// agree on which BEEs exist — including the visited element's own idShort path
+// (AASd-128 brackets for SML children), passed to visit alongside the element.
 //
 // v is expected to be the post-cdc.DecodeDocument normalised form: plain Go
 // map/slice types with `modelType` synthesised from the Spring `_class` hint.
 // A nil or non-array v (e.g. a submodel with no submodelElements) yields no
 // visits. Leaves that are not BEEs (Property, Range, …) are not descended into.
-func walkBasicEventElements(v any, visit func(map[string]any)) {
+func walkBasicEventElements(v any, prefix string, visit func(string, map[string]any)) {
 	elems, ok := v.([]any)
 	if !ok {
 		return
@@ -190,14 +193,41 @@ func walkBasicEventElements(v any, visit func(map[string]any)) {
 		if !ok {
 			continue
 		}
-		switch elem["modelType"] {
-		case "BasicEventElement":
-			visit(elem)
-		case "SubmodelElementCollection", "SubmodelElementList":
-			walkBasicEventElements(elem["value"], visit)
-		case "Entity":
-			walkBasicEventElements(elem["statements"], visit)
+		path := prefix
+		if id, _ := elem["idShort"].(string); id != "" {
+			if prefix == "" {
+				path = id
+			} else {
+				path = prefix + "." + id
+			}
 		}
+		descendMapElement(elem, path, visit)
+	}
+}
+
+// descendMapElement dispatches one decoded element at its resolved path: BEEs
+// are visited, containers are recursed into. SubmodelElementList children have
+// no idShort of their own and are addressed as "parent[i]".
+func descendMapElement(elem map[string]any, path string, visit func(string, map[string]any)) {
+	switch elem["modelType"] {
+	case "BasicEventElement":
+		visit(path, elem)
+	case "SubmodelElementCollection":
+		walkBasicEventElements(elem["value"], path, visit)
+	case "SubmodelElementList":
+		children, ok := elem["value"].([]any)
+		if !ok {
+			return
+		}
+		for i, c := range children {
+			child, ok := c.(map[string]any)
+			if !ok {
+				continue
+			}
+			descendMapElement(child, fmt.Sprintf("%s[%d]", path, i), visit)
+		}
+	case "Entity":
+		walkBasicEventElements(elem["statements"], path, visit)
 	}
 }
 

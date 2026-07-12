@@ -96,6 +96,22 @@ func TestLoad_Defaults(t *testing.T) {
 	if cfg.Checkpoint.Topic != "" {
 		t.Errorf("Checkpoint.Topic default = %q, want empty (no config default)", cfg.Checkpoint.Topic)
 	}
+	if cfg.Perspective != config.PerspectiveChange {
+		t.Errorf("Perspective default = %q, want %q", cfg.Perspective, config.PerspectiveChange)
+	}
+}
+
+func TestLoad_ObservablePerspectiveAccepted(t *testing.T) {
+	setRequired(t)
+	t.Setenv("EVENT_PERSPECTIVE", "  Observable ")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if cfg.Perspective != config.PerspectiveObservable {
+		t.Errorf("Perspective = %q, want %q (case-insensitive)", cfg.Perspective, config.PerspectiveObservable)
+	}
 }
 
 func TestLoad_CheckpointDefaultsToSink(t *testing.T) {
@@ -189,6 +205,7 @@ func TestLoad_Errors(t *testing.T) {
 		{"http sink missing url", map[string]string{"SINK_TYPE": "http", "SINK_URL": ""}, "SINK_URL is required"},
 		{"checkpoint set for http sink", map[string]string{"SINK_TYPE": "http", "CHECKPOINT_TYPE": "kafka"}, "must not be set for the http sink"},
 		{"invalid encoding", map[string]string{"PAYLOAD_ENCODING": "xml"}, "invalid PAYLOAD_ENCODING"},
+		{"invalid perspective", map[string]string{"EVENT_PERSPECTIVE": "both"}, "invalid EVENT_PERSPECTIVE"},
 		{"invalid log level", map[string]string{"LOG_LEVEL": "verbose"}, "invalid LOG_LEVEL"},
 	}
 

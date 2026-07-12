@@ -5,6 +5,7 @@
 package route
 
 import (
+	"fmt"
 	"strings"
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
@@ -23,19 +24,64 @@ import (
 // The field mapping mirrors the scanners' map-based extraction
 // (internal/aasref, elementToDiscovered): the element's own semanticId feeds
 // ObservableSemanticID, the observed reference feeds ObservedIDShortPath and
-// ObservedSemanticID.
+// ObservedSemanticID. The walk tracks each element's own idShort path
+// (AASd-128 brackets for SML children) to fill EventElementIDShortPath.
 func DiscoverFromSubmodel(sm aastypes.ISubmodel) []scanner.DiscoveredEventElement {
 	if sm == nil {
 		return nil
 	}
 	var out []scanner.DiscoveredEventElement
-	sm.Descend(func(c aastypes.IClass) bool {
-		if bee, ok := c.(aastypes.IBasicEventElement); ok {
-			out = append(out, discoveredFromBEE(sm.ID(), bee))
-		}
-		return false
+	walkElements(sm.SubmodelElements(), "", func(path string, bee aastypes.IBasicEventElement) {
+		d := discoveredFromBEE(sm.ID(), bee)
+		d.EventElementIDShortPath = path
+		out = append(out, d)
 	})
 	return out
+}
+
+// walkElements descends the SubmodelElement tree, tracking each element's
+// idShort path, and calls visit for every BasicEventElement found. Containers
+// descended into: SubmodelElementCollection (Value), SubmodelElementList
+// (Value, children addressed as "parent[i]" per AASd-128) and Entity
+// (Statements).
+func walkElements(elems []aastypes.ISubmodelElement, prefix string, visit func(string, aastypes.IBasicEventElement)) {
+	for _, el := range elems {
+		if el == nil {
+			continue
+		}
+		path := prefix
+		if id := el.IDShort(); id != nil && *id != "" {
+			if prefix == "" {
+				path = *id
+			} else {
+				path = prefix + "." + *id
+			}
+		}
+		descendElement(el, path, visit)
+	}
+}
+
+// descendElement dispatches one element at its resolved path: BEEs are
+// visited, containers are recursed into.
+func descendElement(el aastypes.ISubmodelElement, path string, visit func(string, aastypes.IBasicEventElement)) {
+	// ISubmodelElementList is checked before ISubmodelElementCollection: both
+	// interfaces are structurally satisfied by an SML, and list children need
+	// index-bracket paths instead of idShort segments.
+	switch v := el.(type) {
+	case aastypes.IBasicEventElement:
+		visit(path, v)
+	case aastypes.ISubmodelElementList:
+		for i, child := range v.Value() {
+			if child == nil {
+				continue
+			}
+			descendElement(child, fmt.Sprintf("%s[%d]", path, i), visit)
+		}
+	case aastypes.ISubmodelElementCollection:
+		walkElements(v.Value(), path, visit)
+	case aastypes.IEntity:
+		walkElements(v.Statements(), path, visit)
+	}
 }
 
 // discoveredFromBEE converts a BasicEventElement into a

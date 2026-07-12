@@ -55,6 +55,20 @@ const (
 	EncodingJSONBlob Encoding = "json+blob"
 )
 
+// Perspective selects what the bridge delivers per matched BasicEventElement
+// registration (EVENT_PERSPECTIVE, #115). Kept as its own type here so the
+// route package does not depend on config; the wiring converts.
+type Perspective string
+
+const (
+	// PerspectiveChange (default): deliver the observed change at its native
+	// granularity.
+	PerspectiveChange Perspective = "change"
+	// PerspectiveObservable (opt-in): translate each change into the
+	// registered observable's lifecycle.
+	PerspectiveObservable Perspective = "observable"
+)
+
 // Config is the fully resolved adapter configuration. It is produced by Load
 // and consumed by the composition root.
 type Config struct {
@@ -63,6 +77,10 @@ type Config struct {
 	Checkpoint CheckpointConfig
 	Encoding   Encoding
 	LogLevel   slog.Level
+
+	// Perspective is only consumed by cmd/bridge; the adapter's passthrough
+	// routing has no registrations to translate against.
+	Perspective Perspective
 
 	// AASRepoURL is the reachable URL of the AAS repository (BaSyx
 	// aas-environment). Used by downstream consumers of adapter events (e.g. the
@@ -136,7 +154,8 @@ func Load() (*Config, error) {
 			Type:  SinkType(enum("CHECKPOINT_TYPE")),
 			Topic: trimmed("CHECKPOINT_TOPIC"),
 		},
-		Encoding: Encoding(enumDefault("PAYLOAD_ENCODING", string(EncodingJSON))),
+		Encoding:    Encoding(enumDefault("PAYLOAD_ENCODING", string(EncodingJSON))),
+		Perspective: Perspective(enumDefault("EVENT_PERSPECTIVE", string(PerspectiveChange))),
 
 		AASRepoURL: trimmed("AAS_REPO_URL"),
 		SMRepoURL:  trimmed("SM_REPO_URL"),
@@ -203,6 +222,12 @@ func (c *Config) validate() error {
 	case EncodingJSON, EncodingJSONBlob:
 	default:
 		return fmt.Errorf("config: invalid PAYLOAD_ENCODING %q (want json or json+blob)", c.Encoding)
+	}
+
+	switch c.Perspective {
+	case PerspectiveChange, PerspectiveObservable:
+	default:
+		return fmt.Errorf("config: invalid EVENT_PERSPECTIVE %q (want change or observable)", c.Perspective)
 	}
 	return nil
 }

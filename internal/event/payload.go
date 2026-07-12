@@ -60,7 +60,7 @@ func aasPayload(e *AasEvent, sem ChangeTypeSemantics) (IDTAEventPayload, error) 
 }
 
 func aasObservableRef(e *AasEvent) map[string]any {
-	return modelReference("AssetAdministrationShell", e.AAS.ID())
+	return ModelReference("AssetAdministrationShell", e.AAS.ID())
 }
 
 func aasChangeSemantic(t AasEventType, sem ChangeTypeSemantics) (string, error) {
@@ -84,19 +84,34 @@ func submodelPayload(e *SubmodelEvent, sem ChangeTypeSemantics) (IDTAEventPayloa
 
 	// payload is `any` rather than map[string]interface{}; see the comment in
 	// aasPayload on why a nil map wrapped in `any` would break nil-checks.
+	//
+	// Synthesized events (observable-perspective translation, #115) may carry
+	// an SmCreated/SmUpdated type with a nil Submodel — the observable's state
+	// then lives in Element (extracted from the post-image), or the payload
+	// stays empty.
 	var payload any
 	switch e.Type {
 	case SmCreated, SmUpdated:
-		if payload, err = jsonizable(e.Submodel); err != nil {
-			return IDTAEventPayload{}, err
+		switch {
+		case e.Submodel != nil:
+			if payload, err = jsonizable(e.Submodel); err != nil {
+				return IDTAEventPayload{}, err
+			}
+		case e.Element != nil:
+			if payload, err = jsonizable(e.Element); err != nil {
+				return IDTAEventPayload{}, err
+			}
 		}
 	case SmeCreated, SmeUpdated:
-		if payload, err = jsonizable(e.Element); err != nil {
-			return IDTAEventPayload{}, err
+		if e.Element != nil {
+			if payload, err = jsonizable(e.Element); err != nil {
+				return IDTAEventPayload{}, err
+			}
 		}
 	}
 
 	return IDTAEventPayload{
+		Source:              e.SourceReference,
 		SourceSemanticID:    semID,
 		ObservableReference: submodelObservableRef(e),
 		Timestamp:           e.OccurredAt(),
@@ -105,25 +120,36 @@ func submodelPayload(e *SubmodelEvent, sem ChangeTypeSemantics) (IDTAEventPayloa
 }
 
 func submodelObservableRef(e *SubmodelEvent) map[string]any {
+	// The observable-perspective translation stage (#115) pins the reference
+	// to the registered observable; it always wins over derivation.
+	if e.ObservableOverride != nil {
+		return e.ObservableOverride
+	}
 	switch e.Type {
 	case SmeCreated, SmeUpdated:
+		// Prefer the full idShort path: for a deep element the leaf idShort
+		// alone would collapse "SMC_1.P" to "P" and misaddress the reference.
+		if e.ElementIDShortPath != "" {
+			return ModelReference("Submodel", e.SubmodelID, "SubmodelElement", e.ElementIDShortPath)
+		}
 		if e.Element != nil {
 			if idShort := e.Element.IDShort(); idShort != nil && *idShort != "" {
-				return modelReference("Submodel", e.SubmodelID, "SubmodelElement", *idShort)
+				return ModelReference("Submodel", e.SubmodelID, "SubmodelElement", *idShort)
 			}
 		}
-		if e.ElementIDShortPath != "" {
-			return modelReference("Submodel", e.SubmodelID, "SubmodelElement", e.ElementIDShortPath)
-		}
-		return modelReference("Submodel", e.SubmodelID)
+		return ModelReference("Submodel", e.SubmodelID)
 	case SmeDeleted:
 		if e.ElementIDShortPath != "" {
-			return modelReference("Submodel", e.SubmodelID, "SubmodelElement", e.ElementIDShortPath)
+			return ModelReference("Submodel", e.SubmodelID, "SubmodelElement", e.ElementIDShortPath)
 		}
-		return modelReference("Submodel", e.SubmodelID)
+		return ModelReference("Submodel", e.SubmodelID)
 	default:
-		// SmCreated, SmUpdated, SmDeleted
-		return modelReference("Submodel", e.Submodel.ID())
+		// SmCreated, SmUpdated, SmDeleted. Synthesized events (#115) may carry
+		// only the submodel ID, not the full submodel.
+		if e.Submodel != nil {
+			return ModelReference("Submodel", e.Submodel.ID())
+		}
+		return ModelReference("Submodel", e.SubmodelID)
 	}
 }
 
@@ -140,10 +166,10 @@ func submodelChangeSemantic(t SubmodelEventType, sem ChangeTypeSemantics) (strin
 	}
 }
 
-// modelReference builds a typed AAS Reference map with type "ModelReference"
+// ModelReference builds a typed AAS Reference map with type "ModelReference"
 // and a keys array. keyTypesAndValues alternates between key type and key value
 // (e.g. "Submodel", "urn:sm:1", "SubmodelElement", "temperature").
-func modelReference(keyTypesAndValues ...string) map[string]any {
+func ModelReference(keyTypesAndValues ...string) map[string]any {
 	keys := make([]any, len(keyTypesAndValues)/2)
 	for i := 0; i < len(keyTypesAndValues); i += 2 {
 		keys[i/2] = map[string]any{
@@ -206,7 +232,7 @@ func conceptDescriptionPayload(e *ConceptDescriptionEvent, sem ChangeTypeSemanti
 }
 
 func conceptDescriptionObservableRef(e *ConceptDescriptionEvent) map[string]any {
-	return modelReference("ConceptDescription", e.ConceptDescription.ID())
+	return ModelReference("ConceptDescription", e.ConceptDescription.ID())
 }
 
 func conceptDescriptionChangeSemantic(t ConceptDescriptionEventType, sem ChangeTypeSemantics) (string, error) {

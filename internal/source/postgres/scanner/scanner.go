@@ -156,6 +156,11 @@ func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEl
 // decoding the JSONB columns (observed, messageBroker) into their
 // DiscoveredEventElement fields. Caller must set ObservableSemanticID
 // separately via resolveSemanticID.
+//
+// EventElementIDShortPath is left empty: the basic_event_element row does not
+// carry the element's own idShort path, and reconstructing it would need a
+// parent-chain walk across the relational schema. Events routed via
+// Postgres-scanned registrations therefore omit the `source` reference.
 func rowToDiscovered(r scanRow) scanner.DiscoveredEventElement {
 	d := scanner.DiscoveredEventElement{
 		SubmodelID: r.SubmodelID,

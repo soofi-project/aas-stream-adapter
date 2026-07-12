@@ -152,6 +152,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		"source_entity", string(cfg.Source.Entity),
 		"sink_type", string(cfg.Sink.Type),
 		"encoding", string(cfg.Encoding),
+		"perspective", string(cfg.Perspective),
 		"index_checkpoint_path", indexCheckpointPath,
 	)
 
@@ -184,7 +185,11 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	logger.Info("route index ready", "registrations", index.Size())
 
 	g.Go(func() error {
-		router := &route.BasicEventElementRouter{Index: index, Log: logger}
+		router := &route.BasicEventElementRouter{
+			Index:       index,
+			Log:         logger,
+			Perspective: route.Perspective(cfg.Perspective),
+		}
 		return mirror.Run(gctx, source, router, pipelinePublisher, store)
 	})
 
