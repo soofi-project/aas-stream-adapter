@@ -76,11 +76,12 @@ the process refuses to start on an invalid configuration.
 | `CHECKPOINT_TYPE`   | no       | = `SINK_TYPE` | Checkpoint store backend (`nats`/`mqtt`/`kafka`). The store lives in the broker, so it defaults to the sink's broker. |
 | `CHECKPOINT_TOPIC`  | no       | store default | Subject/topic/stream checkpoints are stored in. Empty: the checkpoint store's default. |
 | `PAYLOAD_ENCODING`  | no       | `json`        | Wire encoding of the event payload: `json` or `cbor`.                       |
+| `EVENT_PERSPECTIVE` | no       | `change`      | `cmd/bridge` only: what is delivered per matched BasicEventElement — `change` or `observable`. See [Event Perspectives](#event-perspectives-cmdbridge). |
 | `LOG_LEVEL`         | no       | `info`        | Log verbosity: `debug`, `info`, `warn` or `error`.                          |
 
-Enum values (`*_TYPE`, `SOURCE_ENTITY`, `PAYLOAD_ENCODING`, `LOG_LEVEL`) are
-matched case-insensitively, and surrounding whitespace is trimmed from every
-value.
+Enum values (`*_TYPE`, `SOURCE_ENTITY`, `PAYLOAD_ENCODING`, `EVENT_PERSPECTIVE`,
+`LOG_LEVEL`) are matched case-insensitively, and surrounding whitespace is
+trimmed from every value.
 
 Example:
 
@@ -91,6 +92,39 @@ export SOURCE_URI="mongodb://localhost:27017/aas"
 export SINK_TYPE=nats
 export SINK_URL="nats://localhost:4222"
 ```
+
+### Event Perspectives (cmd/bridge)
+
+`EVENT_PERSPECTIVE` selects what the bridge delivers when a database change
+matches a `BasicEventElement` registration (design:
+`SPEC-observable-perspective-eventing.md`):
+
+- **`change` (default, Discussion-Paper-conform):** the observed change is
+  delivered at its native granularity — `observableReference` points at the
+  actually changed element and `source` at the registered BasicEventElement.
+  Events are deduplicated per (BasicEventElement, destination): two distinct
+  BEEs sharing a `messageTopic` each emit their own event with their own
+  `source`.
+- **`observable` (opt-in):** each change is translated into the **registered
+  observable's** lifecycle — `observableReference` always points at the element
+  the BEE observes, the event type reflects what happened *to the observable*
+  (a change below it becomes an update of it; the parent's deletion becomes its
+  deletion), and events are deduplicated per (observable, destination). This
+  perspective is a documented deviation from the Discussion Paper with two
+  consequences consumers must accept:
+  - **Spurious deletes:** when a parent update no longer contains the observed
+    element, the bridge cannot distinguish "just deleted" from "never existed"
+    (no pre-image) and emits a delete so a real deletion is never lost. Deletes
+    must be treated idempotently.
+  - **Payload:** on an exact match the event's own post-image; for a change
+    below the observable the changed element (the observable's full state is
+    not in the event); for a parent change the observable extracted from the
+    parent's post-image; deletes carry no payload.
+
+In both perspectives the payload's `source` field is a typed IDTA `Reference`
+to the registered BasicEventElement (previously an always-empty string). It is
+omitted when the backend cannot reconstruct the BEE's idShort path (currently
+PostgreSQL discovery).
 
 ### Importer Configuration
 
