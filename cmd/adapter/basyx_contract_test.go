@@ -331,7 +331,7 @@ func submodelBody(id string) string {
 	// modelType (only _class) and enum values are Java names (valueType "INT",
 	// not "xs:int"). Without modelType synthesis + enum normalization this body
 	// fails to decode ("submodelElements[0]: required property modelType is
-	// missing"). See #66 and FINDINGS.md.
+	// missing"). See #66 and docs/knowledge/findings/mongodb/.
 	return fmt.Sprintf(`{
   "modelType": "Submodel",
   "id": %q,

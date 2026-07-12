@@ -36,7 +36,9 @@ var monitoredTables = []string{
 // submodel_element_payload reference it via a separate submodel_element_id FK
 // column, and submodel_element_semantic_id_reference_key via reference_id
 // (which equals submodel_element_semantic_id_reference.id, i.e. the same id
-// transitively). See FINDINGS.md for the schema evidence.
+// transitively). See
+// docs/knowledge/findings/postgresql/element-aenderungen-root-row.md for the
+// schema evidence.
 var smeIDColumn = map[string]string{
 	"submodel_element":                           "id",
 	"property_element":                           "id",
@@ -327,7 +329,9 @@ type smeRowInfo struct {
 
 // handleElementChanges resolves WAL changes on SubmodelElement-family tables
 // to their owning root SubmodelElement (BaSyx Go never bumps the `submodel`
-// row for an element-only write — see FINDINGS.md) and emits one
+// row for an element-only write — see
+// docs/knowledge/findings/postgresql/element-aenderungen-root-row.md) and
+// emits one
 // SmeCreated/SmeUpdated/SmeDeleted event per distinct root element touched in
 // the transaction.
 func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {

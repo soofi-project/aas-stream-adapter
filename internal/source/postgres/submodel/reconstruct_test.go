@@ -31,7 +31,7 @@ func TestXsdTypeName(t *testing.T) {
 		{13, "xs:gYear"},
 		{14, "xs:gYearMonth"},
 		{15, "xs:hexBinary"},
-		{16, "xs:int"}, // empirical anchor from FINDINGS.md
+		{16, "xs:int"}, // empirical anchor, docs/knowledge/findings/postgresql/schema-vollnormalisiert.md
 		{17, "xs:integer"},
 		{18, "xs:long"},
 		{19, "xs:negativeInteger"},

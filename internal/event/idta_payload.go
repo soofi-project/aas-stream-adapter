@@ -59,6 +59,7 @@ type IDTAEventPayload struct {
 	// embeds it natively in a single pass — avoiding both a redundant
 	// marshal/unmarshal round-trip and the Base64 wrapping encoding/json
 	// applies to []byte fields. The json+blob encoder marshals and base64-
-	// encodes it separately. See FINDINGS.md, section "Wire-Encoding".
+	// encodes it separately. See
+	// docs/knowledge/findings/mongodb/payload-wire-encoding.md.
 	Payload any `json:"payload,omitempty"`
 }

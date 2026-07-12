@@ -335,7 +335,8 @@ func TestResolveTouchedRoots_PayloadTableResolvesViaFKColumn(t *testing.T) {
 
 // submodel_element_semantic_id_reference_key keys on reference_id, which points
 // at submodel_element_semantic_id_reference.id — transitively the SME id (see
-// FINDINGS.md). A change resolves via that column through one live query.
+// docs/knowledge/findings/postgresql/element-aenderungen-root-row.md). A
+// change resolves via that column through one live query.
 func TestResolveTouchedRoots_SemanticIDKeyTableResolvesViaReferenceID(t *testing.T) {
 	a := newTestAdapter(t)
 	a.queryOwner = func(_ context.Context, smeID string) (string, string, error) {

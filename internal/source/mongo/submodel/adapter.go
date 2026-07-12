@@ -27,8 +27,8 @@
 // collection (best-effort) and Start opens the stream with
 // fullDocumentBeforeChange, so pre and post document arrive in one event and
 // are diffed per top-level element. Without a pre-image the adapter falls
-// back to whole-entity SmUpdated events. See FINDINGS.md → "Differentielle
-// Events aus MongoDB".
+// back to whole-entity SmUpdated events. See
+// docs/knowledge/findings/mongodb/differentielle-events-preimage.md.
 package submodel
 
 import (
