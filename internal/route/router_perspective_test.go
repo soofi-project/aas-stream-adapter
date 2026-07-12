@@ -241,3 +241,43 @@ func TestRoute_ObservableMode_DeepChangePathExactMatch(t *testing.T) {
 		t.Errorf("original event mutated: source=%v override=%v", ev.SourceReference, ev.ObservableOverride)
 	}
 }
+
+// TestRoute_SMEExpansion_RemovedElementEmitsSmeDeleted proves that a full-
+// document update removing a top-level element surfaces the removal as an
+// SmeDeleted alongside the other changes — a removed element must not be
+// silently dropped by the expansion diff (observable-mode contract, #115).
+func TestRoute_SMEExpansion_RemovedElementEmitsSmeDeleted(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(
+		mkElem("urn:sm:1", "Prop_A", "observer-a"),
+		mkElem("urn:sm:1", "Prop_B", "observer-b"),
+	)}
+
+	// Seed the diff cache with both properties.
+	_, _ = r.Route(context.Background(), &event.SubmodelEvent{
+		Type: event.SmCreated, Submodel: smWithTwoProperties("urn:sm:1", "Prop_A", "old", "Prop_B", "old"),
+	})
+
+	// Prop_A is removed AND Prop_B changes in the same update.
+	after := aastypes.NewSubmodel("urn:sm:1")
+	b := buildProp("Prop_B")
+	v := "new"
+	b.SetValue(&v)
+	after.SetSubmodelElements([]aastypes.ISubmodelElement{b})
+
+	out := routeDests(t, r, &event.SubmodelEvent{
+		Type: event.SmUpdated, Submodel: after, Timestamp: time.Now(),
+	})
+	if len(out) != 2 {
+		t.Fatalf("Route = %v, want 2 events (SmeDeleted Prop_A + SmeUpdated Prop_B)", out)
+	}
+	byTopic := map[string]*event.SubmodelEvent{}
+	for _, ro := range out {
+		byTopic[ro.Topic] = ro.Event.(*event.SubmodelEvent)
+	}
+	if got := byTopic["observer-a"]; got == nil || got.Type != event.SmeDeleted || got.Element != nil {
+		t.Errorf("observer-a event = %+v, want SmeDeleted without payload", got)
+	}
+	if got := byTopic["observer-b"]; got == nil || got.Type != event.SmeUpdated {
+		t.Errorf("observer-b event = %+v, want SmeUpdated", got)
+	}
+}

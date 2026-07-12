@@ -75,7 +75,7 @@ the process refuses to start on an invalid configuration.
 | `SINK_TOPIC`        | no       | sink default  | Subject/topic/stream to publish to. Empty: the sink's default.             |
 | `CHECKPOINT_TYPE`   | no       | = `SINK_TYPE` | Checkpoint store backend (`nats`/`mqtt`/`kafka`). The store lives in the broker, so it defaults to the sink's broker. |
 | `CHECKPOINT_TOPIC`  | no       | store default | Subject/topic/stream checkpoints are stored in. Empty: the checkpoint store's default. |
-| `PAYLOAD_ENCODING`  | no       | `json`        | Wire encoding of the event payload: `json` or `cbor`.                       |
+| `PAYLOAD_ENCODING`  | no       | `json`        | Wire encoding of the event payload: `json` or `json+blob`.                  |
 | `EVENT_PERSPECTIVE` | no       | `change`      | `cmd/bridge` only: what is delivered per matched BasicEventElement — `change` or `observable`. See [Event Perspectives](#event-perspectives-cmdbridge). |
 | `LOG_LEVEL`         | no       | `info`        | Log verbosity: `debug`, `info`, `warn` or `error`.                          |
 
@@ -118,7 +118,8 @@ matches a `BasicEventElement` registration (design:
     must be treated idempotently.
   - **Payload:** on an exact match the event's own post-image; for a change
     below the observable the changed element (the observable's full state is
-    not in the event); for a parent change the observable extracted from the
+    not in the event — empty when the child was deleted and left no
+    post-image); for a parent change the observable extracted from the
     parent's post-image; deletes carry no payload.
 
 In both perspectives the payload's `source` field is a typed IDTA `Reference`

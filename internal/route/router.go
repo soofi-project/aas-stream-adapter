@@ -211,11 +211,13 @@ func (r *BasicEventElementRouter) emitChange(ctx context.Context, sme *event.Sub
 // sort order wins for `source`. Translations yielding no event (matrix cases 8
 // and 12) are skipped.
 func (r *BasicEventElementRouter) emitObservable(ctx context.Context, sme *event.SubmodelEvent, submodelID, changePath string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []mirror.RoutedEvent {
-	type observableKey struct{ topic, broker, submodelID, observedPath string }
+	// Every registration matched the same submodel, so (observed path,
+	// destination) identifies the observable; no submodel ID needed in the key.
+	type observableKey struct{ topic, broker, observedPath string }
 	seen := make(map[observableKey]struct{}, len(regs))
 	out := make([]mirror.RoutedEvent, 0, len(regs))
 	for _, reg := range regs {
-		k := observableKey{topic: reg.MessageTopic, broker: reg.MessageBroker, submodelID: reg.SubmodelID, observedPath: reg.ObservedIDShortPath}
+		k := observableKey{topic: reg.MessageTopic, broker: reg.MessageBroker, observedPath: reg.ObservedIDShortPath}
 		if _, dup := seen[k]; dup {
 			continue
 		}
@@ -239,9 +241,17 @@ type submodelSnapshot struct {
 }
 
 // changedIDs returns the idShort values whose element differs between the
-// cached snapshot and other. Comparison is by raw JSON bytes.
+// cached snapshot and other, including elements removed in other (an observed
+// element's removal must surface as a delete — dropping it would break the
+// observable perspective's "a real deletion is never lost" contract, #115).
+// Comparison is by raw JSON bytes.
 func (s *submodelSnapshot) changedIDs(other *submodelSnapshot) []string {
 	var changed []string
+	for id := range s.elements {
+		if _, exists := other.elements[id]; !exists {
+			changed = append(changed, id)
+		}
+	}
 	for id, newBytes := range other.elements {
 		oldBytes, exists := s.elements[id]
 		if !exists || len(oldBytes) != len(newBytes) {
@@ -396,7 +406,8 @@ func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *even
 			ElementIDShortPath: idShort,
 			Timestamp:          sme.Timestamp,
 		}
-		// Find the element in the current submodel for the payload.
+		// Find the element in the current submodel for the payload. Absent
+		// means the element was removed in this update: emit its deletion.
 		for _, el := range sme.Submodel.SubmodelElements() {
 			if el == nil {
 				continue
@@ -405,6 +416,9 @@ func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *even
 				smEvent.Element = el
 				break
 			}
+		}
+		if smEvent.Element == nil {
+			smEvent.Type = event.SmeDeleted
 		}
 		routed := r.routeToDestinations(ctx, smEvent, submodelID, idShort, log)
 		out = append(out, routed...)
