@@ -556,3 +556,82 @@ func TestRoute_SMEExpansion_NativeSmeDeleteEvictsElement(t *testing.T) {
 		}
 	}
 }
+
+// TestRoute_Cache_UnsubscribedNotPopulated proves that submodel events without
+// any registration do not populate the SME-expansion cache (#117), and that a
+// later subscription starts caching from the next full-submodel event on.
+func TestRoute_Cache_UnsubscribedNotPopulated(t *testing.T) {
+	ix := NewIndex()
+	r := &BasicEventElementRouter{Index: ix}
+
+	// No registration -> SmCreated must not be cached.
+	_, _ = r.Route(context.Background(), &event.SubmodelEvent{
+		Type: event.SmCreated, Submodel: smWithTwoProperties("urn:sm:1", "Prop_A", "old", "Prop_B", "old"),
+	})
+
+	// Subscribe afterwards.
+	ix.SetSubmodel("urn:sm:1", []scanner.DiscoveredEventElement{mkElem("urn:sm:1", "", "submodel-observer")})
+
+	// First update after subscription: no snapshot exists, so the router must
+	// fall back to submodel-granular SmUpdated (restart-degradation contract).
+	out := routeDests(t, r, &event.SubmodelEvent{
+		Type: event.SmUpdated, Submodel: smWithTwoProperties("urn:sm:1", "Prop_A", "new", "Prop_B", "old"),
+	})
+	if len(out) != 1 {
+		t.Fatalf("Routed %d events, want 1 (SmUpdated fallback)", len(out))
+	}
+	if got := out[0].Event.(*event.SubmodelEvent).Type; got != event.SmUpdated {
+		t.Fatalf("Event type = %v, want SmUpdated (cache must have been empty)", got)
+	}
+
+	// Now the submodel is subscribed, so that update was cached: the next
+	// change SME-expands.
+	out = routeDests(t, r, &event.SubmodelEvent{
+		Type: event.SmUpdated, Submodel: smWithTwoProperties("urn:sm:1", "Prop_A", "newer", "Prop_B", "old"),
+	})
+	if len(out) != 1 {
+		t.Fatalf("Routed %d events, want 1 (SME expansion)", len(out))
+	}
+	if got := out[0].Event.(*event.SubmodelEvent).Type; got != event.SmeUpdated {
+		t.Errorf("Event type = %v, want SmeUpdated (caching must have started after subscription)", got)
+	}
+}
+
+// TestRoute_Cache_LastRegistrationRemovedEvicts proves that removing the last
+// registration of a submodel evicts its cached snapshot via the
+// OnSubmodelEmptied hook (#117), for both SetSubmodel-with-empty-elems and
+// RemoveSubmodel.
+func TestRoute_Cache_LastRegistrationRemovedEvicts(t *testing.T) {
+	unregister := map[string]func(ix *Index){
+		"SetSubmodelEmpty": func(ix *Index) { ix.SetSubmodel("urn:sm:1", nil) },
+		"RemoveSubmodel":   func(ix *Index) { ix.RemoveSubmodel("urn:sm:1") },
+	}
+	for name, fn := range unregister {
+		t.Run(name, func(t *testing.T) {
+			ix := indexWith(mkElem("urn:sm:1", "", "submodel-observer"))
+			r := &BasicEventElementRouter{Index: ix}
+			ix.SetOnSubmodelEmptied(r.EvictSubmodelSnapshot)
+
+			// Seed the cache while subscribed.
+			_, _ = r.Route(context.Background(), &event.SubmodelEvent{
+				Type: event.SmCreated, Submodel: smWithTwoProperties("urn:sm:1", "Prop_A", "old", "Prop_B", "old"),
+			})
+
+			// Last registration disappears -> snapshot must be evicted.
+			fn(ix)
+
+			// Re-subscribe and update: without eviction this would SME-expand
+			// against the stale snapshot; with eviction it falls back.
+			ix.SetSubmodel("urn:sm:1", []scanner.DiscoveredEventElement{mkElem("urn:sm:1", "", "submodel-observer")})
+			out := routeDests(t, r, &event.SubmodelEvent{
+				Type: event.SmUpdated, Submodel: smWithTwoProperties("urn:sm:1", "Prop_A", "new", "Prop_B", "old"),
+			})
+			if len(out) != 1 {
+				t.Fatalf("Routed %d events, want 1", len(out))
+			}
+			if got := out[0].Event.(*event.SubmodelEvent).Type; got != event.SmUpdated {
+				t.Errorf("Event type = %v, want SmUpdated (snapshot must have been evicted)", got)
+			}
+		})
+	}
+}

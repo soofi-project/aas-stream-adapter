@@ -32,6 +32,9 @@ type Index struct {
 	// bySubmodel tracks which keys belong to which submodel, so a changed or
 	// deleted submodel can drop all of its entries without a full sweep.
 	bySubmodel map[string]map[string]struct{}
+	// onSubmodelEmptied, when set, is called (outside the lock) for every
+	// submodel whose last registration disappeared. See SetOnSubmodelEmptied.
+	onSubmodelEmptied func(submodelID string)
 }
 
 // NewIndex returns an empty Index.
@@ -101,6 +104,26 @@ func (ix *Index) LookupSubmodel(submodelID string) []scanner.DiscoveredEventElem
 	return out
 }
 
+// HasSubmodel reports whether at least one registration exists for
+// submodelID. The router consults it to decide whether a submodel's elements
+// are worth caching for SME expansion (#117).
+func (ix *Index) HasSubmodel(submodelID string) bool {
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+
+	_, ok := ix.bySubmodel[submodelID]
+	return ok
+}
+
+// SetOnSubmodelEmptied registers fn to be called whenever a submodel that had
+// registrations ends up with none (empty SetSubmodel, RemoveSubmodel, or a
+// ReplaceAll no longer containing it). The router uses it to evict the
+// submodel's cached snapshot (#117). Set once during wiring, before
+// concurrent use; fn is invoked without holding the index lock.
+func (ix *Index) SetOnSubmodelEmptied(fn func(submodelID string)) {
+	ix.onSubmodelEmptied = fn
+}
+
 // Size returns the total number of registrations, for logging and tests.
 func (ix *Index) Size() int {
 	ix.mu.RLock()
@@ -117,13 +140,21 @@ func (ix *Index) Size() int {
 // typically the result of a startup scan.
 func (ix *Index) ReplaceAll(elems []scanner.DiscoveredEventElement) {
 	ix.mu.Lock()
-	defer ix.mu.Unlock()
-
+	previous := ix.bySubmodel
 	ix.entries = make(map[string][]scanner.DiscoveredEventElement)
 	ix.bySubmodel = make(map[string]map[string]struct{})
 	for _, e := range elems {
 		ix.add(e.SubmodelID, e)
 	}
+	var emptied []string
+	for submodelID := range previous {
+		if _, ok := ix.bySubmodel[submodelID]; !ok {
+			emptied = append(emptied, submodelID)
+		}
+	}
+	ix.mu.Unlock()
+
+	ix.notifyEmptied(emptied...)
 }
 
 // SetSubmodel replaces all registrations belonging to submodelID with elems —
@@ -132,20 +163,41 @@ func (ix *Index) ReplaceAll(elems []scanner.DiscoveredEventElement) {
 // registration of the submodel (it no longer contains BasicEventElements).
 func (ix *Index) SetSubmodel(submodelID string, elems []scanner.DiscoveredEventElement) {
 	ix.mu.Lock()
-	defer ix.mu.Unlock()
-
+	_, had := ix.bySubmodel[submodelID]
 	ix.remove(submodelID)
 	for _, e := range elems {
 		ix.add(submodelID, e)
+	}
+	_, has := ix.bySubmodel[submodelID]
+	ix.mu.Unlock()
+
+	if had && !has {
+		ix.notifyEmptied(submodelID)
 	}
 }
 
 // RemoveSubmodel drops every registration belonging to submodelID.
 func (ix *Index) RemoveSubmodel(submodelID string) {
 	ix.mu.Lock()
-	defer ix.mu.Unlock()
-
+	_, had := ix.bySubmodel[submodelID]
 	ix.remove(submodelID)
+	ix.mu.Unlock()
+
+	if had {
+		ix.notifyEmptied(submodelID)
+	}
+}
+
+// notifyEmptied invokes the onSubmodelEmptied callback for each id. Callers
+// must not hold ix.mu: the callback reaches into the router's cache lock, and
+// invoking it lock-free keeps the two locks independent.
+func (ix *Index) notifyEmptied(submodelIDs ...string) {
+	if ix.onSubmodelEmptied == nil {
+		return
+	}
+	for _, id := range submodelIDs {
+		ix.onSubmodelEmptied(id)
+	}
 }
 
 // Apply routes a change-stream event into the index:
