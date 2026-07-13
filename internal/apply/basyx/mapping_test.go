@@ -153,7 +153,7 @@ func TestMapOperation_SMEListNotation(t *testing.T) {
 }
 
 // TestMapOperation_DegenerateReferenceHazard pins a known, latent wire-format
-// ambiguity (see FINDINGS.md "IN-Pfad-Apply: degenerierte SME-/SmRef-Events"):
+// ambiguity (see docs/knowledge/findings/idta/in-pfad-apply-mehrdeutig.md):
 // an SME event whose observableReference degenerated to a bare Submodel key
 // (the OUT mapper's fallback when no idShort/path is available) is
 // indistinguishable from a whole-Submodel operation and IS applied as one —

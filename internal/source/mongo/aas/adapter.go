@@ -19,7 +19,7 @@
 // (best-effort) and Start opens the stream with fullDocumentBeforeChange, so
 // pre and post document arrive in one event and are diffed. Without a
 // pre-image the adapter falls back to whole-entity AasUpdated events. See
-// FINDINGS.md → "Differentielle Events aus MongoDB".
+// docs/knowledge/findings/mongodb/differentielle-events-preimage.md.
 package aas
 
 import (

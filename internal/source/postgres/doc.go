@@ -8,7 +8,7 @@
 // replication dependencies (pgx, pglogrepl) so they survive `go mod tidy`
 // before any listener code lands; there is no production logic here yet. The
 // empirical schema and WAL-decoding findings that this package will build on
-// are recorded in FINDINGS.md (section "BaSyx Go Components / PostgreSQL").
+// are recorded in docs/knowledge/findings/postgresql/.
 //
 // Two findings from the spike are load-bearing for the listener design:
 //   - Scope the PUBLICATION to the repository tables, NOT `FOR ALL TABLES`:
