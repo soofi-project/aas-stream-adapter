@@ -132,9 +132,9 @@ func TestOrderingObservableModeDeletedDepthDescending(t *testing.T) {
 	}
 	for i := 0; i < 10; i++ {
 		ev := &event.SubmodelEvent{
-			Type:      event.SmDeleted,
+			Type:       event.SmDeleted,
 			SubmodelID: "urn:sm:1",
-			Timestamp: time.Now(),
+			Timestamp:  time.Now(),
 		}
 		out := routeDests(t, r, ev)
 		if got := routedTopics(out); !equalStrings(got, []string{"element", "container", "submodel"}) {
@@ -213,6 +213,102 @@ func TestOrderingTieBreakLexicographicDeterministic(t *testing.T) {
 		p1 := out[1].Event.(*event.SubmodelEvent).ElementIDShortPath
 		if p0 != "A" || p1 != "B" {
 			t.Fatalf("paths = [%s %s], want [A B]", p0, p1)
+		}
+	}
+}
+
+// rk builds a routedEvent key for direct sortRoutedEvents tests.
+func rk(kind changeKind, path, observedPath, topic string) routedEvent {
+	return newRoutedEvent(mirror.RoutedEvent{Topic: topic}, kind, path, observedPath)
+}
+
+// AASd-128 bracket segments count as depth of their own: a deleted list entry
+// "L[0]" (depth 2) precedes its sibling container "M" (depth 1) bottom-up.
+func TestSortRoutedEventsBracketPathDepth(t *testing.T) {
+	evs := []routedEvent{
+		rk(kindDeleted, "M", "", "m"),
+		rk(kindDeleted, "L[0]", "", "l0"),
+	}
+	sortRoutedEvents(evs)
+	if evs[0].path != "L[0]" || evs[1].path != "M" {
+		t.Fatalf("order = [%s %s], want [L[0] M]", evs[0].path, evs[1].path)
+	}
+}
+
+// The tie-break is plain lexicographic (spec: "lexikografisch nach Pfad"), so
+// at equal depth "L[10]" sorts before "L[2]" byte-wise — pinned as intended.
+func TestSortRoutedEventsBracketLexicographic(t *testing.T) {
+	evs := []routedEvent{
+		rk(kindUpdated, "L[2]", "", "b"),
+		rk(kindUpdated, "L[10]", "", "a"),
+	}
+	sortRoutedEvents(evs)
+	if evs[0].path != "L[10]" || evs[1].path != "L[2]" {
+		t.Fatalf("order = [%s %s], want [L[10] L[2]]", evs[0].path, evs[1].path)
+	}
+}
+
+// Across change types within one fan-out: deleted -> created -> updated.
+func TestSortRoutedEventsCrossTypeOrder(t *testing.T) {
+	evs := []routedEvent{
+		rk(kindUpdated, "A", "", "u"),
+		rk(kindCreated, "A", "", "c"),
+		rk(kindDeleted, "A", "", "d"),
+	}
+	sortRoutedEvents(evs)
+	got := []changeKind{evs[0].kind, evs[1].kind, evs[2].kind}
+	want := []changeKind{kindDeleted, kindCreated, kindUpdated}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("kind order = %v, want %v", got, want)
+		}
+	}
+}
+
+// Identical kind, path, and observed path fall through to the destination
+// tie-break: topic, then broker reference.
+func TestSortRoutedEventsDestinationTieBreak(t *testing.T) {
+	evs := []routedEvent{
+		rk(kindUpdated, "A", "A", "t2"),
+		rk(kindUpdated, "A", "A", "t1"),
+	}
+	evs = append(evs, newRoutedEvent(mirror.RoutedEvent{Topic: "t1", BrokerRef: "b0"}, kindUpdated, "A", "A"))
+	sortRoutedEvents(evs)
+	if evs[0].Topic != "t1" || evs[0].BrokerRef != "" || evs[1].BrokerRef != "b0" || evs[2].Topic != "t2" {
+		t.Fatalf("order = [%s/%s %s/%s %s/%s], want [t1/ t1/b0 t2/]",
+			evs[0].Topic, evs[0].BrokerRef, evs[1].Topic, evs[1].BrokerRef, evs[2].Topic, evs[2].BrokerRef)
+	}
+}
+
+// Observable mode, mixed lifecycles from one DB event: a created container
+// fans out into created (container, then element inside it) and an updated
+// whole-submodel observable — created precedes updated even though the
+// submodel observable is the parent-most.
+func TestOrderingObservableModeMixedLifecycles(t *testing.T) {
+	r := &BasicEventElementRouter{
+		Perspective: PerspectiveObservable,
+		Index: indexWith(
+			mkElem("urn:sm:1", "", "submodel"),
+			mkElem("urn:sm:1", "C.x", "element"),
+			mkElem("urn:sm:1", "C", "container"),
+		),
+	}
+	x := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+	x.SetIDShort(strptr("x"))
+	c := aastypes.NewSubmodelElementCollection()
+	c.SetIDShort(strptr("C"))
+	c.SetValue([]aastypes.ISubmodelElement{x})
+	ev := &event.SubmodelEvent{
+		Type:               event.SmeCreated,
+		SubmodelID:         "urn:sm:1",
+		ElementIDShortPath: "C",
+		Element:            c,
+		Timestamp:          time.Now(),
+	}
+	for i := 0; i < 10; i++ {
+		out := routeDests(t, r, ev)
+		if got := routedTopics(out); !equalStrings(got, []string{"container", "element", "submodel"}) {
+			t.Fatalf("topics = %v, want [container element submodel]", got)
 		}
 	}
 }

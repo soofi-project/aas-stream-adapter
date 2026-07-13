@@ -208,12 +208,9 @@ func (r *BasicEventElementRouter) emitChange(ctx context.Context, sme *event.Sub
 			cp.SourceReference = src
 			ev = &cp
 		}
-		out = append(out, routedEvent{
-			RoutedEvent:  mirror.RoutedEvent{Event: ev, Topic: k.topic, BrokerRef: k.broker},
-			kind:         changeKindOf(sme.Type),
-			path:         sme.ElementIDShortPath,
-			observedPath: reg.ObservedIDShortPath,
-		})
+		out = append(out, newRoutedEvent(
+			mirror.RoutedEvent{Event: ev, Topic: k.topic, BrokerRef: k.broker},
+			changeKindOf(sme.Type), sme.ElementIDShortPath, reg.ObservedIDShortPath))
 	}
 	return out
 }
@@ -242,12 +239,9 @@ func (r *BasicEventElementRouter) emitObservable(ctx context.Context, sme *event
 		}
 		translated.SourceReference = sourceReference(reg)
 		r.warnUnmappedBroker(ctx, k.broker, submodelID, log)
-		out = append(out, routedEvent{
-			RoutedEvent:  mirror.RoutedEvent{Event: translated, Topic: k.topic, BrokerRef: k.broker},
-			kind:         changeKindOf(translated.Type),
-			path:         reg.ObservedIDShortPath,
-			observedPath: reg.ObservedIDShortPath,
-		})
+		out = append(out, newRoutedEvent(
+			mirror.RoutedEvent{Event: translated, Topic: k.topic, BrokerRef: k.broker},
+			changeKindOf(translated.Type), reg.ObservedIDShortPath, reg.ObservedIDShortPath))
 	}
 	return out
 }

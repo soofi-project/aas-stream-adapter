@@ -15,7 +15,10 @@ import (
 //     MongoDB pre-image diff expansion, #86)
 //   - created/updated: parent before child (path depth ascending)
 //   - deleted: child before parent (path depth descending)
-//   - tie-break at equal depth: lexicographic by path, then by destination
+//   - tie-break at equal depth: lexicographic by path, then by the matching
+//     registration's observed path (same depth rule — orders a parent BEE's
+//     copy of an identical change-mode event against a child BEE's copy),
+//     then by destination
 //
 // Cross-topic caveat: this is an emission-order guarantee only. It carries
 // through to consumers only while the involved BasicEventElements publish to
@@ -34,6 +37,23 @@ type routedEvent struct {
 	kind         changeKind
 	path         string
 	observedPath string
+	// depth / observedDepth are the segment counts of path / observedPath,
+	// precomputed by newRoutedEvent so the sort comparator does not re-split
+	// paths O(n log n) times on the hot routing path.
+	depth         int
+	observedDepth int
+}
+
+// newRoutedEvent assembles a routedEvent with its precomputed ordering key.
+func newRoutedEvent(ev mirror.RoutedEvent, kind changeKind, path, observedPath string) routedEvent {
+	return routedEvent{
+		RoutedEvent:   ev,
+		kind:          kind,
+		path:          path,
+		observedPath:  observedPath,
+		depth:         pathDepth(path),
+		observedDepth: pathDepth(observedPath),
+	}
 }
 
 // kindRank orders change types deleted → created → updated.
@@ -63,16 +83,16 @@ func sortRoutedEvents(evs []routedEvent) {
 			return ra < rb
 		}
 		deleted := a.kind == kindDeleted
-		if da, db := pathDepth(a.path), pathDepth(b.path); da != db {
+		if a.depth != b.depth {
 			if deleted {
-				return da > db
+				return a.depth > b.depth
 			}
-			return da < db
+			return a.depth < b.depth
 		}
 		if a.path != b.path {
 			return a.path < b.path
 		}
-		if da, db := pathDepth(a.observedPath), pathDepth(b.observedPath); da != db {
+		if da, db := a.observedDepth, b.observedDepth; da != db {
 			if deleted {
 				return da > db
 			}
