@@ -605,6 +605,7 @@ func TestRoute_Cache_LastRegistrationRemovedEvicts(t *testing.T) {
 	unregister := map[string]func(ix *Index){
 		"SetSubmodelEmpty": func(ix *Index) { ix.SetSubmodel("urn:sm:1", nil) },
 		"RemoveSubmodel":   func(ix *Index) { ix.RemoveSubmodel("urn:sm:1") },
+		"ReplaceAll":       func(ix *Index) { ix.ReplaceAll(nil) },
 	}
 	for name, fn := range unregister {
 		t.Run(name, func(t *testing.T) {

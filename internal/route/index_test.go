@@ -367,6 +367,9 @@ func TestLookup_ReturnsCopy(t *testing.T) {
 
 func TestIndex_ConcurrentAccess(t *testing.T) {
 	ix := NewIndex()
+	// Exercise the outside-the-lock notification path under concurrency: the
+	// callback reads the index like the router's eviction target would.
+	ix.SetOnSubmodelEmptied(func(id string) { ix.HasSubmodel(id) })
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(2)
@@ -377,6 +380,9 @@ func TestIndex_ConcurrentAccess(t *testing.T) {
 				ix.SetSubmodel(smID, []scanner.DiscoveredEventElement{
 					mkElem(smID, "Prop", fmt.Sprintf("t%d", j)),
 				})
+				if j%10 == 9 {
+					ix.SetSubmodel(smID, nil)
+				}
 			}
 		}()
 		go func() {

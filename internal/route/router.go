@@ -327,9 +327,21 @@ func (r *BasicEventElementRouter) EvictSubmodelSnapshot(submodelID string) {
 // Index's OnSubmodelEmptied hook).
 func (r *BasicEventElementRouter) maintainCache(sme *event.SubmodelEvent, submodelID string) {
 	if !r.Index.HasSubmodel(submodelID) {
-		r.EvictSubmodelSnapshot(submodelID)
+		// Read-lock existence check first: the whole unmatched stream passes
+		// through here, and it must not serialize on the write lock.
+		r.submodelCacheMu.RLock()
+		_, cached := r.submodelCache[submodelID]
+		r.submodelCacheMu.RUnlock()
+		if cached {
+			r.EvictSubmodelSnapshot(submodelID)
+		}
 		return
 	}
+	// TOCTOU window: the maintainer may unregister the submodel (and fire the
+	// eviction hook) between the HasSubmodel check above and the store below,
+	// leaving a snapshot behind. The lazy eviction on this submodel's next
+	// event repairs it; the snapshot holds the last-seen state, so a diff
+	// against it after a re-subscription stays semantically correct.
 	switch sme.Type {
 	case event.SmDeleted:
 		r.submodelCacheMu.Lock()
