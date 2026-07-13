@@ -1,6 +1,6 @@
 # PostgreSQL backend — BaSyx Go Components. Gated on the `aas-go-postgres` profile.
 # Bringup gotchas (RSA key perms, distroless healthcheck, API-at-root) are
-# documented in FINDINGS.md → "Stack-Bringup: drei Blocker".
+# documented in docs/knowledge/findings/postgresql/stack-bringup-blocker.md.
 
 services:
 
@@ -12,7 +12,7 @@ services:
     profiles:
       - aas-go-postgres
     # wal_level=logical is required for the planned PostgreSQL WAL listener
-    # (#17/#18/#19). See FINDINGS.md → "WAL / Logical Replication".
+    # (#17/#18/#19). See docs/knowledge/findings/postgresql/wal-prototyp-pgoutput.md.
     command:
       - "postgres"
       - "-c"
@@ -39,14 +39,14 @@ services:
   ########### BaSyx Go Components (PostgreSQL) #########################################
   # Preview (RC): single AAS Environment with integrated registries/discovery.
   # basyx-config-go initialises the schema once; basyx-keygen-go emits a dev-only
-  # RSA key. See FINDINGS.md (Tier 2).
+  # RSA key. See docs/knowledge/findings/postgresql/stack-bringup-blocker.md.
 
   basyx-keygen-go:
     image: alpine/openssl:latest
     profiles:
       - aas-go-postgres
     # chmod 0644: aas-environment-go runs as distroless nonroot uid 65532 and
-    # can't read the 0600 root-owned key → crash loop. Dev-only. See FINDINGS.md.
+    # can't read the 0600 root-owned key → crash loop. Dev-only. See stack-bringup-blocker.md.
     entrypoint:
       - sh
       - -c
@@ -113,7 +113,7 @@ services:
       GENERAL_SUBMODELREGISTRYINTEGRATION: "true"
       GENERAL_DISCOVERYINTEGRATION: "true"
       GENERAL_EXTERNALURL: http://localhost:8091,http://aas-environment-go:8082
-      # Recursive scan of paths for .aasx/.json/.xml on startup. See FINDINGS.md.
+      # Recursive scan of paths for .aasx/.json/.xml on startup. See preload-preconfig-paths.md.
       GENERAL_AAS_PRECONFIG_PATHS: /application/files/aasx
     depends_on:
       postgresql:
@@ -126,7 +126,7 @@ services:
       - basyx-go-keys:/keys:ro
       - ./aasx:/application/files/aasx:ro
     # distroless: no shell, no probe binary, API at root not /api/v3.0 → every
-    # in-container probe fails. Readiness handled adapter-side. See FINDINGS.md.
+    # in-container probe fails. Readiness handled adapter-side. See stack-bringup-blocker.md.
     healthcheck:
       disable: true
     networks:

@@ -159,7 +159,7 @@ func TestMapOperation_SMEListNotation(t *testing.T) {
 // indistinguishable from a whole-Submodel operation and IS applied as one —
 // including DELETE of the entire Submodel. Today's sources always carry the
 // path, so this cannot fire; if this test breaks while touching #81/#86,
-// re-read the FINDINGS entry before "fixing" it.
+// re-read that finding before "fixing" it.
 func TestMapOperation_DegenerateReferenceHazard(t *testing.T) {
 	op, err := MapOperation(payload(testSem.Deleted, ref("Submodel", "urn:sm:1"), nil), testSem)
 	if err != nil {
