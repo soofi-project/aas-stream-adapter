@@ -55,7 +55,8 @@ const springClass = "org.eclipse.digitaltwin.aas4j.v3.model.impl."
 // SubmodelDoc builds a BaSyx-Java-shaped submodel document without any
 // BasicEventElement: the submodel payload at the root, "_id" as the submodel
 // id, Spring "_class" hints on every level, and Java enum names (see
-// docs/knowledge/findings/mongodb/) — the shape cdc.DecodeDocument normalizes.
+// docs/knowledge/findings/mongodb/enums-java-konstantennamen.md) — the shape
+// cdc.DecodeDocument normalizes.
 func SubmodelDoc(t *testing.T, submodelID string) bson.D {
 	t.Helper()
 
