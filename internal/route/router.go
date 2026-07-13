@@ -70,7 +70,8 @@ type BasicEventElementRouter struct {
 
 // Route implements mirror.Router. Registrations with an identical destination
 // (messageTopic, messageBroker) are deduplicated into a single outgoing event,
-// and destinations are ordered deterministically. A non-empty messageBroker
+// and the fan-out of one DB event is emitted in hierarchical lifecycle order
+// (#116, see ordering.go). A non-empty messageBroker
 // reference cannot be mapped to a sink yet (there is exactly one configured
 // sink); it is surfaced as a warning and the event is published to the default
 // sink rather than dropped.
@@ -108,7 +109,7 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 	if sme.Type == event.SmUpdated && sme.Submodel != nil {
 		if expanded := r.trySMEExpansion(ctx, sme, submodelID, log); expanded != nil {
 			r.maintainCache(sme, submodelID)
-			return expanded, nil
+			return finishRouted(expanded), nil
 		}
 	}
 
@@ -118,13 +119,15 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 	r.maintainCache(sme, submodelID)
 
 	// Fallback: submodel-granular routing.
-	return r.routeToDestinations(ctx, sme, submodelID, sme.ElementIDShortPath, log), nil
+	return finishRouted(r.routeToDestinations(ctx, sme, submodelID, sme.ElementIDShortPath, log)), nil
 }
 
 // routeToDestinations looks up registrations matching the submodel event and
 // dispatches to the configured perspective's emit stage. changePath is the
-// event's path within the submodel ("" for submodel-level events).
-func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *event.SubmodelEvent, submodelID, changePath string, log *slog.Logger) []mirror.RoutedEvent {
+// event's path within the submodel ("" for submodel-level events). The
+// returned events carry their ordering keys and are still unordered — the
+// caller sorts the complete fan-out of one DB event via finishRouted (#116).
+func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *event.SubmodelEvent, submodelID, changePath string, log *slog.Logger) []routedEvent {
 	var regs []scanner.DiscoveredEventElement
 	if changePath == "" {
 		regs = r.Index.LookupSubmodel(submodelID)
@@ -147,7 +150,8 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 }
 
 // sortRegistrations orders registrations deterministically by destination and
-// registration identity, so fan-out output order is stable across runs.
+// registration identity, so deduplication picks a stable winner across runs
+// (final emission order is applied later by sortRoutedEvents, #116).
 func sortRegistrations(regs []scanner.DiscoveredEventElement) {
 	sort.Slice(regs, func(i, j int) bool {
 		a, b := regs[i], regs[j]
@@ -184,10 +188,10 @@ func (r *BasicEventElementRouter) warnUnmappedBroker(ctx context.Context, broker
 // identity), while duplicate registrations of the same BEE collapse.
 // Registrations whose BEE path is unknown share the empty identity and
 // collapse per destination, with `source` omitted.
-func (r *BasicEventElementRouter) emitChange(ctx context.Context, sme *event.SubmodelEvent, submodelID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []mirror.RoutedEvent {
+func (r *BasicEventElementRouter) emitChange(ctx context.Context, sme *event.SubmodelEvent, submodelID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
 	type changeKey struct{ topic, broker, beePath string }
 	seen := make(map[changeKey]struct{}, len(regs))
-	out := make([]mirror.RoutedEvent, 0, len(regs))
+	out := make([]routedEvent, 0, len(regs))
 	for _, reg := range regs {
 		k := changeKey{topic: reg.MessageTopic, broker: reg.MessageBroker, beePath: reg.EventElementIDShortPath}
 		if _, dup := seen[k]; dup {
@@ -204,7 +208,9 @@ func (r *BasicEventElementRouter) emitChange(ctx context.Context, sme *event.Sub
 			cp.SourceReference = src
 			ev = &cp
 		}
-		out = append(out, mirror.RoutedEvent{Event: ev, Topic: k.topic, BrokerRef: k.broker})
+		out = append(out, newRoutedEvent(
+			mirror.RoutedEvent{Event: ev, Topic: k.topic, BrokerRef: k.broker},
+			changeKindOf(sme.Type), sme.ElementIDShortPath, reg.ObservedIDShortPath))
 	}
 	return out
 }
@@ -214,12 +220,12 @@ func (r *BasicEventElementRouter) emitChange(ctx context.Context, sme *event.Sub
 // BEEs observe the same observable towards the same destination, the first in
 // sort order wins for `source`. Translations yielding no event (matrix cases 8
 // and 12) are skipped.
-func (r *BasicEventElementRouter) emitObservable(ctx context.Context, sme *event.SubmodelEvent, submodelID, changePath string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []mirror.RoutedEvent {
+func (r *BasicEventElementRouter) emitObservable(ctx context.Context, sme *event.SubmodelEvent, submodelID, changePath string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
 	// Every registration matched the same submodel, so (observed path,
 	// destination) identifies the observable; no submodel ID needed in the key.
 	type observableKey struct{ topic, broker, observedPath string }
 	seen := make(map[observableKey]struct{}, len(regs))
-	out := make([]mirror.RoutedEvent, 0, len(regs))
+	out := make([]routedEvent, 0, len(regs))
 	for _, reg := range regs {
 		k := observableKey{topic: reg.MessageTopic, broker: reg.MessageBroker, observedPath: reg.ObservedIDShortPath}
 		if _, dup := seen[k]; dup {
@@ -233,7 +239,9 @@ func (r *BasicEventElementRouter) emitObservable(ctx context.Context, sme *event
 		}
 		translated.SourceReference = sourceReference(reg)
 		r.warnUnmappedBroker(ctx, k.broker, submodelID, log)
-		out = append(out, mirror.RoutedEvent{Event: translated, Topic: k.topic, BrokerRef: k.broker})
+		out = append(out, newRoutedEvent(
+			mirror.RoutedEvent{Event: translated, Topic: k.topic, BrokerRef: k.broker},
+			changeKindOf(translated.Type), reg.ObservedIDShortPath, reg.ObservedIDShortPath))
 	}
 	return out
 }
@@ -413,7 +421,7 @@ func (r *BasicEventElementRouter) patchCachedElement(sme *event.SubmodelEvent, s
 // trySMEExpansion attempts cache-based SME expansion for an SmUpdated event.
 // It returns RoutedEvents for SME events of the changed elements, or nil if
 // expansion is not possible (no cache entry, no changes detected).
-func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *event.SubmodelEvent, submodelID string, log *slog.Logger) []mirror.RoutedEvent {
+func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *event.SubmodelEvent, submodelID string, log *slog.Logger) []routedEvent {
 	r.submodelCacheMu.RLock()
 	prev, ok := r.submodelCache[submodelID]
 	r.submodelCacheMu.RUnlock()
@@ -434,7 +442,7 @@ func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *even
 	log.DebugContext(ctx, "route: sme expansion detected changed elements",
 		"submodel_id", submodelID, "changed", changed)
 
-	var out []mirror.RoutedEvent
+	var out []routedEvent
 	for _, idShort := range changed {
 		smEvent := &event.SubmodelEvent{
 			Type:               event.SmeUpdated,

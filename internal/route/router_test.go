@@ -106,10 +106,13 @@ func TestRouteMultipleDestinationsDeterministicOrder(t *testing.T) {
 		mkElem("urn:sm:1", "Prop_B", "topic/a"),
 	)}
 	// LookupSubmodel iterates a map, so run repeatedly to catch order flaps.
+	// Ordering follows the hierarchical fan-out contract (#116): equal type,
+	// path, and depth tie-break lexicographically on the observed path —
+	// Prop_A (topic/b) before Prop_B (topic/a).
 	for i := 0; i < 10; i++ {
 		out := routeDests(t, r, smEvent("urn:sm:1"))
-		if len(out) != 2 || out[0].Topic != "topic/a" || out[1].Topic != "topic/b" {
-			t.Fatalf("Route topics = %v, want deterministic [topic/a topic/b]", out)
+		if len(out) != 2 || out[0].Topic != "topic/b" || out[1].Topic != "topic/a" {
+			t.Fatalf("Route topics = %v, want deterministic [topic/b topic/a]", out)
 		}
 	}
 }
