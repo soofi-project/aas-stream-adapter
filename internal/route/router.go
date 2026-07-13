@@ -56,10 +56,14 @@ type BasicEventElementRouter struct {
 	warnedBrokers sync.Map
 
 	// submodelCache stores the last-known JSON-serialised submodel elements
-	// per submodel ID for change detection (SME expansion, #100). The cache
-	// is lost on restart, which causes the first updated event after restart
-	// to emit an SmUpdated (no previous state to diff against) — harmless
-	// under at-least-once delivery.
+	// per submodel ID for change detection (SME expansion, #100). Only
+	// submodels with at least one registration in the Index are cached
+	// (#117); wire Index.SetOnSubmodelEmptied to EvictSubmodelSnapshot so a
+	// submodel losing its last registration is evicted. The cache is lost on
+	// restart, which causes the first updated event after restart to emit an
+	// SmUpdated (no previous state to diff against) — harmless under
+	// at-least-once delivery; the first update right after a new subscription
+	// degrades the same way (nothing was cached while unsubscribed).
 	submodelCache   map[string]*submodelSnapshot
 	submodelCacheMu sync.RWMutex
 }
@@ -298,6 +302,16 @@ func snapshotFromSubmodel(sm aastypes.ISubmodel) (*submodelSnapshot, error) {
 	return snap, nil
 }
 
+// EvictSubmodelSnapshot drops the cached snapshot of submodelID, if any. It
+// is the target of Index.SetOnSubmodelEmptied: once a submodel's last
+// BasicEventElement registration disappears, its snapshot must not linger
+// (#117).
+func (r *BasicEventElementRouter) EvictSubmodelSnapshot(submodelID string) {
+	r.submodelCacheMu.Lock()
+	delete(r.submodelCache, submodelID)
+	r.submodelCacheMu.Unlock()
+}
+
 // maintainCache updates the element-diff cache based on the event type:
 //   - SmCreated / SmUpdated with a full submodel → store snapshot
 //   - SmDeleted → evict
@@ -305,7 +319,29 @@ func snapshotFromSubmodel(sm aastypes.ISubmodel) (*submodelSnapshot, error) {
 //     natively, e.g. the MongoDB pre-image expansion #86 and the PostgreSQL
 //     WAL adapter; without patching, a later SmUpdated would be diffed
 //     against a stale snapshot and re-report those element changes)
+//
+// Only submodels with at least one registration in the Index are cached
+// (#117): unsubscribed submodels never route anything, so caching them would
+// only grow the cache with the whole active stream. A snapshot found for a
+// meanwhile-unsubscribed submodel is evicted (safety net alongside the
+// Index's OnSubmodelEmptied hook).
 func (r *BasicEventElementRouter) maintainCache(sme *event.SubmodelEvent, submodelID string) {
+	if !r.Index.HasSubmodel(submodelID) {
+		// Read-lock existence check first: the whole unmatched stream passes
+		// through here, and it must not serialize on the write lock.
+		r.submodelCacheMu.RLock()
+		_, cached := r.submodelCache[submodelID]
+		r.submodelCacheMu.RUnlock()
+		if cached {
+			r.EvictSubmodelSnapshot(submodelID)
+		}
+		return
+	}
+	// TOCTOU window: the maintainer may unregister the submodel (and fire the
+	// eviction hook) between the HasSubmodel check above and the store below,
+	// leaving a snapshot behind. The lazy eviction on this submodel's next
+	// event repairs it; the snapshot holds the last-seen state, so a diff
+	// against it after a re-subscription stays semantically correct.
 	switch sme.Type {
 	case event.SmDeleted:
 		r.submodelCacheMu.Lock()

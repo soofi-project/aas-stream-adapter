@@ -156,6 +156,16 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		"index_checkpoint_path", indexCheckpointPath,
 	)
 
+	router := &route.BasicEventElementRouter{
+		Index:       index,
+		Log:         logger,
+		Perspective: route.Perspective(cfg.Perspective),
+	}
+	// Evict a submodel's SME-expansion snapshot once its last
+	// BasicEventElement registration disappears (#117). Wired before the
+	// maintainer starts mutating the index.
+	index.SetOnSubmodelEmptied(router.EvictSubmodelSnapshot)
+
 	// Maintainer and pipeline share one errgroup: if either fails, gctx is
 	// cancelled and the other drains, so the process exits as a unit and the
 	// orchestrator restarts both together.
@@ -185,11 +195,6 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	logger.Info("route index ready", "registrations", index.Size())
 
 	g.Go(func() error {
-		router := &route.BasicEventElementRouter{
-			Index:       index,
-			Log:         logger,
-			Perspective: route.Perspective(cfg.Perspective),
-		}
 		return mirror.Run(gctx, source, router, pipelinePublisher, store)
 	})
 

@@ -367,6 +367,9 @@ func TestLookup_ReturnsCopy(t *testing.T) {
 
 func TestIndex_ConcurrentAccess(t *testing.T) {
 	ix := NewIndex()
+	// Exercise the outside-the-lock notification path under concurrency: the
+	// callback reads the index like the router's eviction target would.
+	ix.SetOnSubmodelEmptied(func(id string) { ix.HasSubmodel(id) })
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(2)
@@ -377,6 +380,9 @@ func TestIndex_ConcurrentAccess(t *testing.T) {
 				ix.SetSubmodel(smID, []scanner.DiscoveredEventElement{
 					mkElem(smID, "Prop", fmt.Sprintf("t%d", j)),
 				})
+				if j%10 == 9 {
+					ix.SetSubmodel(smID, nil)
+				}
 			}
 		}()
 		go func() {
@@ -389,4 +395,77 @@ func TestIndex_ConcurrentAccess(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestHasSubmodel(t *testing.T) {
+	ix := indexWith(mkElem("urn:sm:1", "Prop_A", "t1"))
+	if !ix.HasSubmodel("urn:sm:1") {
+		t.Errorf("HasSubmodel(urn:sm:1) = false, want true")
+	}
+	if ix.HasSubmodel("urn:sm:other") {
+		t.Errorf("HasSubmodel(urn:sm:other) = true, want false")
+	}
+
+	ix.SetSubmodel("urn:sm:1", nil)
+	if ix.HasSubmodel("urn:sm:1") {
+		t.Errorf("HasSubmodel after empty SetSubmodel = true, want false")
+	}
+}
+
+func TestOnSubmodelEmptied_SetSubmodelEmpty(t *testing.T) {
+	ix := indexWith(mkElem("urn:sm:1", "Prop_A", "t1"))
+	var emptied []string
+	ix.SetOnSubmodelEmptied(func(id string) { emptied = append(emptied, id) })
+
+	// Registrations remain -> no callback.
+	ix.SetSubmodel("urn:sm:1", []scanner.DiscoveredEventElement{mkElem("urn:sm:1", "Prop_B", "t2")})
+	if len(emptied) != 0 {
+		t.Fatalf("callback fired %v although registrations remain", emptied)
+	}
+
+	// Last registration disappears -> callback.
+	ix.SetSubmodel("urn:sm:1", nil)
+	if len(emptied) != 1 || emptied[0] != "urn:sm:1" {
+		t.Fatalf("emptied = %v, want [urn:sm:1]", emptied)
+	}
+
+	// Submodel that never had registrations -> no callback.
+	ix.SetSubmodel("urn:sm:never", nil)
+	if len(emptied) != 1 {
+		t.Fatalf("callback fired for never-registered submodel: %v", emptied)
+	}
+}
+
+func TestOnSubmodelEmptied_RemoveSubmodel(t *testing.T) {
+	ix := indexWith(mkElem("urn:sm:1", "Prop_A", "t1"))
+	var emptied []string
+	ix.SetOnSubmodelEmptied(func(id string) { emptied = append(emptied, id) })
+
+	ix.RemoveSubmodel("urn:sm:missing")
+	if len(emptied) != 0 {
+		t.Fatalf("callback fired for missing submodel: %v", emptied)
+	}
+
+	ix.RemoveSubmodel("urn:sm:1")
+	if len(emptied) != 1 || emptied[0] != "urn:sm:1" {
+		t.Fatalf("emptied = %v, want [urn:sm:1]", emptied)
+	}
+}
+
+func TestOnSubmodelEmptied_ReplaceAll(t *testing.T) {
+	ix := indexWith(
+		mkElem("urn:sm:1", "Prop_A", "t1"),
+		mkElem("urn:sm:2", "Prop_B", "t2"),
+	)
+	var emptied []string
+	ix.SetOnSubmodelEmptied(func(id string) { emptied = append(emptied, id) })
+
+	// urn:sm:1 stays, urn:sm:2 disappears, urn:sm:3 is new.
+	ix.ReplaceAll([]scanner.DiscoveredEventElement{
+		mkElem("urn:sm:1", "Prop_A", "t1"),
+		mkElem("urn:sm:3", "Prop_C", "t3"),
+	})
+	if len(emptied) != 1 || emptied[0] != "urn:sm:2" {
+		t.Fatalf("emptied = %v, want [urn:sm:2]", emptied)
+	}
 }
