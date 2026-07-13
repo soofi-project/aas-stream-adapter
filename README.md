@@ -127,6 +127,22 @@ to the registered BasicEventElement (previously an always-empty string). It is
 omitted when the backend cannot reconstruct the BEE's idShort path (currently
 PostgreSQL discovery).
 
+**Emission ordering (both perspectives):** when one database change fans out
+into multiple delivered events (several registrations, or a full-submodel
+update expanded into per-element events), the bridge emits them in
+hierarchical lifecycle order, so a consumer never sees a child event for a
+container it does not know yet:
+
+- across change types: deleted → created → updated
+- created/updated: parent before child (path depth ascending)
+- deleted: child before parent (path depth descending)
+- tie-break at equal depth: lexicographic by path
+
+This guarantee only carries through to consumers **per topic** (and per
+partition/broker): if parent and child BasicEventElements declare different
+`messageTopic`s, no broker preserves ordering across topic boundaries — a
+documented limit, not a bug.
+
 ### Importer Configuration
 
 `cmd/importer` reads events **from** a broker and applies them **to** an AAS
