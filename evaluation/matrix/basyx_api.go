@@ -1,0 +1,195 @@
+package matrix
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+)
+
+// BasyxAPI is a thin client over the AAS Part 2 REST API surface needed to
+// seed and mutate matrix scenario fixtures. Both BaSyx runtimes (Java on
+// MongoDB, Go on PostgreSQL) serve this API at the root — no /api/v3.0
+// prefix, no branching between them here.
+type BasyxAPI struct {
+	baseURL string
+	client  *http.Client
+}
+
+// NewBasyxAPI returns a BasyxAPI targeting baseURL (e.g. "http://localhost:8081").
+func NewBasyxAPI(baseURL string) *BasyxAPI {
+	return &BasyxAPI{
+		baseURL: strings.TrimRight(baseURL, "/"),
+		client:  &http.Client{},
+	}
+}
+
+func encodeID(id string) string {
+	return base64.URLEncoding.EncodeToString([]byte(id))
+}
+
+// elementPath joins idShort segments into the dotted path the AAS API uses
+// to address nested submodel elements (e.g. "Container.Prop1").
+func elementPath(segments ...string) string {
+	return strings.Join(segments, ".")
+}
+
+func (a *BasyxAPI) doJSON(method, path string, body any) (*http.Response, error) {
+	var reader io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, fmt.Errorf("matrix: marshal body for %s %s: %w", method, path, err)
+		}
+		reader = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, a.baseURL+path, reader)
+	if err != nil {
+		return nil, fmt.Errorf("matrix: build request %s %s: %w", method, path, err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("matrix: %s %s: %w", method, path, err)
+	}
+	return resp, nil
+}
+
+func checkStatus(resp *http.Response, want ...int) error {
+	defer resp.Body.Close()
+	for _, w := range want {
+		if resp.StatusCode == w {
+			return nil
+		}
+	}
+	body, _ := io.ReadAll(resp.Body)
+	return fmt.Errorf("matrix: %s %s: status %d: %s", resp.Request.Method, resp.Request.URL.Path, resp.StatusCode, body)
+}
+
+// idOf extracts the "id" field BaSyx expects on shells and submodels.
+func idOf(entity any) (string, bool) {
+	m, ok := entity.(map[string]any)
+	if !ok {
+		return "", false
+	}
+	id, ok := m["id"].(string)
+	return id, ok
+}
+
+// createOrUpsert POSTs to collectionPath; on 409 Conflict it falls back to
+// PUT at collectionPath/{base64url(id)}, mirroring internal/itest/basyx.go's
+// CreateViaBasyx idempotent-upsert fallback.
+func (a *BasyxAPI) createOrUpsert(collectionPath string, entity any) error {
+	resp, err := a.doJSON(http.MethodPost, collectionPath, entity)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode == http.StatusConflict {
+		resp.Body.Close()
+		id, ok := idOf(entity)
+		if !ok {
+			return fmt.Errorf("matrix: %s: 409 conflict but entity has no string \"id\" field to upsert by", collectionPath)
+		}
+		putResp, err := a.doJSON(http.MethodPut, collectionPath+"/"+encodeID(id), entity)
+		if err != nil {
+			return err
+		}
+		return checkStatus(putResp, http.StatusOK, http.StatusNoContent, http.StatusCreated)
+	}
+	return checkStatus(resp, http.StatusCreated, http.StatusOK)
+}
+
+// CreateShell creates shell via POST /shells, upserting via PUT on 409.
+func (a *BasyxAPI) CreateShell(shell any) error {
+	return a.createOrUpsert("/shells", shell)
+}
+
+// CreateSubmodel creates submodel via POST /submodels, upserting via PUT on 409.
+func (a *BasyxAPI) CreateSubmodel(submodel any) error {
+	return a.createOrUpsert("/submodels", submodel)
+}
+
+// GetElement fetches the submodel element at the dotted path under
+// submodelID.
+func (a *BasyxAPI) GetElement(submodelID string, path ...string) (map[string]any, error) {
+	p := "/submodels/" + encodeID(submodelID) + "/submodel-elements/" + elementPath(path...)
+	resp, err := a.doJSON(http.MethodGet, p, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatusKeepBody(resp, http.StatusOK); err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		resp.Body.Close()
+		return nil, fmt.Errorf("matrix: decode GET %s response: %w", p, err)
+	}
+	resp.Body.Close()
+	return out, nil
+}
+
+// checkStatusKeepBody is like checkStatus but does not close resp.Body on
+// success, so the caller can still decode it.
+func checkStatusKeepBody(resp *http.Response, want ...int) error {
+	for _, w := range want {
+		if resp.StatusCode == w {
+			return nil
+		}
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	return fmt.Errorf("matrix: %s %s: status %d: %s", resp.Request.Method, resp.Request.URL.Path, resp.StatusCode, body)
+}
+
+// PatchElementValue sets the value-only representation of the element at
+// the dotted path under submodelID via PATCH .../$value, per the mechanism
+// proven in cmd/adapter/basyx_sme_update_integration_test.go.
+func (a *BasyxAPI) PatchElementValue(submodelID string, value any, path ...string) error {
+	p := "/submodels/" + encodeID(submodelID) + "/submodel-elements/" + elementPath(path...) + "/$value"
+	resp, err := a.doJSON(http.MethodPatch, p, value)
+	if err != nil {
+		return err
+	}
+	return checkStatus(resp, http.StatusOK, http.StatusNoContent)
+}
+
+// CreateElement POSTs element as a new child. If parentPath is non-empty,
+// it is created nested under that dotted path; otherwise it is created as a
+// top-level submodel element.
+func (a *BasyxAPI) CreateElement(submodelID string, element any, parentPath ...string) error {
+	p := "/submodels/" + encodeID(submodelID) + "/submodel-elements"
+	if len(parentPath) > 0 {
+		p += "/" + elementPath(parentPath...)
+	}
+	resp, err := a.doJSON(http.MethodPost, p, element)
+	if err != nil {
+		return err
+	}
+	return checkStatus(resp, http.StatusCreated, http.StatusOK)
+}
+
+// PutElement replaces the element at the dotted path under submodelID.
+func (a *BasyxAPI) PutElement(submodelID string, element any, path ...string) error {
+	p := "/submodels/" + encodeID(submodelID) + "/submodel-elements/" + elementPath(path...)
+	resp, err := a.doJSON(http.MethodPut, p, element)
+	if err != nil {
+		return err
+	}
+	return checkStatus(resp, http.StatusOK, http.StatusNoContent)
+}
+
+// DeleteElement removes the element at the dotted path under submodelID.
+func (a *BasyxAPI) DeleteElement(submodelID string, path ...string) error {
+	p := "/submodels/" + encodeID(submodelID) + "/submodel-elements/" + elementPath(path...)
+	resp, err := a.doJSON(http.MethodDelete, p, nil)
+	if err != nil {
+		return err
+	}
+	return checkStatus(resp, http.StatusOK, http.StatusNoContent)
+}

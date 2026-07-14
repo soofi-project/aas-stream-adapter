@@ -1,0 +1,257 @@
+// evaluation/matrix/basyx_api_test.go
+package matrix
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestCreateShell_PostSucceeds(t *testing.T) {
+	var gotMethod, gotPath string
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		json.NewDecoder(r.Body).Decode(&gotBody)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+
+	api := NewBasyxAPI(srv.URL)
+	shell := map[string]any{"modelType": "AssetAdministrationShell", "id": "shell-1"}
+	if err := api.CreateShell(shell); err != nil {
+		t.Fatalf("CreateShell: %v", err)
+	}
+	if gotMethod != http.MethodPost {
+		t.Errorf("method = %q, want POST", gotMethod)
+	}
+	if gotPath != "/shells" {
+		t.Errorf("path = %q, want /shells", gotPath)
+	}
+	if gotBody["id"] != "shell-1" {
+		t.Errorf("body id = %v, want shell-1", gotBody["id"])
+	}
+}
+
+func TestCreateShell_ConflictFallsBackToPut(t *testing.T) {
+	const id = "shell-conflict"
+	encID := base64.URLEncoding.EncodeToString([]byte(id))
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/shells":
+			w.WriteHeader(http.StatusConflict)
+		case r.Method == http.MethodPut && r.URL.Path == "/shells/"+encID:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	api := NewBasyxAPI(srv.URL)
+	shell := map[string]any{"modelType": "AssetAdministrationShell", "id": id}
+	if err := api.CreateShell(shell); err != nil {
+		t.Fatalf("CreateShell: %v", err)
+	}
+	want := []string{"POST /shells", "PUT /shells/" + encID}
+	if len(calls) != len(want) || calls[0] != want[0] || calls[1] != want[1] {
+		t.Fatalf("calls = %v, want %v", calls, want)
+	}
+}
+
+func TestCreateSubmodel_ConflictFallsBackToPut(t *testing.T) {
+	const id = "sm-conflict"
+	encID := base64.URLEncoding.EncodeToString([]byte(id))
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/submodels":
+			w.WriteHeader(http.StatusConflict)
+		case r.Method == http.MethodPut && r.URL.Path == "/submodels/"+encID:
+			w.WriteHeader(http.StatusOK)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	api := NewBasyxAPI(srv.URL)
+	sm := map[string]any{"modelType": "Submodel", "id": id}
+	if err := api.CreateSubmodel(sm); err != nil {
+		t.Fatalf("CreateSubmodel: %v", err)
+	}
+	want := []string{"POST /submodels", "PUT /submodels/" + encID}
+	if len(calls) != len(want) || calls[0] != want[0] || calls[1] != want[1] {
+		t.Fatalf("calls = %v, want %v", calls, want)
+	}
+}
+
+func TestGetElement_NestedDottedPath(t *testing.T) {
+	const smID = "sm-1"
+	encID := base64.URLEncoding.EncodeToString([]byte(smID))
+	wantPath := "/submodels/" + encID + "/submodel-elements/Container.Prop1"
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"idShort":"Prop1","value":"1"}`))
+	}))
+	defer srv.Close()
+
+	api := NewBasyxAPI(srv.URL)
+	element, err := api.GetElement(smID, "Container", "Prop1")
+	if err != nil {
+		t.Fatalf("GetElement: %v", err)
+	}
+	if gotPath != wantPath {
+		t.Errorf("path = %q, want %q", gotPath, wantPath)
+	}
+	if element["idShort"] != "Prop1" {
+		t.Errorf("idShort = %v, want Prop1", element["idShort"])
+	}
+}
+
+func TestPatchElementValue_RawScalarBody(t *testing.T) {
+	const smID = "sm-2"
+	encID := base64.URLEncoding.EncodeToString([]byte(smID))
+	wantPath := "/submodels/" + encID + "/submodel-elements/BatteryLevel/$value"
+	var gotMethod, gotPath string
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		gotBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	api := NewBasyxAPI(srv.URL)
+	if err := api.PatchElementValue(smID, "77", "BatteryLevel"); err != nil {
+		t.Fatalf("PatchElementValue: %v", err)
+	}
+	if gotMethod != http.MethodPatch {
+		t.Errorf("method = %q, want PATCH", gotMethod)
+	}
+	if gotPath != wantPath {
+		t.Errorf("path = %q, want %q", gotPath, wantPath)
+	}
+	if string(gotBody) != `"77"` {
+		t.Errorf("body = %s, want %q", gotBody, `"77"`)
+	}
+}
+
+func TestCreateElement_NestedParentPath(t *testing.T) {
+	const smID = "sm-3"
+	encID := base64.URLEncoding.EncodeToString([]byte(smID))
+	wantPath := "/submodels/" + encID + "/submodel-elements/Container"
+	var gotMethod, gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+
+	api := NewBasyxAPI(srv.URL)
+	element := map[string]any{"modelType": "Property", "idShort": "Prop2"}
+	if err := api.CreateElement(smID, element, "Container"); err != nil {
+		t.Fatalf("CreateElement: %v", err)
+	}
+	if gotMethod != http.MethodPost {
+		t.Errorf("method = %q, want POST", gotMethod)
+	}
+	if gotPath != wantPath {
+		t.Errorf("path = %q, want %q", gotPath, wantPath)
+	}
+}
+
+func TestCreateElement_TopLevelNoParentPath(t *testing.T) {
+	const smID = "sm-4"
+	encID := base64.URLEncoding.EncodeToString([]byte(smID))
+	wantPath := "/submodels/" + encID + "/submodel-elements"
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+
+	api := NewBasyxAPI(srv.URL)
+	element := map[string]any{"modelType": "Property", "idShort": "Prop3"}
+	if err := api.CreateElement(smID, element); err != nil {
+		t.Fatalf("CreateElement: %v", err)
+	}
+	if gotPath != wantPath {
+		t.Errorf("path = %q, want %q", gotPath, wantPath)
+	}
+}
+
+func TestPutElement_DottedPath(t *testing.T) {
+	const smID = "sm-5"
+	encID := base64.URLEncoding.EncodeToString([]byte(smID))
+	wantPath := "/submodels/" + encID + "/submodel-elements/Container"
+	var gotMethod, gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	api := NewBasyxAPI(srv.URL)
+	element := map[string]any{"modelType": "SubmodelElementCollection", "idShort": "Container"}
+	if err := api.PutElement(smID, element, "Container"); err != nil {
+		t.Fatalf("PutElement: %v", err)
+	}
+	if gotMethod != http.MethodPut {
+		t.Errorf("method = %q, want PUT", gotMethod)
+	}
+	if gotPath != wantPath {
+		t.Errorf("path = %q, want %q", gotPath, wantPath)
+	}
+}
+
+func TestDeleteElement_DottedPath(t *testing.T) {
+	const smID = "sm-6"
+	encID := base64.URLEncoding.EncodeToString([]byte(smID))
+	wantPath := "/submodels/" + encID + "/submodel-elements/Container.Prop1"
+	var gotMethod, gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	api := NewBasyxAPI(srv.URL)
+	if err := api.DeleteElement(smID, "Container", "Prop1"); err != nil {
+		t.Fatalf("DeleteElement: %v", err)
+	}
+	if gotMethod != http.MethodDelete {
+		t.Errorf("method = %q, want DELETE", gotMethod)
+	}
+	if gotPath != wantPath {
+		t.Errorf("path = %q, want %q", gotPath, wantPath)
+	}
+}
+
+func TestCreateShell_UnexpectedStatusIsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	api := NewBasyxAPI(srv.URL)
+	if err := api.CreateShell(map[string]any{"id": "x"}); err == nil {
+		t.Fatal("CreateShell: want error on 500, got nil")
+	}
+}
