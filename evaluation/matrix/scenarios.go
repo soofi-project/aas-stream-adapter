@@ -251,7 +251,7 @@ var Scenarios = []MatrixScenario{
 			})
 		},
 		Mutate: func(api *BasyxAPI, ids ScenarioIDs) error {
-			return api.PutElement(ids.SubmodelID, map[string]any{
+			return api.CreateSubmodel(map[string]any{
 				"modelType": "Submodel",
 				"id":        ids.SubmodelID,
 				"idShort":   "S8SubmodelRenamed",
