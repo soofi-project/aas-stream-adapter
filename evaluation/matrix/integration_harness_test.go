@@ -1,0 +1,500 @@
+//go:build integration
+
+package matrix
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/segmentio/kafka-go"
+	"github.com/testcontainers/testcontainers-go"
+	tckafka "github.com/testcontainers/testcontainers-go/modules/kafka"
+	tcmongo "github.com/testcontainers/testcontainers-go/modules/mongodb"
+	"github.com/testcontainers/testcontainers-go/network"
+	"github.com/testcontainers/testcontainers-go/wait"
+)
+
+// Shared integration-test infrastructure for the matrix cells (#108-#111).
+// Mirrors the layout of internal/itest (same BaSyx image, same database and
+// collection names, same networked-mongo + directConnection pattern, same
+// kafka-go reader/drain helpers), but re-implemented here because the
+// evaluation module must not import internal/* (black-box-only — see
+// docs/superpowers/specs/2026-07-13-evaluation-subfolder-design.md).
+
+const (
+	basyxImage     = "eclipsebasyx/aas-environment:2.0.0-milestone-11"
+	basyxPort      = "8081/tcp"
+	basyxDB        = "aas-itest"
+	basyxSMColl    = "submodel-repo"
+	mongoNetworkAL = "mongo"
+	mongoInternal  = "mongodb://" + mongoNetworkAL + ":27017/?directConnection=true"
+)
+
+// infra bundles the live host-reachable endpoints a matrix cell drives.
+type infra struct {
+	mongoHostURI string // directConnection URI from the host's perspective
+	brokers      string // host bootstrap-servers (comma-joined) for kafka-go
+	basyxURL     string // host base URL for the BasyxAPI helper
+}
+
+// startInfra boots the canonical MongoDB + Kafka + BaSyx-Java triple on a
+// shared Docker network and returns the host-reachable endpoints. All
+// containers are torn down via t.Cleanup.
+func startInfra(ctx context.Context, t *testing.T) infra {
+	t.Helper()
+
+	nw, err := network.New(ctx)
+	if err != nil {
+		t.Fatalf("matrix: create network: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := nw.Remove(context.Background()); err != nil {
+			t.Logf("matrix: remove network: %v", err)
+		}
+	})
+
+	mongoC, err := tcmongo.Run(ctx, "mongo:7",
+		tcmongo.WithReplicaSet("rs0"),
+		network.WithNetwork([]string{mongoNetworkAL}, nw),
+	)
+	if err != nil {
+		t.Fatalf("matrix: start networked mongo: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := mongoC.Terminate(context.Background()); err != nil {
+			t.Logf("matrix: terminate mongo: %v", err)
+		}
+	})
+	rawURI, err := mongoC.ConnectionString(ctx)
+	if err != nil {
+		t.Fatalf("matrix: mongo connection string: %v", err)
+	}
+
+	kafkaC, err := tckafka.Run(ctx, "confluentinc/confluent-local:7.5.0")
+	if err != nil {
+		t.Fatalf("matrix: start kafka: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := kafkaC.Terminate(context.Background()); err != nil {
+			t.Logf("matrix: terminate kafka: %v", err)
+		}
+	})
+	brokers, err := kafkaC.Brokers(ctx)
+	if err != nil {
+		t.Fatalf("matrix: kafka brokers: %v", err)
+	}
+	brokersJoined := strings.Join(brokers, ",")
+
+	basyxC, err := testcontainers.Run(ctx, basyxImage,
+		testcontainers.WithExposedPorts(basyxPort),
+		network.WithNetwork([]string{"basyx"}, nw),
+		testcontainers.WithEnv(map[string]string{
+			"BASYX_BACKEND":                "MongoDB",
+			"SPRING_DATA_MONGODB_URI":      mongoInternal,
+			"SPRING_DATA_MONGODB_DATABASE": basyxDB,
+		}),
+		testcontainers.WithWaitStrategy(
+			wait.ForHTTP("/shells").
+				WithPort(basyxPort).
+				WithStatusCodeMatcher(func(s int) bool { return s == http.StatusOK }).
+				WithStartupTimeout(120*time.Second),
+		),
+	)
+	if err != nil {
+		t.Fatalf("matrix: start basyx: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := basyxC.Terminate(context.Background()); err != nil {
+			t.Logf("matrix: terminate basyx: %v", err)
+		}
+	})
+	host, err := basyxC.Host(ctx)
+	if err != nil {
+		t.Fatalf("matrix: basyx host: %v", err)
+	}
+	port, err := basyxC.MappedPort(ctx, basyxPort)
+	if err != nil {
+		t.Fatalf("matrix: basyx mapped port: %v", err)
+	}
+
+	return infra{
+		mongoHostURI: forceDirectConnection(t, rawURI),
+		brokers:      brokersJoined,
+		basyxURL:     fmt.Sprintf("http://%s:%s", host, port.Port()),
+	}
+}
+
+// forceDirectConnection rewrites a replica-set connection string to a single
+// directConnection seed — the testcontainers mongodb module otherwise returns
+// ?replicaSet=rs0, which triggers member discovery against the container's
+// internal IP (unroutable from the host). Mirrors internal/itest/network.go.
+func forceDirectConnection(t *testing.T, uri string) string {
+	t.Helper()
+	u, err := url.Parse(uri)
+	if err != nil {
+		t.Fatalf("matrix: parse mongo uri %q: %v", uri, err)
+	}
+	q := u.Query()
+	q.Del("replicaSet")
+	q.Set("directConnection", "true")
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// createKafkaTopic provisions topic with one partition on the cluster
+// controller and waits until it is cluster-visible, so the first produce
+// doesn't fail with "Unknown Topic Or Partition". Mirrors
+// internal/itest/helpers.go's CreateTopic.
+func createKafkaTopic(t *testing.T, brokers, topic string) {
+	t.Helper()
+	conn, err := kafka.Dial("tcp", firstBroker(brokers))
+	if err != nil {
+		t.Fatalf("matrix: dial broker: %v", err)
+	}
+	defer conn.Close()
+	controller, err := conn.Controller()
+	if err != nil {
+		t.Fatalf("matrix: find controller: %v", err)
+	}
+	cc, err := kafka.Dial("tcp", net.JoinHostPort(controller.Host, strconv.Itoa(controller.Port)))
+	if err != nil {
+		t.Fatalf("matrix: dial controller: %v", err)
+	}
+	defer cc.Close()
+	if err := cc.CreateTopics(kafka.TopicConfig{
+		Topic:             topic,
+		NumPartitions:     1,
+		ReplicationFactor: 1,
+	}); err != nil && !topicExists(readPartitions(cc, ""), topic) {
+		t.Fatalf("matrix: create topic %q: %v", topic, err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if topicExists(readPartitions(conn, topic), topic) {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatalf("matrix: topic %q not visible in broker metadata within timeout", topic)
+}
+
+func readPartitions(c *kafka.Conn, topic string) []kafka.Partition {
+	parts, err := c.ReadPartitions(topic)
+	if err != nil {
+		return nil
+	}
+	return parts
+}
+
+func topicExists(parts []kafka.Partition, topic string) bool {
+	for _, p := range parts {
+		if p.Topic == topic {
+			return true
+		}
+	}
+	return false
+}
+
+// adapterProc bundles a running adapter binary with its shutdown handle.
+// All access to stderrBuf and exitErr is guarded by mu, because os/exec's
+// goroutine writes to stderrBuf concurrently with our reads from a failing
+// test's diagnostic helper. Without the mutex, `go test -race` flags it and
+// the diagnostic message itself can race-tear under load.
+type adapterProc struct {
+	cmd      *exec.Cmd
+	mu       sync.Mutex
+	stderr   *bytes.Buffer
+	exitErr  error // set once the process has exited (nil until then)
+	cancel   context.CancelFunc
+	doneCh   chan error
+}
+
+// buildAdapter compiles ../../cmd/adapter into a fresh temporary binary and
+// returns its path. The build runs in the repo-root module (the evaluation
+// module cannot reach cmd/adapter; -C is used to switch first).
+func buildAdapter(ctx context.Context, t *testing.T) string {
+	t.Helper()
+	repoRoot := repoRootDir(t)
+	bin := filepath.Join(t.TempDir(), "adapter")
+	if runtime.GOOS == "windows" {
+		// Windows requires the .exe suffix for exec.Command to find the
+		// binary; go build with -o writes the file at the exact path given.
+		bin += ".exe"
+	}
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/adapter")
+	cmd.Dir = repoRoot
+	var buildOut bytes.Buffer
+	cmd.Stdout = &buildOut
+	cmd.Stderr = &buildOut
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("matrix: build adapter: %v\n%s", err, buildOut.String())
+	}
+	return bin
+}
+
+// startAdapter runs the adapter binary with env wired to point at the live
+// infra and registers graceful shutdown via t.Cleanup.
+func startAdapter(ctx context.Context, t *testing.T, bin string, in infra, topic, cpTopic string) *adapterProc {
+	t.Helper()
+	runCtx, cancel := context.WithCancel(ctx)
+	cmd := exec.CommandContext(runCtx, bin)
+	cmd.Env = []string{
+		"SOURCE_TYPE=mongodb",
+		"SOURCE_ENTITY=submodel",
+		"SOURCE_URI=" + in.mongoHostURI,
+		"SOURCE_DATABASE=" + basyxDB,
+		"SOURCE_COLLECTION=" + basyxSMColl,
+		"SINK_TYPE=kafka",
+		"SINK_URL=" + in.brokers,
+		"SINK_TOPIC=" + topic,
+		"CHECKPOINT_TYPE=kafka",
+		"CHECKPOINT_TOPIC=" + cpTopic,
+		"PAYLOAD_ENCODING=json",
+		"LOG_LEVEL=info",
+	}
+	p := &adapterProc{
+		cmd:    cmd,
+		stderr: &bytes.Buffer{},
+		cancel: cancel,
+		doneCh: make(chan error, 1),
+	}
+	// Wrap stderr so writes from os/exec's goroutine are serialized against
+	// stderrForDiagnostics reads from the test goroutine. bytes.Buffer is
+	// not concurrency-safe on its own.
+	cmd.Stderr = lockedWriter{buf: p.stderr, mu: &p.mu}
+	if err := cmd.Start(); err != nil {
+		cancel()
+		t.Fatalf("matrix: start adapter: %v", err)
+	}
+	t.Cleanup(p.stop)
+	go func() {
+		err := cmd.Wait()
+		p.mu.Lock()
+		p.exitErr = err
+		p.mu.Unlock()
+		p.doneCh <- err
+	}()
+	return p
+}
+
+func (p *adapterProc) stop() {
+	p.cancel()
+	select {
+	case <-p.doneCh:
+	case <-time.After(15 * time.Second):
+	}
+}
+
+// hasExited reports whether the adapter process has terminated. Safe to
+// call repeatedly (unlike reading doneCh, which is one-shot), so warmup
+// and per-scenario loops can re-check it on every iteration.
+func (p *adapterProc) hasExited() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.exitErr != nil || (p.cmd.ProcessState != nil && p.cmd.ProcessState.Exited())
+}
+
+// stderrForDiagnostics returns captured adapter stderr for failure messages.
+func (p *adapterProc) stderrForDiagnostics() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.stderr.String()
+}
+
+// lockedWriter serializes writes to the underlying bytes.Buffer through mu.
+// It implements io.Writer. os/exec's internal goroutine owns the write side
+// of the pipe; the test goroutine reads via stderrForDiagnostics — without
+// serialization the buffer can race-tear under -race and corrupt diagnostic
+// output at the moment it's most needed.
+type lockedWriter struct {
+	buf *bytes.Buffer
+	mu  *sync.Mutex
+}
+
+func (w lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
+// repoRootDir returns the absolute path to the repository root, computed from
+// the location of this source file (evaluation/matrix/) — robust against the
+// test being run from an unrelated cwd.
+func repoRootDir(t *testing.T) string {
+	t.Helper()
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("matrix: runtime.Caller failed — cannot locate repo root")
+	}
+	dir := filepath.Dir(thisFile) // .../evaluation/matrix
+	root := filepath.Join(dir, "..", "..")
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		t.Fatalf("matrix: resolve repo root: %v", err)
+	}
+	return abs
+}
+
+// eventually polls fn until it returns nil or timeout elapses, failing the
+// test with the last error on timeout.
+func eventually(t *testing.T, timeout time.Duration, fn func() error) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	var err error
+	for {
+		if err = fn(); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("matrix: condition not met within %s: %v", timeout, err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// newReader builds a fresh partition-0 reader (no consumer group) starting at
+// the head of the topic. Caller closes it.
+func newReader(brokers, topic string) *kafka.Reader {
+	return kafka.NewReader(kafka.ReaderConfig{
+		Brokers:   splitBrokers(brokers),
+		Topic:     topic,
+		Partition: 0,
+		MinBytes:  1,
+		MaxBytes:  1 << 20,
+		MaxWait:   200 * time.Millisecond,
+	})
+}
+
+// tryReadOneKafkaMessage reads the next message of topic's partition 0 within
+// timeout, returning the error so callers can drive a retry loop.
+func tryReadOneKafkaMessage(ctx context.Context, brokers, topic string, timeout time.Duration) (kafka.Message, error) {
+	r := newReader(brokers, topic)
+	defer r.Close()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return r.ReadMessage(ctx)
+}
+
+// findKafkaMsgByKey scans topic's partition 0 from the beginning and returns
+// the first message whose key matches, failing the test after timeout.
+func findKafkaMsgByKey(ctx context.Context, t *testing.T, brokers, topic, key string, timeout time.Duration) kafka.Message {
+	t.Helper()
+	r := newReader(brokers, topic)
+	defer r.Close()
+	r.SetOffset(0)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for {
+		msg, err := r.ReadMessage(ctx)
+		if err != nil {
+			t.Fatalf("matrix: no message with key %q on %q within %s: %v", key, topic, timeout, err)
+		}
+		if string(msg.Key) == key {
+			return msg
+		}
+	}
+}
+
+// drainKafkaMessages reads every message currently on topic's partition 0
+// from offset 0, returning once no further message arrives within settle.
+// Used to snapshot everything delivered so far for counting-based assertions.
+func drainKafkaMessages(ctx context.Context, brokers, topic string, settle time.Duration) []kafka.Message {
+	r := newReader(brokers, topic)
+	defer r.Close()
+	r.SetOffset(0)
+	var msgs []kafka.Message
+	for {
+		ctx, cancel := context.WithTimeout(ctx, settle)
+		msg, err := r.ReadMessage(ctx)
+		cancel()
+		if err != nil {
+			return msgs
+		}
+		msgs = append(msgs, msg)
+	}
+}
+
+// countKey counts how many drained messages carry the given Kafka key.
+func countKey(msgs []kafka.Message, key string) int {
+	n := 0
+	for _, m := range msgs {
+		if string(m.Key) == key {
+			n++
+		}
+	}
+	return n
+}
+
+// splitBrokers splits a comma-separated broker list into trimmed, non-empty
+// addresses (kafka-go Reader wants a slice).
+func splitBrokers(brokers string) []string {
+	parts := strings.Split(brokers, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if b := strings.TrimSpace(p); b != "" {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+func firstBroker(brokers string) string {
+	if bs := splitBrokers(brokers); len(bs) > 0 {
+		return bs[0]
+	}
+	return brokers
+}
+
+// decodePayload unmarshals an IDTA event payload from a Kafka message value
+// into the local black-box idtaPayload mirror of internal/event.IDTAEventPayload.
+func decodePayload(t *testing.T, m kafka.Message) idtaPayload {
+	t.Helper()
+	var p idtaPayload
+	if err := json.Unmarshal(m.Value, &p); err != nil {
+		t.Fatalf("matrix: decode IDTA payload: %v\nraw: %s", err, string(m.Value))
+	}
+	return p
+}
+
+// idtaPayload mirrors internal/event.IDTAEventPayload's wire shape. Re-declared
+// here so the evaluation module stays free of internal/* imports. JSON tags
+// match idta_payload.go exactly (sourceSemanticId is camelCase, not
+// sourceSemanticID).
+type idtaPayload struct {
+	SourceSemanticID string         `json:"sourceSemanticId,omitempty"`
+	Observable       map[string]any `json:"observableReference"`
+	Payload          any            `json:"payload,omitempty"`
+}
+
+// observableKeys returns the (type, value) pairs carried in the
+// ObservableReference, in order.
+func observableKeys(r map[string]any) []refKey {
+	raw, _ := r["keys"].([]any)
+	out := make([]refKey, 0, len(raw))
+	for _, k := range raw {
+		m, _ := k.(map[string]any)
+		t, _ := m["type"].(string)
+		v, _ := m["value"].(string)
+		out = append(out, refKey{Type: t, Value: v})
+	}
+	return out
+}
+
+// refKey is the (type, value) pair of an AAS Reference Key.
+type refKey struct {
+	Type  string
+	Value string
+}

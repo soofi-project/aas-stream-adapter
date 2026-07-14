@@ -30,11 +30,13 @@ import (
 // fullDocumentBeforeChange, pre-images enabled on the collection — see
 // cdc.EnablePreImages), the pre and post submodels are diffed into
 // element-granular SmeCreated / SmeUpdated / SmeDeleted events plus a
-// trailing SmUpdated when non-element parts changed (#86). Without a
-// pre-image, when the diff fails, or when it detects no change, the mapping
-// falls back to a single whole-entity SmUpdated so no change is ever
-// swallowed. The fallback is logged via log (nil-safe). wholeEntity skips the
-// differential expansion entirely (see Config.WholeEntityEvents).
+// trailing SmUpdated when non-element parts changed (#86). A true no-op
+// (successful diff with zero changes) intentionally emits no event — see
+// tryDiff. Without a pre-image or when the diff itself fails, the mapping
+// falls back to a single whole-entity SmUpdated so a real change is never
+// swallowed just because we could not inspect it. The fallback is logged via
+// log (nil-safe). wholeEntity skips the differential expansion entirely (see
+// Config.WholeEntityEvents).
 func mapChangeEvents(raw bson.Raw, log *slog.Logger, wholeEntity bool) ([]event.Event, error) {
 	ce, err := cdc.DecodeChangeEvent(raw)
 	if err != nil {
@@ -83,6 +85,10 @@ func mapChangeEvents(raw bson.Raw, log *slog.Logger, wholeEntity bool) ([]event.
 		}
 		if !wholeEntity {
 			if events := tryDiff(ce, sm, ts, log); events != nil {
+				// A non-nil slice — including an empty one — is the
+				// authoritative diff result. An empty slice means a true
+				// no-op (pre == post at the SDK-visible level): emit nothing
+				// rather than a false-positive SmUpdated (#108).
 				return events, nil
 			}
 		}
@@ -100,8 +106,16 @@ func mapChangeEvents(raw bson.Raw, log *slog.Logger, wholeEntity bool) ([]event.
 
 // tryDiff attempts pre-image-based differential expansion (#86) of an
 // update/replace change. It returns nil when expansion is not possible — no
-// pre-image on the event, pre-image undecodable, an element without idShort,
-// or a no-op write — in which case the caller emits a whole-entity SmUpdated.
+// pre-image on the event, pre-image undecodable, or diffEvents erroring — in
+// which case the caller emits a whole-entity SmUpdated fallback so a real
+// change is not swallowed just because we could not inspect it.
+//
+// It returns a non-nil slice (possibly empty) when expansion succeeded: the
+// empty-slice case is a true no-op (pre and post are identical at the
+// SDK-visible level — no element-level change and no non-element change),
+// intentionally emitting no event rather than a false-positive SmUpdated
+// (#108). The trailing SmUpdated that diffEvents appends for a non-element
+// change (idShort/description/administration) is still emitted.
 func tryDiff(ce cdc.ChangeEvent, post aastypes.ISubmodel, ts time.Time, log *slog.Logger) []event.Event {
 	if len(ce.FullDocumentBeforeChange) == 0 {
 		return nil
@@ -123,10 +137,13 @@ func tryDiff(ce cdc.ChangeEvent, post aastypes.ISubmodel, ts time.Time, log *slo
 			"submodel_id", post.ID(), "error", err)
 		return nil
 	}
-	if len(events) == 0 {
-		// No detectable difference (no-op write): fall back rather than
-		// swallowing the event.
-		return nil
+	// Non-nil slice signals "diff succeeded". When len == 0 the pre and post
+	// documents are byte-identical at the SDK-visible level (no element diff
+	// AND no non-element diff): a true no-op. Returning an empty slice here
+	// (rather than nil) tells the caller to emit nothing — see the comment
+	// on mapChangeEvents for why this is the paper-correct behaviour.
+	if events == nil {
+		return []event.Event{}
 	}
 	return events
 }
