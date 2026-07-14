@@ -135,16 +135,13 @@ func TestDiff_ElementAndNonElementChange(t *testing.T) {
 	}
 }
 
-func TestDiff_NoOpWriteFallsBackToSmUpdated(t *testing.T) {
+func TestDiff_NoOpWriteEmitsNoEvent(t *testing.T) {
 	wallTime := time.Date(2026, 7, 10, 9, 0, 0, 0, time.UTC)
 	doc := submodelWithElements(propJSON("Temperature", "20"))
 
 	events := mapEvents(t, makeUpdateEventWithPreImage(doc, doc, wallTime))
-	if len(events) != 1 {
-		t.Fatalf("expected 1 fallback event, got %d", len(events))
-	}
-	if events[0].Type != event.SmUpdated {
-		t.Errorf("Type = %v, want SmUpdated fallback", events[0].Type)
+	if len(events) != 0 {
+		t.Fatalf("expected 0 events for a true no-op, got %d (%v)", len(events), events)
 	}
 }
 

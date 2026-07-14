@@ -30,9 +30,9 @@ import (
 //
 // The error return signals that expansion is not possible (an element without
 // an idShort, or an element the SDK cannot serialise); the caller falls back
-// to a whole-entity SmUpdated. An empty, nil-error result means the write was
-// a no-op — the caller also falls back to SmUpdated there, so an event is
-// never swallowed.
+// to a whole-entity SmUpdated. A nil slice with nil error means the write was
+// a true no-op (pre == post at the SDK-visible level); the caller emits
+// nothing — see tryDiff in mapping.go (#108).
 func diffEvents(pre, post aastypes.ISubmodel, ts time.Time) ([]event.Event, error) {
 	preElems, err := elementSnapshot(pre)
 	if err != nil {
