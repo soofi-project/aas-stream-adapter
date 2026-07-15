@@ -68,6 +68,33 @@ func EnablePreImages(ctx context.Context, db *mongo.Database, collection string)
 	return fmt.Errorf("create %s.%s with pre-images: %w", db.Name(), collection, err)
 }
 
+// DisablePreImages turns changeStreamPreAndPostImages off on the given
+// collection, so the storage engine stops writing pre-images into
+// config.system.preimages on every update (#134).
+//
+// It is the inverse of EnablePreImages and exists because
+// changeStreamPreAndPostImages is a persistent *collection option*: not calling
+// EnablePreImages is not the same as pre-images being off. On a collection a
+// previous run left enabled, the write cost is still paid — whether or not any
+// change stream is open — so a caller that wants pre-images off has to say so.
+// The write-path evaluation depends on this to attribute that cost (#124).
+//
+// A missing collection is success: there is no option set to clear, and
+// creating one just to disable a flag would be a surprising side effect of
+// asking for less. Like EnablePreImages the command is idempotent and callers
+// treat failure as non-fatal.
+func DisablePreImages(ctx context.Context, db *mongo.Database, collection string) error {
+	collMod := bson.D{
+		{Key: "collMod", Value: collection},
+		{Key: "changeStreamPreAndPostImages", Value: bson.D{{Key: "enabled", Value: false}}},
+	}
+	err := db.RunCommand(ctx, collMod).Err()
+	if err == nil || isServerErrorCode(err, codeNamespaceNotFound) {
+		return nil
+	}
+	return fmt.Errorf("disable pre-images on %s.%s: %w", db.Name(), collection, err)
+}
+
 // isServerErrorCode reports whether err is a MongoDB server error with the
 // given code.
 func isServerErrorCode(err error, code int32) bool {

@@ -184,6 +184,7 @@ Adapter environment variables (set in the overlay files):
 | `SOURCE_ENTITY`    | AAS entity type: `aas`, `submodel`, `conceptdescription` |
 | `SOURCE_URI`       | MongoDB connection URI (from `.env`)             |
 | `SOURCE_COLLECTION` | Override the watched MongoDB collection name. Defaults to `<entity>-repo` for `aas`/`submodel`/`conceptdescription`. Set to `submodel-service` when deploying against the standalone BaSyx `submodel-service` instead of the AAS Environment. |
+| `SOURCE_MONGO_PRE_IMAGES` | Change-stream pre-image state to assert on the watched collection: `on` (default) or `off`. Applied at startup in both directions — `off` actively clears the option (it persists on the collection, so a previous `on` run would otherwise keep the database writing a pre-image on every update). `off` degrades the `aas`/`submodel` adapters to whole-entity events instead of differential ones (mongodb only; no effect on `conceptdescription`, which has no differential expansion). Intended for the write-path evaluation, which measures what pre-image capture costs the AAS service's own writes — leave it `on` in normal deployments. |
 | `SINK_TYPE`        | Sink backend: `nats`, `mqtt`, `kafka`, `http`    |
 | `SINK_URL`         | Broker URL (e.g. `nats://nats:4222`) or, for `http`, the target endpoint (e.g. `http://http-echo:8080`) |
 | `SINK_TOPIC`       | Target topic / subject (ignored by `http`)       |

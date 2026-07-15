@@ -73,7 +73,21 @@ type Config struct {
 	// that need the full document on every change — e.g. the bridge's index
 	// maintainer, which re-extracts BasicEventElement registrations from the
 	// whole submodel — set this; the event pipelines leave it false.
+	//
+	// It leaves the collection's pre-image option untouched rather than
+	// disabling it: the bridge runs a whole-entity maintainer source and a
+	// differential pipeline source against the same collection, and the
+	// pipeline depends on the pre-images the maintainer does not want.
 	WholeEntityEvents bool
+	// DisablePreImages turns changeStreamPreAndPostImages off on the
+	// collection, degrading to whole-entity SmUpdated events. Distinct from
+	// WholeEntityEvents on purpose: that one is the bridge's index-maintainer
+	// requirement (#86) and only declines pre-images for itself, whereas this
+	// is the write-path evaluation's knob (#124) and must actually stop the
+	// database paying the pre-image write cost — see cdc.DisablePreImages for
+	// why "don't enable" is not the same as "off". Do not merge the two: a
+	// bridge maintainer that disabled pre-images would break its own sibling.
+	DisablePreImages bool
 }
 
 // Adapter implements mirror.SourceAdapter for the BaSyx submodel service
@@ -119,9 +133,21 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	}
 
 	db := client.Database(cfg.DatabaseName)
-	// Best-effort: without pre-images the adapter still works, it just emits
-	// whole-entity SmUpdated instead of differential SME events (#86).
-	if !cfg.WholeEntityEvents {
+	// Three-way, and the middle case is the subtle one. Best-effort either way:
+	// pre-images only decide differential vs whole-entity events (#86).
+	switch {
+	case cfg.DisablePreImages:
+		// Actively clear the persistent option, so a previous run cannot leave
+		// the pre-image write cost being paid behind our back (#134).
+		if err := cdc.DisablePreImages(ctx, db, cfg.CollectionName); err != nil {
+			logger.Warn("mongo/submodel: could not disable change-stream pre-images; they may still be captured", "error", err)
+		}
+	case cfg.WholeEntityEvents:
+		// Neither enable nor disable: this source does not want pre-images, but
+		// the bridge runs a whole-entity maintainer source alongside a
+		// differential pipeline source on the *same* collection, and disabling
+		// here would switch them off underneath that sibling (#86).
+	default:
 		if err := cdc.EnablePreImages(ctx, db, cfg.CollectionName); err != nil {
 			logger.Warn("mongo/submodel: could not enable change-stream pre-images; differential SME events disabled", "error", err)
 		}
