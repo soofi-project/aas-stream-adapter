@@ -123,7 +123,10 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 
 	replURI := cfg.ReplURI
 	if replURI == "" {
-		replURI = cfg.URI
+		// Derived, not cfg.URI verbatim: the replication and query protocols
+		// are mutually exclusive on one connection, so a configured URI can
+		// only be the query DSN. See cdc.ReplicationURI.
+		replURI = cdc.ReplicationURI(cfg.URI)
 	}
 	queryURI := cfg.QueryURI
 	if queryURI == "" {

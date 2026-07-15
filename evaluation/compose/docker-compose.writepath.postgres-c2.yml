@@ -1,0 +1,57 @@
+# Write-path evaluation — PostgreSQL C2: wal_level=logical + slot + adapter (#125).
+#
+# wal_level=logical is already the base file's setting, so this overlay does not
+# restate the command — C2 is the base, C0 is the deviation.
+#
+# deploy/compose/ has no docker-compose.adapter.postgres-*.yml (MongoDB is the
+# priority tier per the development notes, and the PostgreSQL adapter has never been
+# deployed via Compose), so this overlay introduces the service. It mirrors
+# docker-compose.adapter.mongo-kafka.yml's adapter-submodel: same image, same
+# sink, same topic, same 2 CPU / 1 GiB limit — the only differences are the
+# source backend and its URI, which is the point of the arm.
+#
+# The replication slot needs no Compose work: the adapter creates it
+# idempotently at startup (internal/source/postgres/cdc/streamer.go), and
+# likewise the publication and REPLICA IDENTITY.
+#
+# SOURCE_URI is the *query* DSN. The adapter derives the replication DSN from
+# it (cdc.ReplicationURI) — PostgreSQL's replication and query protocols are
+# mutually exclusive on one connection, so a single configured URI cannot carry
+# replication=database.
+#
+# Only the submodel adapter runs: the workload patches submodels, so aas /
+# conceptdescription adapters would burn CPU observing tables that receive no
+# writes and muddy the attribution the resource limits exist to protect.
+
+name: aas-stream-adapter
+
+services:
+
+  adapter-submodel:
+    build: ../..
+    image: aas-stream-adapter:${ADAPTER_IMAGE_VERSION}
+    container_name: aas-adapter-submodel
+    restart: unless-stopped
+    profiles:
+      - aas-go-postgres
+    environment:
+      SOURCE_TYPE: postgresql
+      SOURCE_ENTITY: submodel
+      SOURCE_URI: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB}?sslmode=disable
+      SINK_TYPE: kafka
+      SINK_URL: kafka:9092
+      SINK_TOPIC: submodel-events
+      PAYLOAD_ENCODING: json
+      LOG_LEVEL: info
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1g
+    networks:
+      - aas-network

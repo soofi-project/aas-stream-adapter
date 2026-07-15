@@ -1,0 +1,78 @@
+# Write-path evaluation — resource limits (#125).
+#
+# The design spec names adapter CPU contention as a threat to validity: on one
+# host the adapter takes CPU from BaSyx and makes C2 look worse than the
+# principle warrants — sabotaging the thesis silently, in the direction of a
+# false negative. Fixed per-container limits bound that effect and make it
+# reportable.
+#
+# The point of keeping every limit in ONE shared file is that it is then
+# impossible for the arms to drift apart: a difference in limits between
+# C0/C1/C2a/C2b would confound the very quantity being measured. Change a
+# number here and it changes for all of them, or not at all.
+#
+# Budget (Docker VM has 24 CPUs / 31 GiB — see README):
+#
+#   BaSyx (Java or Go)   4 CPU / 4 GiB
+#   Database             4 CPU / 8 GiB
+#   Kafka                2 CPU / 2 GiB
+#                       ---------------
+#                        10 CPU / 14 GiB   + adapter 2 CPU / 1 GiB in the C2 arms
+#
+# ~12 of 24 CPUs, leaving the load generator (which runs on the host, not in
+# Compose) real headroom rather than having it fight the stack it measures.
+#
+# Adapter limits live in the per-arm adapter overlays, not here: a service that
+# exists only in some arms cannot be given a `deploy:` block in a file the
+# adapter-less arms also load — Compose would see a service with no image.
+#
+# `deploy.resources.limits` applies under plain `docker compose` on Compose v2
+# (it is `deploy.replicas` and friends that need Swarm). Verified via
+# `docker inspect` rather than trusted — see the README's verification section.
+#
+# Applies to all six configurations.
+
+name: aas-stream-adapter
+
+services:
+
+  ########### BaSyx Java / MongoDB stack ##############################################
+
+  aas-environment:
+    deploy:
+      resources:
+        limits:
+          cpus: "4"
+          memory: 4g
+
+  mongo:
+    deploy:
+      resources:
+        limits:
+          cpus: "4"
+          memory: 8g
+
+  ########### BaSyx Go / PostgreSQL stack #############################################
+
+  aas-environment-go:
+    deploy:
+      resources:
+        limits:
+          cpus: "4"
+          memory: 4g
+
+  postgresql:
+    deploy:
+      resources:
+        limits:
+          cpus: "4"
+          memory: 8g
+
+  ########### Broker ##################################################################
+
+  kafka:
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 2g
