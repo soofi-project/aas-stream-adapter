@@ -209,8 +209,8 @@ func topicExists(parts []kafka.Partition, topic string) bool {
 }
 
 // adapterProc bundles a running adapter binary with its shutdown handle.
-// All access to stderrBuf and exitErr is guarded by mu, because os/exec's
-// goroutine writes to stderrBuf concurrently with our reads from a failing
+// All access to stderr, done and exitErr is guarded by mu, because os/exec's
+// goroutine writes to stderr concurrently with our reads from a failing
 // test's diagnostic helper. Without the mutex, `go test -race` flags it and
 // the diagnostic message itself can race-tear under load.
 type adapterProc struct {
@@ -313,11 +313,21 @@ func (p *adapterProc) hasExited() bool {
 	return p.done
 }
 
-// stderrForDiagnostics returns captured adapter stderr for failure messages.
+// stderrForDiagnostics returns captured adapter stderr for failure messages,
+// with the exit status appended once the process is gone — a test that fails
+// because the adapter died wants both halves in one message.
 func (p *adapterProc) stderrForDiagnostics() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.stderr.String()
+	out := p.stderr.String()
+	switch {
+	case !p.done:
+		return out
+	case p.exitErr != nil:
+		return out + fmt.Sprintf("\n[adapter exited: %v]", p.exitErr)
+	default:
+		return out + "\n[adapter exited cleanly (status 0)]"
+	}
 }
 
 // lockedWriter serializes writes to the underlying bytes.Buffer through mu.
@@ -453,6 +463,12 @@ func countKey(msgs []kafka.Message, key string) int {
 // helper is the opposite of tolerance: for S7 it must catch ANY event about
 // the mutated submodel, including an element-granular one like
 // SmeUpdated(Prop1), which an exact-match count on the bare id would miss.
+//
+// "ANY event" holds only because the topics here are single-partition
+// (createKafkaTopic) and the readers are pinned to partition 0. Element keys
+// hash differently from the bare id, so on a multi-partition topic the drain
+// would miss exactly the leaked events this helper exists to catch — and the
+// assertion would silently weaken instead of failing.
 func countSubmodelKeys(msgs []kafka.Message, submodelID string) int {
 	n := 0
 	for _, m := range msgs {
