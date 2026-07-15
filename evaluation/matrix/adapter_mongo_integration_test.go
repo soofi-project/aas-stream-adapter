@@ -68,7 +68,12 @@ func TestAdapterMongoMatrix(t *testing.T) {
 		_, err := tryReadOneKafkaMessage(ctx, in.brokers, eventTopic, time.Second)
 		return err
 	})
-	// Clear warmup traffic so per-scenario key counts start from zero.
+	// Wait until the warmup's retry burst has settled, so the first scenario
+	// starts against a quiet stream. This does NOT remove anything: the drain
+	// reads from offset 0 with no consumer group, so warmup messages stay on
+	// the topic and every later drain sees them again. Counting assertions are
+	// unaffected because every key is scoped to a unique per-scenario
+	// submodel id (warmup keys are matrix-warmup-<nanos>).
 	_ = drainKafkaMessages(ctx, in.brokers, eventTopic, 1*time.Second)
 
 	for _, sc := range Scenarios {
@@ -112,10 +117,15 @@ type adapterExpectation struct {
 // SmeCreated(NewProp). #109 must mirror the equivalent behaviour for
 // PostgreSQL to keep the two cells uniform.
 //
-// S7 (NoOpWrite) settles empirically here: a true no-op (pre == post at the
-// SDK-visible level) emits no event (#108 refinement in
-// internal/source/mongo/submodel/mapping.go); see
-// docs/knowledge/findings/mongodb/noop-suppression.md.
+// S7 (NoOpWrite) settles empirically here: a no-op emits no event. Note what
+// this cell does and does not prove — a PATCH writing back an identical value
+// makes BaSyx rewrite the document byte-identically, so MongoDB logs no oplog
+// entry and no change event ever reaches the adapter. S7 is therefore green at
+// the MongoDB layer and never exercises the adapter-side suppression in
+// internal/source/mongo/submodel/mapping.go (verified in #108 by reverting
+// tryDiff and watching S7 stay green). That suppression is pinned by the unit
+// test TestDiff_NoOpWriteEmitsNoEvent; this cell pins the observable promise.
+// See docs/knowledge/findings/mongodb/noop-suppression.md.
 var adapterMongoExpectations = map[string]adapterExpectation{
 	"S1": {changeType: "Updated", keySuffix: "/Prop1", elementIDShort: "Prop1"},
 	"S2": {changeType: "Updated", keySuffix: "/Container", elementIDShort: "Container"},
@@ -159,8 +169,11 @@ func runAdapterMongoScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p
 		// S7 NoOp: prove the no-op was processed by writing a barrier
 		// submodel and waiting for its SmCreated; once the barrier lands,
 		// the change stream has advanced past the no-op. The seed create
-		// emitted exactly one event with key=submodelID; the no-op must
-		// not have added another.
+		// emitted exactly one event keyed on the bare submodelID; the no-op
+		// must not have added anything about this submodel — neither another
+		// whole-entity SmUpdated (the regression #108 fixes) nor an
+		// element-granular SmeUpdated(Prop1), hence the key-space-wide count
+		// rather than an exact match on the bare id.
 		barrier := ScenarioIDs{
 			SubmodelID: ids.SubmodelID + "-barrier-" + strconv.FormatInt(time.Now().UnixNano(), 10),
 		}
@@ -170,8 +183,8 @@ func runAdapterMongoScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p
 		}
 		findKafkaMsgByKey(ctx, t, in.brokers, eventTopic, barrier.SubmodelID, 30*time.Second)
 		msgs := drainKafkaMessages(ctx, in.brokers, eventTopic, 1*time.Second)
-		if n := countKey(msgs, ids.SubmodelID); n != 1 {
-			t.Fatalf("%s: no-op emitted %d extra event(s) (key=%s count=%d, want 1 from the seed create only)\nstderr: %s",
+		if n := countSubmodelKeys(msgs, ids.SubmodelID); n != 1 {
+			t.Fatalf("%s: no-op emitted %d extra event(s) about %s (total=%d, want 1 from the seed create only)\nstderr: %s",
 				sc.ID, n-1, ids.SubmodelID, n, p.stderrForDiagnostics())
 		}
 		return

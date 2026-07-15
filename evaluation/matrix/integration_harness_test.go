@@ -209,17 +209,18 @@ func topicExists(parts []kafka.Partition, topic string) bool {
 }
 
 // adapterProc bundles a running adapter binary with its shutdown handle.
-// All access to stderrBuf and exitErr is guarded by mu, because os/exec's
-// goroutine writes to stderrBuf concurrently with our reads from a failing
+// All access to stderr, done and exitErr is guarded by mu, because os/exec's
+// goroutine writes to stderr concurrently with our reads from a failing
 // test's diagnostic helper. Without the mutex, `go test -race` flags it and
 // the diagnostic message itself can race-tear under load.
 type adapterProc struct {
-	cmd      *exec.Cmd
-	mu       sync.Mutex
-	stderr   *bytes.Buffer
-	exitErr  error // set once the process has exited (nil until then)
-	cancel   context.CancelFunc
-	doneCh   chan error
+	cmd     *exec.Cmd
+	mu      sync.Mutex
+	stderr  *bytes.Buffer
+	done    bool  // true once cmd.Wait has returned
+	exitErr error // the process's exit error; only meaningful once done
+	cancel  context.CancelFunc
+	doneCh  chan error
 }
 
 // buildAdapter compiles ../../cmd/adapter into a fresh temporary binary and
@@ -283,6 +284,7 @@ func startAdapter(ctx context.Context, t *testing.T, bin string, in infra, topic
 	go func() {
 		err := cmd.Wait()
 		p.mu.Lock()
+		p.done = true
 		p.exitErr = err
 		p.mu.Unlock()
 		p.doneCh <- err
@@ -301,17 +303,31 @@ func (p *adapterProc) stop() {
 // hasExited reports whether the adapter process has terminated. Safe to
 // call repeatedly (unlike reading doneCh, which is one-shot), so warmup
 // and per-scenario loops can re-check it on every iteration.
+//
+// It reads only the mu-guarded done flag, never cmd.ProcessState: os/exec
+// writes ProcessState from inside Wait, before our goroutine takes mu, so
+// touching it here would race with that write (caught by -race).
 func (p *adapterProc) hasExited() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.exitErr != nil || (p.cmd.ProcessState != nil && p.cmd.ProcessState.Exited())
+	return p.done
 }
 
-// stderrForDiagnostics returns captured adapter stderr for failure messages.
+// stderrForDiagnostics returns captured adapter stderr for failure messages,
+// with the exit status appended once the process is gone — a test that fails
+// because the adapter died wants both halves in one message.
 func (p *adapterProc) stderrForDiagnostics() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.stderr.String()
+	out := p.stderr.String()
+	switch {
+	case !p.done:
+		return out
+	case p.exitErr != nil:
+		return out + fmt.Sprintf("\n[adapter exited: %v]", p.exitErr)
+	default:
+		return out + "\n[adapter exited cleanly (status 0)]"
+	}
 }
 
 // lockedWriter serializes writes to the underlying bytes.Buffer through mu.
@@ -432,6 +448,32 @@ func countKey(msgs []kafka.Message, key string) int {
 	n := 0
 	for _, m := range msgs {
 		if string(m.Key) == key {
+			n++
+		}
+	}
+	return n
+}
+
+// countSubmodelKeys counts every drained message belonging to one submodel:
+// the bare submodel id (whole-submodel events) plus its element keys, which
+// the source forms as submodelID + "/" + idShort.
+//
+// The "/" is load-bearing. A plain HasPrefix(smID) would also swallow the
+// sibling barrier submodel (smID + "-barrier-<nanos>"), and the point of this
+// helper is the opposite of tolerance: for S7 it must catch ANY event about
+// the mutated submodel, including an element-granular one like
+// SmeUpdated(Prop1), which an exact-match count on the bare id would miss.
+//
+// "ANY event" holds only because the topics here are single-partition
+// (createKafkaTopic) and the readers are pinned to partition 0. Element keys
+// hash differently from the bare id, so on a multi-partition topic the drain
+// would miss exactly the leaked events this helper exists to catch — and the
+// assertion would silently weaken instead of failing.
+func countSubmodelKeys(msgs []kafka.Message, submodelID string) int {
+	n := 0
+	for _, m := range msgs {
+		k := string(m.Key)
+		if k == submodelID || strings.HasPrefix(k, submodelID+"/") {
 			n++
 		}
 	}
