@@ -53,6 +53,25 @@ func TestReplicationURI(t *testing.T) {
 			uri:  "",
 			want: "",
 		},
+		// The cases below are the ones a separator-matching implementation
+		// gets wrong, in both directions.
+		{
+			// No leading separator, so a "does it contain ' replication='"
+			// check misses it and appends a second, overriding setting —
+			// pgx applies last-wins, so replication=true would silently
+			// become database.
+			name: "leaves replication alone when it is the first keyword",
+			uri:  "replication=true host=x dbname=db",
+			want: "replication=true host=x dbname=db",
+		},
+		{
+			// A quoted value that merely contains " replication=" is not the
+			// setting; treating it as one leaves the DSN without replication
+			// and the connection fails at IDENTIFY_SYSTEM.
+			name: "a quoted value containing replication= is not the setting",
+			uri:  "host=x password='a replication=b' dbname=d",
+			want: "host=x password='a replication=b' dbname=d replication=database",
+		},
 	}
 
 	for _, tc := range tests {

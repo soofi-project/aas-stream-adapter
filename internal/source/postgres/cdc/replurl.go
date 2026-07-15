@@ -1,6 +1,10 @@
 package cdc
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
 
 // ReplicationURI derives the replication DSN from an ordinary PostgreSQL DSN
 // by requesting the replication protocol on it.
@@ -39,15 +43,28 @@ func ReplicationURI(uri string) string {
 	return uri + "?replication=database"
 }
 
-// hasReplicationParam reports whether the DSN already sets `replication`,
-// in either DSN form. It matches the parameter name only where one can
-// actually start — after ?, & or a space — so a database or password
-// containing the text "replication=" is not mistaken for the setting.
+// hasReplicationParam reports whether the DSN already sets `replication`.
+//
+// It asks pgx rather than matching separators, because both directions of a
+// textual guess are wrong in ways that matter and neither is exotic:
+//
+//   - "replication=true host=x" has no separator before the setting, so a
+//     separator match misses it and appends a second one. pgx applies
+//     last-wins, so the caller's explicit physical-replication setting would
+//     be silently rewritten to database.
+//   - "host=x password='a replication=b'" contains " replication=" inside a
+//     quoted value. A separator match reads that as the setting, appends
+//     nothing, and the connection then opens as an ordinary one and dies at
+//     IDENTIFY_SYSTEM — the exact failure this file exists to prevent.
+//
+// ParseConfig applies pgx's own quoting and precedence rules, so it agrees
+// with what Connect will actually do. A DSN pgx cannot parse is reported as
+// "not set": Connect will reject it anyway, and its error is the better one
+// for the caller to see.
 func hasReplicationParam(uri string) bool {
-	for _, sep := range []string{"?", "&", " "} {
-		if strings.Contains(uri, sep+"replication=") {
-			return true
-		}
+	cfg, err := pgconn.ParseConfig(uri)
+	if err != nil {
+		return false
 	}
-	return false
+	return cfg.RuntimeParams["replication"] != ""
 }

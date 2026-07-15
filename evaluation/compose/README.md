@@ -276,6 +276,13 @@ pre-images stayed at 0 in C2a and grew in C2b, C0 produced no topic at all, and
 the PostgreSQL slot `aas_stream_adapter_submodel` (pgoutput) came up active in
 C2 and absent in C0.
 
+One caveat on postgres-C2: what was driven live is an **element-level** PATCH,
+which produced a full IDTA event for `BatteryLevel`. The **submodel-level**
+path (`SM_CREATED`/`SM_UPDATED`) is covered by integration tests rather than by
+the bring-up. That distinction matters because a failure there does not crash —
+it is caught and degrades to an id-only stub — so "events reach Kafka" cannot
+tell a full submodel from a gutted one. See #136.
+
 Two pre-existing defects surfaced during that bring-up, both unrelated to these
 overlays and neither caused by them:
 

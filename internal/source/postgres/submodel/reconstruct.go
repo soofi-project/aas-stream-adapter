@@ -37,10 +37,15 @@ func assembleSubmodelMap(ctx context.Context, pool *pgxpool.Pool, smID string) (
 }
 
 type submodelRow struct {
-	ID                               int64
-	IDShort                          string
-	Category                         string
-	Kind                             int
+	ID int64
+	// Pointers: submodel.id_short, .category and .kind are all nullable in
+	// base.sql, exactly like their submodel_element counterparts (#136). This
+	// path fails more quietly than the element one — handleInsert/handleUpdate
+	// catch a readFullSubmodel error and emit an id-only stub — so a plain
+	// string here strips the content out of every event instead of crashing.
+	IDShort  *string
+	Category *string
+	Kind     *int
 	DescriptionPayload               *string
 	DisplayNamePayload               *string
 	AdministrativeInformationPayload *string
@@ -78,9 +83,14 @@ func queryCoreSubmodel(ctx context.Context, pool *pgxpool.Pool, smID string, roo
 		return fmt.Errorf("query core submodel: %w", err)
 	}
 
-	setIfNotEmpty(root, "idShort", r.IDShort)
-	setIfNotEmpty(root, "category", r.Category)
-	setIfSet(root, "kind", modellingKindName(r.Kind))
+	setIfNotEmpty(root, "idShort", deref(r.IDShort))
+	setIfNotEmpty(root, "category", deref(r.Category))
+	// A NULL kind is omitted rather than defaulted: modellingKindName maps
+	// anything unknown to "Instance", and inventing a value the database does
+	// not hold would be a worse answer than leaving the optional attribute out.
+	if r.Kind != nil {
+		setIfSet(root, "kind", modellingKindName(*r.Kind))
+	}
 	setJSONBIfSet(root, "description", r.DescriptionPayload)
 	setJSONBIfSet(root, "displayName", r.DisplayNamePayload)
 	setJSONBIfSet(root, "administrativeInformation", r.AdministrativeInformationPayload)
@@ -137,8 +147,10 @@ func queryContextRefKeys(ctx context.Context, pool *pgxpool.Pool, table string, 
 }
 
 func querySubmodelElements(ctx context.Context, pool *pgxpool.Pool, smID string, root map[string]any) error {
+	// position is ordered by, not selected: nothing here reads its value, and
+	// selecting it only invited scanning a nullable column for no reason.
 	rows, err := pool.Query(ctx, `
-		SELECT se.id, se.id_short, se.category, se.model_type, se.position
+		SELECT se.id, se.id_short, se.category, se.model_type
 		FROM submodel_element se
 		WHERE se.submodel_id = (SELECT id FROM submodel WHERE submodel_identifier = $1)
 		  AND se.parent_sme_id IS NULL
@@ -152,11 +164,10 @@ func querySubmodelElements(ctx context.Context, pool *pgxpool.Pool, smID string,
 	var elements []any
 	for rows.Next() {
 		var id int64
-		// Pointers: id_short, category and position are all nullable (#136).
+		// Pointers: id_short and category are nullable (#136).
 		var idShort, category *string
 		var modelType int
-		var position *int
-		if err := rows.Scan(&id, &idShort, &category, &modelType, &position); err != nil {
+		if err := rows.Scan(&id, &idShort, &category, &modelType); err != nil {
 			return fmt.Errorf("scan submodel element: %w", err)
 		}
 		elem, err := buildElementMap(ctx, pool, id, aastypes.ModelType(modelType), deref(idShort), deref(category))
@@ -178,9 +189,10 @@ func querySubmodelElements(ctx context.Context, pool *pgxpool.Pool, smID string,
 }
 
 // deref reads an optional text column, mapping SQL NULL to "". BaSyx Go leaves
-// submodel_element.id_short, .category and .position nullable, and callers here
-// treat "" and NULL alike as "attribute absent" — both are optional in AAS, and
-// the columns are never written with a meaningful empty string.
+// the id_short and category columns of both submodel and submodel_element
+// nullable, and callers here treat "" and NULL alike as "attribute absent" —
+// both are optional in AAS, and the columns are never written with a
+// meaningful empty string.
 func deref(s *string) string {
 	if s == nil {
 		return ""
@@ -361,12 +373,14 @@ func fillFileElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map
 
 func fillBlobElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
 	row := pool.QueryRow(ctx, `SELECT content_type, value FROM blob_element WHERE id = $1`, id)
-	var contentType string
+	var contentType *string // nullable (#136)
 	var value []byte
 	if err := row.Scan(&contentType, &value); err != nil {
 		return err
 	}
-	elem["contentType"] = contentType
+	if contentType != nil {
+		elem["contentType"] = *contentType
+	}
 	if len(value) > 0 {
 		elem["value"] = base64.StdEncoding.EncodeToString(value)
 	}
