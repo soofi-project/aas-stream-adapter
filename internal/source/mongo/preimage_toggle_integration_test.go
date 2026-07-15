@@ -1,14 +1,21 @@
 //go:build integration
 
 // Package mongo_test holds cross-adapter tests for the MongoDB sources. This
-// file covers the MONGO_PRE_IMAGES toggle (#134): both the aas and the submodel
-// adapter must leave changeStreamPreAndPostImages untouched when pre-images are
-// disabled, so the write-path evaluation (#124) can measure what the pre-image
-// capture actually costs inside the database.
+// file covers the MONGO_PRE_IMAGES toggle (#134), which the write-path
+// evaluation (#124) needs in order to measure what change-stream pre-image
+// capture costs the AAS service's own writes.
+//
+// Every case shares one MongoDB container and isolates itself by database name
+// instead — starting a container per case is what makes the integration suite
+// fall over under container load on the Rancher/WSL host (see the development notes).
 package mongo_test
 
 import (
 	"context"
+	"fmt"
+	"hash/fnv"
+	"io"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -16,14 +23,17 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/config"
 	"github.com/soofi-project/aas-stream-adapter/internal/itest"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/aas"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/submodel"
+	"github.com/soofi-project/aas-stream-adapter/internal/wiring"
 )
 
 // preImagesEnabled reports whether changeStreamPreAndPostImages is enabled on
-// the collection, read back from the server via listCollections rather than
-// inferred from the adapter's own state.
+// the collection, read back from the server rather than inferred from the
+// adapter's own state.
 func preImagesEnabled(ctx context.Context, t *testing.T, db *mongo.Database, coll string) bool {
 	t.Helper()
 
@@ -34,8 +44,7 @@ func preImagesEnabled(ctx context.Context, t *testing.T, db *mongo.Database, col
 	defer cur.Close(ctx)
 
 	if !cur.Next(ctx) {
-		// No collection at all means nothing was enabled on one.
-		return false
+		return false // no collection, so nothing is enabled on one
 	}
 	var spec struct {
 		Options struct {
@@ -50,8 +59,13 @@ func preImagesEnabled(ctx context.Context, t *testing.T, db *mongo.Database, col
 	return spec.Options.ChangeStreamPreAndPostImages.Enabled
 }
 
-func TestMongoAdapters_PreImageToggle(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+// discardLogger keeps the adapters' best-effort warnings out of test output.
+func discardLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func TestMongoPreImageToggle(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
 	uri := itest.StartMongo(ctx, t)
@@ -61,85 +75,204 @@ func TestMongoAdapters_PreImageToggle(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = client.Disconnect(context.Background()) })
 
-	// Each case gets its own database so the collection state of one cannot
-	// leak into another.
-	tests := []struct {
-		name    string
-		db      string
-		disable bool
-		want    bool
-	}{
-		{"enabled by default", "preimage-toggle-on", false, true},
-		{"disabled via toggle", "preimage-toggle-off", true, false},
+	// dbFor gives each case its own database, so one case's collection state
+	// cannot leak into another's. Hashed rather than derived verbatim from the
+	// subtest path: MongoDB caps database names at 63 characters and these
+	// nest well past that.
+	dbFor := func(t *testing.T) string {
+		t.Helper()
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(t.Name()))
+		return fmt.Sprintf("preimg-%08x", h.Sum32())
 	}
 
-	for _, tc := range tests {
-		t.Run("aas/"+tc.name, func(t *testing.T) {
+	// seedPreImagesOn puts the collection into the state a previous
+	// pre-images-on run would leave behind.
+	seedPreImagesOn := func(t *testing.T, db, coll string) {
+		t.Helper()
+		if err := cdc.EnablePreImages(ctx, client.Database(db), coll); err != nil {
+			t.Fatalf("seed pre-images: %v", err)
+		}
+	}
+
+	t.Run("Adapters", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			disable bool
+			want    bool
+		}{
+			{"enabled by default", false, true},
+			{"disabled via toggle", true, false},
+		}
+
+		for _, tc := range tests {
+			t.Run("aas/"+tc.name, func(t *testing.T) {
+				db := dbFor(t)
+				a, err := aas.New(ctx, aas.Config{
+					URI: uri, DatabaseName: db, CollectionName: "aas-repo",
+					Logger: discardLogger(), DisablePreImages: tc.disable,
+				})
+				if err != nil {
+					t.Fatalf("aas.New: %v", err)
+				}
+				t.Cleanup(func() { _ = a.Close() })
+
+				if got := preImagesEnabled(ctx, t, client.Database(db), "aas-repo"); got != tc.want {
+					t.Errorf("changeStreamPreAndPostImages enabled = %v, want %v", got, tc.want)
+				}
+			})
+
+			t.Run("submodel/"+tc.name, func(t *testing.T) {
+				db := dbFor(t)
+				a, err := submodel.New(ctx, submodel.Config{
+					URI: uri, DatabaseName: db, CollectionName: "submodel-repo",
+					Logger: discardLogger(), DisablePreImages: tc.disable,
+				})
+				if err != nil {
+					t.Fatalf("submodel.New: %v", err)
+				}
+				t.Cleanup(func() { _ = a.Close() })
+
+				if got := preImagesEnabled(ctx, t, client.Database(db), "submodel-repo"); got != tc.want {
+					t.Errorf("changeStreamPreAndPostImages enabled = %v, want %v", got, tc.want)
+				}
+			})
+		}
+	})
+
+	// "off" must turn pre-images off, not merely decline to turn them on.
+	// changeStreamPreAndPostImages is a persistent collection option and the
+	// engine writes pre-images at write time whether or not a change stream is
+	// open. So on a collection a previous run left enabled — e.g. a Mongo
+	// volume reused to avoid re-seeding the evaluation's 40k-shell dataset — a
+	// passive "off" would still pay the full pre-image cost, and the write-path
+	// evaluation's C2a would silently measure C2b (#124).
+	t.Run("OffIsAuthoritative", func(t *testing.T) {
+		t.Run("aas", func(t *testing.T) {
+			db := dbFor(t)
+			seedPreImagesOn(t, db, "aas-repo")
+
 			a, err := aas.New(ctx, aas.Config{
-				URI:              uri,
-				DatabaseName:     tc.db + "-aas",
-				CollectionName:   "aas-repo",
-				DisablePreImages: tc.disable,
+				URI: uri, DatabaseName: db, CollectionName: "aas-repo",
+				Logger: discardLogger(), DisablePreImages: true,
 			})
 			if err != nil {
 				t.Fatalf("aas.New: %v", err)
 			}
 			t.Cleanup(func() { _ = a.Close() })
 
-			got := preImagesEnabled(ctx, t, client.Database(tc.db+"-aas"), "aas-repo")
-			if got != tc.want {
-				t.Errorf("changeStreamPreAndPostImages enabled = %v, want %v", got, tc.want)
+			if preImagesEnabled(ctx, t, client.Database(db), "aas-repo") {
+				t.Error("pre-images still enabled after DisablePreImages; off must be authoritative, not passive")
 			}
 		})
 
-		t.Run("submodel/"+tc.name, func(t *testing.T) {
+		t.Run("submodel", func(t *testing.T) {
+			db := dbFor(t)
+			seedPreImagesOn(t, db, "submodel-repo")
+
 			a, err := submodel.New(ctx, submodel.Config{
-				URI:              uri,
-				DatabaseName:     tc.db + "-sm",
-				CollectionName:   "submodel-repo",
-				DisablePreImages: tc.disable,
+				URI: uri, DatabaseName: db, CollectionName: "submodel-repo",
+				Logger: discardLogger(), DisablePreImages: true,
 			})
 			if err != nil {
 				t.Fatalf("submodel.New: %v", err)
 			}
 			t.Cleanup(func() { _ = a.Close() })
 
-			got := preImagesEnabled(ctx, t, client.Database(tc.db+"-sm"), "submodel-repo")
-			if got != tc.want {
-				t.Errorf("changeStreamPreAndPostImages enabled = %v, want %v", got, tc.want)
+			if preImagesEnabled(ctx, t, client.Database(db), "submodel-repo") {
+				t.Error("pre-images still enabled after DisablePreImages; off must be authoritative, not passive")
 			}
 		})
-	}
-}
-
-// TestMongoSubmodel_WholeEntityStillSuppressesPreImages pins that the two flags
-// stay independent: WholeEntityEvents is the bridge's index-maintainer
-// requirement (#86) and suppresses pre-images on its own, without the
-// evaluation's DisablePreImages knob being set.
-func TestMongoSubmodel_WholeEntityStillSuppressesPreImages(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-
-	uri := itest.StartMongo(ctx, t)
-	client, err := mongo.Connect(options.Client().ApplyURI(uri))
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	t.Cleanup(func() { _ = client.Disconnect(context.Background()) })
-
-	const db = "preimage-whole-entity"
-	a, err := submodel.New(ctx, submodel.Config{
-		URI:               uri,
-		DatabaseName:      db,
-		CollectionName:    "submodel-repo",
-		WholeEntityEvents: true,
 	})
-	if err != nil {
-		t.Fatalf("submodel.New: %v", err)
-	}
-	t.Cleanup(func() { _ = a.Close() })
 
-	if preImagesEnabled(ctx, t, client.Database(db), "submodel-repo") {
-		t.Error("whole-entity mode enabled changeStreamPreAndPostImages, want it left off")
-	}
+	// The config -> wiring -> adapter seam is the entire point of the toggle,
+	// and the direct-Config cases above step over it. Dropping the
+	// DisablePreImages threading in wiring.newMongoSource would leave every
+	// other test green while MONGO_PRE_IMAGES=off silently reverted to on — and
+	// a wrong benchmark number does not announce itself the way a crash does.
+	t.Run("Wiring", func(t *testing.T) {
+		tests := []struct {
+			name      string
+			preImages config.PreImages
+			entity    config.SourceEntity
+			coll      string
+			want      bool
+		}{
+			{"aas on", config.PreImagesOn, config.EntityAAS, "aas-repo", true},
+			{"aas off", config.PreImagesOff, config.EntityAAS, "aas-repo", false},
+			{"submodel on", config.PreImagesOn, config.EntitySubmodel, "submodel-repo", true},
+			{"submodel off", config.PreImagesOff, config.EntitySubmodel, "submodel-repo", false},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				db := dbFor(t)
+				// Seed the option on, so "off" has something to actually turn
+				// off and cannot pass just because nothing ran.
+				seedPreImagesOn(t, db, tc.coll)
+
+				src, err := wiring.NewSource(ctx, config.SourceConfig{
+					Type:       config.SourceMongoDB,
+					Entity:     tc.entity,
+					URI:        uri,
+					Database:   db,
+					Collection: tc.coll,
+					PreImages:  tc.preImages,
+				}, discardLogger())
+				if err != nil {
+					t.Fatalf("wiring.NewSource: %v", err)
+				}
+				// NewSource returns mirror.SourceAdapter, which has no Close;
+				// the concrete Mongo adapters own a client to release.
+				if c, ok := src.(io.Closer); ok {
+					t.Cleanup(func() { _ = c.Close() })
+				}
+
+				if got := preImagesEnabled(ctx, t, client.Database(db), tc.coll); got != tc.want {
+					t.Errorf("pre-images enabled = %v, want %v for MONGO_PRE_IMAGES=%s", got, tc.want, tc.preImages)
+				}
+			})
+		}
+	})
+
+	// WholeEntityEvents must neither enable nor disable pre-images. The bridge
+	// runs a whole-entity maintainer source alongside a differential pipeline
+	// source on the *same* submodel collection (cmd/bridge), so a maintainer
+	// that disabled pre-images would switch them off underneath its own
+	// sibling. This is the concrete reason the two flags must stay distinct.
+	t.Run("WholeEntityLeavesPreImagesUntouched", func(t *testing.T) {
+		db := dbFor(t)
+		seedPreImagesOn(t, db, "submodel-repo") // the sibling pipeline depends on these
+
+		a, err := submodel.New(ctx, submodel.Config{
+			URI: uri, DatabaseName: db, CollectionName: "submodel-repo",
+			Logger: discardLogger(), WholeEntityEvents: true,
+		})
+		if err != nil {
+			t.Fatalf("submodel.New: %v", err)
+		}
+		t.Cleanup(func() { _ = a.Close() })
+
+		if !preImagesEnabled(ctx, t, client.Database(db), "submodel-repo") {
+			t.Error("whole-entity mode disabled pre-images the sibling pipeline source depends on")
+		}
+	})
+
+	// ...and on a collection with no pre-images, whole-entity mode must not
+	// enable them either.
+	t.Run("WholeEntityDoesNotEnablePreImages", func(t *testing.T) {
+		db := dbFor(t)
+		a, err := submodel.New(ctx, submodel.Config{
+			URI: uri, DatabaseName: db, CollectionName: "submodel-repo",
+			Logger: discardLogger(), WholeEntityEvents: true,
+		})
+		if err != nil {
+			t.Fatalf("submodel.New: %v", err)
+		}
+		t.Cleanup(func() { _ = a.Close() })
+
+		if preImagesEnabled(ctx, t, client.Database(db), "submodel-repo") {
+			t.Error("whole-entity mode enabled changeStreamPreAndPostImages, want it left off")
+		}
+	})
 }

@@ -59,11 +59,12 @@ type Config struct {
 	// Logger receives warnings for change-stream events that could not be
 	// decoded or mapped. Defaults to slog.Default() when nil.
 	Logger *slog.Logger
-	// DisablePreImages skips enabling changeStreamPreAndPostImages on the
+	// DisablePreImages turns changeStreamPreAndPostImages off on the
 	// collection, so the adapter emits only whole-entity AasUpdated instead of
-	// differential events (#86). The write-path evaluation sets it to measure
-	// what pre-image capture costs the AAS service's own writes (#124); normal
-	// deployments leave it false.
+	// differential events (#86). It actively clears the option rather than just
+	// skipping the enable — see cdc.DisablePreImages. The write-path evaluation
+	// sets it to measure what pre-image capture costs the AAS service's own
+	// writes (#124); normal deployments leave it false.
 	DisablePreImages bool
 }
 
@@ -109,12 +110,18 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	}
 
 	db := client.Database(cfg.DatabaseName)
-	// Best-effort: without pre-images the adapter still works, it just emits
-	// whole-entity AasUpdated instead of differential events (#86).
-	if !cfg.DisablePreImages {
-		if err := cdc.EnablePreImages(ctx, db, cfg.CollectionName); err != nil {
-			logger.Warn("mongo/aas: could not enable change-stream pre-images; differential events disabled", "error", err)
+	// Best-effort either way: pre-images only decide whether events are
+	// differential or whole-entity (#86), so a failure here must not stop the
+	// adapter starting.
+	if cfg.DisablePreImages {
+		// Actively clear the option rather than just skipping the enable — it
+		// persists on the collection, so a previous run could otherwise leave
+		// the pre-image write cost being paid behind our back (#134).
+		if err := cdc.DisablePreImages(ctx, db, cfg.CollectionName); err != nil {
+			logger.Warn("mongo/aas: could not disable change-stream pre-images; they may still be captured", "error", err)
 		}
+	} else if err := cdc.EnablePreImages(ctx, db, cfg.CollectionName); err != nil {
+		logger.Warn("mongo/aas: could not enable change-stream pre-images; differential events disabled", "error", err)
 	}
 
 	return &Adapter{

@@ -69,8 +69,10 @@ const (
 	PerspectiveObservable Perspective = "observable"
 )
 
-// PreImages selects whether the MongoDB source enables change-stream
-// pre-images on the collection it watches (MONGO_PRE_IMAGES).
+// PreImages selects the state the MongoDB source puts change-stream pre-images
+// into on the collection it watches (MONGO_PRE_IMAGES). It is authoritative in
+// both directions: the setting is a persistent collection option, so the source
+// asserts it at startup rather than assuming whatever a previous run left.
 type PreImages string
 
 const (
@@ -78,9 +80,10 @@ const (
 	// update/replace changes are diffed against their pre-image into
 	// differential events (#86).
 	PreImagesOn PreImages = "on"
-	// PreImagesOff: leave pre-images alone, degrading to whole-entity events.
-	// The write-path evaluation (#124) toggles this to attribute the cost the
-	// pre-image capture imposes inside the database.
+	// PreImagesOff: disable changeStreamPreAndPostImages, degrading to
+	// whole-entity events and stopping the database writing a pre-image on
+	// every update. The write-path evaluation (#124) toggles this to attribute
+	// the cost that capture imposes on the AAS service's own writes.
 	PreImagesOff PreImages = "off"
 )
 
@@ -124,9 +127,9 @@ type SourceConfig struct {
 	// Collection overrides the collection/table name. Empty means "use the
 	// adapter default".
 	Collection string
-	// PreImages selects whether the MongoDB source enables change-stream
-	// pre-images (MONGO_PRE_IMAGES). Defaults to PreImagesOn. Ignored by the
-	// PostgreSQL source, which has no equivalent mechanism.
+	// PreImages selects the change-stream pre-image state the MongoDB source
+	// asserts on its collection (MONGO_PRE_IMAGES). Defaults to PreImagesOn.
+	// Ignored by the PostgreSQL source, which has no equivalent mechanism.
 	PreImages PreImages
 }
 
