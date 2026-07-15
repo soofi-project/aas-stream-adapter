@@ -70,7 +70,7 @@ const (
 )
 
 // PreImages selects the state the MongoDB source puts change-stream pre-images
-// into on the collection it watches (MONGO_PRE_IMAGES). It is authoritative in
+// into on the collection it watches (SOURCE_MONGO_PRE_IMAGES). It is authoritative in
 // both directions: the setting is a persistent collection option, so the source
 // asserts it at startup rather than assuming whatever a previous run left.
 type PreImages string
@@ -128,7 +128,7 @@ type SourceConfig struct {
 	// adapter default".
 	Collection string
 	// PreImages selects the change-stream pre-image state the MongoDB source
-	// asserts on its collection (MONGO_PRE_IMAGES). Defaults to PreImagesOn.
+	// asserts on its collection (SOURCE_MONGO_PRE_IMAGES). Defaults to PreImagesOn.
 	// Ignored by the PostgreSQL source, which has no equivalent mechanism.
 	PreImages PreImages
 }
@@ -166,7 +166,7 @@ func Load() (*Config, error) {
 			URI:        trimmed("SOURCE_URI"),
 			Database:   trimmed("SOURCE_DATABASE"),
 			Collection: trimmed("SOURCE_COLLECTION"),
-			PreImages:  PreImages(enumDefault("MONGO_PRE_IMAGES", string(PreImagesOn))),
+			PreImages:  PreImages(enumDefault("SOURCE_MONGO_PRE_IMAGES", string(PreImagesOn))),
 		},
 		Sink: SinkConfig{
 			Type:  SinkType(enum("SINK_TYPE")),
@@ -225,7 +225,7 @@ func (c *Config) validate() error {
 	switch c.Source.PreImages {
 	case PreImagesOn, PreImagesOff:
 	default:
-		return fmt.Errorf("config: invalid MONGO_PRE_IMAGES %q (want on or off)", c.Source.PreImages)
+		return fmt.Errorf("config: invalid SOURCE_MONGO_PRE_IMAGES %q (want on or off)", c.Source.PreImages)
 	}
 
 	if err := validateSinkType("SINK_TYPE", c.Sink.Type, true); err != nil {

@@ -115,7 +115,7 @@ func TestLoad_ObservablePerspectiveAccepted(t *testing.T) {
 }
 
 func TestLoad_PreImagesDefaultsToOn(t *testing.T) {
-	setRequired(t) // no MONGO_PRE_IMAGES
+	setRequired(t) // no SOURCE_MONGO_PRE_IMAGES
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -128,7 +128,7 @@ func TestLoad_PreImagesDefaultsToOn(t *testing.T) {
 
 func TestLoad_PreImagesOffAccepted(t *testing.T) {
 	setRequired(t)
-	t.Setenv("MONGO_PRE_IMAGES", "  OFF ")
+	t.Setenv("SOURCE_MONGO_PRE_IMAGES", "  OFF ")
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -231,7 +231,7 @@ func TestLoad_Errors(t *testing.T) {
 		{"checkpoint set for http sink", map[string]string{"SINK_TYPE": "http", "CHECKPOINT_TYPE": "kafka"}, "must not be set for the http sink"},
 		{"invalid encoding", map[string]string{"PAYLOAD_ENCODING": "xml"}, "invalid PAYLOAD_ENCODING"},
 		{"invalid perspective", map[string]string{"EVENT_PERSPECTIVE": "both"}, "invalid EVENT_PERSPECTIVE"},
-		{"invalid pre-images", map[string]string{"MONGO_PRE_IMAGES": "yes"}, "invalid MONGO_PRE_IMAGES"},
+		{"invalid pre-images", map[string]string{"SOURCE_MONGO_PRE_IMAGES": "yes"}, "invalid SOURCE_MONGO_PRE_IMAGES"},
 		{"invalid log level", map[string]string{"LOG_LEVEL": "verbose"}, "invalid LOG_LEVEL"},
 	}
 

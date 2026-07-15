@@ -1,7 +1,7 @@
 //go:build integration
 
 // Package mongo_test holds cross-adapter tests for the MongoDB sources. This
-// file covers the MONGO_PRE_IMAGES toggle (#134), which the write-path
+// file covers the SOURCE_MONGO_PRE_IMAGES toggle (#134), which the write-path
 // evaluation (#124) needs in order to measure what change-stream pre-image
 // capture costs the AAS service's own writes.
 //
@@ -188,8 +188,9 @@ func TestMongoPreImageToggle(t *testing.T) {
 	// The config -> wiring -> adapter seam is the entire point of the toggle,
 	// and the direct-Config cases above step over it. Dropping the
 	// DisablePreImages threading in wiring.newMongoSource would leave every
-	// other test green while MONGO_PRE_IMAGES=off silently reverted to on — and
-	// a wrong benchmark number does not announce itself the way a crash does.
+	// other test green while SOURCE_MONGO_PRE_IMAGES=off silently reverted to
+	// on — and a wrong benchmark number does not announce itself the way a
+	// crash does.
 	t.Run("Wiring", func(t *testing.T) {
 		tests := []struct {
 			name      string
@@ -229,7 +230,7 @@ func TestMongoPreImageToggle(t *testing.T) {
 				}
 
 				if got := preImagesEnabled(ctx, t, client.Database(db), tc.coll); got != tc.want {
-					t.Errorf("pre-images enabled = %v, want %v for MONGO_PRE_IMAGES=%s", got, tc.want, tc.preImages)
+					t.Errorf("pre-images enabled = %v, want %v for SOURCE_MONGO_PRE_IMAGES=%s", got, tc.want, tc.preImages)
 				}
 			})
 		}
