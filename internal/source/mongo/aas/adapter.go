@@ -59,6 +59,12 @@ type Config struct {
 	// Logger receives warnings for change-stream events that could not be
 	// decoded or mapped. Defaults to slog.Default() when nil.
 	Logger *slog.Logger
+	// DisablePreImages skips enabling changeStreamPreAndPostImages on the
+	// collection, so the adapter emits only whole-entity AasUpdated instead of
+	// differential events (#86). The write-path evaluation sets it to measure
+	// what pre-image capture costs the AAS service's own writes (#124); normal
+	// deployments leave it false.
+	DisablePreImages bool
 }
 
 // Adapter implements mirror.SourceAdapter for the BaSyx Java AAS shells
@@ -105,8 +111,10 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	db := client.Database(cfg.DatabaseName)
 	// Best-effort: without pre-images the adapter still works, it just emits
 	// whole-entity AasUpdated instead of differential events (#86).
-	if err := cdc.EnablePreImages(ctx, db, cfg.CollectionName); err != nil {
-		logger.Warn("mongo/aas: could not enable change-stream pre-images; differential events disabled", "error", err)
+	if !cfg.DisablePreImages {
+		if err := cdc.EnablePreImages(ctx, db, cfg.CollectionName); err != nil {
+			logger.Warn("mongo/aas: could not enable change-stream pre-images; differential events disabled", "error", err)
+		}
 	}
 
 	return &Adapter{

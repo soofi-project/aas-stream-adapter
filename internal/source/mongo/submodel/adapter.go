@@ -74,6 +74,13 @@ type Config struct {
 	// maintainer, which re-extracts BasicEventElement registrations from the
 	// whole submodel — set this; the event pipelines leave it false.
 	WholeEntityEvents bool
+	// DisablePreImages skips enabling changeStreamPreAndPostImages, degrading
+	// to whole-entity SmUpdated events. It suppresses the same collMod as
+	// WholeEntityEvents but is a separate concern: WholeEntityEvents is the
+	// bridge's index-maintainer requirement (#86), while DisablePreImages is
+	// the write-path evaluation's knob for attributing pre-image cost (#124).
+	// Keeping them apart means changing one never silently changes the other.
+	DisablePreImages bool
 }
 
 // Adapter implements mirror.SourceAdapter for the BaSyx submodel service
@@ -121,7 +128,7 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	db := client.Database(cfg.DatabaseName)
 	// Best-effort: without pre-images the adapter still works, it just emits
 	// whole-entity SmUpdated instead of differential SME events (#86).
-	if !cfg.WholeEntityEvents {
+	if !cfg.WholeEntityEvents && !cfg.DisablePreImages {
 		if err := cdc.EnablePreImages(ctx, db, cfg.CollectionName); err != nil {
 			logger.Warn("mongo/submodel: could not enable change-stream pre-images; differential SME events disabled", "error", err)
 		}

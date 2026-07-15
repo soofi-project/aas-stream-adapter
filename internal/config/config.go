@@ -69,6 +69,21 @@ const (
 	PerspectiveObservable Perspective = "observable"
 )
 
+// PreImages selects whether the MongoDB source enables change-stream
+// pre-images on the collection it watches (MONGO_PRE_IMAGES).
+type PreImages string
+
+const (
+	// PreImagesOn (default): enable changeStreamPreAndPostImages, so
+	// update/replace changes are diffed against their pre-image into
+	// differential events (#86).
+	PreImagesOn PreImages = "on"
+	// PreImagesOff: leave pre-images alone, degrading to whole-entity events.
+	// The write-path evaluation (#124) toggles this to attribute the cost the
+	// pre-image capture imposes inside the database.
+	PreImagesOff PreImages = "off"
+)
+
 // Config is the fully resolved adapter configuration. It is produced by Load
 // and consumed by the composition root.
 type Config struct {
@@ -109,6 +124,10 @@ type SourceConfig struct {
 	// Collection overrides the collection/table name. Empty means "use the
 	// adapter default".
 	Collection string
+	// PreImages selects whether the MongoDB source enables change-stream
+	// pre-images (MONGO_PRE_IMAGES). Defaults to PreImagesOn. Ignored by the
+	// PostgreSQL source, which has no equivalent mechanism.
+	PreImages PreImages
 }
 
 // SinkConfig configures the message-broker sink.
@@ -144,6 +163,7 @@ func Load() (*Config, error) {
 			URI:        trimmed("SOURCE_URI"),
 			Database:   trimmed("SOURCE_DATABASE"),
 			Collection: trimmed("SOURCE_COLLECTION"),
+			PreImages:  PreImages(enumDefault("MONGO_PRE_IMAGES", string(PreImagesOn))),
 		},
 		Sink: SinkConfig{
 			Type:  SinkType(enum("SINK_TYPE")),
@@ -198,6 +218,11 @@ func (c *Config) validate() error {
 	}
 	if c.Source.URI == "" {
 		return fmt.Errorf("config: SOURCE_URI is required")
+	}
+	switch c.Source.PreImages {
+	case PreImagesOn, PreImagesOff:
+	default:
+		return fmt.Errorf("config: invalid MONGO_PRE_IMAGES %q (want on or off)", c.Source.PreImages)
 	}
 
 	if err := validateSinkType("SINK_TYPE", c.Sink.Type, true); err != nil {

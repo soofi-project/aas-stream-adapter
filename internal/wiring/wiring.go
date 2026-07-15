@@ -57,21 +57,29 @@ func NewWholeEntitySubmodelSource(ctx context.Context, cfg config.SourceConfig, 
 }
 
 // newMongoSource selects the MongoDB adapter for the configured AAS entity.
+//
+// MONGO_PRE_IMAGES=off (config.PreImagesOff) suppresses the pre-image collMod,
+// which degrades both adapters to whole-entity events. The
+// conceptdescription adapter has no differential expansion and so no
+// pre-images to disable.
 func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger) (mirror.SourceAdapter, error) {
+	disablePreImages := cfg.PreImages == config.PreImagesOff
 	switch cfg.Entity {
 	case config.EntityAAS:
 		return aas.New(ctx, aas.Config{
-			URI:            cfg.URI,
-			DatabaseName:   cfg.Database,
-			CollectionName: cfg.Collection,
-			Logger:         logger,
+			URI:              cfg.URI,
+			DatabaseName:     cfg.Database,
+			CollectionName:   cfg.Collection,
+			Logger:           logger,
+			DisablePreImages: disablePreImages,
 		})
 	case config.EntitySubmodel:
 		return submodel.New(ctx, submodel.Config{
-			URI:            cfg.URI,
-			DatabaseName:   cfg.Database,
-			CollectionName: cfg.Collection,
-			Logger:         logger,
+			URI:              cfg.URI,
+			DatabaseName:     cfg.Database,
+			CollectionName:   cfg.Collection,
+			Logger:           logger,
+			DisablePreImages: disablePreImages,
 		})
 	case config.EntityConceptDescription:
 		return conceptdescription.New(ctx, conceptdescription.Config{
