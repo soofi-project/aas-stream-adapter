@@ -214,12 +214,13 @@ func topicExists(parts []kafka.Partition, topic string) bool {
 // test's diagnostic helper. Without the mutex, `go test -race` flags it and
 // the diagnostic message itself can race-tear under load.
 type adapterProc struct {
-	cmd      *exec.Cmd
-	mu       sync.Mutex
-	stderr   *bytes.Buffer
-	exitErr  error // set once the process has exited (nil until then)
-	cancel   context.CancelFunc
-	doneCh   chan error
+	cmd     *exec.Cmd
+	mu      sync.Mutex
+	stderr  *bytes.Buffer
+	done    bool  // true once cmd.Wait has returned
+	exitErr error // the process's exit error; only meaningful once done
+	cancel  context.CancelFunc
+	doneCh  chan error
 }
 
 // buildAdapter compiles ../../cmd/adapter into a fresh temporary binary and
@@ -283,6 +284,7 @@ func startAdapter(ctx context.Context, t *testing.T, bin string, in infra, topic
 	go func() {
 		err := cmd.Wait()
 		p.mu.Lock()
+		p.done = true
 		p.exitErr = err
 		p.mu.Unlock()
 		p.doneCh <- err
@@ -301,10 +303,14 @@ func (p *adapterProc) stop() {
 // hasExited reports whether the adapter process has terminated. Safe to
 // call repeatedly (unlike reading doneCh, which is one-shot), so warmup
 // and per-scenario loops can re-check it on every iteration.
+//
+// It reads only the mu-guarded done flag, never cmd.ProcessState: os/exec
+// writes ProcessState from inside Wait, before our goroutine takes mu, so
+// touching it here would race with that write (caught by -race).
 func (p *adapterProc) hasExited() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.exitErr != nil || (p.cmd.ProcessState != nil && p.cmd.ProcessState.Exited())
+	return p.done
 }
 
 // stderrForDiagnostics returns captured adapter stderr for failure messages.
@@ -432,6 +438,26 @@ func countKey(msgs []kafka.Message, key string) int {
 	n := 0
 	for _, m := range msgs {
 		if string(m.Key) == key {
+			n++
+		}
+	}
+	return n
+}
+
+// countSubmodelKeys counts every drained message belonging to one submodel:
+// the bare submodel id (whole-submodel events) plus its element keys, which
+// the source forms as submodelID + "/" + idShort.
+//
+// The "/" is load-bearing. A plain HasPrefix(smID) would also swallow the
+// sibling barrier submodel (smID + "-barrier-<nanos>"), and the point of this
+// helper is the opposite of tolerance: for S7 it must catch ANY event about
+// the mutated submodel, including an element-granular one like
+// SmeUpdated(Prop1), which an exact-match count on the bare id would miss.
+func countSubmodelKeys(msgs []kafka.Message, submodelID string) int {
+	n := 0
+	for _, m := range msgs {
+		k := string(m.Key)
+		if k == submodelID || strings.HasPrefix(k, submodelID+"/") {
 			n++
 		}
 	}

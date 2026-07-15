@@ -145,6 +145,57 @@ func TestDiff_NoOpWriteEmitsNoEvent(t *testing.T) {
 	}
 }
 
+// A no-op still emits the whole-entity SmUpdated when differential expansion
+// is switched off: suppression is a property of the diff, not of the write, so
+// mirror mode must keep reporting every observed change (#108).
+func TestDiff_NoOpWriteInWholeEntityModeStillEmitsSmUpdated(t *testing.T) {
+	wallTime := time.Date(2026, 7, 10, 9, 0, 0, 0, time.UTC)
+	doc := submodelWithElements(propJSON("Temperature", "20"))
+
+	evs, err := mapChangeEvents(mustBSONMarshal(makeUpdateEventWithPreImage(doc, doc, wallTime)), nil, true)
+	if err != nil {
+		t.Fatalf("mapChangeEvents returned error: %v", err)
+	}
+	if len(evs) != 1 {
+		t.Fatalf("expected 1 whole-entity event for a no-op in mirror mode, got %d", len(evs))
+	}
+	smEv := evs[0].(*event.SubmodelEvent)
+	if smEv.Type != event.SmUpdated {
+		t.Errorf("Type = %v, want SmUpdated", smEv.Type)
+	}
+	if smEv.Submodel == nil {
+		t.Error("whole-entity SmUpdated carries no Submodel payload")
+	}
+}
+
+// Without a pre-image the diff cannot run, so even a write that happens to be
+// a no-op falls back to SmUpdated. This is the "never swallow a change we
+// could not inspect" half of the contract — the counterpart to
+// TestDiff_NoOpWriteEmitsNoEvent, which pins the suppression itself.
+func TestDiff_NoOpWriteWithoutPreImageFallsBack(t *testing.T) {
+	wallTime := time.Date(2026, 7, 10, 9, 0, 0, 0, time.UTC)
+	doc := submodelWithElements(propJSON("Temperature", "20"))
+	fix := bson.D{
+		{Key: "_id", Value: bson.D{{Key: "_data", Value: "tok"}}},
+		{Key: "operationType", Value: "update"},
+		{Key: "fullDocument", Value: bson.Raw(submodelJSONToBSONDoc(doc))},
+		// No fullDocumentBeforeChange: pre-images not enabled on the collection.
+		{Key: "documentKey", Value: bson.D{{Key: "_id", Value: "https://example.com/sm/submodel-1"}}},
+		{Key: "wallTime", Value: wallTime},
+	}
+
+	events := mapEvents(t, fix)
+	if len(events) != 1 {
+		t.Fatalf("expected 1 fallback event, got %d", len(events))
+	}
+	if events[0].Type != event.SmUpdated {
+		t.Errorf("Type = %v, want SmUpdated fallback", events[0].Type)
+	}
+	if events[0].Submodel == nil {
+		t.Error("fallback SmUpdated carries no Submodel payload")
+	}
+}
+
 func TestDiff_ElementWithoutIDShortFallsBack(t *testing.T) {
 	wallTime := time.Date(2026, 7, 10, 9, 0, 0, 0, time.UTC)
 	pre := submodelWithElements(propJSON("Temperature", "20"))
