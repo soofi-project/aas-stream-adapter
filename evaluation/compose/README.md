@@ -1,6 +1,296 @@
 # Evaluation compose overlays
 
-Docker-compose overlays used to run the evaluation suite, layered on top
-of the adapter's `../../deploy/compose/` stack (e.g. adding baseline
-services or extra sink observers). Populated as the matrix harness (#107)
-and baseline services (#69, #70) are implemented.
+Docker Compose overlays layered on the adapter's `../../deploy/compose/` stack
+rather than duplicating it. Currently these cover the **write-path evaluation**
+(#124/#125); further overlays land here as the matrix harness (#107) and
+baseline services (#69, #70) are implemented.
+
+The write-path evaluation asks whether the adapter slows the AAS service
+*itself*: it measures **client-observed AAS REST write latency**, not
+event-pipeline latency. See
+`../../docs/superpowers/specs/2026-07-14-writepath-evaluation-design.md` for the
+design, the hypothesis and the threats to validity.
+
+The harness that drives these (#126), the amplification counters (#127) and the
+run itself (#128) sit on top of these overlays.
+
+## The six configurations
+
+### MongoDB / BaSyx Java
+
+| ID | Setup | Overlays on top of the base |
+|----|-------|------------------------------|
+| C0 | No eventing, no pre-images | limits, preimage-retention |
+| C1 | BaSyx built-in Kafka eventing, no adapter | + `mongo-c1` |
+| C2a | Adapter, pre-images **off** | + `adapter.mongo-kafka`, `mongo-adapter`, `mongo-c2a` |
+| C2b | Adapter, pre-images **on** | + `adapter.mongo-kafka`, `mongo-adapter`, `mongo-c2b` |
+
+### PostgreSQL / BaSyx Go
+
+| ID | Setup | Overlays on top of the base |
+|----|-------|------------------------------|
+| C0 | `wal_level=replica`, no adapter | limits, `postgres-c0` |
+| C2 | `wal_level=logical` + slot + adapter | limits, `postgres-c2` |
+
+**No C1 for PostgreSQL** — BaSyx Go ships no event mechanism to compare
+against. That absence is itself a finding for the paper. **No C2a/C2b split**
+either: pre-images are a MongoDB mechanism, and the PostgreSQL adapter runs
+`REPLICA IDENTITY DEFAULT` with an SQL re-query, so there is no amplification
+knob to toggle.
+
+## Files
+
+| File | Applies to | Purpose |
+|------|-----------|---------|
+| `docker-compose.writepath.limits.yml` | all six | Per-container CPU/memory limits |
+| `docker-compose.writepath.preimage-retention.yml` | all Mongo arms | Fixes `expireAfterSeconds=3600` |
+| `docker-compose.writepath.mongo-c1.yml` | mongo-C1 | Turns on BaSyx's own Kafka eventing |
+| `docker-compose.writepath.mongo-adapter.yml` | mongo-C2a, mongo-C2b | Adapter shaping shared by both C2 arms |
+| `docker-compose.writepath.mongo-c2a.yml` | mongo-C2a | `SOURCE_MONGO_PRE_IMAGES=off` |
+| `docker-compose.writepath.mongo-c2b.yml` | mongo-C2b | `SOURCE_MONGO_PRE_IMAGES=on` |
+| `docker-compose.writepath.postgres-c0.yml` | postgres-C0 | `wal_level=replica` |
+| `docker-compose.writepath.postgres-c2.yml` | postgres-C2 | Introduces the PostgreSQL adapter service |
+
+`limits.yml` is shared rather than copied per arm on purpose: limits that
+differed between arms would confound the very quantity being measured.
+`mongo-adapter.yml` exists for the same reason — it holds everything C2a and
+C2b have in common, so those two files express *only* the pre-image toggle and
+cannot drift apart.
+
+## Recorded constants
+
+The design spec requires these to be fixed and written down, otherwise the
+numbers depend on the run rather than on the mechanism.
+
+| Constant | Value | Source |
+|----------|-------|--------|
+| BaSyx Java | `2.0.0-milestone-10` | `BASYX_VERSION` in `../../deploy/compose/.env` |
+| BaSyx Go | `1.0.0-rc.6` | `BASYX_GO_VERSION` |
+| MongoDB | `8.0.9` | `MONGODB_VERSION` |
+| PostgreSQL | `16` | `POSTGRESQL_VERSION` |
+| Kafka | `7.9.1` (Confluent cp-kafka, KRaft single-node) | `KAFKA_VERSION` |
+| Pre-image retention | `3600 s` | `preimage-retention.yml` |
+| BaSyx limit | 4 CPU / 4 GiB | `limits.yml` |
+| Database limit | 4 CPU / 8 GiB | `limits.yml` |
+| Kafka limit | 2 CPU / 2 GiB | `limits.yml` |
+| Adapter limit | 2 CPU / 1 GiB | `mongo-adapter.yml`, `postgres-c2.yml` |
+| Host headroom | 24 CPUs / 31 GiB in the Docker VM | `docker info` |
+
+The stack is capped at ~12 of 24 CPUs. The load generator runs **on the host**,
+not in Compose, and uses the remaining headroom — so it does not compete for
+CPU with the stack it is measuring. Adapter CPU contention is a named threat to
+validity: co-located, the adapter takes CPU from BaSyx and makes C2 look worse
+than the principle warrants, sabotaging the thesis in the direction of a false
+negative.
+
+`expireAfterSeconds=3600` is chosen so nothing expires mid-run: runs last
+minutes, so the whole run sits inside one retention window and C2b measures the
+pre-image *insert* cost rather than a background deletion cost racing the
+workload. It is applied to **all** Mongo arms, including those that write no
+pre-images, so the constant is identical everywhere instead of being a
+difference between arms.
+
+## Running
+
+Three things bite if you skip them.
+
+**1. `deploy/compose/docker-compose.yml` must be the first `-f`.** Compose
+resolves relative bind mounts (`./aasx`) and build contexts against the *first*
+file's directory. An evaluation file first breaks the AASX seed mount.
+
+**2. `ADAPTER_IMAGE_VERSION` must be exported.** It lives in `up.sh`, not
+`.env`, so a plain `docker compose` invocation leaves the image tag empty.
+
+**3. Pass `--profile` *and* name the services you want on `up`.** The two do
+different jobs and both are needed.
+
+`--profile` selects which services exist in the project at all. It is not
+optional even though the service names are given explicitly: the Mongo adapter
+services carry no profile of their own but `depends_on` `mongo` and `kafka`,
+which do. Compose validates `depends_on` against the project before it looks at
+the names on the command line, so without the profiles the C2 arms fail with
+`service "adapter-submodel" depends on undefined service "mongo"`.
+
+Naming the services then selects which of them actually start. This is what
+keeps the arm lean: the profiles pull in registries, discovery, a standalone
+submodel-service and web UIs, and a submodel PATCH touches none of them — but
+each costs RAM, JVM startup, and CPU that the measurement is trying to
+attribute. `up -d <names>` starts exactly those plus their `depends_on`.
+
+> Disabling them from an overlay does **not** work, which is worth knowing
+> before trying: Compose *appends* to `profiles:` on merge rather than
+> replacing it, so `profiles: [disabled]` on `aas-registry` yields
+> `["aas-java-mongo", "disabled"]` — and a service runs if **any** of its
+> profiles is selected. The trick only works for services that have no profile
+> to begin with, which is why `mongo-adapter.yml` can use it on the adapters.
+
+Run from the repo root. `mongo-preimage-retention` pulls in
+`mongo-init-replicaset` (and thus `mongo`, `mongo-keyfile-init`) via
+`depends_on`, so the single-node replica set that change streams require comes
+up with it.
+
+### mongo-C0 — no eventing, no pre-images
+
+```bash
+export ADAPTER_IMAGE_VERSION=$(git rev-parse --short HEAD)
+docker compose \
+  -f deploy/compose/docker-compose.yml \
+  -f evaluation/compose/docker-compose.writepath.limits.yml \
+  -f evaluation/compose/docker-compose.writepath.preimage-retention.yml \
+  --env-file deploy/compose/.env \
+  --profile aas-java-mongo --profile kafka \
+  up -d mongo aas-environment kafka mongo-preimage-retention
+```
+
+### mongo-C1 — BaSyx built-in Kafka eventing
+
+```bash
+export ADAPTER_IMAGE_VERSION=$(git rev-parse --short HEAD)
+docker compose \
+  -f deploy/compose/docker-compose.yml \
+  -f evaluation/compose/docker-compose.writepath.limits.yml \
+  -f evaluation/compose/docker-compose.writepath.preimage-retention.yml \
+  -f evaluation/compose/docker-compose.writepath.mongo-c1.yml \
+  --env-file deploy/compose/.env \
+  --profile aas-java-mongo --profile kafka \
+  up -d mongo aas-environment kafka mongo-preimage-retention
+```
+
+### mongo-C2a — adapter, pre-images off
+
+```bash
+export ADAPTER_IMAGE_VERSION=$(git rev-parse --short HEAD)
+docker compose \
+  -f deploy/compose/docker-compose.yml \
+  -f deploy/compose/docker-compose.adapter.mongo-kafka.yml \
+  -f evaluation/compose/docker-compose.writepath.limits.yml \
+  -f evaluation/compose/docker-compose.writepath.preimage-retention.yml \
+  -f evaluation/compose/docker-compose.writepath.mongo-adapter.yml \
+  -f evaluation/compose/docker-compose.writepath.mongo-c2a.yml \
+  --env-file deploy/compose/.env \
+  --profile aas-java-mongo --profile kafka \
+  up -d --build mongo aas-environment kafka mongo-preimage-retention adapter-submodel
+```
+
+### mongo-C2b — adapter, pre-images on
+
+As C2a, with `mongo-c2b.yml` in place of `mongo-c2a.yml`.
+
+### postgres-C0 — wal_level=replica
+
+```bash
+export ADAPTER_IMAGE_VERSION=$(git rev-parse --short HEAD)
+docker compose \
+  -f deploy/compose/docker-compose.yml \
+  -f evaluation/compose/docker-compose.writepath.limits.yml \
+  -f evaluation/compose/docker-compose.writepath.postgres-c0.yml \
+  --env-file deploy/compose/.env \
+  --profile aas-go-postgres --profile kafka \
+  up -d postgresql aas-environment-go kafka
+```
+
+`kafka` is up in both PostgreSQL arms (and in mongo-C0) even though nothing
+publishes to it, so the host footprint is identical across arms.
+
+### postgres-C2 — wal_level=logical + slot + adapter
+
+```bash
+export ADAPTER_IMAGE_VERSION=$(git rev-parse --short HEAD)
+docker compose \
+  -f deploy/compose/docker-compose.yml \
+  -f evaluation/compose/docker-compose.writepath.limits.yml \
+  -f evaluation/compose/docker-compose.writepath.postgres-c2.yml \
+  --env-file deploy/compose/.env \
+  --profile aas-go-postgres --profile kafka \
+  up -d --build postgresql aas-environment-go kafka adapter-submodel
+```
+
+### Between configurations
+
+Tear down with the same `-f` list, then `down -v`.
+
+`-v` matters: neither database has a data volume, so their state is ephemeral —
+but **Kafka topics are not**, and a stale `submodel-events` topic makes the next
+arm's "did anything get published" check meaningless. On MongoDB it also
+guarantees no collection carries a `changeStreamPreAndPostImages` flag left over
+from a C2b run (the adapter clears it in C2a anyway, per #134 — but the arms
+should not depend on that).
+
+## Verifying an arm
+
+No Go code decides whether these overlays are right, so `go test` proves nothing
+here — each arm has to be brought up and observed.
+
+1. `docker compose ... ps` — expected services healthy, unwanted ones absent.
+2. Limits actually applied (a `deploy.resources` block silently does nothing
+   without Swarm in some setups, so confirm rather than trust the YAML):
+   ```bash
+   docker inspect aas-environment --format '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}'
+   ```
+   4 CPU / 4 GiB reads as `4000000000 4294967296`.
+3. Drive one write against the live API — `BasyxAPI.PatchElementValue` from
+   `../matrix/basyx_api.go`, or an equivalent `curl`. Both runtimes serve the
+   AAS API at the **root** (`/shells`, `/submodels`), not under `/api/v3.0`.
+4. Then assert the arm's distinguishing property:
+
+| Arm | Assertion |
+|-----|-----------|
+| mongo-C0 | consume `submodel-events` → no messages |
+| mongo-C1 | `submodel-events` receives a BaSyx `SME_UPDATED`; no adapter container |
+| mongo-C2a | `submodel-events` receives an adapter IDTA event; `db.getSiblingDB("config").system.preimages.countDocuments()` stays **0** |
+| mongo-C2b | same, but the pre-image count **grows**; `getClusterParameter` reports `expireAfterSeconds: 3600` |
+| postgres-C0 | `SHOW wal_level;` → `replica`; `SELECT * FROM pg_replication_slots` empty |
+| postgres-C2 | `SHOW wal_level;` → `logical`; a slot exists and events reach Kafka |
+
+### mongo-C1 was the gate, and it passes
+
+Whether BaSyx's Kafka repository feature exists in milestone-10 at all decided
+whether the design spec's fairness clause was implementable. The wiki's
+repository feature lists show only MQTT, so this was verified rather than
+assumed — and it works. A PATCH setting `BatteryLevel` to `55.0` produced, on
+`submodel-events`:
+
+```json
+{ "type" : "SME_UPDATED",
+  "id" : "urn:submodel:mir100:001:operationaldata",
+  "smElement" : { "modelType" : "Property", "value" : "55.0",
+                  "valueType" : "xs:double", "idShort" : "BatteryLevel" },
+  "smElementPath" : "BatteryLevel" }
+```
+
+Same broker, same topic (`submodel-events` is the feature's default *and* what
+`adapter-submodel` uses), so C1 and C2 differ in when they publish, not in what
+they publish over. The MQTT fallback is not needed.
+
+Note the format differs — BaSyx emits its own `SM_*`/`SME_*` events, the
+adapter emits `IDTAEventPayload`. That does not affect this evaluation, which
+measures the *client's* write latency and never consumes the events, but #127's
+counters should not assume one schema.
+
+## Verification results
+
+All six arms were brought up and observed on 2026-07-15. Every limit in the
+table above was confirmed applied via `docker inspect` (e.g. `aas-environment`
+→ `4000000000 4294967296`), and each arm's distinguishing property held:
+pre-images stayed at 0 in C2a and grew in C2b, C0 produced no topic at all, and
+the PostgreSQL slot `aas_stream_adapter_submodel` (pgoutput) came up active in
+C2 and absent in C0.
+
+Two pre-existing defects surfaced during that bring-up, both unrelated to these
+overlays and neither caused by them:
+
+- **#135** — `deploy/compose/aasx/` seeds two files declaring the same submodel
+  id, so `aas-environment` crash-loops and the MongoDB stack does not start.
+  **The Mongo arms cannot run until this is fixed.** It was worked around
+  locally (moving `event-subscriptions.json` aside) to verify the overlays.
+- **#136** — the PostgreSQL submodel adapter crashed on `NULL` `category`,
+  taking the WAL stream down on the first PATCH. Fixed in this branch, since
+  postgres-C2 is unverifiable without it.
+
+## Known snags
+
+- **Port conflicts.** Other projects on this host (e.g. `soofi-agent`) bind
+  8081 / 27017 / 9093. Check `docker ps` before bringing an arm up.
+- **Seeding cost.** Neither database has a data volume, so the ~40k-shell
+  dataset is re-seeded after every `down -v`. That is #126's problem, but it is
+  what makes a run expensive.

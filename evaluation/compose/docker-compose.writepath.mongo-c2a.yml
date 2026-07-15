@@ -1,0 +1,20 @@
+# Write-path evaluation — C2a: adapter, pre-images OFF (#125).
+#
+# Layered on docker-compose.writepath.mongo-adapter.yml, which carries
+# everything C2a and C2b have in common. This file expresses the one thing that
+# makes it C2a rather than C2b — so C2b − C2a is the pre-image cost and nothing
+# else.
+#
+# "off" is authoritative, not passive (#134): the adapter actively clears
+# changeStreamPreAndPostImages at startup. That matters because the option
+# persists on the collection — a C2b run followed by a C2a run on a reused
+# Mongo volume would otherwise still be paying the pre-image cost, and C2a
+# would silently measure C2b.
+
+name: aas-stream-adapter
+
+services:
+
+  adapter-submodel:
+    environment:
+      SOURCE_MONGO_PRE_IMAGES: "off"

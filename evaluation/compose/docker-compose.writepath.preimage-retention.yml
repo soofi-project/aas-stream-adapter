@@ -1,0 +1,83 @@
+# Write-path evaluation — pre-image retention (#125).
+#
+# Pins how long MongoDB keeps change-stream pre-images. The design spec lists
+# unbounded retention under threats to validity: pre-images accumulate over a
+# run, so without a fixed value C2b's result depends on how long the run lasted
+# rather than on the mechanism, and is not reproducible.
+#
+# 3600 s, chosen so that nothing expires mid-run: runs last minutes, so the
+# whole run sits inside one retention window and C2b measures the pre-image
+# *insert* cost rather than a background deletion cost racing the workload.
+#
+# `expireAfterSeconds` is a server-wide **cluster parameter** — not a mongod
+# flag and not a collection option — so there is no existing hook for it:
+# `cdc.EnablePreImages` sets the per-collection flag and explicitly leaves
+# retention alone, and the repo never sets it. Hence this init container.
+#
+# Applied to ALL Mongo configurations, including C0 and C2a where no pre-images
+# are written: the constant must be identical everywhere, or it becomes a
+# difference between the arms instead of a fixed condition of the experiment.
+#
+# Runs after mongo-init-replicaset: setClusterParameter needs a PRIMARY.
+
+name: aas-stream-adapter
+
+services:
+
+  # The retention constant is a precondition of the experiment, not a nice-to-
+  # have, so the AAS service waits for it to be set. Without this the init
+  # container's failure is silent — nothing else depends on it, so `up` reports
+  # success and the arm runs with whatever retention the server defaulted to.
+  # That is how the BSON-Long comparison bug in the readback below went
+  # unnoticed until the arm was actually brought up and its log read.
+  aas-environment:
+    depends_on:
+      mongo-preimage-retention:
+        condition: service_completed_successfully
+
+  mongo-preimage-retention:
+    image: mongo:${MONGODB_VERSION}
+    container_name: aas-mongo-preimage-retention
+    restart: "no"
+    profiles:
+      - aas-java-mongo
+    depends_on:
+      mongo-init-replicaset:
+        condition: service_completed_successfully
+    environment:
+      MONGODB_ROOT_USER: ${MONGODB_ROOT_USER}
+      MONGODB_ROOT_PASSWORD: ${MONGODB_ROOT_PASSWORD}
+      PREIMAGE_EXPIRE_AFTER_SECONDS: "3600"
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        URI="mongodb://$${MONGODB_ROOT_USER}:$${MONGODB_ROOT_PASSWORD}@mongo:27017/admin"
+        echo "Setting changeStreamOptions.preAndPostImages.expireAfterSeconds=$${PREIMAGE_EXPIRE_AFTER_SECONDS}..."
+        mongosh "$$URI" --quiet --eval '
+          db.adminCommand({
+            setClusterParameter: {
+              changeStreamOptions: {
+                preAndPostImages: {
+                  expireAfterSeconds: parseInt(process.env.PREIMAGE_EXPIRE_AFTER_SECONDS, 10)
+                }
+              }
+            }
+          })
+        '
+        echo "Reading the parameter back..."
+        mongosh "$$URI" --quiet --eval '
+          const p = db.adminCommand({getClusterParameter: "changeStreamOptions"});
+          // Number(): the server returns a BSON Long, so a strict compare
+          // against a JS number is false even when the value is right.
+          const got = Number(p.clusterParameters[0].preAndPostImages.expireAfterSeconds);
+          const want = parseInt(process.env.PREIMAGE_EXPIRE_AFTER_SECONDS, 10);
+          if (got !== want) {
+            print("expireAfterSeconds is " + got + ", want " + want);
+            quit(1);
+          }
+          print("expireAfterSeconds = " + got);
+        '
+    networks:
+      - aas-network

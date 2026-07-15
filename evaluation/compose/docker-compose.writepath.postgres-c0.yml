@@ -1,0 +1,35 @@
+# Write-path evaluation — PostgreSQL C0: wal_level=replica, no adapter (#125).
+#
+# The baseline for the Go/PostgreSQL backend. C2 − C0 is the cost of
+# `wal_level=logical` plus the replication slot, which is PostgreSQL's whole
+# write-path cost here: there is no pre-image knob to toggle (the adapter runs
+# REPLICA IDENTITY DEFAULT with an SQL re-query, not REPLICA IDENTITY FULL), so
+# the C2a/C2b split is a MongoDB-only concern.
+#
+# There is also no C1: BaSyx Go ships no event mechanism at all. That absence is
+# itself a finding for the paper — the adapter gives the Go components eventing
+# without touching their code — but it means this backend has nothing to
+# compare in-band publishing against.
+#
+# The base file's `command:` is a LIST, and Compose replaces sequences rather
+# than merging them, so the whole `postgres -c ...` invocation has to be
+# restated here. Everything but wal_level is byte-for-byte the base file's: the
+# arms must differ in exactly one setting, or C2 − C0 stops meaning what it says.
+#
+# max_replication_slots / max_wal_senders stay at 10 even though replica level
+# will not host a logical slot. They are cheap, and dropping them would be a
+# second difference between the arms.
+
+name: aas-stream-adapter
+
+services:
+
+  postgresql:
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=replica"
+      - "-c"
+      - "max_replication_slots=10"
+      - "-c"
+      - "max_wal_senders=10"

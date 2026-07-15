@@ -1,0 +1,38 @@
+# Write-path evaluation — C1: BaSyx Java built-in Kafka eventing, no adapter (#125).
+#
+# The baseline the hypothesis is aimed at: BaSyx publishes the event *inside*
+# the request path, so the client waits for the broker publish. C2 does not.
+# That asymmetry is the thing under test.
+#
+# On the wiki this feature does not exist — the repository feature lists show
+# only MQTT. It does exist: `basyx.submodelrepository-feature-kafka` is in
+# basyx-java-server-sdk, enabled via the property below, and it publishes
+# SM_*/SME_* events to a topic that defaults to `submodel-events`. That is the
+# same topic `adapter-submodel` already writes to in
+# deploy/compose/docker-compose.adapter.mongo-kafka.yml, so C1 and C2 share
+# broker *and* topic and the comparison cannot turn on transport choice — the
+# design spec's fairness clause, satisfied without extra wiring. The topic is
+# therefore deliberately left at its default rather than set explicitly.
+#
+# The feature predates BASYX_VERSION=2.0.0-milestone-10, but "predates" is not
+# "verified": bring-up must confirm a real SME_UPDATED lands on the topic. See
+# the README's C1 verification step — if it does not, the fallback is
+# C1-via-MQTT for both C1 and C2, which changes the spec's fairness clause and
+# is the user's call, not an implementation detail.
+#
+# No adapter overlay is layered on for this arm: C1 is BaSyx publishing for
+# itself.
+
+name: aas-stream-adapter
+
+services:
+
+  aas-environment:
+    environment:
+      BASYX_SUBMODELREPOSITORY_FEATURE_KAFKA_ENABLED: "true"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: PLAINTEXT://kafka:9092
+    depends_on:
+      # Merged with the base file's `mongo: service_healthy` rather than
+      # replacing it — Compose merges mappings, and only replaces sequences.
+      kafka:
+        condition: service_healthy

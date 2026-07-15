@@ -152,13 +152,14 @@ func querySubmodelElements(ctx context.Context, pool *pgxpool.Pool, smID string,
 	var elements []any
 	for rows.Next() {
 		var id int64
-		var idShort, category string
+		// Pointers: id_short, category and position are all nullable (#136).
+		var idShort, category *string
 		var modelType int
-		var position int
+		var position *int
 		if err := rows.Scan(&id, &idShort, &category, &modelType, &position); err != nil {
 			return fmt.Errorf("scan submodel element: %w", err)
 		}
-		elem, err := buildElementMap(ctx, pool, id, aastypes.ModelType(modelType), idShort, category)
+		elem, err := buildElementMap(ctx, pool, id, aastypes.ModelType(modelType), deref(idShort), deref(category))
 		if err != nil {
 			return fmt.Errorf("build submodel element %d: %w", id, err)
 		}
@@ -176,9 +177,22 @@ func querySubmodelElements(ctx context.Context, pool *pgxpool.Pool, smID string,
 	return nil
 }
 
+// deref reads an optional text column, mapping SQL NULL to "". BaSyx Go leaves
+// submodel_element.id_short, .category and .position nullable, and callers here
+// treat "" and NULL alike as "attribute absent" — both are optional in AAS, and
+// the columns are never written with a meaningful empty string.
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
 func buildElementMap(ctx context.Context, pool *pgxpool.Pool, id int64, mt aastypes.ModelType, idShort, category string) (map[string]any, error) {
 	elem := make(map[string]any)
-	elem["idShort"] = idShort
+	if idShort != "" {
+		elem["idShort"] = idShort
+	}
 	if category != "" {
 		elem["category"] = category
 	}
@@ -541,12 +555,13 @@ func queryChildElements(ctx context.Context, pool *pgxpool.Pool, parentID int64)
 	var children []any
 	for rows.Next() {
 		var id int64
-		var idShort, category string
+		// Pointers: id_short and category are nullable (#136).
+		var idShort, category *string
 		var modelType int
 		if err := rows.Scan(&id, &idShort, &category, &modelType); err != nil {
 			return nil, fmt.Errorf("scan child element: %w", err)
 		}
-		elem, err := buildElementMap(ctx, pool, id, aastypes.ModelType(modelType), idShort, category)
+		elem, err := buildElementMap(ctx, pool, id, aastypes.ModelType(modelType), deref(idShort), deref(category))
 		if err != nil {
 			return nil, fmt.Errorf("build child element %d: %w", id, err)
 		}
@@ -582,13 +597,16 @@ func assembleSubmodelElementMap(ctx context.Context, pool *pgxpool.Pool, id stri
 		SELECT id_short, category, model_type FROM submodel_element WHERE id = $1
 	`, numericID)
 
-	var idShort, category string
+	// Pointers: id_short and category are nullable (#136). This is the query
+	// the adapter runs for every WAL change, so a NULL here used to terminate
+	// the stream and take the process down.
+	var idShort, category *string
 	var modelType int
 	if err := row.Scan(&idShort, &category, &modelType); err != nil {
 		return nil, fmt.Errorf("query submodel_element %d: %w", numericID, err)
 	}
 
-	return buildElementMap(ctx, pool, numericID, aastypes.ModelType(modelType), idShort, category)
+	return buildElementMap(ctx, pool, numericID, aastypes.ModelType(modelType), deref(idShort), deref(category))
 }
 
 // querySMEOwner resolves a submodel_element.id to its owning submodel's

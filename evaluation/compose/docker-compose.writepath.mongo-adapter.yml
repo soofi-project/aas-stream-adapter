@@ -1,0 +1,47 @@
+# Write-path evaluation — shared adapter shaping for the Mongo C2 arms (#125).
+#
+# Layered on deploy/compose/docker-compose.adapter.mongo-kafka.yml by BOTH C2a
+# and C2b, so the only difference those two files express is the pre-image
+# toggle itself. Anything that lives here cannot drift between the arms;
+# anything duplicated into c2a/c2b could, which is exactly what would confound
+# the measurement.
+#
+# Two things happen here:
+#
+# 1. adapter-aas and adapter-conceptdescription are disabled. The workload
+#    patches submodels only, so those two would burn CPU observing collections
+#    that receive no writes — CPU taken from BaSyx, muddying the attribution
+#    the resource limits exist to protect.
+#
+# 2. `build:` moves onto adapter-submodel. In the base overlay adapter-aas is
+#    the sole `build:` declarer (the other two are image-only), so disabling it
+#    without moving the build would leave nothing to build the image and the
+#    run would fail on a missing tag.
+#
+# `profiles: [disabled]` works here for a reason worth knowing, because it does
+# NOT generalise: Compose *appends* to `profiles:` on merge rather than
+# replacing it. The base adapter services carry no profiles, so they would
+# otherwise start unconditionally; giving them one nobody selects is what
+# switches them off. Try the same trick on a base service that already has a
+# profile and you get ["aas-java-mongo", "disabled"] — and a service runs if
+# ANY of its profiles is selected, so it stays on. That is why the unwanted
+# stack services (registries, GUIs, akhq) are excluded by naming the wanted
+# services on `up` instead. See the README.
+
+name: aas-stream-adapter
+
+services:
+
+  adapter-aas:
+    profiles: [disabled]
+
+  adapter-conceptdescription:
+    profiles: [disabled]
+
+  adapter-submodel:
+    build: ../..
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1g
