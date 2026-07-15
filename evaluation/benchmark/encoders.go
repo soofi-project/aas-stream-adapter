@@ -1,0 +1,170 @@
+// Wire-format encoders for the payload-encoding benchmark.
+//
+// These are a self-contained re-implementation of the two encoders in
+// internal/sink/kafka (jsonEncoder / jsonBlobEncoder) plus the
+// IDTAEventPayload shape from internal/event. The evaluation module is
+// black-box-only (never imports internal/*), so the encoders are duplicated
+// here against an equivalent local type. The wire bytes produced are byte-for-byte
+// identical to what the real adapter publishes, which is what makes the size
+// and throughput numbers paper-relevant.
+//
+// Keep this file in sync with internal/sink/kafka/publisher.go and
+// internal/event/idta_payload.go if the wire format ever changes.
+
+package benchmark
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+// Mode selects the payload wire encoding, mirroring the adapter's
+// PAYLOAD_ENCODING env var values.
+type Mode string
+
+const (
+	// ModeJSON serialises the IDTA payload as JSON with Payload embedded as a
+	// native JSON object. The adapter's default.
+	ModeJSON Mode = "json"
+	// ModeJSONBlob serialises the outer envelope as JSON but wraps Payload as
+	// a Blob (contentType=application/json, base64-encoded JSON bytes as
+	// value), following the IDTA Discussion Paper (05/2025) Blob mapping rule.
+	ModeJSONBlob Mode = "json+blob"
+)
+
+// Modes is the comparison pair iterated by the benchmarks.
+var Modes = []Mode{ModeJSON, ModeJSONBlob}
+
+// Payload is the IDTA wire-format payload, shape-equivalent to
+// internal/event.IDTAEventPayload. Field tags match the adapter so the wire
+// bytes match exactly.
+type Payload struct {
+	Source               map[string]any `json:"source,omitempty"`
+	SourceSemanticID     string         `json:"sourceSemanticId,omitempty"`
+	ObservableReference  map[string]any `json:"observableReference"`
+	ObservableSemanticID string         `json:"observableSemanticId,omitempty"`
+	Topic                string         `json:"topic,omitempty"`
+	SubjectID            string         `json:"subjectId,omitempty"`
+	Timestamp            time.Time      `json:"timestamp"`
+	// Payload is the JSON-able representation of the affected AAS object.
+	// Kept untyped (rather than pre-marshaled []byte) so the json encoder
+	// embeds it natively in a single pass in ModeJSON; the json+blob encoder
+	// marshals and base64-encodes it separately. Nil for deletes.
+	Payload any `json:"payload,omitempty"`
+}
+
+// blobEnvelope is the json+blob wire form: identical to Payload but with the
+// Payload field replaced by a Blob (contentType + base64 value). Kept local
+// so Payload stays transport-neutral — mirrors the adapter exactly.
+type blobEnvelope struct {
+	Source               map[string]any `json:"source,omitempty"`
+	SourceSemanticID     string         `json:"sourceSemanticId,omitempty"`
+	ObservableReference  map[string]any `json:"observableReference"`
+	ObservableSemanticID string         `json:"observableSemanticId,omitempty"`
+	Topic                string         `json:"topic,omitempty"`
+	SubjectID            string         `json:"subjectId,omitempty"`
+	Timestamp            time.Time      `json:"timestamp"`
+	Payload              *blobField     `json:"payload,omitempty"`
+}
+
+type blobField struct {
+	ContentType string `json:"contentType"`
+	Value       string `json:"value"`
+}
+
+// Encode serialises p to the message value bytes per mode.
+func Encode(mode Mode, p Payload) ([]byte, error) {
+	switch mode {
+	case ModeJSON:
+		return json.Marshal(p)
+	case ModeJSONBlob:
+		env := blobEnvelope{
+			Source:               p.Source,
+			SourceSemanticID:     p.SourceSemanticID,
+			ObservableReference:  p.ObservableReference,
+			ObservableSemanticID: p.ObservableSemanticID,
+			Topic:                p.Topic,
+			SubjectID:            p.SubjectID,
+			Timestamp:            p.Timestamp,
+		}
+		if p.Payload != nil {
+			inner, err := json.Marshal(p.Payload)
+			if err != nil {
+				return nil, fmt.Errorf("benchmark: marshal payload for blob: %w", err)
+			}
+			env.Payload = &blobField{
+				ContentType: "application/json",
+				Value:       base64.StdEncoding.EncodeToString(inner),
+			}
+		}
+		return json.Marshal(env)
+	default:
+		return nil, fmt.Errorf("benchmark: unknown encoding mode %q", mode)
+	}
+}
+
+// Decoded is the parsed result of a message value. For ModeJSON the Payload
+// is populated by the outer json.Unmarshal in one pass. For ModeJSONBlob the
+// consumer must additionally base64-decode and json-parse the Blob value —
+// Decode performs those steps so the benchmark measures the realistic
+// end-to-end consumer decode cost, not just the outer parse.
+type Decoded struct {
+	SourceSemanticID    string
+	ObservableReference map[string]any
+	Payload             map[string]any
+}
+
+// Decode parses message value bytes per mode back to a usable Decoded value.
+// For ModeJSONBlob this includes the base64 decode and inner JSON parse that
+// a real consumer must perform.
+func Decode(mode Mode, wire []byte) (Decoded, error) {
+	switch mode {
+	case ModeJSON:
+		var env Payload
+		if err := json.Unmarshal(wire, &env); err != nil {
+			return Decoded{}, fmt.Errorf("benchmark: decode json: %w", err)
+		}
+		return Decoded{
+			SourceSemanticID:    env.SourceSemanticID,
+			ObservableReference: env.ObservableReference,
+			Payload:             asMap(env.Payload),
+		}, nil
+	case ModeJSONBlob:
+		var env blobEnvelope
+		if err := json.Unmarshal(wire, &env); err != nil {
+			return Decoded{}, fmt.Errorf("benchmark: decode json+blob envelope: %w", err)
+		}
+		out := Decoded{
+			SourceSemanticID:    env.SourceSemanticID,
+			ObservableReference: env.ObservableReference,
+		}
+		if env.Payload != nil {
+			raw, err := base64.StdEncoding.DecodeString(env.Payload.Value)
+			if err != nil {
+				return Decoded{}, fmt.Errorf("benchmark: decode blob base64: %w", err)
+			}
+			var inner map[string]any
+			if err := json.Unmarshal(raw, &inner); err != nil {
+				return Decoded{}, fmt.Errorf("benchmark: decode blob inner json: %w", err)
+			}
+			out.Payload = inner
+		}
+		return out, nil
+	default:
+		return Decoded{}, fmt.Errorf("benchmark: unknown encoding mode %q", mode)
+	}
+}
+
+// asMap normalises the post-JSON shape of Payload (map[string]any for an AAS
+// object) without panicking on nil or non-map shapes.
+func asMap(v any) map[string]any {
+	if v == nil {
+		return nil
+	}
+	if m, ok := v.(map[string]any); ok {
+		return m
+	}
+	return nil
+}
