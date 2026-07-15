@@ -47,6 +47,17 @@ func (rec *patchRecorder) count() int {
 	return len(rec.bodies)
 }
 
+// bodiesByPath groups the recorded bodies by request path, in arrival order.
+func (rec *patchRecorder) bodiesByPath() map[string][]string {
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	out := map[string][]string{}
+	for i, p := range rec.paths {
+		out[p] = append(out[p], rec.bodies[i])
+	}
+	return out
+}
+
 var testTargets = []Target{
 	{SubmodelID: "sm-1", ElementPath: "A", ValueType: "xs:int"},
 	{SubmodelID: "sm-1", ElementPath: "B", ValueType: "xs:double"},
@@ -58,7 +69,7 @@ func TestRunCell_OpCountsRespected(t *testing.T) {
 	srv := httptest.NewServer(rec.handler(t))
 	defer srv.Close()
 
-	cell, err := RunCell(matrix.NewBasyxAPI(srv.URL), testTargets, 4, 10, 30)
+	cell, err := NewLoadGen(matrix.NewBasyxAPI(srv.URL), testTargets).RunCell(4, 10, 30)
 	if err != nil {
 		t.Fatalf("RunCell: %v", err)
 	}
@@ -86,15 +97,53 @@ func TestRunCell_EveryWriteChangesTheValue(t *testing.T) {
 	srv := httptest.NewServer(rec.handler(t))
 	defer srv.Close()
 
-	if _, err := RunCell(matrix.NewBasyxAPI(srv.URL), testTargets, 2, 5, 20); err != nil {
+	// Two cells on the same generator: consecutive writes to one element
+	// must differ across the cell boundary too, or the next cell's first
+	// write can be a no-op.
+	gen := NewLoadGen(matrix.NewBasyxAPI(srv.URL), testTargets)
+	if _, err := gen.RunCell(2, 5, 20); err != nil {
 		t.Fatalf("RunCell: %v", err)
 	}
-	seen := map[string]bool{}
-	for _, b := range rec.bodies {
-		if seen[b] {
-			t.Fatalf("duplicate PATCH body %q — every write must change the value", b)
+	if _, err := gen.RunCell(2, 5, 20); err != nil {
+		t.Fatalf("RunCell (second cell): %v", err)
+	}
+	for path, bodies := range rec.bodiesByPath() {
+		for i := 1; i < len(bodies); i++ {
+			if bodies[i] == bodies[i-1] {
+				t.Fatalf("no-op write to %s: body %q repeated at positions %d/%d — every write must change the value", path, bodies[i], i-1, i)
+			}
 		}
-		seen[b] = true
+	}
+}
+
+func TestRunCell_BooleanAlternatesWithEvenWorkingSet(t *testing.T) {
+	// Regression: with an even working set and round-robin by op index, a
+	// GLOBAL counter's parity is constant per target, so a boolean target
+	// would receive the same value on every write. The counter must be
+	// per-target.
+	rec := &patchRecorder{}
+	srv := httptest.NewServer(rec.handler(t))
+	defer srv.Close()
+
+	targets := []Target{
+		{SubmodelID: "sm-1", ElementPath: "Count", ValueType: "xs:int"},
+		{SubmodelID: "sm-1", ElementPath: "Active", ValueType: "xs:boolean"},
+	}
+	if _, err := NewLoadGen(matrix.NewBasyxAPI(srv.URL), targets).RunCell(1, 0, 8); err != nil {
+		t.Fatalf("RunCell: %v", err)
+	}
+	for path, bodies := range rec.bodiesByPath() {
+		if !strings.Contains(path, "Active") {
+			continue
+		}
+		if len(bodies) != 4 {
+			t.Fatalf("boolean target got %d writes, want 4", len(bodies))
+		}
+		for i := 1; i < len(bodies); i++ {
+			if bodies[i] == bodies[i-1] {
+				t.Fatalf("boolean no-op write: bodies = %v", bodies)
+			}
+		}
 	}
 }
 
@@ -103,7 +152,7 @@ func TestRunCell_TargetsHitRoundRobin(t *testing.T) {
 	srv := httptest.NewServer(rec.handler(t))
 	defer srv.Close()
 
-	if _, err := RunCell(matrix.NewBasyxAPI(srv.URL), testTargets, 1, 0, 9); err != nil {
+	if _, err := NewLoadGen(matrix.NewBasyxAPI(srv.URL), testTargets).RunCell(1, 0, 9); err != nil {
 		t.Fatalf("RunCell: %v", err)
 	}
 	perPath := map[string]int{}
@@ -125,7 +174,7 @@ func TestRunCell_ErrorAbortsCell(t *testing.T) {
 	srv := httptest.NewServer(rec.handler(t))
 	defer srv.Close()
 
-	if _, err := RunCell(matrix.NewBasyxAPI(srv.URL), testTargets, 2, 0, 100); err == nil {
+	if _, err := NewLoadGen(matrix.NewBasyxAPI(srv.URL), testTargets).RunCell(2, 0, 100); err == nil {
 		t.Fatal("RunCell: want error when a PATCH fails, got nil")
 	}
 	if got := rec.count(); got >= 100 {
@@ -138,7 +187,7 @@ func TestRunSweep_OneCellPerConcurrencyLevel(t *testing.T) {
 	srv := httptest.NewServer(rec.handler(t))
 	defer srv.Close()
 
-	cells, err := RunSweep(matrix.NewBasyxAPI(srv.URL), testTargets, []int{1, 2, 5}, 2, 10, t.Logf)
+	cells, err := NewLoadGen(matrix.NewBasyxAPI(srv.URL), testTargets).RunSweep([]int{1, 2, 5}, 2, 10, t.Logf)
 	if err != nil {
 		t.Fatalf("RunSweep: %v", err)
 	}
@@ -175,6 +224,19 @@ func TestRenderValue_TypeCorrect(t *testing.T) {
 	for _, c := range cases {
 		if got := renderValue(c.valueType, c.counter); got != c.want {
 			t.Errorf("renderValue(%q, %d) = %q, want %q", c.valueType, c.counter, got, c.want)
+		}
+	}
+}
+
+func TestRenderable(t *testing.T) {
+	for _, vt := range []string{"xs:int", "xs:double", "xs:boolean", "xs:string", ""} {
+		if !renderable(vt) {
+			t.Errorf("renderable(%q) = false, want true", vt)
+		}
+	}
+	for _, vt := range []string{"xs:dateTime", "xs:date", "xs:duration", "xs:hexBinary", "xs:anyURI"} {
+		if renderable(vt) {
+			t.Errorf("renderable(%q) = true, want false — no lexically valid rendering exists", vt)
 		}
 	}
 }

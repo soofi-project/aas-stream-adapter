@@ -119,6 +119,29 @@ func TestDiscoverWorkingSet_PagesThroughCursor(t *testing.T) {
 	}
 }
 
+func TestDiscoverWorkingSet_SkipsUnrenderableValueTypes(t *testing.T) {
+	// A Property whose valueType the generator cannot render lexically
+	// (e.g. xs:dateTime) must not enter the working set: it would abort a
+	// cell mid-run of an expensive arm with an invalid-$value error.
+	submodels := []map[string]any{
+		{"id": "sm-1", "submodelElements": []any{
+			prop("LastService", "xs:dateTime"),
+			prop("Speed", "xs:int"),
+			prop("Manual", "xs:anyURI"),
+		}},
+	}
+	srv := pagedSubmodelServer(t, submodels)
+	defer srv.Close()
+
+	targets, err := DiscoverWorkingSet(matrix.NewBasyxAPI(srv.URL), 10)
+	if err != nil {
+		t.Fatalf("DiscoverWorkingSet: %v", err)
+	}
+	if len(targets) != 1 || targets[0].ElementPath != "Speed" {
+		t.Fatalf("targets = %+v, want only the xs:int Property", targets)
+	}
+}
+
 func TestDiscoverWorkingSet_NoTargetsIsError(t *testing.T) {
 	srv := pagedSubmodelServer(t, []map[string]any{
 		{"id": "sm-1", "submodelElements": []any{}},

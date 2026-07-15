@@ -19,9 +19,10 @@ type submodelLister interface {
 const discoveryPageSize = 100
 
 // DiscoverWorkingSet pages through GET /submodels on the live repository and
-// collects up to size PATCH targets: top-level Property elements, recorded
-// with their valueType so the load generator can render type-correct values.
-// Discovering at runtime keeps the harness backend- and dataset-neutral.
+// collects up to size PATCH targets: top-level Property elements whose
+// valueType the load generator can render type-correct values for (others
+// are skipped — see renderable). Discovering at runtime keeps the harness
+// backend- and dataset-neutral.
 func DiscoverWorkingSet(api submodelLister, size int) ([]Target, error) {
 	var targets []Target
 	cursor := ""
@@ -46,6 +47,9 @@ func DiscoverWorkingSet(api submodelLister, size int) ([]Target, error) {
 					continue
 				}
 				valueType, _ := m["valueType"].(string)
+				if !renderable(valueType) {
+					continue
+				}
 				targets = append(targets, Target{SubmodelID: id, ElementPath: idShort, ValueType: valueType})
 				if len(targets) == size {
 					return targets, nil

@@ -18,24 +18,57 @@ type patcher interface {
 type CellResult struct {
 	Concurrency int
 	Ops         int
-	Errors      int
-	P50         time.Duration
-	P95         time.Duration
-	P99         time.Duration
+	// Errors is always 0 under the abort-on-error policy (a failing arm must
+	// not silently produce numbers); the field is kept so the result schema
+	// stays stable if that policy ever changes.
+	Errors int
+	P50    time.Duration
+	P95    time.Duration
+	P99    time.Duration
 	// Throughput is sustained ops/s: measured ops divided by the wall-clock
 	// duration of the measured phase (warmup excluded).
 	Throughput float64
 	Duration   time.Duration
 }
 
-// valueCounter renders monotonically increasing, type-correct values so that
-// every write changes the stored value — no-op writes are unrealistic and
-// would trip the amplification counters (#127/#129).
-var valueCounter atomic.Uint64
+// LoadGen drives closed-loop PATCH load over a fixed working set. It keeps
+// one write counter PER TARGET, spanning cells: values must be monotonic per
+// element so that every write changes the stored value — a global counter
+// would hand each target a fixed parity under round-robin (making xs:boolean
+// writes no-ops whenever the working set size is even), and per-cell counters
+// would let the next cell's first write repeat the previous cell's value.
+type LoadGen struct {
+	api      patcher
+	targets  []Target
+	counters []atomic.Uint64
+}
 
-// renderValue renders counter as a Property $value body for valueType. All
-// numeric and string renderings are globally unique per counter; xs:boolean
-// can only alternate, which still changes the value on every write.
+// NewLoadGen returns a LoadGen over the discovered working set.
+func NewLoadGen(api patcher, targets []Target) *LoadGen {
+	return &LoadGen{api: api, targets: targets, counters: make([]atomic.Uint64, len(targets))}
+}
+
+// renderable reports whether renderValue produces lexically valid values for
+// valueType. Discovery must skip Properties of any other type (xs:dateTime,
+// xs:hexBinary, ...): a backend that validates $value lexically would abort
+// the cell mid-run of an expensive arm.
+func renderable(valueType string) bool {
+	switch valueType {
+	case "xs:int", "xs:integer", "xs:long", "xs:short", "xs:byte",
+		"xs:unsignedInt", "xs:unsignedLong", "xs:unsignedShort", "xs:unsignedByte",
+		"xs:nonNegativeInteger", "xs:positiveInteger",
+		"xs:double", "xs:float", "xs:decimal",
+		"xs:boolean",
+		"xs:string", "":
+		return true
+	}
+	return false
+}
+
+// renderValue renders a target's per-target counter as a Property $value
+// body for valueType. Numeric and string renderings are unique per counter;
+// xs:boolean alternates with the counter's parity, which still changes the
+// element's value on every write because the counter is per-target.
 func renderValue(valueType string, counter uint64) string {
 	switch valueType {
 	case "xs:int", "xs:integer", "xs:long", "xs:short", "xs:byte",
@@ -57,7 +90,7 @@ func renderValue(valueType string, counter uint64) string {
 // runPhase drives ops PATCHes closed-loop with concurrency workers, picking
 // targets round-robin by op index. It returns the per-op latencies. The first
 // error aborts the phase — a failing arm must not silently produce numbers.
-func runPhase(api patcher, targets []Target, concurrency, ops int) ([]time.Duration, error) {
+func (g *LoadGen) runPhase(concurrency, ops int) ([]time.Duration, error) {
 	var (
 		opIdx     atomic.Int64
 		stop      atomic.Bool
@@ -76,10 +109,11 @@ func runPhase(api patcher, targets []Target, concurrency, ops int) ([]time.Durat
 				if i >= int64(ops) {
 					break
 				}
-				t := targets[i%int64(len(targets))]
-				value := renderValue(t.ValueType, valueCounter.Add(1))
+				ti := i % int64(len(g.targets))
+				t := g.targets[ti]
+				value := renderValue(t.ValueType, g.counters[ti].Add(1))
 				start := time.Now()
-				err := api.PatchElementValue(t.SubmodelID, value, t.ElementPath)
+				err := g.api.PatchElementValue(t.SubmodelID, value, t.ElementPath)
 				local = append(local, time.Since(start))
 				if err != nil {
 					mu.Lock()
@@ -106,15 +140,15 @@ func runPhase(api patcher, targets []Target, concurrency, ops int) ([]time.Durat
 // RunCell measures one sweep cell: warmupOps discarded PATCHes (JVM warmup)
 // followed by ops measured PATCHes, both closed-loop at the given
 // concurrency. Any PATCH error aborts the cell.
-func RunCell(api patcher, targets []Target, concurrency, warmupOps, ops int) (CellResult, error) {
-	if len(targets) == 0 {
+func (g *LoadGen) RunCell(concurrency, warmupOps, ops int) (CellResult, error) {
+	if len(g.targets) == 0 {
 		return CellResult{}, fmt.Errorf("writepath: run cell: empty working set")
 	}
-	if _, err := runPhase(api, targets, concurrency, warmupOps); err != nil {
+	if _, err := g.runPhase(concurrency, warmupOps); err != nil {
 		return CellResult{}, fmt.Errorf("writepath: cell N=%d warmup: %w", concurrency, err)
 	}
 	start := time.Now()
-	latencies, err := runPhase(api, targets, concurrency, ops)
+	latencies, err := g.runPhase(concurrency, ops)
 	elapsed := time.Since(start)
 	if err != nil {
 		return CellResult{}, fmt.Errorf("writepath: cell N=%d: %w", concurrency, err)
@@ -133,10 +167,10 @@ func RunCell(api patcher, targets []Target, concurrency, warmupOps, ops int) (Ce
 
 // RunSweep runs one cell per concurrency level, logging each cell as it
 // completes via logf (e.g. testing.T.Logf).
-func RunSweep(api patcher, targets []Target, concurrency []int, warmupOps, ops int, logf func(format string, args ...any)) ([]CellResult, error) {
+func (g *LoadGen) RunSweep(concurrency []int, warmupOps, ops int, logf func(format string, args ...any)) ([]CellResult, error) {
 	cells := make([]CellResult, 0, len(concurrency))
 	for _, n := range concurrency {
-		cell, err := RunCell(api, targets, n, warmupOps, ops)
+		cell, err := g.RunCell(n, warmupOps, ops)
 		if err != nil {
 			return nil, err
 		}

@@ -266,7 +266,9 @@ go test ./writepath/ -tags=integration -v
 
 The test waits for the repository to be ready (shell count non-zero and
 stable across two polls — the readiness gate after auto-ingest), discovers
-top-level `Property` elements as PATCH targets, runs the sweep, and writes
+top-level `Property` elements with numeric/boolean/string value types as
+PATCH targets (other types, e.g. `xs:dateTime`, are skipped — the generator
+cannot render lexically valid fresh values for them), runs the sweep, and writes
 `<config>_<timestamp>.json` with the sweep table plus an empty
 `amplification` slot that #127 fills.
 

@@ -1,5 +1,5 @@
 // Package writepath implements the write-path cost harness for the paper's
-// evaluation (#124): a closed-loop load generator that drives repeated
+// evaluation (story #124): a closed-loop load generator that drives repeated
 // submodel-element PATCHes against a running compose arm and reports
 // client-observed latency percentiles (p50/p95/p99) and sustained throughput
 // per concurrency level.

@@ -36,7 +36,7 @@ func TestWritePathSweep(t *testing.T) {
 	}
 	t.Logf("working set: %d PATCH targets (requested %d)", len(targets), cfg.WorkingSet)
 
-	cells, err := RunSweep(api, targets, cfg.Concurrency, cfg.WarmupOps, cfg.Ops, t.Logf)
+	cells, err := NewLoadGen(api, targets).RunSweep(cfg.Concurrency, cfg.WarmupOps, cfg.Ops, t.Logf)
 	if err != nil {
 		t.Fatalf("sweep: %v", err)
 	}
