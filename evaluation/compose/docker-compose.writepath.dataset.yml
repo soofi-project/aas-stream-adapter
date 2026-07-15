@@ -1,0 +1,38 @@
+# Write-path evaluation — real-scale dataset (#126).
+#
+# Bind-mounts a host AASX folder over the seed path of BOTH BaSyx runtimes,
+# replacing the small MiR100 seed from deploy/compose/aasx/. The runtimes'
+# own preconfiguration loaders do the ingest — the exact path the
+# ingest-bench already proved at ~40k-file scale on BaSyx Java — so the
+# harness never needs a REST uploader.
+#
+# WRITEPATH_DATASET_DIR is deliberately an env var with no default: the
+# dataset is machine-local and never committed. Export it before `up`:
+#
+#   export WRITEPATH_DATASET_DIR=/path/to/aasx
+#
+# Compose v2 merges volumes by container target path, so these mounts
+# *replace* the base files' ./aasx mounts rather than adding second ones.
+#
+# Without this overlay the arms keep the MiR100 seed — that is the cheap
+# smoke path for developing the harness.
+#
+# C2 arms: bring up database + BaSyx first and let the ingest finish (the
+# harness's readiness gate watches the shell count), THEN start the adapter
+# service — otherwise the seed floods the change stream/WAL with millions of
+# element events before the measurement starts. See the README.
+
+name: aas-stream-adapter
+
+services:
+
+  # BaSyx Java scans BASYX_ENVIRONMENT (file:/application/files/aasx/).
+  aas-environment:
+    volumes:
+      - ${WRITEPATH_DATASET_DIR:?export WRITEPATH_DATASET_DIR to the host AASX dataset folder}:/application/files/aasx/
+
+  # BaSyx Go scans GENERAL_AAS_PRECONFIG_PATHS (/application/files/aasx)
+  # recursively for .aasx/.json/.xml.
+  aas-environment-go:
+    volumes:
+      - ${WRITEPATH_DATASET_DIR:?export WRITEPATH_DATASET_DIR to the host AASX dataset folder}:/application/files/aasx:ro

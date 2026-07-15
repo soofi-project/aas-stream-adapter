@@ -15,3 +15,6 @@
 local-tools.sh
 !/deploy/compose/aasx/event-subscriptions.json
 
+
+# Write-path harness results (machine-local measurement artifacts, runs for the paper are curated in #128)
+/evaluation/writepath/results/

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -145,6 +147,48 @@ func checkStatusKeepBody(resp *http.Response, want ...int) error {
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	return fmt.Errorf("matrix: %s %s: status %d: %s", resp.Request.Method, resp.Request.URL.Path, resp.StatusCode, body)
+}
+
+// listPage fetches one page of the identifiable collection at collectionPath
+// (e.g. "/submodels") using cursor-based paging per AAS Part 2. cursor is the
+// value from the previous page's paging_metadata (empty for the first page);
+// the returned cursor is empty on the last page.
+func (a *BasyxAPI) listPage(collectionPath string, limit int, cursor string) ([]map[string]any, string, error) {
+	p := collectionPath + "?limit=" + strconv.Itoa(limit)
+	if cursor != "" {
+		p += "&cursor=" + url.QueryEscape(cursor)
+	}
+	resp, err := a.doJSON(http.MethodGet, p, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := checkStatusKeepBody(resp, http.StatusOK); err != nil {
+		return nil, "", err
+	}
+	var out struct {
+		PagingMetadata struct {
+			Cursor string `json:"cursor"`
+		} `json:"paging_metadata"`
+		Result []map[string]any `json:"result"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		resp.Body.Close()
+		return nil, "", fmt.Errorf("matrix: decode GET %s response: %w", p, err)
+	}
+	resp.Body.Close()
+	return out.Result, out.PagingMetadata.Cursor, nil
+}
+
+// ListSubmodels fetches one page of GET /submodels. See listPage for the
+// cursor contract.
+func (a *BasyxAPI) ListSubmodels(limit int, cursor string) ([]map[string]any, string, error) {
+	return a.listPage("/submodels", limit, cursor)
+}
+
+// ListShells fetches one page of GET /shells. See listPage for the cursor
+// contract.
+func (a *BasyxAPI) ListShells(limit int, cursor string) ([]map[string]any, string, error) {
+	return a.listPage("/shells", limit, cursor)
 }
 
 // PatchElementValue sets the value-only representation of the element at
