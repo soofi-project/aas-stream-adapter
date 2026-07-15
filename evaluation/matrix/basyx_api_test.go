@@ -244,6 +244,94 @@ func TestDeleteElement_DottedPath(t *testing.T) {
 	}
 }
 
+func TestListSubmodels_FirstPageNoCursor(t *testing.T) {
+	var gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/submodels" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		gotQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"paging_metadata":{"cursor":"next-cursor"},"result":[{"id":"sm-1"},{"id":"sm-2"}]}`))
+	}))
+	defer srv.Close()
+
+	api := NewBasyxAPI(srv.URL)
+	page, cursor, err := api.ListSubmodels(2, "")
+	if err != nil {
+		t.Fatalf("ListSubmodels: %v", err)
+	}
+	if gotQuery != "limit=2" {
+		t.Errorf("query = %q, want %q", gotQuery, "limit=2")
+	}
+	if len(page) != 2 || page[0]["id"] != "sm-1" || page[1]["id"] != "sm-2" {
+		t.Errorf("page = %v, want sm-1, sm-2", page)
+	}
+	if cursor != "next-cursor" {
+		t.Errorf("cursor = %q, want %q", cursor, "next-cursor")
+	}
+}
+
+func TestListSubmodels_CursorPassedThrough(t *testing.T) {
+	var gotCursor string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCursor = r.URL.Query().Get("cursor")
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"paging_metadata":{},"result":[]}`))
+	}))
+	defer srv.Close()
+
+	api := NewBasyxAPI(srv.URL)
+	page, cursor, err := api.ListSubmodels(10, "abc=/+123")
+	if err != nil {
+		t.Fatalf("ListSubmodels: %v", err)
+	}
+	if gotCursor != "abc=/+123" {
+		t.Errorf("cursor param = %q, want %q", gotCursor, "abc=/+123")
+	}
+	if len(page) != 0 {
+		t.Errorf("page = %v, want empty", page)
+	}
+	if cursor != "" {
+		t.Errorf("next cursor = %q, want empty (last page)", cursor)
+	}
+}
+
+func TestListSubmodels_ErrorStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	api := NewBasyxAPI(srv.URL)
+	if _, _, err := api.ListSubmodels(10, ""); err == nil {
+		t.Fatal("ListSubmodels: want error on 500, got nil")
+	}
+}
+
+func TestListShells_FirstPage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/shells" {
+			t.Errorf("path = %q, want /shells", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"paging_metadata":{"cursor":""},"result":[{"id":"shell-1"}]}`))
+	}))
+	defer srv.Close()
+
+	api := NewBasyxAPI(srv.URL)
+	page, cursor, err := api.ListShells(100, "")
+	if err != nil {
+		t.Fatalf("ListShells: %v", err)
+	}
+	if len(page) != 1 || page[0]["id"] != "shell-1" {
+		t.Errorf("page = %v, want shell-1", page)
+	}
+	if cursor != "" {
+		t.Errorf("cursor = %q, want empty", cursor)
+	}
+}
+
 func TestCreateShell_UnexpectedStatusIsError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)

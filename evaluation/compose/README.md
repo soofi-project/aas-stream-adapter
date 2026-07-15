@@ -50,6 +50,7 @@ knob to toggle.
 | `docker-compose.writepath.mongo-c2b.yml` | mongo-C2b | `SOURCE_MONGO_PRE_IMAGES=on` |
 | `docker-compose.writepath.postgres-c0.yml` | postgres-C0 | `wal_level=replica` |
 | `docker-compose.writepath.postgres-c2.yml` | postgres-C2 | Introduces the PostgreSQL adapter service |
+| `docker-compose.writepath.dataset.yml` | all six, opt-in | Mounts `${WRITEPATH_DATASET_DIR}` as the AASX seed |
 
 `limits.yml` is shared rather than copied per arm on purpose: limits that
 differed between arms would confound the very quantity being measured.
@@ -205,6 +206,70 @@ docker compose \
   up -d --build postgresql aas-environment-go kafka adapter-submodel
 ```
 
+### Seeding the real dataset
+
+Without further overlays every arm boots with the small MiR100 seed from
+`deploy/compose/aasx/` — that is the cheap smoke path for developing against
+an arm. The real write-path runs (#128) use a ~39.5k-shell AASX folder that is
+machine-local and never committed. `docker-compose.writepath.dataset.yml`
+bind-mounts it over the seed path of both runtimes, so their own
+preconfiguration loaders do the ingest (the path the ingest-bench proved at
+this scale on BaSyx Java: 39,510 files → 39,508 shells):
+
+```bash
+export WRITEPATH_DATASET_DIR=/path/to/aasx   # host folder with the .aasx files
+# then append to the arm's -f list:
+#   -f evaluation/compose/docker-compose.writepath.dataset.yml
+```
+
+Duplicate ConceptDescriptions across the dataset's files are known; BaSyx
+Java's auto-ingest tolerated them in the ingest-bench run. BaSyx Go's
+preconfig loader has **not** been fed this dataset yet — whether it copes with
+40k files and the duplicate CDs is verified in #128, and if it chokes the
+postgres arms need a fallback (subset, or merged CDs). A finding either way.
+
+**Ordering for the C2 arms (adapter arms):** bring up database + BaSyx
+*without* the adapter service first and let the ingest finish, **then** start
+the adapter. Otherwise the seed floods the change stream/WAL with ~8.5M
+element events before the measurement starts. Concretely: run the arm's `up`
+command *without* `adapter-submodel`, wait until the shell count is stable
+(the harness's readiness gate does this — or poll `GET /shells` yourself),
+then re-run the same `up` command including `adapter-submodel`.
+
+### Running the harness (#126)
+
+`evaluation/writepath/` is the load generator: it drives repeated
+submodel-element PATCHes against the **running** arm from the host (using the
+CPU headroom the limits leave free) and reports client-observed p50/p95/p99
+latency and sustained throughput per concurrency level. It never orchestrates
+compose — bring the arm up as above first.
+
+```bash
+cd evaluation
+WRITEPATH_CONFIG=mongo-c0 go test ./writepath/ -tags=integration -v -timeout 0
+```
+
+`WRITEPATH_CONFIG` is the arm label recorded in the result file and is
+required (the test skips without it). Knobs, all optional:
+`WRITEPATH_BASYX_URL` (default `http://localhost:8081`),
+`WRITEPATH_CONCURRENCY` (default `1,2,5,10,20,50`), `WRITEPATH_OPS` (measured
+ops per cell, default 1000), `WRITEPATH_WARMUP_OPS` (discarded per cell,
+default 200), `WRITEPATH_WORKINGSET` (PATCH targets, default 100),
+`WRITEPATH_OUT` (default `writepath/results/`). A cheap smoke against
+mongo-C0 with the MiR100 seed:
+
+```bash
+WRITEPATH_CONFIG=mongo-c0-smoke WRITEPATH_OPS=200 WRITEPATH_WARMUP_OPS=50 \
+WRITEPATH_CONCURRENCY=1,5 WRITEPATH_WORKINGSET=5 \
+go test ./writepath/ -tags=integration -v
+```
+
+The test waits for the repository to be ready (shell count non-zero and
+stable across two polls — the readiness gate after auto-ingest), discovers
+top-level `Property` elements as PATCH targets, runs the sweep, and writes
+`<config>_<timestamp>.json` with the sweep table plus an empty
+`amplification` slot that #127 fills.
+
 ### Between configurations
 
 Tear down with the same `-f` list, then `down -v`.
@@ -299,5 +364,5 @@ overlays and neither caused by them:
 - **Port conflicts.** Other projects on this host (e.g. `soofi-agent`) bind
   8081 / 27017 / 9093. Check `docker ps` before bringing an arm up.
 - **Seeding cost.** Neither database has a data volume, so the ~40k-shell
-  dataset is re-seeded after every `down -v`. That is #126's problem, but it is
-  what makes a run expensive.
+  dataset is re-seeded after every `down -v` (see "Seeding the real dataset"
+  above). That is what makes a run expensive.
