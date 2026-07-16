@@ -252,6 +252,21 @@ func mergeEnv(base, extra map[string]string) map[string]string {
 // hardcodes SOURCE_TYPE=mongodb — kept as a separate function rather than
 // parameterizing startAdapter, since the two backends' env var shapes
 // diverge (SOURCE_DATABASE/SOURCE_COLLECTION vs. a bare SOURCE_URI).
+//
+// It blocks until the adapter has logged "adapter starting" — the point at
+// which its Config.Source construction (CreatePublication/
+// EnsureReplicaIdentityFull/CreateSlot, see internal/source/postgres/*/adapter.go)
+// has already completed. Without this, cmd.Start() returns as soon as the OS
+// has forked the process, but the freshly exec'd binary still has to load and
+// run several round-trip SQL statements before its replication slot exists.
+// A caller that starts mutating BaSyx immediately in that window can win the
+// race: the write commits (and BaSyx/Postgres are otherwise perfectly healthy)
+// before the slot's consistent point, and logical replication does not stream
+// changes from before a slot's creation — the change is not delayed, it is
+// unrecoverably lost, and no test assertion can tell the difference from the
+// adapter simply doing nothing. Observed empirically: the AAS smoke test
+// failed 3/3 runs with zero Kafka messages produced (not even a
+// checkpoint-only item) until this wait was added.
 func startPostgresAdapter(ctx context.Context, t *testing.T, bin string, in pgInfra, entity, topic, cpTopic string) *adapterProc {
 	t.Helper()
 	runCtx, cancel := context.WithCancel(ctx)
@@ -288,5 +303,32 @@ func startPostgresAdapter(ctx context.Context, t *testing.T, bin string, in pgIn
 		p.mu.Unlock()
 		p.doneCh <- err
 	}()
+	waitForAdapterStarted(t, p, entity)
 	return p
+}
+
+// waitForAdapterStarted blocks until p's stderr contains the "adapter
+// starting" log line main.go/wiring.go emit only after source construction
+// (publication + replication slot setup for postgres sources) has succeeded,
+// or the process exits first, or timeout elapses.
+func waitForAdapterStarted(t *testing.T, p *adapterProc, entity string) {
+	t.Helper()
+	const marker = `"msg":"adapter starting"`
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		p.mu.Lock()
+		out := p.stderr.String()
+		done := p.done
+		p.mu.Unlock()
+		if strings.Contains(out, marker) {
+			return
+		}
+		if done {
+			t.Fatalf("matrix: postgres adapter (%s) exited before logging startup\nstderr: %s", entity, p.stderrForDiagnostics())
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("matrix: postgres adapter (%s) did not log startup within 20s\nstderr: %s", entity, p.stderrForDiagnostics())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }

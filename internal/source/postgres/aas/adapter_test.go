@@ -11,6 +11,27 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 )
 
+// TestNewMinimalAASSerializes guards against a regression of the panic fixed
+// alongside the PostgreSQL AAS smoke test (#109): newMinimalAAS is the
+// fallback event.AasEvent.AAS emitted whenever a post-write read-back fails
+// (handleInsert/handleUpdate/handleDelete), and jsonization.ToJsonable panics
+// with a nil pointer dereference if it is ever built with a nil
+// AssetInformation — a required field of AssetAdministrationShell, not an
+// optional one. This exercises the exact serialization path
+// internal/sink/kafka.Publisher.publish calls (via event.ToIDTAPayload),
+// without needing Docker or a real read failure to trigger it.
+func TestNewMinimalAASSerializes(t *testing.T) {
+	aas := newMinimalAAS("https://example.com/aas/1")
+	if aas.AssetInformation() == nil {
+		t.Fatal("newMinimalAAS: AssetInformation is nil — jsonization.ToJsonable will panic on this")
+	}
+
+	ev := &event.AasEvent{Type: event.AasCreated, AAS: aas, Timestamp: time.Now()}
+	if _, err := event.ToIDTAPayload(ev, event.LoadChangeTypeSemantics()); err != nil {
+		t.Fatalf("ToIDTAPayload(newMinimalAAS(...)) = %v, want no error", err)
+	}
+}
+
 func TestAdapterImplementsSourceAdapter(t *testing.T) {
 	a := &Adapter{}
 	var _ mirror.SourceAdapter = a
