@@ -231,12 +231,14 @@ func TestWalStreamer_StreamInsert(t *testing.T) {
 	setupTestTable(ctx, t, pool)
 	defer dropTestTable(ctx, pool)
 
-	s := newTestStreamer(ctx, t, conns)
+	streamCtx, streamCancel := context.WithCancel(context.Background())
+	s := newTestStreamer(streamCtx, t, conns)
 	defer s.Close()
+	defer streamCancel()
 
 	got := make(chan TxGroup, 1)
 	go func() {
-		_ = s.Stream(ctx, 0, func(txg TxGroup) error {
+		_ = s.Stream(streamCtx, 0, func(txg TxGroup) error {
 			select {
 			case got <- txg:
 			default:
@@ -286,12 +288,14 @@ func TestWalStreamer_StreamUpdate(t *testing.T) {
 	setupTestTable(ctx, t, pool)
 	defer dropTestTable(ctx, pool)
 
-	s := newTestStreamer(ctx, t, conns)
+	streamCtx, streamCancel := context.WithCancel(context.Background())
+	s := newTestStreamer(streamCtx, t, conns)
 	defer s.Close()
+	defer streamCancel()
 
 	got := make(chan TxGroup, 4)
 	go func() {
-		_ = s.Stream(ctx, 0, func(txg TxGroup) error {
+		_ = s.Stream(streamCtx, 0, func(txg TxGroup) error {
 			select {
 			case got <- txg:
 			default:
@@ -341,12 +345,14 @@ func TestWalStreamer_StreamDeleteWithFullIdentity(t *testing.T) {
 	setupTestTable(ctx, t, pool)
 	defer dropTestTable(ctx, pool)
 
-	s := newTestStreamer(ctx, t, conns)
+	streamCtx, streamCancel := context.WithCancel(context.Background())
+	s := newTestStreamer(streamCtx, t, conns)
 	defer s.Close()
+	defer streamCancel()
 
 	got := make(chan TxGroup, 4)
 	go func() {
-		_ = s.Stream(ctx, 0, func(txg TxGroup) error {
+		_ = s.Stream(streamCtx, 0, func(txg TxGroup) error {
 			select {
 			case got <- txg:
 			default:
@@ -418,12 +424,14 @@ func TestWalStreamer_Reconstruction(t *testing.T) {
 		t.Fatalf("pg_current_wal_lsn: %v", err)
 	}
 
-	s := newTestStreamer(ctx, t, conns)
+	streamCtx, streamCancel := context.WithCancel(context.Background())
+	s := newTestStreamer(streamCtx, t, conns)
 	defer s.Close()
+	defer streamCancel()
 
 	got := make(chan TxGroup, 4)
 	go func() {
-		_ = s.Stream(ctx, startLSN, func(txg TxGroup) error {
+		_ = s.Stream(streamCtx, startLSN, func(txg TxGroup) error {
 			select {
 			case got <- txg:
 			default:

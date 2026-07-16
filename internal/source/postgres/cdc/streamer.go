@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -23,6 +24,10 @@ type WalStreamer struct {
 	tables      []string
 	processor   *MessageProcessor
 	log         *slog.Logger
+
+	closeCh   chan struct{}
+	closeOnce sync.Once
+	streamWg  sync.WaitGroup
 
 	// confirmedLSN is the highest LSN that a downstream consumer has reported
 	// as durably stored, and therefore the only position safe to acknowledge to
@@ -117,6 +122,7 @@ func NewWalStreamer(ctx context.Context, cfg WalStreamerConfig) (*WalStreamer, e
 		tables:      cfg.Tables,
 		processor:   NewMessageProcessor(logger),
 		log:         logger,
+		closeCh:     make(chan struct{}),
 	}, nil
 }
 
@@ -282,6 +288,10 @@ func (s *WalStreamer) DropPublication(ctx context.Context) error {
 }
 
 func (s *WalStreamer) Stream(ctx context.Context, startLSN pglogrepl.LSN, handler func(TxGroup) error) error {
+	s.streamWg.Add(1)
+	defer s.streamWg.Done()
+	defer s.replConn.Close(context.Background())
+
 	// Until a change is confirmed as stored, the safe flush position is the
 	// point we are resuming from — reporting anything ahead of it could let
 	// Postgres recycle WAL we still need to replay after a restart.
@@ -302,6 +312,8 @@ func (s *WalStreamer) Stream(ctx context.Context, startLSN pglogrepl.LSN, handle
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-s.closeCh:
+			return nil
 		default:
 		}
 
@@ -383,11 +395,37 @@ func (s *WalStreamer) sendStandbyUpdate(ctx context.Context) error {
 }
 
 func (s *WalStreamer) Close() {
-	if s.replConn != nil {
-		_ = s.replConn.Close(context.Background())
-	}
-	if s.queryPool != nil {
-		s.queryPool.Close()
-	}
+	s.closeOnce.Do(func() {
+		close(s.closeCh)
+
+		// Set a short read deadline on the underlying TCP connection so
+		// ReceiveMessage (blocked inside pgconn) returns promptly.  This
+		// lets the Stream goroutine exit close replConn itself, avoiding
+		// the data race between Close and ReceiveMessage on shared PgConn
+		// state (a pgx library issue).
+		if conn := s.replConn.Conn(); conn != nil {
+			_ = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
+		}
+
+		// Stream owns replConn and closes it via its own defer.  Wait
+		// for it to finish before proceeding.
+		done := make(chan struct{})
+		go func() {
+			s.streamWg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+
+		// If Stream never ran, close replConn here.
+		if s.replConn != nil && !s.replConn.IsClosed() {
+			_ = s.replConn.Close(context.Background())
+		}
+		if s.queryPool != nil {
+			s.queryPool.Close()
+		}
+	})
 }
 
