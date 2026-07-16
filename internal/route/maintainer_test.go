@@ -3,6 +3,7 @@ package route
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -72,20 +73,39 @@ func (f *fakeSource) Start(ctx context.Context, from mirror.Checkpoint) (<-chan 
 
 // memStore is an in-memory mirror.CheckpointStore recording every Store call.
 type memStore struct {
+	mu       sync.Mutex
 	cp       mirror.Checkpoint
 	stored   []mirror.Checkpoint
 	storeErr error
 }
 
-func (m *memStore) Load(context.Context) (mirror.Checkpoint, error) { return m.cp, nil }
+func (m *memStore) Load(context.Context) (mirror.Checkpoint, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cp, nil
+}
 
 func (m *memStore) Store(_ context.Context, cp mirror.Checkpoint) error {
 	if m.storeErr != nil {
 		return m.storeErr
 	}
+	m.mu.Lock()
 	m.stored = append(m.stored, cp)
 	m.cp = cp
+	m.mu.Unlock()
 	return nil
+}
+
+func (m *memStore) storedLen() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.stored)
+}
+
+func (m *memStore) storedAt(i int) mirror.Checkpoint {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.stored[i]
 }
 
 func (m *memStore) Close() error { return nil }
@@ -293,10 +313,10 @@ func TestRun_AppliesEventsAndStoresCheckpointPerEvent(t *testing.T) {
 	}
 
 	deadline := time.After(5 * time.Second)
-	for len(st.stored) < 2 {
+	for st.storedLen() < 2 {
 		select {
 		case <-deadline:
-			t.Fatalf("stored %d checkpoints, want 2", len(st.stored))
+			t.Fatalf("stored %d checkpoints, want 2", st.storedLen())
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
@@ -304,8 +324,8 @@ func TestRun_AppliesEventsAndStoresCheckpointPerEvent(t *testing.T) {
 	// Events were applied in order: Prop_X was replaced by Prop_Y.
 	assertTopics(t, ix.Lookup("urn:sm:9", "Prop_X"))
 	assertTopics(t, ix.Lookup("urn:sm:9", "Prop_Y"), "ty")
-	if string(st.stored[0]) != "cp-1" || string(st.stored[1]) != "cp-2" {
-		t.Errorf("stored checkpoints = %q, want [cp-1 cp-2]", st.stored)
+	if string(st.storedAt(0)) != "cp-1" || string(st.storedAt(1)) != "cp-2" {
+		t.Errorf("stored checkpoints = [%s %s], want [cp-1 cp-2]", st.storedAt(0), st.storedAt(1))
 	}
 
 	cancel()

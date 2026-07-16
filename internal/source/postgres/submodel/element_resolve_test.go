@@ -448,12 +448,12 @@ func TestHandleTransaction_SubmodelTableChange_SkipsElementResolution(t *testing
 			t.Fatalf("handleTransaction returned error: %v", err)
 		}
 	}
-	if lastSent != pglogrepl.LSN(600) {
-		t.Errorf("lastSent = %s, want 600 (checkpoint-only item must advance)", lastSent)
-	}
 	// The goroutine must complete without error.
 	if err := <-done; err != nil {
 		t.Fatalf("handleTransaction returned error: %v", err)
+	}
+	if lastSent != pglogrepl.LSN(600) {
+		t.Errorf("lastSent = %s, want 600 (checkpoint-only item must advance)", lastSent)
 	}
 }
 
