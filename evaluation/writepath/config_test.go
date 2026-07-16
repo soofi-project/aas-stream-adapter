@@ -33,13 +33,16 @@ func TestLoadConfig_Defaults(t *testing.T) {
 
 func TestLoadConfig_AllOverridden(t *testing.T) {
 	cfg, err := LoadConfig(envMap(map[string]string{
-		"WRITEPATH_BASYX_URL":   "http://localhost:9999",
-		"WRITEPATH_CONFIG":      "mongo-c2b",
-		"WRITEPATH_CONCURRENCY": "1,5",
-		"WRITEPATH_OPS":         "200",
-		"WRITEPATH_WARMUP_OPS":  "50",
-		"WRITEPATH_WORKINGSET":  "5",
-		"WRITEPATH_OUT":         "out",
+		"WRITEPATH_BASYX_URL":              "http://localhost:9999",
+		"WRITEPATH_CONFIG":                 "mongo-c2b",
+		"WRITEPATH_CONCURRENCY":            "1,5",
+		"WRITEPATH_OPS":                    "200",
+		"WRITEPATH_WARMUP_OPS":             "50",
+		"WRITEPATH_WORKINGSET":             "5",
+		"WRITEPATH_OUT":                    "out",
+		"WRITEPATH_MONGODB_URI":            "mongodb://localhost:27017",
+		"WRITEPATH_POSTGRES_DSN":           "postgres://user:pass@localhost:5432/aas",
+		"WRITEPATH_PREIMAGE_RETENTION_SEC": "3600",
 	}))
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
@@ -51,6 +54,15 @@ func TestLoadConfig_AllOverridden(t *testing.T) {
 	if want := []int{1, 5}; !slices.Equal(cfg.Concurrency, want) {
 		t.Errorf("Concurrency = %v, want %v", cfg.Concurrency, want)
 	}
+	if cfg.MongoDBURI != "mongodb://localhost:27017" {
+		t.Errorf("MongoDBURI = %q, want mongodb://localhost:27017", cfg.MongoDBURI)
+	}
+	if cfg.PostgresDSN != "postgres://user:pass@localhost:5432/aas" {
+		t.Errorf("PostgresDSN = %q, want postgres://user:pass@localhost:5432/aas", cfg.PostgresDSN)
+	}
+	if cfg.PreImageRetentionSec != 3600 {
+		t.Errorf("PreImageRetentionSec = %d, want 3600", cfg.PreImageRetentionSec)
+	}
 }
 
 func TestLoadConfig_MalformedNumbersAreErrors(t *testing.T) {
@@ -60,6 +72,7 @@ func TestLoadConfig_MalformedNumbersAreErrors(t *testing.T) {
 		{"WRITEPATH_WORKINGSET": "0"},
 		{"WRITEPATH_CONCURRENCY": "1,zero"},
 		{"WRITEPATH_CONCURRENCY": "0"},
+		{"WRITEPATH_PREIMAGE_RETENTION_SEC": "not-a-number"},
 	} {
 		if _, err := LoadConfig(envMap(env)); err == nil {
 			t.Errorf("LoadConfig(%v): want error, got nil", env)

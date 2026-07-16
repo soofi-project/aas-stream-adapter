@@ -28,6 +28,15 @@ type Config struct {
 	// OutDir is where result JSONs land (WRITEPATH_OUT). The default is
 	// relative to the package directory, where `go test` runs.
 	OutDir string
+	// MongoDBURI is the MongoDB connection string for the amplification probe
+	// (WRITEPATH_MONGODB_URI). Empty = no MongoDB amplification collected.
+	MongoDBURI string
+	// PreImageRetentionSec is expireAfterSeconds set on the pre-image
+	// collection (WRITEPATH_PREIMAGE_RETENTION_SEC). Meaningful only for C2b.
+	PreImageRetentionSec int64
+	// PostgresDSN is the PostgreSQL connection string for the amplification
+	// probe (WRITEPATH_POSTGRES_DSN). Empty = no Postgres amplification.
+	PostgresDSN string
 }
 
 func envInt(getenv func(string) string, key string, def, minimum int) (int, error) {
@@ -69,6 +78,16 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if cfg.WorkingSet, err = envInt(getenv, "WRITEPATH_WORKINGSET", 100, 1); err != nil {
 		return Config{}, err
 	}
+	cfg.MongoDBURI = getenv("WRITEPATH_MONGODB_URI")
+	cfg.PostgresDSN = getenv("WRITEPATH_POSTGRES_DSN")
+	if raw := getenv("WRITEPATH_PREIMAGE_RETENTION_SEC"); raw != "" {
+		n, parseErr := strconv.ParseInt(raw, 10, 64)
+		if parseErr != nil {
+			return Config{}, fmt.Errorf("writepath: WRITEPATH_PREIMAGE_RETENTION_SEC=%q: %w", raw, parseErr)
+		}
+		cfg.PreImageRetentionSec = n
+	}
+
 	raw := getenv("WRITEPATH_CONCURRENCY")
 	if raw == "" {
 		raw = "1,2,5,10,20,50"

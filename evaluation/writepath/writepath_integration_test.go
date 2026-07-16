@@ -3,6 +3,8 @@
 package writepath
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"testing"
 	"time"
@@ -17,6 +19,12 @@ import (
 //	cd evaluation && WRITEPATH_CONFIG=mongo-c0-smoke WRITEPATH_OPS=200 \
 //	  WRITEPATH_WARMUP_OPS=50 WRITEPATH_CONCURRENCY=1,5 WRITEPATH_WORKINGSET=5 \
 //	  go test ./writepath/ -tags=integration -v
+//
+// When a WRITEPATH_MONGODB_URI or WRITEPATH_POSTGRES_DSN is set, the
+// corresponding amplification probe runs before and after the sweep to
+// collect DB-side counters (pre-image size for MongoDB, WAL bytes for
+// PostgreSQL) and attaches the result to the JSON output under the
+// "amplification" key (#127).
 func TestWritePathSweep(t *testing.T) {
 	cfg, err := LoadConfig(os.Getenv)
 	if err != nil {
@@ -24,6 +32,19 @@ func TestWritePathSweep(t *testing.T) {
 	}
 	if cfg.ConfigLabel == "" {
 		t.Skip("WRITEPATH_CONFIG unset — set it to the arm label (e.g. mongo-c2b) to sweep a running stack")
+	}
+
+	ctx := context.Background()
+	probe := newAmplificationProbe(cfg)
+	if probe != nil {
+		if err := probe.Before(ctx); err != nil {
+			t.Fatalf("amplification probe before: %v", err)
+		}
+		defer func() {
+			if cerr := probe.Close(ctx); cerr != nil {
+				t.Logf("amplification probe close: %v", cerr)
+			}
+		}()
 	}
 
 	api := matrix.NewBasyxAPI(cfg.BasyxURL)
@@ -41,7 +62,7 @@ func TestWritePathSweep(t *testing.T) {
 		t.Fatalf("sweep: %v", err)
 	}
 
-	path, err := WriteResult(cfg.OutDir, Result{
+	result := Result{
 		Config:     cfg.ConfigLabel,
 		Timestamp:  time.Now(),
 		Ops:        cfg.Ops,
@@ -49,11 +70,52 @@ func TestWritePathSweep(t *testing.T) {
 		WorkingSet: len(targets),
 		ShellCount: shellCount,
 		Cells:      cells,
-	})
+	}
+
+	if probe != nil {
+		var totalOps int
+		for _, c := range cells {
+			totalOps += c.Ops
+		}
+		amp, err := probe.After(ctx, totalOps, sweepDuration(cells))
+		if err != nil {
+			t.Fatalf("amplification probe after: %v", err)
+		}
+		ampMap, err := structToMap(amp)
+		if err != nil {
+			t.Fatalf("amplification marshal: %v", err)
+		}
+		result.Amplification = ampMap
+	}
+
+	path, err := WriteResult(cfg.OutDir, result)
 	if err != nil {
 		t.Fatalf("write result: %v", err)
 	}
 	t.Logf("result written: %s", path)
+}
+
+// sweepDuration returns the total wall-clock duration across all cells.
+func sweepDuration(cells []CellResult) time.Duration {
+	var total time.Duration
+	for _, c := range cells {
+		total += c.Duration
+	}
+	return total
+}
+
+// structToMap encodes v as JSON and decodes into map[string]any for storage
+// in Result.Amplification.
+func structToMap(v any) (map[string]any, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 // waitForStableShellCount is the readiness gate after auto-ingest: the shell
