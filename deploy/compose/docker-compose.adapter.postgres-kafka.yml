@@ -1,0 +1,96 @@
+# AAS Stream Adapter overlay — PostgreSQL -> Kafka.
+# Three adapter processes (aas / submodel / conceptdescription), each tailing a
+# BaSyx Go PostgreSQL table via logical WAL and mirroring to its own Kafka topic.
+# Checkpoints: shared compacted topic aas-stream-adapter.checkpoints, keyed by
+# source. Wired by `up.sh --source postgresql --sink kafka`. Single builder
+# (adapter-aas) + two image-only services: one binary differs only by
+# SOURCE_ENTITY/SINK_TOPIC. No SOURCE_MONGO_PRE_IMAGES — Postgres has no
+# change-stream pre-image concept.
+# AAS_REPO_URL / SM_REPO_URL point at the BaSyx Go environment (port 8082 in the
+# container network) so downstream consumers (e.g. the Neo4j Kafka Connect
+# knowledge-graph mirror) can resolve AAS API calls. The .env defaults target
+# the Java services; this overlay overrides them locally for the Go side.
+# depends_on aas-environment-go (service_started, no healthcheck available —
+# see stack-bringup-blocker.md) only narrows the race against basyx-config-go's
+# schema migration; CreatePublication still hard-fails and crash-loops if the
+# adapter wins the race. See adapter-overlay-schema-race.md.
+
+name: aas-stream-adapter
+
+services:
+
+  adapter-aas:
+    build: ../..
+    image: aas-stream-adapter:${ADAPTER_IMAGE_VERSION}
+    container_name: aas-adapter-aas
+    restart: unless-stopped
+    environment:
+      SOURCE_TYPE: postgresql
+      SOURCE_ENTITY: aas
+      SOURCE_URI: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB}?sslmode=disable
+      SINK_TYPE: kafka
+      SINK_URL: kafka:9092
+      SINK_TOPIC: aas-events
+      PAYLOAD_ENCODING: json
+      LOG_LEVEL: info
+      AAS_REPO_URL: http://aas-environment-go:8082
+      SM_REPO_URL: http://aas-environment-go:8082
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      aas-environment-go:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+  adapter-submodel:
+    image: aas-stream-adapter:${ADAPTER_IMAGE_VERSION}
+    container_name: aas-adapter-submodel
+    restart: unless-stopped
+    environment:
+      SOURCE_TYPE: postgresql
+      SOURCE_ENTITY: submodel
+      SOURCE_URI: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB}?sslmode=disable
+      SINK_TYPE: kafka
+      SINK_URL: kafka:9092
+      SINK_TOPIC: submodel-events
+      PAYLOAD_ENCODING: json
+      LOG_LEVEL: info
+      AAS_REPO_URL: http://aas-environment-go:8082
+      SM_REPO_URL: http://aas-environment-go:8082
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      aas-environment-go:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+  adapter-conceptdescription:
+    image: aas-stream-adapter:${ADAPTER_IMAGE_VERSION}
+    container_name: aas-adapter-conceptdescription
+    restart: unless-stopped
+    environment:
+      SOURCE_TYPE: postgresql
+      SOURCE_ENTITY: conceptdescription
+      SOURCE_URI: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB}?sslmode=disable
+      SINK_TYPE: kafka
+      SINK_URL: kafka:9092
+      SINK_TOPIC: conceptdescription-events
+      PAYLOAD_ENCODING: json
+      LOG_LEVEL: info
+      AAS_REPO_URL: http://aas-environment-go:8082
+      SM_REPO_URL: http://aas-environment-go:8082
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      aas-environment-go:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+    networks:
+      - aas-network
