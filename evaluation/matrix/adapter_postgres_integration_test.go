@@ -49,3 +49,40 @@ func TestAdapterPostgresAASSmoke(t *testing.T) {
 		t.Errorf("events with key %s = %d, want exactly 1\nstderr: %s", shellID, n, p.stderrForDiagnostics())
 	}
 }
+
+// TestAdapterPostgresConceptDescriptionSmoke proves the conceptdescription
+// leg of the topology works end-to-end. Task #109.
+func TestAdapterPostgresConceptDescriptionSmoke(t *testing.T) {
+	ctx := context.Background()
+	in := startPostgresInfra(ctx, t)
+
+	const (
+		topic   = "matrix-adapter-postgres-cd"
+		cpTopic = "matrix-adapter-postgres-cd-cp"
+	)
+	createKafkaTopic(t, in.brokers, topic)
+	createKafkaTopic(t, in.brokers, cpTopic)
+
+	bin := buildAdapter(ctx, t)
+	p := startPostgresAdapter(ctx, t, bin, in, "conceptdescription", topic, cpTopic)
+
+	api := NewBasyxAPI(in.basyxURL)
+
+	cdID := fmt.Sprintf("https://example.com/cd/matrix-cd-smoke-%d", time.Now().UnixNano())
+	eventually(t, 60*time.Second, func() error {
+		if p.hasExited() {
+			t.Fatalf("adapter exited before smoke completed\nstderr: %s", p.stderrForDiagnostics())
+		}
+		return api.CreateConceptDescription(map[string]any{
+			"modelType": "ConceptDescription",
+			"id":        cdID,
+			"idShort":   "MatrixCDSmoke",
+		})
+	})
+
+	findKafkaMsgByKey(ctx, t, in.brokers, topic, cdID, 30*time.Second)
+	msgs := drainKafkaMessages(ctx, in.brokers, topic, 1*time.Second)
+	if n := countKey(msgs, cdID); n != 1 {
+		t.Errorf("events with key %s = %d, want exactly 1\nstderr: %s", cdID, n, p.stderrForDiagnostics())
+	}
+}
