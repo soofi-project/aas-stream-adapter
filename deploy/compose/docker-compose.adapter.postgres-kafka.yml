@@ -10,6 +10,10 @@
 # container network) so downstream consumers (e.g. the Neo4j Kafka Connect
 # knowledge-graph mirror) can resolve AAS API calls. The .env defaults target
 # the Java services; this overlay overrides them locally for the Go side.
+# depends_on aas-environment-go (service_started, no healthcheck available —
+# see stack-bringup-blocker.md) only narrows the race against basyx-config-go's
+# schema migration; CreatePublication still hard-fails and crash-loops if the
+# adapter wins the race. See adapter-overlay-schema-race.md.
 
 name: aas-stream-adapter
 
@@ -34,6 +38,8 @@ services:
     depends_on:
       postgresql:
         condition: service_healthy
+      aas-environment-go:
+        condition: service_started
       kafka:
         condition: service_healthy
     networks:
@@ -57,6 +63,8 @@ services:
     depends_on:
       postgresql:
         condition: service_healthy
+      aas-environment-go:
+        condition: service_started
       kafka:
         condition: service_healthy
     networks:
@@ -80,6 +88,8 @@ services:
     depends_on:
       postgresql:
         condition: service_healthy
+      aas-environment-go:
+        condition: service_started
       kafka:
         condition: service_healthy
     networks:

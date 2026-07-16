@@ -56,6 +56,14 @@ Aliases are accepted by `--source` for convenience.
   `basyxconfigurationservice-go`, single `aasenvironment-go` service with
   integrated registries/discovery). Will move to *ready* once 1.0 final is
   released.
+- **Cold-start race in the `postgres-*` adapter overlays.** `aas-environment-go`
+  ships no usable healthcheck (distroless, no probe binary), so the adapter
+  containers can only `depends_on` its `service_started` state, not
+  "schema migration done". On a fresh `up`, the adapter can occasionally win
+  the race against `basyxconfigurationservice-go`'s schema migration and
+  crash on startup; `restart: unless-stopped` recovers it automatically once
+  the schema exists. See
+  `docs/knowledge/findings/postgresql/adapter-overlay-schema-race.md`.
 
 ## Sinks
 
@@ -159,7 +167,13 @@ profile — BaSyx ships no off-the-shelf Docker image for it (see story #53).
 Each source+sink combination has a dedicated overlay file that adds the three
 adapter services (one per AAS entity: `aas`, `submodel`, `conceptdescription`).
 The overlay services carry no `profiles:` key — they always start when the
-overlay is included. `up.sh` selects the right overlay automatically.
+overlay is included. `up.sh` selects the right overlay automatically. All
+overlay files define the same three container names, so only **one** overlay
+can ever be active per invocation: if you pass multiple `--source`/`--sink`
+flags, `up.sh` wires the first source+sink combo it finds (priority
+kafka > nats > mqtt > http per source, sources tried in the order given) and
+prints a note that the rest were skipped — rerun with a single `--source`/
+`--sink` to bring up another combo.
 
 | Source       | Sink  | Overlay file                                    | Status |
 |--------------|-------|-------------------------------------------------|--------|

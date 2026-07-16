@@ -6,6 +6,10 @@
 # (adapter-aas) + two image-only services: one binary differs only by
 # SOURCE_ENTITY/SINK_TOPIC. No SOURCE_MONGO_PRE_IMAGES — Postgres has no
 # change-stream pre-image concept.
+# depends_on aas-environment-go (service_started, no healthcheck available —
+# see stack-bringup-blocker.md) only narrows the race against basyx-config-go's
+# schema migration; CreatePublication still hard-fails and crash-loops if the
+# adapter wins the race. See adapter-overlay-schema-race.md.
 
 name: aas-stream-adapter
 
@@ -28,6 +32,8 @@ services:
     depends_on:
       postgresql:
         condition: service_healthy
+      aas-environment-go:
+        condition: service_started
       nats:
         condition: service_healthy
     networks:
@@ -49,6 +55,8 @@ services:
     depends_on:
       postgresql:
         condition: service_healthy
+      aas-environment-go:
+        condition: service_started
       nats:
         condition: service_healthy
     networks:
@@ -70,6 +78,8 @@ services:
     depends_on:
       postgresql:
         condition: service_healthy
+      aas-environment-go:
+        condition: service_started
       nats:
         condition: service_healthy
     networks:

@@ -122,6 +122,13 @@ COMPOSE_FILE_ADAPTER_POSTGRES_KAFKA="$SCRIPT_DIR/docker-compose.adapter.postgres
 COMPOSE_FILE_ADAPTER_POSTGRES_NATS="$SCRIPT_DIR/docker-compose.adapter.postgres-nats.yml"
 COMPOSE_FILE_ADAPTER_POSTGRES_MQTT="$SCRIPT_DIR/docker-compose.adapter.postgres-mqtt.yml"
 COMPOSE_FILE_ADAPTER_POSTGRES_HTTP="$SCRIPT_DIR/docker-compose.adapter.postgres-http.yml"
+# Only one adapter overlay can ever be wired per invocation (they all share
+# container names, see the Note printed below), so the first source+sink combo
+# that matches wins. `break 2` deliberately exits both the inner sink loop and
+# this outer source loop once a combo is found — that's what makes it a
+# "first match across sources and sinks" search rather than "first match per
+# source"; do not swap it for a plain `break`, that would just try to wire
+# a second, colliding overlay for the next source.
 ADAPTER_ACTIVATED=""
 for src in "${SOURCES[@]}"; do
   if [ "$src" = "aas-java-mongo" ]; then
@@ -205,13 +212,15 @@ echo "Starting aas-stream-adapter stack..."
 [ ${#SINKS[@]}   -gt 0 ] && echo "  Sinks:   ${SINKS[*]}"
 [ -n "$ADAPTER_ACTIVATED" ] && echo "  Adapter: adapter-${ADAPTER_ACTIVATED} (image tag @${ADAPTER_IMAGE_VERSION})"
 [ -n "$BRIDGE_ACTIVATED" ] && echo "  Bridge:  bridge-${BRIDGE_ACTIVATED} (image tag @${ADAPTER_IMAGE_VERSION})"
-# All three overlay files define the same container names (aas-adapter-aas etc.),
-# so only one overlay can be active per invocation. When multiple sinks are
-# requested, only the first matching combo is wired; run up.sh again for the
-# other sink.
-if [ -n "$ADAPTER_ACTIVATED" ] && [ ${#SINKS[@]} -gt 1 ]; then
-  echo "  Note: multiple sinks requested — only ${ADAPTER_ACTIVATED} adapter wired."
-  echo "        Run up.sh again with a single --sink to add another adapter."
+# All adapter overlay files (mongo-* AND postgres-*) define the same container
+# names (aas-adapter-aas etc.), so only one overlay can be active per
+# invocation. The src/sink matching loop above breaks out entirely on the
+# first match (across sources too — `break 2` from within a source's sink
+# loop exits the outer source loop as well), so only the first matching
+# source+sink combo is wired; run up.sh again for the other source or sink.
+if [ -n "$ADAPTER_ACTIVATED" ] && { [ ${#SINKS[@]} -gt 1 ] || [ ${#SOURCES[@]} -gt 1 ]; }; then
+  echo "  Note: multiple sources/sinks requested — only ${ADAPTER_ACTIVATED} adapter wired."
+  echo "        Run up.sh again with a single --source/--sink to add another adapter."
 fi
 echo ""
 
