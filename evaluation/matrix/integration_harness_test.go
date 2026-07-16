@@ -19,10 +19,13 @@ import (
 	"testing"
 	"time"
 
+	natsclient "github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 	"github.com/segmentio/kafka-go"
 	"github.com/testcontainers/testcontainers-go"
 	tckafka "github.com/testcontainers/testcontainers-go/modules/kafka"
 	tcmongo "github.com/testcontainers/testcontainers-go/modules/mongodb"
+	tcnats "github.com/testcontainers/testcontainers-go/modules/nats"
 	"github.com/testcontainers/testcontainers-go/network"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -134,6 +137,127 @@ func startInfra(ctx context.Context, t *testing.T) infra {
 		mongoHostURI: forceDirectConnection(t, rawURI),
 		brokers:      brokersJoined,
 		basyxURL:     fmt.Sprintf("http://%s:%s", host, port.Port()),
+	}
+}
+
+// startNATS boots a NATS server with JetStream enabled via testcontainers and
+// returns the connection URL. The container is terminated via t.Cleanup.
+func startNATS(ctx context.Context, t *testing.T) string {
+	t.Helper()
+	container, err := tcnats.Run(ctx, "nats:2.10")
+	if err != nil {
+		t.Fatalf("matrix: start nats: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := container.Terminate(context.Background()); err != nil {
+			t.Logf("matrix: terminate nats: %v", err)
+		}
+	})
+	url, err := container.ConnectionString(ctx)
+	if err != nil {
+		t.Fatalf("matrix: nats connection string: %v", err)
+	}
+	return url
+}
+
+// bridgeProc bundles a running bridge binary with its shutdown handle.
+type bridgeProc struct {
+	cmd     *exec.Cmd
+	mu      sync.Mutex
+	stderr  *bytes.Buffer
+	done    bool
+	exitErr error
+	cancel  context.CancelFunc
+	doneCh  chan error
+}
+
+// buildBridge compiles ../../cmd/bridge into a fresh temporary binary.
+func buildBridge(ctx context.Context, t *testing.T) string {
+	t.Helper()
+	repoRoot := repoRootDir(t)
+	bin := filepath.Join(t.TempDir(), "bridge")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/bridge")
+	cmd.Dir = repoRoot
+	var buildOut bytes.Buffer
+	cmd.Stdout = &buildOut
+	cmd.Stderr = &buildOut
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("matrix: build bridge: %v\n%s", err, buildOut.String())
+	}
+	return bin
+}
+
+// startBridge runs the bridge binary with env wired to point at the live infra.
+func startBridge(ctx context.Context, t *testing.T, bin string, mongoURI, natsURL, eventSubject, cpSubject string) *bridgeProc {
+	t.Helper()
+	runCtx, cancel := context.WithCancel(ctx)
+	cmd := exec.CommandContext(runCtx, bin)
+	cmd.Env = []string{
+		"SOURCE_TYPE=mongodb",
+		"SOURCE_ENTITY=submodel",
+		"SOURCE_URI=" + mongoURI,
+		"SOURCE_DATABASE=" + basyxDB,
+		"SOURCE_COLLECTION=" + basyxSMColl,
+		"SINK_TYPE=nats",
+		"SINK_URL=" + natsURL,
+		"SINK_TOPIC=" + eventSubject,
+		"CHECKPOINT_TYPE=nats",
+		"CHECKPOINT_TOPIC=" + cpSubject,
+		"PAYLOAD_ENCODING=json",
+		"INDEX_CHECKPOINT_PATH=" + filepath.Join(t.TempDir(), "bridge-index-cp"),
+		"LOG_LEVEL=info",
+	}
+	p := &bridgeProc{
+		cmd:    cmd,
+		stderr: &bytes.Buffer{},
+		cancel: cancel,
+		doneCh: make(chan error, 1),
+	}
+	cmd.Stderr = lockedWriter{buf: p.stderr, mu: &p.mu}
+	if err := cmd.Start(); err != nil {
+		cancel()
+		t.Fatalf("matrix: start bridge: %v", err)
+	}
+	t.Cleanup(p.stop)
+	go func() {
+		err := cmd.Wait()
+		p.mu.Lock()
+		p.done = true
+		p.exitErr = err
+		p.mu.Unlock()
+		p.doneCh <- err
+	}()
+	return p
+}
+
+func (p *bridgeProc) stop() {
+	p.cancel()
+	select {
+	case <-p.doneCh:
+	case <-time.After(15 * time.Second):
+	}
+}
+
+func (p *bridgeProc) hasExited() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.done
+}
+
+func (p *bridgeProc) stderrForDiagnostics() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := p.stderr.String()
+	switch {
+	case !p.done:
+		return out
+	case p.exitErr != nil:
+		return out + fmt.Sprintf("\n[bridge exited: %v]", p.exitErr)
+	default:
+		return out + "\n[bridge exited cleanly (status 0)]"
 	}
 }
 
@@ -540,3 +664,93 @@ type refKey struct {
 	Type  string
 	Value string
 }
+
+// -------- NATS helpers (bridge matrix cells) --------
+
+// streamForSubject derives the expected NATS stream name from a subject,
+// matching the logic in nats.defaultStream so helpers agree with the publisher.
+func streamForSubject(subject string) string {
+	return strings.ToUpper(strings.NewReplacer(".", "-").Replace(subject))
+}
+
+// tryFindNATSMessage returns the first JetStream message payload on subject,
+// or an error when the stream does not exist or no message arrives within
+// timeout. Non-fatal so it can drive an Eventually loop.
+func tryFindNATSMessage(url, subject string, timeout time.Duration) ([]byte, error) {
+	nc, err := natsclient.Connect(url)
+	if err != nil {
+		return nil, err
+	}
+	defer nc.Drain()
+
+	js, err := jetstream.New(nc)
+	if err != nil {
+		return nil, err
+	}
+
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		remaining := time.Until(deadline)
+		if remaining < 100*time.Millisecond {
+			break
+		}
+
+		lookupCtx, cancel := context.WithTimeout(context.Background(), min(remaining, 5*time.Second))
+		stream, err := js.StreamNameBySubject(lookupCtx, subject)
+		cancel()
+		if err != nil {
+			time.Sleep(500 * time.Millisecond)
+			continue
+		}
+
+		consCtx, cancel := context.WithTimeout(context.Background(), remaining)
+		cons, err := js.OrderedConsumer(consCtx, stream, jetstream.OrderedConsumerConfig{
+			FilterSubjects: []string{subject},
+		})
+		if err != nil {
+			cancel()
+			return nil, fmt.Errorf("ordered consumer on %q: %w", subject, err)
+		}
+		msg, err := cons.Next(jetstream.FetchMaxWait(remaining))
+		cancel()
+		if err == nil {
+			return msg.Data(), nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return nil, fmt.Errorf("no message on %q within %s", subject, timeout)
+}
+
+// countNATSMessages returns the number of messages in the stream covering
+// subject.  When the stream does not exist (no message has been published on
+// the subject yet) the count is zero — the caller does not need to distinguish
+// "0 messages" from "stream not created yet".
+func countNATSMessages(url, subject string) (uint64, error) {
+	nc, err := natsclient.Connect(url)
+	if err != nil {
+		return 0, err
+	}
+	defer nc.Drain()
+
+	js, err := jetstream.New(nc)
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	stream, err := js.StreamNameBySubject(ctx, subject)
+	if err != nil {
+		return 0, nil
+	}
+	s, err := js.Stream(ctx, stream)
+	if err != nil {
+		return 0, nil
+	}
+	info, err := s.Info(ctx)
+	if err != nil {
+		return 0, nil
+	}
+	return info.State.Msgs, nil
+}
+
