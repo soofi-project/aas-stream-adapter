@@ -92,7 +92,8 @@ func TestAdapterPostgresConceptDescriptionSmoke(t *testing.T) {
 // the passthrough adapter wired to PostgreSQL (BaSyx Go) -> Kafka. Task
 // #109; mirrors TestAdapterMongoMatrix (#108).
 //
-// Granularity for S1-S7, S9 matches MongoDB: traced against
+// Granularity for S1-S9 matches MongoDB (S8's changeType classification is the
+// one exception, documented below); traced against
 // internal/source/postgres/submodel/adapter.go's resolveTouchedRoots /
 // root_sme_id collapsing (docs/knowledge/findings/postgresql/element-aenderungen-root-row.md),
 // PostgreSQL collapses a commit's element changes to their top-level
@@ -222,7 +223,7 @@ func runAdapterPostgresScenario(ctx context.Context, t *testing.T, api *BasyxAPI
 	key := ids.SubmodelID + exp.keySuffix
 	wantCount := 1
 	if exp.keySuffix == "" && sc.ID != "S5" {
-		wantCount = 2 // S8: seed SmCreated + mutate SmUpdated, both bare-smID keyed
+		wantCount = 2 // S8: seed SmCreated + mutate SmDeleted, both bare-smID keyed
 	}
 	msg := pickNthEventByKey(ctx, t, in.brokers, eventTopic, key, wantCount, 30*time.Second)
 
