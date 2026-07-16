@@ -95,6 +95,33 @@ func TestCreateSubmodel_ConflictFallsBackToPut(t *testing.T) {
 	}
 }
 
+func TestCreateConceptDescription_PostSucceeds(t *testing.T) {
+	var gotMethod, gotPath string
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		json.NewDecoder(r.Body).Decode(&gotBody)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+
+	api := NewBasyxAPI(srv.URL)
+	cd := map[string]any{"modelType": "ConceptDescription", "id": "cd-1"}
+	if err := api.CreateConceptDescription(cd); err != nil {
+		t.Fatalf("CreateConceptDescription: %v", err)
+	}
+	if gotMethod != http.MethodPost {
+		t.Errorf("method = %q, want POST", gotMethod)
+	}
+	if gotPath != "/concept-descriptions" {
+		t.Errorf("path = %q, want /concept-descriptions", gotPath)
+	}
+	if gotBody["id"] != "cd-1" {
+		t.Errorf("body id = %v, want cd-1", gotBody["id"])
+	}
+}
+
 func TestGetElement_NestedDottedPath(t *testing.T) {
 	const smID = "sm-1"
 	encID := base64.URLEncoding.EncodeToString([]byte(smID))

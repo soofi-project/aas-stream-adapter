@@ -116,6 +116,12 @@ func (a *BasyxAPI) CreateSubmodel(submodel any) error {
 	return a.createOrUpsert("/submodels", submodel)
 }
 
+// CreateConceptDescription creates cd via POST /concept-descriptions,
+// upserting via PUT on 409.
+func (a *BasyxAPI) CreateConceptDescription(cd any) error {
+	return a.createOrUpsert("/concept-descriptions", cd)
+}
+
 // GetElement fetches the submodel element at the dotted path under
 // submodelID.
 func (a *BasyxAPI) GetElement(submodelID string, path ...string) (map[string]any, error) {
