@@ -41,14 +41,14 @@ func assembleAASMap(ctx context.Context, pool *pgxpool.Pool, aasID string) (map[
 }
 
 type aasRow struct {
-	IDShort                        *string
-	Category                       *string
-	DescriptionPayload             *string
-	DisplayNamePayload             *string
+	IDShort                          *string
+	Category                         *string
+	DescriptionPayload               *string
+	DisplayNamePayload               *string
 	AdministrativeInformationPayload *string
 	EmbeddedDataSpecificationPayload *string
-	ExtensionsPayload              *string
-	DerivedFromPayload             *string
+	ExtensionsPayload                *string
+	DerivedFromPayload               *string
 }
 
 func queryCoreAAS(ctx context.Context, pool *pgxpool.Pool, aasID string, root map[string]any) error {

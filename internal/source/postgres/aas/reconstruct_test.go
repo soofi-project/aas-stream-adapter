@@ -25,3 +25,37 @@ func TestKeyTypeName(t *testing.T) {
 		}
 	}
 }
+
+// id_short and category are optional per the AAS metamodel, so queryCoreAAS's
+// scan target for them must tolerate SQL NULL. A nil *string must not panic
+// or scan-error — it must read back as "" like an absent value, which is what
+// let a NULL id_short/category tear down the WAL stream on the first PATCH
+// before this was fixed (#109).
+func TestDeref(t *testing.T) {
+	if got := deref(nil); got != "" {
+		t.Errorf("deref(nil) = %q, want empty string", got)
+	}
+	s := "warehouse"
+	if got := deref(&s); got != "warehouse" {
+		t.Errorf("deref(&%q) = %q, want %q", s, got, s)
+	}
+}
+
+// setIfNotEmpty must omit the key entirely for a NULL/absent column (deref's
+// "" result) rather than writing an empty-string value into the JSON body —
+// the AAS SDK's Jsonable deserializer treats an empty idShort/category
+// differently from an absent one.
+func TestSetIfNotEmpty(t *testing.T) {
+	m := map[string]any{}
+	setIfNotEmpty(m, "idShort", deref(nil))
+	if _, present := m["idShort"]; present {
+		t.Errorf("setIfNotEmpty wrote key %q for a NULL column, want omitted", "idShort")
+	}
+
+	setIfNotEmpty(m, "category", deref(ptrString("Sensor")))
+	if got := m["category"]; got != "Sensor" {
+		t.Errorf("category = %v, want %q", got, "Sensor")
+	}
+}
+
+func ptrString(s string) *string { return &s }
