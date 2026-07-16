@@ -36,20 +36,22 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 	tp, _ := pub.(TopicPublisher)
 
 	for it := range items {
-		routed, err := router.Route(ctx, it.Event)
-		if err != nil {
-			return err
-		}
-		for _, out := range routed {
-			pubCtx, cancel := context.WithTimeout(ctx, defaultPublishTimeout)
-			if out.Topic != "" && tp != nil {
-				err = tp.PublishTo(pubCtx, out.Topic, out.Event)
-			} else {
-				err = pub.Publish(pubCtx, out.Event)
-			}
-			cancel()
+		if !it.CheckpointOnly {
+			routed, err := router.Route(ctx, it.Event)
 			if err != nil {
 				return err
+			}
+			for _, out := range routed {
+				pubCtx, cancel := context.WithTimeout(ctx, defaultPublishTimeout)
+				if out.Topic != "" && tp != nil {
+					err = tp.PublishTo(pubCtx, out.Topic, out.Event)
+				} else {
+					err = pub.Publish(pubCtx, out.Event)
+				}
+				cancel()
+				if err != nil {
+					return err
+				}
 			}
 		}
 		if err := store.Store(ctx, it.Checkpoint); err != nil {

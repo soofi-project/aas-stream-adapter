@@ -41,9 +41,18 @@ type Checkpoint []byte
 // AFTER it. Because the checkpoint marks the position after the event and a
 // source resumes BEHIND a checkpoint, a successfully stored checkpoint never
 // causes its own event to be replayed.
+//
+// When CheckpointOnly is true the item carries no Event — it exists solely to
+// advance the durable checkpoint for a change that mapped to zero outgoing
+// events (e.g. a no-op write or an unmapped operation). Run skips routing and
+// publishing for such items and goes straight to Store.
 type StreamItem struct {
 	Event      event.Event
 	Checkpoint Checkpoint
+
+	// CheckpointOnly indicates this item exists only to persist the checkpoint;
+	// Event is the zero value and must not be routed or published.
+	CheckpointOnly bool
 }
 
 // SourceAdapter watches an AAS backend database for changes and emits

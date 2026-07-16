@@ -262,6 +262,25 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			continue
 		}
 
+		resumeToken := stream.ResumeToken()
+
+		// A change that maps to zero events gets a checkpoint-only item so the
+		// durable checkpoint advances even when there is nothing to publish
+		// (no-op diff, drop/invalidate, etc. — #129).
+		if len(events) == 0 {
+			item := mirror.StreamItem{
+				Checkpoint:     mirror.Checkpoint(resumeToken),
+				CheckpointOnly: true,
+			}
+			select {
+			case ch <- item:
+			case <-ctx.Done():
+				return
+			}
+			prevToken = mirror.Checkpoint(resumeToken)
+			continue
+		}
+
 		// The pipeline stores the checkpoint after every published item, so
 		// only the LAST event of a multi-event expansion may carry this
 		// change's resume token — if every item carried it, a crash between
@@ -269,7 +288,6 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 		// events. Non-final items carry the previous token instead, so a
 		// crash mid-expansion re-emits the whole change on resume
 		// (at-least-once, #86; same pattern as the postgres adapter).
-		resumeToken := stream.ResumeToken()
 		for i, ev := range events {
 			cp := mirror.Checkpoint(resumeToken)
 			if i < len(events)-1 {
