@@ -214,7 +214,12 @@ func (a *Adapter) handleDelete(c cdc.Change, ts time.Time) event.Event {
 }
 
 func newMinimalAAS(id string) aastypes.IAssetAdministrationShell {
-	return aastypes.NewAssetAdministrationShell(id, nil)
+	// AssetInformation is a required field of AssetAdministrationShell (not
+	// optional per the metamodel); passing nil here builds a shell the SDK's
+	// own jsonization package cannot serialise (it panics dereferencing the
+	// nil interface), so this fallback path — used when the post-write read
+	// fails — must still supply a minimal-but-valid one.
+	return aastypes.NewAssetAdministrationShell(id, aastypes.NewAssetInformation(aastypes.AssetKindInstance))
 }
 
 func (a *Adapter) Close() error {

@@ -41,14 +41,14 @@ func assembleAASMap(ctx context.Context, pool *pgxpool.Pool, aasID string) (map[
 }
 
 type aasRow struct {
-	IDShort                        string
-	Category                       string
-	DescriptionPayload             *string
-	DisplayNamePayload             *string
+	IDShort                          *string
+	Category                         *string
+	DescriptionPayload               *string
+	DisplayNamePayload               *string
 	AdministrativeInformationPayload *string
 	EmbeddedDataSpecificationPayload *string
-	ExtensionsPayload              *string
-	DerivedFromPayload             *string
+	ExtensionsPayload                *string
+	DerivedFromPayload               *string
 }
 
 func queryCoreAAS(ctx context.Context, pool *pgxpool.Pool, aasID string, root map[string]any) error {
@@ -76,8 +76,8 @@ func queryCoreAAS(ctx context.Context, pool *pgxpool.Pool, aasID string, root ma
 		return fmt.Errorf("query core aas: %w", err)
 	}
 
-	setIfNotEmpty(root, "idShort", r.IDShort)
-	setIfNotEmpty(root, "category", r.Category)
+	setIfNotEmpty(root, "idShort", deref(r.IDShort))
+	setIfNotEmpty(root, "category", deref(r.Category))
 	setJSONBIfSet(root, "description", r.DescriptionPayload)
 	setJSONBIfSet(root, "displayName", r.DisplayNamePayload)
 	setJSONBIfSet(root, "administrativeInformation", r.AdministrativeInformationPayload)
@@ -194,6 +194,18 @@ func setIfNotEmpty(m map[string]any, key, val string) {
 	if val != "" {
 		m[key] = val
 	}
+}
+
+// deref reads an optional text column, mapping SQL NULL to "". id_short and
+// category are optional per the AAS metamodel, so the query can legitimately
+// return SQL NULL for either — a NULL is treated the same as absent, not as
+// an error. Mirrors internal/source/postgres/submodel/reconstruct.go's helper
+// of the same name and contract.
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 func setJSONBIfSet(m map[string]any, key string, payload *string) {
