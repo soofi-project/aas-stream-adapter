@@ -94,8 +94,9 @@ collisions (Java `8xxx`, Go `809x`, infra `27017/5432`).
 | `kafka`             | Kafka                    | 9093  | AKHQ → http://localhost:8086                      |
 | `http`†             | http-echo (receiver)     | 8089  | logs POSTs → `docker logs -f aas-http-echo`       |
 
-† `http-echo` is part of the `mongo-http` adapter overlay, not a standalone
-broker profile — it starts with `--source mongo --sink http`.
+† `http-echo` is part of the `mongo-http` and `postgres-http` adapter overlays,
+not a standalone broker profile — it starts with `--source mongo --sink http` or
+`--source postgresql --sink http`.
 
 ### Web UIs
 
@@ -166,6 +167,10 @@ overlay is included. `up.sh` selects the right overlay automatically.
 | `aas-java-mongo` | `kafka` | `docker-compose.adapter.mongo-kafka.yml`  | ready  |
 | `aas-java-mongo` | `mqtt`  | `docker-compose.adapter.mongo-mqtt.yml`   | ready  |
 | `aas-java-mongo` | `http`  | `docker-compose.adapter.mongo-http.yml`   | ready  |
+| `aas-go-postgres` | `nats`  | `docker-compose.adapter.postgres-nats.yml`  | preview |
+| `aas-go-postgres` | `kafka` | `docker-compose.adapter.postgres-kafka.yml` | preview |
+| `aas-go-postgres` | `mqtt`  | `docker-compose.adapter.postgres-mqtt.yml`  | preview |
+| `aas-go-postgres` | `http`  | `docker-compose.adapter.postgres-http.yml`  | preview |
 
 The **bridge** overlay (`docker-compose.bridge.mongo-nats.yml`, see
 [Bridge](#bridge-basiceventelement-driven)) is additive: it defines its own
@@ -180,11 +185,11 @@ Adapter environment variables (set in the overlay files):
 
 | Variable           | Description                                      |
 |--------------------|--------------------------------------------------|
-| `SOURCE_TYPE`      | Source backend: `mongodb`                        |
+| `SOURCE_TYPE`      | Source backend: `mongodb` or `postgresql`        |
 | `SOURCE_ENTITY`    | AAS entity type: `aas`, `submodel`, `conceptdescription` |
-| `SOURCE_URI`       | MongoDB connection URI (from `.env`)             |
-| `SOURCE_COLLECTION` | Override the watched MongoDB collection name. Defaults to `<entity>-repo` for `aas`/`submodel`/`conceptdescription`. Set to `submodel-service` when deploying against the standalone BaSyx `submodel-service` instead of the AAS Environment. |
-| `SOURCE_MONGO_PRE_IMAGES` | Change-stream pre-image state to assert on the watched collection: `on` (default) or `off`. Applied at startup in both directions — `off` actively clears the option (it persists on the collection, so a previous `on` run would otherwise keep the database writing a pre-image on every update). `off` degrades the `aas`/`submodel` adapters to whole-entity events instead of differential ones (mongodb only; no effect on `conceptdescription`, which has no differential expansion). Intended for the write-path evaluation, which measures what pre-image capture costs the AAS service's own writes — leave it `on` in normal deployments. |
+| `SOURCE_URI`       | MongoDB connection URI (mongodb) or PostgreSQL query DSN (postgresql) — both from `.env` |
+| `SOURCE_COLLECTION` | Override the watched MongoDB collection name. Defaults to `<entity>-repo` for `aas`/`submodel`/`conceptdescription`. Set to `submodel-service` when deploying against the standalone BaSyx `submodel-service` instead of the AAS Environment. MongoDB only — no effect on the PostgreSQL adapters. |
+| `SOURCE_MONGO_PRE_IMAGES` | Change-stream pre-image state to assert on the watched collection: `on` (default) or `off`. Applied at startup in both directions — `off` actively clears the option (it persists on the collection, so a previous `on` run would otherwise keep the database writing a pre-image on every update). `off` degrades the `aas`/`submodel` adapters to whole-entity events instead of differential ones (mongodb only; silently ignored when `SOURCE_TYPE=postgresql`, which has no pre-image concept). Intended for the write-path evaluation, which measures what pre-image capture costs the AAS service's own writes — leave it `on` in normal deployments. |
 | `SINK_TYPE`        | Sink backend: `nats`, `mqtt`, `kafka`, `http`    |
 | `SINK_URL`         | Broker URL (e.g. `nats://nats:4222`) or, for `http`, the target endpoint (e.g. `http://http-echo:8080`) |
 | `SINK_TOPIC`       | Target topic / subject (ignored by `http`)       |
@@ -280,6 +285,34 @@ docker compose \
   -f docker-compose.yml \
   -f docker-compose.adapter.mongo-http.yml \
   --profile aas-java-mongo \
+  up -d
+
+# PostgreSQL + BaSyx Go Components → NATS (with adapter)
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.adapter.postgres-nats.yml \
+  --profile aas-go-postgres --profile nats \
+  up -d
+
+# PostgreSQL + BaSyx Go Components → Kafka (with adapter)
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.adapter.postgres-kafka.yml \
+  --profile aas-go-postgres --profile kafka \
+  up -d
+
+# PostgreSQL + BaSyx Go Components → MQTT (with adapter)
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.adapter.postgres-mqtt.yml \
+  --profile aas-go-postgres --profile mqtt \
+  up -d
+
+# PostgreSQL + BaSyx Go Components → HTTP REST (eventing; bundles the http-echo receiver)
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.adapter.postgres-http.yml \
+  --profile aas-go-postgres \
   up -d
 
 # Infrastructure only (no adapter)

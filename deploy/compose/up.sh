@@ -82,7 +82,7 @@ while [ $# -gt 0 ]; do
       shift
       [ $# -gt 0 ] || { echo "Error: --sink requires an argument" >&2; usage; }
       resolved="$(resolve_sink "$1")" || {
-        echo "Error: unknown sink '$1'. Valid: nats, mqtt, kafka" >&2
+        echo "Error: unknown sink '$1'. Valid: nats, mqtt, kafka, http" >&2
         exit 1
       }
       SINKS+=("$resolved")
@@ -118,6 +118,10 @@ COMPOSE_FILE_ADAPTER_KAFKA="$SCRIPT_DIR/docker-compose.adapter.mongo-kafka.yml"
 COMPOSE_FILE_ADAPTER_NATS="$SCRIPT_DIR/docker-compose.adapter.mongo-nats.yml"
 COMPOSE_FILE_ADAPTER_MQTT="$SCRIPT_DIR/docker-compose.adapter.mongo-mqtt.yml"
 COMPOSE_FILE_ADAPTER_HTTP="$SCRIPT_DIR/docker-compose.adapter.mongo-http.yml"
+COMPOSE_FILE_ADAPTER_POSTGRES_KAFKA="$SCRIPT_DIR/docker-compose.adapter.postgres-kafka.yml"
+COMPOSE_FILE_ADAPTER_POSTGRES_NATS="$SCRIPT_DIR/docker-compose.adapter.postgres-nats.yml"
+COMPOSE_FILE_ADAPTER_POSTGRES_MQTT="$SCRIPT_DIR/docker-compose.adapter.postgres-mqtt.yml"
+COMPOSE_FILE_ADAPTER_POSTGRES_HTTP="$SCRIPT_DIR/docker-compose.adapter.postgres-http.yml"
 ADAPTER_ACTIVATED=""
 for src in "${SOURCES[@]}"; do
   if [ "$src" = "aas-java-mongo" ]; then
@@ -146,6 +150,36 @@ for src in "${SOURCES[@]}"; do
       if [ "$snk" = "http" ]; then
         COMPOSE_FILES+=(-f "$COMPOSE_FILE_ADAPTER_HTTP")
         ADAPTER_ACTIVATED="mongo-http"
+        break 2
+      fi
+    done
+  fi
+  if [ "$src" = "aas-go-postgres" ]; then
+    for snk in "${SINKS[@]}"; do
+      if [ "$snk" = "kafka" ]; then
+        COMPOSE_FILES+=(-f "$COMPOSE_FILE_ADAPTER_POSTGRES_KAFKA")
+        ADAPTER_ACTIVATED="postgres-kafka"
+        break 2
+      fi
+    done
+    for snk in "${SINKS[@]}"; do
+      if [ "$snk" = "nats" ]; then
+        COMPOSE_FILES+=(-f "$COMPOSE_FILE_ADAPTER_POSTGRES_NATS")
+        ADAPTER_ACTIVATED="postgres-nats"
+        break 2
+      fi
+    done
+    for snk in "${SINKS[@]}"; do
+      if [ "$snk" = "mqtt" ]; then
+        COMPOSE_FILES+=(-f "$COMPOSE_FILE_ADAPTER_POSTGRES_MQTT")
+        ADAPTER_ACTIVATED="postgres-mqtt"
+        break 2
+      fi
+    done
+    for snk in "${SINKS[@]}"; do
+      if [ "$snk" = "http" ]; then
+        COMPOSE_FILES+=(-f "$COMPOSE_FILE_ADAPTER_POSTGRES_HTTP")
+        ADAPTER_ACTIVATED="postgres-http"
         break 2
       fi
     done
@@ -261,6 +295,34 @@ if [ "$ADAPTER_ACTIVATED" = "mongo-mqtt" ]; then
 fi
 if [ "$ADAPTER_ACTIVATED" = "mongo-http" ]; then
   echo "  [AAS Stream Adapter: MongoDB -> HTTP REST (eventing, fire-and-forget)]"
+  echo "    adapter-aas / -submodel / -conceptdescription  ->  POST http://http-echo:8080"
+  echo "    http-echo receiver (logs POSTs): http://localhost:8089"
+  echo "                                     docker logs -f aas-http-echo"
+  echo "    no checkpoints:             eventing sink, live tail on restart"
+fi
+if [ "$ADAPTER_ACTIVATED" = "postgres-kafka" ]; then
+  echo "  [AAS Stream Adapter: PostgreSQL -> Kafka]"
+  echo "    adapter-aas:                topic aas-events"
+  echo "    adapter-submodel:           topic submodel-events"
+  echo "    adapter-conceptdescription: topic conceptdescription-events"
+  echo "    checkpoint topic:           aas-stream-adapter.checkpoints (shared)"
+fi
+if [ "$ADAPTER_ACTIVATED" = "postgres-nats" ]; then
+  echo "  [AAS Stream Adapter: PostgreSQL -> NATS]"
+  echo "    adapter-aas:                subject aas-events"
+  echo "    adapter-submodel:           subject submodel-events"
+  echo "    adapter-conceptdescription: subject conceptdescription-events"
+  echo "    checkpoint KV bucket:       aas-stream-adapter-checkpoints (shared)"
+fi
+if [ "$ADAPTER_ACTIVATED" = "postgres-mqtt" ]; then
+  echo "  [AAS Stream Adapter: PostgreSQL -> MQTT]"
+  echo "    adapter-aas:                topic aas-events"
+  echo "    adapter-submodel:           topic submodel-events"
+  echo "    adapter-conceptdescription: topic conceptdescription-events"
+  echo "    checkpoint prefix:          aas-stream-adapter/checkpoints (retained, shared)"
+fi
+if [ "$ADAPTER_ACTIVATED" = "postgres-http" ]; then
+  echo "  [AAS Stream Adapter: PostgreSQL -> HTTP REST (eventing, fire-and-forget)]"
   echo "    adapter-aas / -submodel / -conceptdescription  ->  POST http://http-echo:8080"
   echo "    http-echo receiver (logs POSTs): http://localhost:8089"
   echo "                                     docker logs -f aas-http-echo"
