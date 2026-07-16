@@ -14,6 +14,16 @@ const (
 	R5Unregistered    RegistrationLevel = "R5"
 )
 
+// RegistrationLevelOrder is the canonical iteration order for registration
+// levels, used by the bridge-matrix assertion loop.
+var RegistrationLevelOrder = []RegistrationLevel{
+	R1ExactElement,
+	R2DeepPath,
+	R3ParentContainer,
+	R4WholeSubmodel,
+	R5Unregistered,
+}
+
 // MatchKind describes how an observed event's path relates to the
 // registration's observed path.
 type MatchKind string
