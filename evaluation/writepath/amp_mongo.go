@@ -50,7 +50,7 @@ func (m *mongoProbe) Before(ctx context.Context) error {
 	defer cancel()
 	if err := c.Ping(pingCtx, readpref.Primary()); err != nil {
 		_ = c.Disconnect(ctx)
-		return fmt.Errorf("mongo ping %s: %w", m.uri, err)
+		return fmt.Errorf("mongo ping %s: %w", redactDSN(m.uri), err)
 	}
 	s, err := readPreimageSample(ctx, c)
 	if err != nil {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,7 +33,7 @@ func (p *postgresProbe) Before(ctx context.Context) error {
 	defer cancel()
 	c, err := pgx.Connect(connCtx, p.dsn)
 	if err != nil {
-		return fmt.Errorf("pg connect %s: %w", p.dsn, err)
+		return fmt.Errorf("pg connect %s: %w", redactDSN(p.dsn), err)
 	}
 	p.conn = c
 	s, err := readPGSample(ctx, c)
@@ -55,6 +57,31 @@ func (p *postgresProbe) After(ctx context.Context, writeOps int, sweep time.Dura
 		SweepSec: sweep.Seconds(),
 		Postgres: ptr(postgresReport(p.before, s, writeOps)),
 	}, nil
+}
+
+// redactDSN strips userinfo (and, for keyword-style DSNs, any password=...
+// component) so a connection string can be logged without leaking credentials.
+// A DSN that can't be parsed as a URL is treated as keyword-style, where the
+// only credential-bearing bit is a password=... key.
+func redactDSN(dsn string) string {
+	if u, err := url.Parse(dsn); err == nil && u.Host != "" {
+		u.User = nil
+		return u.Redacted()
+	}
+	return redactKeywordPassword(dsn)
+}
+
+// redactKeywordPassword replaces the value of a "password=..." key in a
+// libpq keyword/value connection string ("host=... password=secret ...")
+// with a placeholder, leaving every other field intact.
+func redactKeywordPassword(dsn string) string {
+	fields := strings.Fields(dsn)
+	for i, f := range fields {
+		if k, _, ok := strings.Cut(f, "="); ok && strings.EqualFold(k, "password") {
+			fields[i] = "password=***"
+		}
+	}
+	return strings.Join(fields, " ")
 }
 
 func (p *postgresProbe) Close(ctx context.Context) error {

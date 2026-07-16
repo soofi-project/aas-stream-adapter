@@ -1,6 +1,9 @@
 package writepath
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestMongoReport_C2b_ComputesRates(t *testing.T) {
 	before := mongoSample{count: 10, sizeBytes: 1000, sizeKnown: true}
@@ -101,5 +104,35 @@ func TestPostgresReport_ZeroWriteOpsAvoidsDivision(t *testing.T) {
 
 	if r.WALBytesPerWrite != 0 {
 		t.Errorf("WALBytesPerWrite = %v, want 0 when writeOps is 0", r.WALBytesPerWrite)
+	}
+}
+
+func TestRedactDSN_URLStyleHidesPassword(t *testing.T) {
+	got := redactDSN("postgres://user:s3cr3t@localhost:5432/aas")
+	if strings.Contains(got, "s3cr3t") {
+		t.Errorf("redactDSN(%q) = %q, still contains the password", "postgres://user:...@...", got)
+	}
+	if !strings.Contains(got, "localhost:5432") || !strings.Contains(got, "/aas") {
+		t.Errorf("redactDSN(...) = %q, want host and path preserved", got)
+	}
+}
+
+func TestRedactDSN_MongoURIHidesPassword(t *testing.T) {
+	got := redactDSN("mongodb://user:s3cr3t@localhost:27017")
+	if strings.Contains(got, "s3cr3t") {
+		t.Errorf("redactDSN(mongo uri) = %q, still contains the password", got)
+	}
+	if !strings.Contains(got, "localhost:27017") {
+		t.Errorf("redactDSN(mongo uri) = %q, want host preserved", got)
+	}
+}
+
+func TestRedactDSN_KeywordStyleHidesPassword(t *testing.T) {
+	got := redactDSN("host=localhost port=5432 user=aas password=s3cr3t dbname=aas")
+	if strings.Contains(got, "s3cr3t") {
+		t.Errorf("redactDSN(keyword dsn) = %q, still contains the password", got)
+	}
+	if !strings.Contains(got, "host=localhost") || !strings.Contains(got, "dbname=aas") {
+		t.Errorf("redactDSN(keyword dsn) = %q, want other fields preserved", got)
 	}
 }
