@@ -177,6 +177,31 @@ func TestPassthroughRouterReturnsEventUnchanged(t *testing.T) {
 	}
 }
 
+// A checkpoint-only item advances the checkpoint without routing or publishing.
+func TestRunCheckpointOnlyItemAdvancesCheckpointWithoutPublishing(t *testing.T) {
+	src := &scriptedSource{items: []StreamItem{
+		{Checkpoint: Checkpoint("cp-1"), CheckpointOnly: true},
+		{Event: ev("AAS_CREATED"), Checkpoint: Checkpoint("cp-2")},
+		{Checkpoint: Checkpoint("cp-3"), CheckpointOnly: true},
+	}}
+	pub := &recordingPublisher{}
+	store := &memStore{}
+
+	if err := Run(context.Background(), src, PassthroughRouter{}, pub, store); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
+	}
+
+	// Only the non-checkpoint-only item should be published.
+	if got := changeTypes(pub.published); !equalStrings(got, []string{"AAS_CREATED"}) {
+		t.Errorf("published = %v, want [AAS_CREATED]", got)
+	}
+	// All three items advance the checkpoint.
+	wantCps := []string{"cp-1", "cp-2", "cp-3"}
+	if got := cpStrings(store.stored); !equalStrings(got, wantCps) {
+		t.Errorf("stored checkpoints = %v, want %v", got, wantCps)
+	}
+}
+
 // droppingRouter drops every event (a selective router with no matching
 // subscription, cf. the BasicEventElementRouter in #98).
 type droppingRouter struct{}

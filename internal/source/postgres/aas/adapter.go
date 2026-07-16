@@ -148,6 +148,19 @@ func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan
 		break
 	}
 	if ev == nil {
+		// No event produced for this transaction — emit a checkpoint-only
+		// item so the durable checkpoint advances (#129).
+		item := mirror.StreamItem{
+			Checkpoint:     cdc.LSNToCheckpoint(tg.CommitLSN),
+			CheckpointOnly: true,
+		}
+		select {
+		case ch <- item:
+			a.streamer.ConfirmLSN(*lastSent)
+			*lastSent = tg.CommitLSN
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 		return nil
 	}
 

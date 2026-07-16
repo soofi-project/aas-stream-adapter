@@ -420,9 +420,11 @@ func TestHandleTransaction_SubmodelTableChange_SkipsElementResolution(t *testing
 	// "submodel" table — this must take the existing root-table branch (which
 	// finds nothing and returns nil) rather than falling through to element
 	// resolution, and must not resolve anything (the query seams would fail
-	// the test).
+	// the test). A checkpoint-only item is emitted to advance the durable
+	// checkpoint (#129).
 	tg := cdc.TxGroup{
-		Tables: map[string]bool{"submodel": true, "submodel_element": true},
+		CommitLSN: pglogrepl.LSN(600),
+		Tables:    map[string]bool{"submodel": true, "submodel_element": true},
 		Changes: []cdc.Change{
 			change("submodel_element", cdc.Insert, map[string]string{"id": "1"}),
 		},
@@ -438,11 +440,20 @@ func TestHandleTransaction_SubmodelTableChange_SkipsElementResolution(t *testing
 
 	select {
 	case item := <-ch:
-		t.Fatalf("unexpected item sent: %+v", item)
+		if !item.CheckpointOnly {
+			t.Fatalf("expected checkpoint-only item, got %+v", item)
+		}
 	case err := <-done:
 		if err != nil {
 			t.Fatalf("handleTransaction returned error: %v", err)
 		}
+	}
+	if lastSent != pglogrepl.LSN(600) {
+		t.Errorf("lastSent = %s, want 600 (checkpoint-only item must advance)", lastSent)
+	}
+	// The goroutine must complete without error.
+	if err := <-done; err != nil {
+		t.Fatalf("handleTransaction returned error: %v", err)
 	}
 }
 
@@ -655,9 +666,9 @@ func TestHandleElementChanges_ReadFailureAbortsAndReplays(t *testing.T) {
 }
 
 // A commit whose changes resolve to no root element (e.g. only unmonitored
-// tables, or only pre-FULL backlog that can't be resolved) emits nothing and
-// advances no checkpoint — the next commit catches the position up.
-func TestHandleElementChanges_NoResolvableRootsEmitsNothing(t *testing.T) {
+// tables) emits a checkpoint-only item so the durable checkpoint advances
+// (#129).
+func TestHandleElementChanges_NoResolvableRootsEmitsCheckpointOnly(t *testing.T) {
 	a := newTestAdapter(t)
 	tg := cdc.TxGroup{
 		CommitLSN: pglogrepl.LSN(600),
@@ -674,10 +685,13 @@ func TestHandleElementChanges_NoResolvableRootsEmitsNothing(t *testing.T) {
 	}
 	select {
 	case item := <-ch:
-		t.Fatalf("expected no item, got %+v", item)
+		if !item.CheckpointOnly {
+			t.Fatalf("expected checkpoint-only item, got %+v", item)
+		}
 	default:
+		t.Fatal("expected a checkpoint-only item, got nothing")
 	}
-	if lastSent != pglogrepl.LSN(500) {
-		t.Errorf("lastSent = %s, want 500 (unchanged)", lastSent)
+	if lastSent != pglogrepl.LSN(600) {
+		t.Errorf("lastSent = %s, want 600 (checkpoint-only item must advance)", lastSent)
 	}
 }

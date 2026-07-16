@@ -245,6 +245,19 @@ func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan
 		break
 	}
 	if ev == nil {
+		// No event produced for this transaction — emit a checkpoint-only
+		// item so the durable checkpoint advances (#129).
+		item := mirror.StreamItem{
+			Checkpoint:     cdc.LSNToCheckpoint(tg.CommitLSN),
+			CheckpointOnly: true,
+		}
+		select {
+		case ch <- item:
+			a.streamer.ConfirmLSN(*lastSent)
+			*lastSent = tg.CommitLSN
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 		return nil
 	}
 
@@ -354,6 +367,25 @@ func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch c
 			return err
 		}
 		events = append(events, ev)
+	}
+
+	// A transaction touching only element tables may still produce zero events
+	// (e.g. a write to an unrelated SubmodelElement variant that resolveTouchedRoots
+	// does not track) — emit a checkpoint-only item so the durable checkpoint
+	// advances (#129).
+	if len(events) == 0 {
+		item := mirror.StreamItem{
+			Checkpoint:     cdc.LSNToCheckpoint(tg.CommitLSN),
+			CheckpointOnly: true,
+		}
+		select {
+		case ch <- item:
+			a.streamer.ConfirmLSN(*lastSent)
+			*lastSent = tg.CommitLSN
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		return nil
 	}
 
 	// All events of this commit become distinct StreamItems, but only the LAST
