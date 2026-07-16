@@ -37,9 +37,9 @@ type MongoAmp struct {
 	PreimageCountDelta  int64 `json:"preimage_count_delta"`
 	// SizeBytesDelta is the uncompressed BSON byte cost of the before-images
 	// written during the sweep (collStats "size").
-	SizeBytesBefore int64 `json:"size_bytes_before"`
-	SizeBytesAfter  int64 `json:"size_bytes_after"`
-	SizeBytesDelta  int64 `json:"size_bytes_delta"`
+	SizeBytesBefore int64   `json:"size_bytes_before"`
+	SizeBytesAfter  int64   `json:"size_bytes_after"`
+	SizeBytesDelta  int64   `json:"size_bytes_delta"`
 	InsertsPerSec   float64 `json:"inserts_per_sec"`
 	BytesPerWrite   float64 `json:"bytes_per_write"`
 	// SizeKnown reports whether the pre-image collection was measurable (C2b).
@@ -53,9 +53,9 @@ type MongoAmp struct {
 // lag is a point-in-time gauge sampled before and after, present only when the
 // adapter's logical slot exists (C2).
 type PostgresAmp struct {
-	WALBytesBefore   int64 `json:"wal_bytes_before"`
-	WALBytesAfter    int64 `json:"wal_bytes_after"`
-	WALBytesDelta    int64 `json:"wal_bytes_delta"`
+	WALBytesBefore   int64   `json:"wal_bytes_before"`
+	WALBytesAfter    int64   `json:"wal_bytes_after"`
+	WALBytesDelta    int64   `json:"wal_bytes_delta"`
 	WALBytesPerWrite float64 `json:"wal_bytes_per_write"`
 	// Slot fields are zero/empty when no logical slot exists (C0).
 	SlotName           string `json:"slot_name,omitempty"`
@@ -78,9 +78,9 @@ type amplificationProbe interface {
 func newAmplificationProbe(cfg Config) amplificationProbe {
 	switch backendOf(cfg.ConfigLabel) {
 	case "mongodb":
-		return &mongoProbe{uri: cfg.MongoDBURI, retentionSec: cfg.PreImageRetentionSec}
+		return &mongoProbe{uri: cfg.MongoDBURI, retentionSec: cfg.PreImageRetentionSec, arm: cfg.ConfigLabel}
 	case "postgresql":
-		return &postgresProbe{dsn: cfg.PostgresDSN}
+		return &postgresProbe{dsn: cfg.PostgresDSN, arm: cfg.ConfigLabel}
 	default:
 		return nil
 	}

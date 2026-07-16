@@ -13,6 +13,7 @@ import (
 // the sweep.
 type postgresProbe struct {
 	dsn    string
+	arm    string
 	conn   *pgx.Conn
 	before pgSample
 }
@@ -35,6 +36,7 @@ func (p *postgresProbe) Before(ctx context.Context) error {
 	p.conn = c
 	s, err := readPGSample(ctx, c)
 	if err != nil {
+		_ = c.Close(ctx)
 		return err
 	}
 	p.before = s
@@ -48,6 +50,7 @@ func (p *postgresProbe) After(ctx context.Context, writeOps int, sweep time.Dura
 	}
 	return &Amplification{
 		Backend:  "postgresql",
+		Arm:      p.arm,
 		WriteOps: writeOps,
 		SweepSec: sweep.Seconds(),
 		Postgres: ptr(postgresReport(p.before, s, writeOps)),

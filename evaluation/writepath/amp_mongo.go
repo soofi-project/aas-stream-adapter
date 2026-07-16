@@ -25,6 +25,7 @@ const (
 type mongoProbe struct {
 	uri          string
 	retentionSec int64
+	arm          string
 	client       *mongo.Client
 	before       mongoSample
 }
@@ -48,10 +49,12 @@ func (m *mongoProbe) Before(ctx context.Context) error {
 	pingCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	if err := c.Ping(pingCtx, readpref.Primary()); err != nil {
+		_ = c.Disconnect(ctx)
 		return fmt.Errorf("mongo ping %s: %w", m.uri, err)
 	}
 	s, err := readPreimageSample(ctx, c)
 	if err != nil {
+		_ = c.Disconnect(ctx)
 		return err
 	}
 	m.before = s
@@ -66,6 +69,7 @@ func (m *mongoProbe) After(ctx context.Context, writeOps int, sweep time.Duratio
 	}
 	return &Amplification{
 		Backend:  "mongodb",
+		Arm:      m.arm,
 		WriteOps: writeOps,
 		SweepSec: sweep.Seconds(),
 		Mongo:    ptr(mongoReport(m.before, s, writeOps, sweep, m.retentionSec)),
