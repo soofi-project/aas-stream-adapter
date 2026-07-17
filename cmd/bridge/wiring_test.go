@@ -20,15 +20,20 @@ func bridgeConfig() *config.Config {
 	}
 }
 
-// The bridge only supports the MongoDB backend so far: the PostgreSQL
-// scanner's streaming tier has not landed, so the maintainer cannot seed a
-// postgres change stream from its scan token.
-func TestValidateBridgeConfigRejectsPostgres(t *testing.T) {
+// postgresBridgeConfig mirrors bridgeConfig but for the PostgreSQL backend.
+func postgresBridgeConfig() *config.Config {
 	cfg := bridgeConfig()
 	cfg.Source.Type = config.SourcePostgreSQL
-	err := validateBridgeConfig(cfg)
-	if err == nil || !strings.Contains(err.Error(), "SOURCE_TYPE") {
-		t.Fatalf("expected SOURCE_TYPE error, got %v", err)
+	cfg.Source.URI = "postgres://localhost:5432/aas"
+	return cfg
+}
+
+// The bridge accepts both the MongoDB and PostgreSQL backends: both scanners
+// produce a resume token that seeds the maintainer's change stream.
+func TestValidateBridgeConfigAcceptsPostgres(t *testing.T) {
+	cfg := postgresBridgeConfig()
+	if err := validateBridgeConfig(cfg); err != nil {
+		t.Fatalf("validateBridgeConfig = %v, want nil", err)
 	}
 }
 
@@ -59,17 +64,24 @@ func TestValidateBridgeConfigRejectsHTTPSink(t *testing.T) {
 	}
 }
 
-// The supported constellation (mongodb + submodel + broker sink) passes.
+// The supported constellations (mongodb or postgresql + submodel + broker
+// sink) pass.
 func TestValidateBridgeConfigAcceptsSupportedConstellation(t *testing.T) {
-	for _, sink := range []config.SinkType{config.SinkKafka, config.SinkNATS, config.SinkMQTT} {
-		t.Run(string(sink), func(t *testing.T) {
-			cfg := bridgeConfig()
-			cfg.Sink.Type = sink
-			cfg.Checkpoint.Type = sink
-			if err := validateBridgeConfig(cfg); err != nil {
-				t.Fatalf("validateBridgeConfig = %v, want nil", err)
-			}
-		})
+	configs := map[string]func() *config.Config{
+		"mongodb":    bridgeConfig,
+		"postgresql": postgresBridgeConfig,
+	}
+	for name, makeCfg := range configs {
+		for _, sink := range []config.SinkType{config.SinkKafka, config.SinkNATS, config.SinkMQTT} {
+			t.Run(name+"/"+string(sink), func(t *testing.T) {
+				cfg := makeCfg()
+				cfg.Sink.Type = sink
+				cfg.Checkpoint.Type = sink
+				if err := validateBridgeConfig(cfg); err != nil {
+					t.Fatalf("validateBridgeConfig = %v, want nil", err)
+				}
+			})
+		}
 	}
 }
 

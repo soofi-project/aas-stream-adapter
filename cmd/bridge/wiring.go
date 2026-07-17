@@ -15,7 +15,9 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/route"
+	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 	mongoscanner "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/scanner"
+	pgscanner "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/scanner"
 	"github.com/soofi-project/aas-stream-adapter/internal/wiring"
 )
 
@@ -39,11 +41,10 @@ func loadIndexCheckpointPath() string {
 // tier supports so far is accepted, everything else fails fast at startup.
 func validateBridgeConfig(cfg *config.Config) error {
 	// The maintainer's scan-then-stream startup needs a scanner whose resume
-	// token seeds the source's change stream. Only the MongoDB scanner produces
-	// such a token today; the PostgreSQL scanner's streaming tier has not
-	// landed (#37).
-	if cfg.Source.Type != config.SourceMongoDB {
-		return fmt.Errorf("bridge: SOURCE_TYPE %q is not supported yet (only mongodb)", cfg.Source.Type)
+	// token seeds the source's change stream; both MongoDB and PostgreSQL
+	// scanners support this.
+	if cfg.Source.Type != config.SourceMongoDB && cfg.Source.Type != config.SourcePostgreSQL {
+		return fmt.Errorf("bridge: SOURCE_TYPE %q is not supported yet (mongodb or postgresql)", cfg.Source.Type)
 	}
 	// BasicEventElement subscriptions refer to submodels; AAS and
 	// ConceptDescription events are never routable, so watching those
@@ -98,12 +99,23 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		defer c.Close()
 	}
 
-	scanner, err := mongoscanner.New(ctx, mongoscanner.Config{
-		URI:            cfg.Source.URI,
-		DatabaseName:   cfg.Source.Database,
-		CollectionName: cfg.Source.Collection,
-		Logger:         logger,
-	})
+	var beeScanner scanner.BasicEventElementScanner
+	switch cfg.Source.Type {
+	case config.SourceMongoDB:
+		beeScanner, err = mongoscanner.New(ctx, mongoscanner.Config{
+			URI:            cfg.Source.URI,
+			DatabaseName:   cfg.Source.Database,
+			CollectionName: cfg.Source.Collection,
+			Logger:         logger,
+		})
+	case config.SourcePostgreSQL:
+		beeScanner, err = pgscanner.New(ctx, pgscanner.Config{
+			URI:    cfg.Source.URI,
+			Logger: logger,
+		})
+	default:
+		err = fmt.Errorf("bridge: unsupported SOURCE_TYPE %q for BasicEventElement scanning", cfg.Source.Type)
+	}
 	if err != nil {
 		return fmt.Errorf("build scanner: %w", err)
 	}
@@ -116,7 +128,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 
 	index := route.NewIndex()
 	maintainer, err := route.NewMaintainer(route.MaintainerConfig{
-		Scanner: scanner,
+		Scanner: beeScanner,
 		Source:  maintSource,
 		Store:   indexStore,
 		Index:   index,
