@@ -12,6 +12,7 @@ import (
 
 	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 )
 
 const (
@@ -106,8 +107,12 @@ type scanRow struct {
 // query across the basic_event_element, submodel_element and submodel tables
 // to discover all BasicEventElements. Each element's JSONB columns (observed,
 // messageBroker) are decoded and converted to DiscoveredEventElement. The LSN
-// is returned as the resume token so the caller can open a WAL stream from
-// exactly that position. ObservableSemanticID is resolved by querying the
+// is encoded via cdc.LSNToCheckpoint and returned as the resume token — the
+// same []byte-in-checkpoint-format contract route.MaintainerConfig.Scanner
+// documents and mongoScanner.Scan follows (raw change-stream resume token
+// bytes) — so route.Maintainer's checkpointFromToken accepts it and the
+// caller can open a WAL stream from exactly that position via
+// cdc.LSNFromCheckpoint. ObservableSemanticID is resolved by querying the
 // submodel_element_semantic_id_reference tables per element.
 func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventElement, scanner.ResumeToken, error) {
 	var lsn pglogrepl.LSN
@@ -151,7 +156,7 @@ func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEl
 		return nil, nil, fmt.Errorf("postgres/scanner: iterate rows: %w", err)
 	}
 
-	return discovered, lsn, nil
+	return discovered, scanner.ResumeToken(cdc.LSNToCheckpoint(lsn)), nil
 }
 
 // rowToDiscovered converts a scanRow into a DiscoveredEventElement by
