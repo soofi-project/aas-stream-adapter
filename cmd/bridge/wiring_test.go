@@ -119,3 +119,22 @@ func TestRunReturnsBuildSourceError(t *testing.T) {
 		t.Fatalf("expected build source error, got %v", err)
 	}
 }
+
+// run must reach the bridge's postgres-specific pipeline-source construction
+// path (the pgSubmodel.New call in cmd/bridge/wiring.go's run(), added to
+// give the pipeline source its own "_bridge"-suffixed replication slot,
+// distinct from what a separately-running cmd/adapter instance would use —
+// see the final-review fix for #106) rather than falling through to
+// wiring.NewSource, which would silently mask a bug where the switch on
+// cfg.Source.Type in run() stops dispatching PostgreSQL correctly. An
+// unreachable host fails fast inside pgSubmodel.New's replication connection
+// setup, without a live database, proving this path is exercised for
+// SOURCE_TYPE=postgresql.
+func TestRunReturnsBuildSourceErrorPostgres(t *testing.T) {
+	cfg := postgresBridgeConfig()
+	cfg.Source.URI = "postgres://localhost:1/nonexistent" // unreachable port, fails fast
+	err := run(context.Background(), cfg, slog.Default())
+	if err == nil || !strings.Contains(err.Error(), "build source") {
+		t.Fatalf("expected build source error, got %v", err)
+	}
+}

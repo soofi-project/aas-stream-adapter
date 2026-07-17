@@ -363,11 +363,13 @@ func TestBridgePostgresTwoBEEsSharedTopicProduceDistinctEvents(t *testing.T) {
 	})
 
 	// The pipeline source's replication slot is created synchronously inside
-	// wiring.NewSource (pgSubmodel.New), early in run(), using the default
-	// (non-"_maintainer") slot name — see awaitSlotExists's doc comment for
-	// why waiting for its existence is sufficient to guarantee the mutation
-	// below is captured.
-	awaitSlotExists(ctx, t, pool, pgSubmodel.DefaultSlotName, 60*time.Second)
+	// run()'s postgres-specific pgSubmodel.New call, using the
+	// "_bridge"-suffixed slot name (distinct from both the plain default slot
+	// a separately-running cmd/adapter instance would use, and the
+	// "_maintainer"-suffixed slot the index maintainer uses) — see
+	// awaitSlotExists's doc comment for why waiting for its existence is
+	// sufficient to guarantee the mutation below is captured.
+	awaitSlotExists(ctx, t, pool, pgSubmodel.DefaultSlotName+"_bridge", 60*time.Second)
 
 	if _, err := pool.Exec(ctx, `UPDATE property_element SET value_text = 'updated-a' WHERE id = 10`); err != nil {
 		t.Fatalf("update PropA: %v", err)
@@ -408,6 +410,116 @@ func TestBridgePostgresTwoBEEsSharedTopicProduceDistinctEvents(t *testing.T) {
 	}
 	if count != 0 {
 		t.Errorf("default subject carries %d messages, want 0", count)
+	}
+
+	stop()
+	select {
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("run = %v, want nil or context.Canceled", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for bridge to stop")
+	}
+}
+
+// TestBridgePostgresPipelineSourceDoesNotCollideWithAdapterSlot is the direct
+// regression test for the final-whole-branch-review finding (#106): the
+// documented deployment topology (`up.sh --source postgresql --sink nats
+// --bridge`) runs the postgres adapter overlay (aas-adapter-submodel) AND the
+// bridge overlay against the SAME database. Before this fix, both processes'
+// submodel sources called wiring.NewSource -> newPostgresSource ->
+// pgSubmodel.New with no SlotName/PublicationName override, so both claimed
+// the identical default replication slot (pgSubmodel.DefaultSlotName) and the
+// second one to attempt START_REPLICATION would crash-loop.
+//
+// This test simulates the adapter side directly (pgSubmodel.New with the
+// plain default Config, exactly what wiring.newPostgresSource does — see
+// internal/wiring/wiring.go's newPostgresSource, which this test deliberately
+// does NOT call through cmd/bridge/wiring.go, so it is independent proof, not
+// circular with the code under test) and then starts the real bridge via
+// run() against the same database. If the bridge's pipeline source used the
+// same default slot, pgSubmodel.New would fail inside run() (CreateSlot on an
+// already-existing slot fails) and run() would return a "build source" error
+// before ever reaching maintainer.Ready(). Asserting that the bridge instead
+// starts cleanly AND that its own "_bridge"-suffixed slot appears, while the
+// simulated adapter's default-named slot remains present and untouched, is
+// live-DB proof that the two consumers no longer collide.
+func TestBridgePostgresPipelineSourceDoesNotCollideWithAdapterSlot(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+
+	conns := itest.StartPostgres(ctx, t)
+	pool, err := pgxpool.New(ctx, conns.QueryURI)
+	if err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+	defer pool.Close()
+	setupBridgeSchema(ctx, t, pool)
+
+	natsURL := itest.StartNATS(ctx, t)
+
+	// Simulate a separately-running cmd/adapter instance for the same
+	// SOURCE_TYPE=postgresql SOURCE_ENTITY=submodel configuration: this is
+	// exactly what internal/wiring.newPostgresSource's EntitySubmodel case
+	// constructs (no SlotName/PublicationName override), which is by design
+	// left unchanged by this fix.
+	adapterSource, err := pgSubmodel.New(ctx, pgSubmodel.Config{
+		URI:    conns.QueryURI,
+		Logger: slog.Default(),
+	})
+	if err != nil {
+		t.Fatalf("simulated adapter source: %v", err)
+	}
+	defer adapterSource.Close()
+	awaitSlotExists(ctx, t, pool, pgSubmodel.DefaultSlotName, 60*time.Second)
+
+	t.Setenv("INDEX_CHECKPOINT_PATH", filepath.Join(t.TempDir(), "index-checkpoint"))
+	cfg := &config.Config{
+		Source: config.SourceConfig{
+			Type:   config.SourcePostgreSQL,
+			Entity: config.EntitySubmodel,
+			URI:    conns.QueryURI,
+		},
+		Sink:       config.SinkConfig{Type: config.SinkNATS, URL: natsURL, Topic: "bridge-pg-itest-collision-default"},
+		Checkpoint: config.CheckpointConfig{Type: config.SinkNATS, Topic: "bridge-pg-itest-collision-checkpoints"},
+		Encoding:   config.EncodingJSON,
+	}
+
+	runCtx, stop := context.WithCancel(ctx)
+	errCh := make(chan error, 1)
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	go func() { errCh <- run(runCtx, cfg, logger) }()
+	t.Cleanup(func() {
+		stop()
+		select {
+		case <-errCh:
+		case <-time.After(15 * time.Second):
+		}
+	})
+
+	// If this ever times out because the bridge crash-looped on a
+	// slot-already-active error, that is exactly the bug this test guards
+	// against — check errCh below for the actual failure.
+	select {
+	case err := <-errCh:
+		t.Fatalf("bridge exited before its slot appeared (want it to stay up alongside the simulated adapter): %v", err)
+	case <-time.After(200 * time.Millisecond):
+		// run() is still going; proceed to wait for its slot.
+	}
+	awaitSlotExists(ctx, t, pool, pgSubmodel.DefaultSlotName+"_bridge", 60*time.Second)
+
+	// The simulated adapter's slot must still be exactly the plain default —
+	// unaffected by the bridge's fix, and not stolen or dropped by it.
+	var adapterSlotStillDefault bool
+	if err := pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = $1)`,
+		pgSubmodel.DefaultSlotName,
+	).Scan(&adapterSlotStillDefault); err != nil {
+		t.Fatalf("check adapter slot: %v", err)
+	}
+	if !adapterSlotStillDefault {
+		t.Fatal("simulated adapter's default-named slot disappeared while the bridge was running")
 	}
 
 	stop()

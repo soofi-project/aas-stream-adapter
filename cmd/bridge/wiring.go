@@ -18,6 +18,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 	mongoscanner "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/scanner"
 	pgscanner "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/scanner"
+	pgSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
 	"github.com/soofi-project/aas-stream-adapter/internal/wiring"
 )
 
@@ -76,8 +77,29 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		return err
 	}
 
-	// Pipeline source: the change stream whose events are routed and published.
-	source, err := wiring.NewSource(ctx, cfg.Source, logger)
+	// Pipeline source: the change stream whose events are routed and
+	// published. For PostgreSQL, this and the maintainer source (below) both
+	// run pgSubmodel.New in this same process, AND a separately-deployed
+	// cmd/adapter instance for the same submodel entity may be running
+	// against the same database (the bridge and adapter compose overlays are
+	// documented as deployable together, see
+	// docker-compose.bridge.postgres-nats.yml). All three would collide on
+	// PostgreSQL's default replication slot if left unset, so the pipeline
+	// source gets its own distinct suffix here, parallel to the maintainer's
+	// "_maintainer" suffix (Task 4) — internal wiring, no new env var.
+	var source mirror.SourceAdapter
+	var err error
+	switch cfg.Source.Type {
+	case config.SourcePostgreSQL:
+		source, err = pgSubmodel.New(ctx, pgSubmodel.Config{
+			URI:             cfg.Source.URI,
+			SlotName:        pgSubmodel.DefaultSlotName + "_bridge",
+			PublicationName: pgSubmodel.DefaultPublicationName + "_bridge",
+			Logger:          logger,
+		})
+	default:
+		source, err = wiring.NewSource(ctx, cfg.Source, logger)
+	}
 	if err != nil {
 		return fmt.Errorf("build source: %w", err)
 	}

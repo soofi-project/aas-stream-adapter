@@ -21,6 +21,17 @@
 # The index maintainer checkpoint is file-based and persisted in the
 # bridge-data-postgres volume.
 #
+# Replication slots: this overlay is deployable alongside the postgres
+# adapter overlay (see above), so the bridge's pipeline source cannot use
+# PostgreSQL's default replication slot/publication name — the adapter
+# overlay's aas-adapter-submodel already claims it, and a logical
+# replication slot allows only one active consumer. cmd/bridge/wiring.go
+# therefore constructs the pipeline source with a "_bridge"-suffixed
+# slot/publication name (parallel to the index maintainer's existing
+# "_maintainer" suffix), so all three concurrent consumers of the submodel
+# WAL — the adapter, the bridge pipeline, and the bridge's index
+# maintainer — hold distinct slots.
+#
 # Schema-migration race (carried forward from
 # docs/knowledge/findings/postgresql/adapter-overlay-schema-race.md):
 # depends_on aas-environment-go is service_started only — aas-environment-go
