@@ -39,12 +39,14 @@ func TestRowToDiscovered(t *testing.T) {
 				MessageTopic:  strPtr("aas/events"),
 				MessageBroker: &brokerJSON,
 				Observed:      &observedJSON,
+				IDShortPath:   strPtr("EventList[0]"),
 			},
 			want: scanners.DiscoveredEventElement{
-				SubmodelID:          "http://example.com/sm/1",
-				MessageTopic:        "aas/events",
-				MessageBroker:       "http://broker.example.com",
-				ObservedIDShortPath: "P",
+				SubmodelID:              "http://example.com/sm/1",
+				MessageTopic:            "aas/events",
+				MessageBroker:           "http://broker.example.com",
+				ObservedIDShortPath:     "P",
+				EventElementIDShortPath: "EventList[0]",
 			},
 		},
 		{
@@ -54,13 +56,15 @@ func TestRowToDiscovered(t *testing.T) {
 				MessageTopic:  strPtr("aas/events"),
 				MessageBroker: &brokerJSON,
 				Observed:      &observedWithSemID,
+				IDShortPath:   strPtr("SMC_1.Events[0]"),
 			},
 			want: scanners.DiscoveredEventElement{
-				SubmodelID:          "http://example.com/sm/2",
-				MessageTopic:        "aas/events",
-				MessageBroker:       "http://broker.example.com",
-				ObservedIDShortPath: "P",
-				ObservedSemanticID:  &semID,
+				SubmodelID:              "http://example.com/sm/2",
+				MessageTopic:            "aas/events",
+				MessageBroker:           "http://broker.example.com",
+				ObservedIDShortPath:     "P",
+				ObservedSemanticID:      &semID,
+				EventElementIDShortPath: "SMC_1.Events[0]",
 			},
 		},
 		{
@@ -79,12 +83,31 @@ func TestRowToDiscovered(t *testing.T) {
 				MessageTopic:  strPtr("topic"),
 				MessageBroker: strPtr("http://broker.example.com"),
 				Observed:      &observedJSON,
+				IDShortPath:   strPtr("BEE_1"),
 			},
 			want: scanners.DiscoveredEventElement{
-				SubmodelID:          "sm4",
-				MessageTopic:        "topic",
-				MessageBroker:       "http://broker.example.com",
-				ObservedIDShortPath: "P",
+				SubmodelID:              "sm4",
+				MessageTopic:            "topic",
+				MessageBroker:           "http://broker.example.com",
+				ObservedIDShortPath:     "P",
+				EventElementIDShortPath: "BEE_1",
+			},
+		},
+		{
+			name: "nil IDShortPath",
+			row: scanRow{
+				SubmodelID:    "http://example.com/sm/5",
+				MessageTopic:  strPtr("aas/events"),
+				MessageBroker: &brokerJSON,
+				Observed:      &observedJSON,
+				IDShortPath:   nil,
+			},
+			want: scanners.DiscoveredEventElement{
+				SubmodelID:              "http://example.com/sm/5",
+				MessageTopic:            "aas/events",
+				MessageBroker:           "http://broker.example.com",
+				ObservedIDShortPath:     "P",
+				EventElementIDShortPath: "",
 			},
 		},
 	}
@@ -103,6 +126,9 @@ func TestRowToDiscovered(t *testing.T) {
 			}
 			if got.ObservedIDShortPath != c.want.ObservedIDShortPath {
 				t.Errorf("ObservedIDShortPath = %q, want %q", got.ObservedIDShortPath, c.want.ObservedIDShortPath)
+			}
+			if got.EventElementIDShortPath != c.want.EventElementIDShortPath {
+				t.Errorf("EventElementIDShortPath = %q, want %q", got.EventElementIDShortPath, c.want.EventElementIDShortPath)
 			}
 			if c.want.ObservedSemanticID != nil {
 				if got.ObservedSemanticID == nil {

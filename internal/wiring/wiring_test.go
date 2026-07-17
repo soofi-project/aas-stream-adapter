@@ -141,6 +141,62 @@ func TestNewCheckpointStoreMQTTIsWired(t *testing.T) {
 	}
 }
 
+// NewWholeEntitySubmodelSource requires the submodel entity and dispatches to
+// both MongoDB and PostgreSQL backends. Entity mismatch must fire for any backend.
+func TestNewWholeEntitySubmodelSourceEntityMismatch(t *testing.T) {
+	cases := []config.SourceType{config.SourceMongoDB, config.SourcePostgreSQL}
+	for _, sourceType := range cases {
+		t.Run(string(sourceType), func(t *testing.T) {
+			_, err := NewWholeEntitySubmodelSource(context.Background(), config.SourceConfig{
+				Type:   sourceType,
+				Entity: config.EntityAAS, // wrong entity
+				URI:    "mongodb://localhost:27017/aas",
+			}, slog.Default())
+			if err == nil {
+				t.Fatal("expected entity-mismatch error")
+			}
+			if !strings.Contains(err.Error(), "requires the submodel entity") {
+				t.Errorf("error should mention submodel requirement, got: %v", err)
+			}
+		})
+	}
+}
+
+// NewWholeEntitySubmodelSource dispatches to PostgreSQL for SourcePostgreSQL
+// with submodel entity. The postgres adapter will fail to connect to an
+// unreachable database, but that proves the PostgreSQL branch was reached
+// and attempted construction with the right shape.
+func TestNewWholeEntitySubmodelSourcePostgreSQL(t *testing.T) {
+	_, err := NewWholeEntitySubmodelSource(context.Background(), config.SourceConfig{
+		Type:   config.SourcePostgreSQL,
+		Entity: config.EntitySubmodel,
+		URI:    "postgres://localhost:5432/aas?sslmode=disable",
+	}, slog.Default())
+	if err == nil {
+		t.Fatal("expected connection error for unreachable database")
+	}
+	if strings.Contains(err.Error(), "not yet implemented") {
+		t.Errorf("postgres whole-entity source should be wired, got: %v", err)
+	}
+	// A connection error (server not running) is expected in a unit-test
+	// environment — that is fine; "not yet implemented" is not.
+}
+
+// NewWholeEntitySubmodelSource rejects unsupported backends.
+func TestNewWholeEntitySubmodelSourceUnsupportedBackend(t *testing.T) {
+	_, err := NewWholeEntitySubmodelSource(context.Background(), config.SourceConfig{
+		Type:   config.SourceType("unknown"),
+		Entity: config.EntitySubmodel,
+		URI:    "mongodb://localhost:27017/aas",
+	}, slog.Default())
+	if err == nil {
+		t.Fatal("expected unsupported backend error")
+	}
+	if !strings.Contains(err.Error(), "unsupported backend") {
+		t.Errorf("error should mention unsupported backend, got: %v", err)
+	}
+}
+
 // The NATS checkpoint store is wired: NewCheckpointStore must attempt a real
 // connection rather than returning "not yet implemented". The connection will
 // fail when no NATS server is available, but the error must not be the placeholder.

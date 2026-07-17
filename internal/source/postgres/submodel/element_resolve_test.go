@@ -37,6 +37,10 @@ func newTestAdapter(t *testing.T) *Adapter {
 			t.Error("unexpected readElement call")
 			return nil, errors.New("unexpected readElement call")
 		},
+		readFullSubmodel: func(context.Context, string) (aastypes.ISubmodel, error) {
+			t.Error("unexpected readFullSubmodel call")
+			return nil, errors.New("unexpected readFullSubmodel call")
+		},
 	}
 }
 

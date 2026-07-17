@@ -15,7 +15,10 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/route"
+	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 	mongoscanner "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/scanner"
+	pgscanner "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/scanner"
+	pgSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
 	"github.com/soofi-project/aas-stream-adapter/internal/wiring"
 )
 
@@ -39,11 +42,10 @@ func loadIndexCheckpointPath() string {
 // tier supports so far is accepted, everything else fails fast at startup.
 func validateBridgeConfig(cfg *config.Config) error {
 	// The maintainer's scan-then-stream startup needs a scanner whose resume
-	// token seeds the source's change stream. Only the MongoDB scanner produces
-	// such a token today; the PostgreSQL scanner's streaming tier has not
-	// landed (#37).
-	if cfg.Source.Type != config.SourceMongoDB {
-		return fmt.Errorf("bridge: SOURCE_TYPE %q is not supported yet (only mongodb)", cfg.Source.Type)
+	// token seeds the source's change stream; both MongoDB and PostgreSQL
+	// scanners support this.
+	if cfg.Source.Type != config.SourceMongoDB && cfg.Source.Type != config.SourcePostgreSQL {
+		return fmt.Errorf("bridge: SOURCE_TYPE %q is not supported yet (mongodb or postgresql)", cfg.Source.Type)
 	}
 	// BasicEventElement subscriptions refer to submodels; AAS and
 	// ConceptDescription events are never routable, so watching those
@@ -75,8 +77,29 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		return err
 	}
 
-	// Pipeline source: the change stream whose events are routed and published.
-	source, err := wiring.NewSource(ctx, cfg.Source, logger)
+	// Pipeline source: the change stream whose events are routed and
+	// published. For PostgreSQL, this and the maintainer source (below) both
+	// run pgSubmodel.New in this same process, AND a separately-deployed
+	// cmd/adapter instance for the same submodel entity may be running
+	// against the same database (the bridge and adapter compose overlays are
+	// documented as deployable together, see
+	// docker-compose.bridge.postgres-nats.yml). All three would collide on
+	// PostgreSQL's default replication slot if left unset, so the pipeline
+	// source gets its own distinct suffix here, parallel to the maintainer's
+	// "_maintainer" suffix (Task 4) — internal wiring, no new env var.
+	var source mirror.SourceAdapter
+	var err error
+	switch cfg.Source.Type {
+	case config.SourcePostgreSQL:
+		source, err = pgSubmodel.New(ctx, pgSubmodel.Config{
+			URI:             cfg.Source.URI,
+			SlotName:        pgSubmodel.DefaultSlotName + "_bridge",
+			PublicationName: pgSubmodel.DefaultPublicationName + "_bridge",
+			Logger:          logger,
+		})
+	default:
+		source, err = wiring.NewSource(ctx, cfg.Source, logger)
+	}
 	if err != nil {
 		return fmt.Errorf("build source: %w", err)
 	}
@@ -98,12 +121,23 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		defer c.Close()
 	}
 
-	scanner, err := mongoscanner.New(ctx, mongoscanner.Config{
-		URI:            cfg.Source.URI,
-		DatabaseName:   cfg.Source.Database,
-		CollectionName: cfg.Source.Collection,
-		Logger:         logger,
-	})
+	var beeScanner scanner.BasicEventElementScanner
+	switch cfg.Source.Type {
+	case config.SourceMongoDB:
+		beeScanner, err = mongoscanner.New(ctx, mongoscanner.Config{
+			URI:            cfg.Source.URI,
+			DatabaseName:   cfg.Source.Database,
+			CollectionName: cfg.Source.Collection,
+			Logger:         logger,
+		})
+	case config.SourcePostgreSQL:
+		beeScanner, err = pgscanner.New(ctx, pgscanner.Config{
+			URI:    cfg.Source.URI,
+			Logger: logger,
+		})
+	default:
+		err = fmt.Errorf("bridge: unsupported SOURCE_TYPE %q for BasicEventElement scanning", cfg.Source.Type)
+	}
 	if err != nil {
 		return fmt.Errorf("build scanner: %w", err)
 	}
@@ -116,7 +150,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 
 	index := route.NewIndex()
 	maintainer, err := route.NewMaintainer(route.MaintainerConfig{
-		Scanner: scanner,
+		Scanner: beeScanner,
 		Source:  maintSource,
 		Store:   indexStore,
 		Index:   index,
