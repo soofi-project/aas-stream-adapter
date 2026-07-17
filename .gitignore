@@ -18,3 +18,6 @@ local-tools.sh
 
 # Write-path harness results (machine-local measurement artifacts, runs for the paper are curated in #128)
 /evaluation/writepath/results/
+
+# Helm dependency chart archives fetched by `helm dependency update` (Chart.lock is committed)
+/deploy/chart/charts/

@@ -169,8 +169,17 @@ terminates dual-adapter echo loops — set to `false` to disable it).
 Designed to run as a single container in Kubernetes. A Helm chart is provided for easy deployment alongside existing AAS infrastructure.
 
 ```sh
-helm install aas-stream-adapter ./chart -f values.yaml
+helm install aas-stream-adapter ./deploy/chart -f values.yaml
 ```
+
+By default the chart expects Kafka and/or NATS to be externally managed and
+reachable at `config.sink.url`. For quick-start/dev use, Kafka and NATS can
+instead be deployed in-cluster via the bundled
+[Strimzi Kafka Operator](https://strimzi.io/charts) and
+[official NATS](https://nats-io.github.io/k8s/helm/charts) subcharts —
+enable them with `--set kafka.enabled=true` / `--set nats.enabled=true`. MQTT
+has no bundled subchart (no canonical, actively maintained community Helm
+chart exists for it) and must always be an externally managed broker.
 
 ## Event Format
 

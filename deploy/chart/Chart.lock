@@ -1,0 +1,9 @@
+dependencies:
+- name: strimzi-kafka-operator
+  repository: https://strimzi.io/charts
+  version: 1.1.0
+- name: nats
+  repository: https://nats-io.github.io/k8s/helm/charts
+  version: 2.14.2
+digest: sha256:5ba0736053dc67fe9079266e541e559d1d5b6ba9ff5d47ff67958289f1f58d36
+generated: "2026-07-17T14:06:45.5003934+02:00"
