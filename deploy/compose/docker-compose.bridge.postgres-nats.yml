@@ -1,0 +1,71 @@
+# AAS Event Bridge overlay — PostgreSQL -> NATS, BasicEventElement-driven.
+# One bridge process tailing the BaSyx Go PostgreSQL submodel tables via
+# logical WAL (the submodel adapter's default, in whole-entity mode): it scans
+# and live-maintains a BasicEventElement index and publishes only subscribed
+# changes to the messageTopic each BasicEventElement declares (SINK_TOPIC is
+# the fallback subject for registrations without a messageTopic).
+#
+# Deployable alongside the postgres adapter overlay (distinct service/
+# container/volume names from both the mongo bridge overlay and the postgres
+# adapter overlay):
+#   docker compose -f docker-compose.yml \
+#     -f docker-compose.adapter.postgres-nats.yml \
+#     -f docker-compose.bridge.postgres-nats.yml \
+#     --profile aas-go-postgres --profile nats up -d
+# or via `up.sh --source postgresql --sink nats --bridge`.
+#
+# Checkpoints: the pipeline checkpoint uses its own KV bucket
+# (aas-stream-bridge-postgres-checkpoints) so it never collides with the
+# mongo bridge overlay's bucket (aas-stream-bridge-checkpoints) or the
+# postgres adapter overlay's shared bucket (aas-stream-adapter-checkpoints).
+# The index maintainer checkpoint is file-based and persisted in the
+# bridge-data-postgres volume.
+#
+# Schema-migration race (carried forward from
+# docs/knowledge/findings/postgresql/adapter-overlay-schema-race.md):
+# depends_on aas-environment-go is service_started only — aas-environment-go
+# is distroless with no probe binary, so no service_healthy condition is
+# available. This narrows but does not eliminate the race against
+# basyx-config-go's schema migration: CreatePublication still hard-fails and
+# crash-loops if the bridge wins the race (its postgres submodel adapter
+# instances call CreatePublication the same way cmd/adapter's do). The
+# container recovers on its own via restart: unless-stopped once the
+# migration completes, but this is retry-by-crash-loop, not a real guarantee.
+
+name: aas-stream-adapter
+
+services:
+
+  bridge-submodel-postgres:
+    build:
+      context: ../..
+      args:
+        BINARY: bridge
+    image: aas-stream-bridge:${ADAPTER_IMAGE_VERSION}
+    container_name: aas-bridge-submodel-postgres
+    restart: unless-stopped
+    environment:
+      SOURCE_TYPE: postgresql
+      SOURCE_ENTITY: submodel
+      SOURCE_URI: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB}?sslmode=disable
+      SINK_TYPE: nats
+      SINK_URL: nats://nats:4222
+      SINK_TOPIC: bridge-events-postgres
+      CHECKPOINT_TOPIC: aas-stream-bridge-postgres-checkpoints
+      INDEX_CHECKPOINT_PATH: /data/route-index-checkpoint
+      PAYLOAD_ENCODING: json
+      LOG_LEVEL: info
+    volumes:
+      - bridge-data-postgres:/data
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      aas-environment-go:
+        condition: service_started
+      nats:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+volumes:
+  bridge-data-postgres:

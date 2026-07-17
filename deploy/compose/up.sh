@@ -38,8 +38,8 @@ At least one --source or --sink is required. Both flags may be repeated to
 start multiple profiles in parallel.
 
 --bridge additionally starts the BasicEventElement-driven event bridge
-(cmd/bridge) alongside the adapter. Currently wired for --source mongo with
---sink nats only.
+(cmd/bridge) alongside the adapter. Wired for --source mongo --sink nats and
+--source postgresql --sink nats.
 
 Sources (each brings up the matching BaSyx V3 runtime + database):
   aas-java-mongo      aliases: java-mongo, java, mongo
@@ -54,6 +54,7 @@ Sinks:
 Examples:
   ${0##*/} --source mongo --sink nats
   ${0##*/} --source mongo --sink nats --bridge
+  ${0##*/} --source postgresql --sink nats --bridge
   ${0##*/} --source aas-go-postgres --sink kafka
   ${0##*/} --source mongo --sink http
   ${0##*/} --source mongo --source postgresql --sink nats --sink kafka
@@ -194,17 +195,25 @@ for src in "${SOURCES[@]}"; do
 done
 
 # Bridge overlay: BasicEventElement-driven routing alongside the adapter.
-# Only the mongo-nats combo is wired so far.
+# mongo-nats and postgres-nats combos are wired so far.
 COMPOSE_FILE_BRIDGE_NATS="$SCRIPT_DIR/docker-compose.bridge.mongo-nats.yml"
+COMPOSE_FILE_BRIDGE_POSTGRES_NATS="$SCRIPT_DIR/docker-compose.bridge.postgres-nats.yml"
 BRIDGE_ACTIVATED=""
 if [ -n "$BRIDGE" ]; then
-  if [ "$ADAPTER_ACTIVATED" = "mongo-nats" ]; then
-    COMPOSE_FILES+=(-f "$COMPOSE_FILE_BRIDGE_NATS")
-    BRIDGE_ACTIVATED="mongo-nats"
-  else
-    echo "Error: --bridge currently requires --source mongo --sink nats" >&2
-    exit 1
-  fi
+  case "$ADAPTER_ACTIVATED" in
+    mongo-nats)
+      COMPOSE_FILES+=(-f "$COMPOSE_FILE_BRIDGE_NATS")
+      BRIDGE_ACTIVATED="mongo-nats"
+      ;;
+    postgres-nats)
+      COMPOSE_FILES+=(-f "$COMPOSE_FILE_BRIDGE_POSTGRES_NATS")
+      BRIDGE_ACTIVATED="postgres-nats"
+      ;;
+    *)
+      echo "Error: --bridge currently requires --source mongo --sink nats or --source postgresql --sink nats" >&2
+      exit 1
+      ;;
+  esac
 fi
 
 echo "Starting aas-stream-adapter stack..."
@@ -271,12 +280,19 @@ echo "  [AAS Web UI]"
 echo "    BaSyx GUI (AAS browser): http://localhost:18099"
 echo ""
 
-if [ -n "$BRIDGE_ACTIVATED" ]; then
+if [ "$BRIDGE_ACTIVATED" = "mongo-nats" ]; then
   echo "  [AAS Event Bridge: MongoDB -> NATS, BasicEventElement-driven]"
   echo "    bridge-submodel:            routes to each BasicEventElement's messageTopic"
   echo "                                (fallback subject: bridge-events)"
   echo "    checkpoint KV bucket:       aas-stream-bridge-checkpoints"
   echo "    index checkpoint:           volume bridge-data (/data/route-index-checkpoint)"
+fi
+if [ "$BRIDGE_ACTIVATED" = "postgres-nats" ]; then
+  echo "  [AAS Event Bridge: PostgreSQL -> NATS, BasicEventElement-driven]"
+  echo "    bridge-submodel-postgres:   routes to each BasicEventElement's messageTopic"
+  echo "                                (fallback subject: bridge-events-postgres)"
+  echo "    checkpoint KV bucket:       aas-stream-bridge-postgres-checkpoints"
+  echo "    index checkpoint:           volume bridge-data-postgres (/data/route-index-checkpoint)"
 fi
 
 # Not a resolved source/sink profile, so it can't be a case arm in the loop
