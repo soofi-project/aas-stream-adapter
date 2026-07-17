@@ -92,11 +92,12 @@ func (s *postgresScanner) Close() {
 // scanRow is the intermediate result of the SQL query before conversion to
 // scanner.DiscoveredEventElement.
 type scanRow struct {
-	SMEID         int64
-	SubmodelID    string
-	MessageTopic  *string
-	MessageBroker *string
-	Observed      *string
+	SMEID           int64
+	SubmodelID      string
+	MessageTopic    *string
+	MessageBroker   *string
+	Observed        *string
+	IDShortPath     *string
 }
 
 // Scan implements scanner.BasicEventElementScanner.
@@ -120,7 +121,8 @@ func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEl
 			sm.submodel_identifier,
 			bee.message_topic,
 			bee.message_broker,
-			bee.observed
+			bee.observed,
+			sme.idshort_path
 		FROM %s bee
 		JOIN %s sme ON bee.id = sme.id
 		JOIN %s sm ON sme.submodel_id = sm.id
@@ -135,7 +137,7 @@ func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEl
 	var discovered []scanner.DiscoveredEventElement
 	for rows.Next() {
 		var r scanRow
-		if err := rows.Scan(&r.SMEID, &r.SubmodelID, &r.MessageTopic, &r.MessageBroker, &r.Observed); err != nil {
+		if err := rows.Scan(&r.SMEID, &r.SubmodelID, &r.MessageTopic, &r.MessageBroker, &r.Observed, &r.IDShortPath); err != nil {
 			s.log.Warn("postgres/scanner: skip row: scan failed", "error", err)
 			continue
 		}
@@ -157,10 +159,10 @@ func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEl
 // DiscoveredEventElement fields. Caller must set ObservableSemanticID
 // separately via resolveSemanticID.
 //
-// EventElementIDShortPath is left empty: the basic_event_element row does not
-// carry the element's own idShort path, and reconstructing it would need a
-// parent-chain walk across the relational schema. Events routed via
-// Postgres-scanned registrations therefore omit the `source` reference.
+// EventElementIDShortPath is populated from submodel_element.idshort_path,
+// which already contains the full AASd-128 bracket-notation path (e.g.
+// "EventList[0]" for SubmodelElementList children). This identifies the
+// BasicEventElement itself and feeds the outgoing event's `source` reference.
 func rowToDiscovered(r scanRow) scanner.DiscoveredEventElement {
 	d := scanner.DiscoveredEventElement{
 		SubmodelID: r.SubmodelID,
@@ -175,6 +177,9 @@ func rowToDiscovered(r scanRow) scanner.DiscoveredEventElement {
 		} else {
 			d.MessageBroker = *r.MessageBroker
 		}
+	}
+	if r.IDShortPath != nil {
+		d.EventElementIDShortPath = *r.IDShortPath
 	}
 	if r.Observed != nil && *r.Observed != "" {
 		var ref map[string]any
