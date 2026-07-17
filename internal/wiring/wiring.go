@@ -36,24 +36,37 @@ func NewSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger
 	}
 }
 
-// NewWholeEntitySubmodelSource builds the MongoDB submodel source in
-// whole-entity mode (Config.WholeEntityEvents): no pre-image based
-// differential expansion, every change carries the full submodel. The
-// bridge's index maintainer uses it — re-extracting BasicEventElement
-// registrations needs the whole document, and an SME-level event would leave
-// the index stale (#86). The configuration must select the
-// mongodb/submodel constellation (the bridge validates this).
+// NewWholeEntitySubmodelSource builds the submodel source in whole-entity mode
+// (Config.WholeEntityEvents): no differential expansion, every change carries
+// the full submodel. The bridge's index maintainer uses it — re-extracting
+// BasicEventElement registrations needs the whole document, and an
+// element-level event would leave the index stale (#86). The configuration
+// must select the submodel entity (the bridge validates this); MongoDB and
+// PostgreSQL are both supported backends.
 func NewWholeEntitySubmodelSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger) (mirror.SourceAdapter, error) {
-	if cfg.Type != config.SourceMongoDB || cfg.Entity != config.EntitySubmodel {
-		return nil, fmt.Errorf("whole-entity source requires mongodb/submodel, got %s/%s", cfg.Type, cfg.Entity)
+	if cfg.Entity != config.EntitySubmodel {
+		return nil, fmt.Errorf("whole-entity source requires the submodel entity, got %s/%s", cfg.Type, cfg.Entity)
 	}
-	return submodel.New(ctx, submodel.Config{
-		URI:               cfg.URI,
-		DatabaseName:      cfg.Database,
-		CollectionName:    cfg.Collection,
-		Logger:            logger,
-		WholeEntityEvents: true,
-	})
+	switch cfg.Type {
+	case config.SourceMongoDB:
+		return submodel.New(ctx, submodel.Config{
+			URI:               cfg.URI,
+			DatabaseName:      cfg.Database,
+			CollectionName:    cfg.Collection,
+			Logger:            logger,
+			WholeEntityEvents: true,
+		})
+	case config.SourcePostgreSQL:
+		return pgSubmodel.New(ctx, pgSubmodel.Config{
+			URI:               cfg.URI,
+			SlotName:          pgSubmodel.DefaultSlotName + "_maintainer",
+			PublicationName:   pgSubmodel.DefaultPublicationName + "_maintainer",
+			Logger:            logger,
+			WholeEntityEvents: true,
+		})
+	default:
+		return nil, fmt.Errorf("whole-entity source: unsupported backend %q", cfg.Type)
+	}
 }
 
 // newMongoSource selects the MongoDB adapter for the configured AAS entity.
