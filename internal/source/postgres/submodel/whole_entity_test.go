@@ -226,6 +226,82 @@ func TestHandleElementChanges_WholeEntityMode_DeleteRootEmitsSmUpdated(t *testin
 	}
 }
 
+// A transaction touching roots under two distinct submodels, in whole-entity
+// mode, emits one SmUpdated per submodel (not deduped down to one) and still
+// preserves the checkpoint-splitting invariant across the two items: only the
+// last carries the commit's own LSN, the first carries the previous
+// checkpoint.
+func TestHandleElementChanges_WholeEntityMode_MultipleSubmodels_OnePerSubmodel(t *testing.T) {
+	a := newWholeEntityTestAdapter(t)
+	a.surrogate.Set("100", "https://example.com/sm/1")
+	a.surrogate.Set("200", "https://example.com/sm/2")
+	sm1 := aastypes.NewSubmodel("https://example.com/sm/1")
+	sm2 := aastypes.NewSubmodel("https://example.com/sm/2")
+	var gotSmIDs []string
+	a.readFullSubmodel = func(_ context.Context, smID string) (aastypes.ISubmodel, error) {
+		gotSmIDs = append(gotSmIDs, smID)
+		switch smID {
+		case "https://example.com/sm/1":
+			return sm1, nil
+		case "https://example.com/sm/2":
+			return sm2, nil
+		default:
+			t.Fatalf("readFullSubmodel called with unexpected smID %q", smID)
+			return nil, nil
+		}
+	}
+
+	// Root id=1 under submodel 100, root id=2 under submodel 200, in one commit.
+	tg := cdc.TxGroup{
+		CommitLSN: pglogrepl.LSN(600),
+		Changes: []cdc.Change{
+			change("submodel_element", cdc.Insert, map[string]string{
+				"id": "1", "submodel_id": "100", "root_sme_id": "1", "idshort_path": "a",
+			}),
+			change("submodel_element", cdc.Insert, map[string]string{
+				"id": "2", "submodel_id": "200", "root_sme_id": "2", "idshort_path": "b",
+			}),
+		},
+	}
+
+	ch := make(chan mirror.StreamItem, 2)
+	lastSent := pglogrepl.LSN(500)
+
+	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	close(ch)
+
+	var items []mirror.StreamItem
+	for item := range ch {
+		items = append(items, item)
+	}
+	if len(items) != 2 {
+		t.Fatalf("got %d items, want 2 (one per distinct submodel)", len(items))
+	}
+	if len(gotSmIDs) != 2 || gotSmIDs[0] != "https://example.com/sm/1" || gotSmIDs[1] != "https://example.com/sm/2" {
+		t.Errorf("readFullSubmodel called with %v, want [sm/1 sm/2] in first-seen order", gotSmIDs)
+	}
+	for i, item := range items {
+		se, ok := item.Event.(*event.SubmodelEvent)
+		if !ok {
+			t.Fatalf("item %d event is %T, want *event.SubmodelEvent", i, item.Event)
+		}
+		if se.Type != event.SmUpdated {
+			t.Errorf("item %d Type = %v, want SmUpdated", i, se.Type)
+		}
+	}
+	if got := cdc.LSNFromCheckpoint(items[0].Checkpoint); got != pglogrepl.LSN(500) {
+		t.Errorf("first item checkpoint = %s, want 500 (previous commit — replay-safe)", got)
+	}
+	if got := cdc.LSNFromCheckpoint(items[1].Checkpoint); got != pglogrepl.LSN(600) {
+		t.Errorf("last item checkpoint = %s, want 600 (the commit LSN)", got)
+	}
+	if lastSent != pglogrepl.LSN(600) {
+		t.Errorf("lastSent = %s, want 600 after the commit's final item", lastSent)
+	}
+}
+
 // A readFullSubmodel failure in whole-entity mode aborts the commit and
 // returns an error, mirroring TestHandleElementChanges_ReadFailureAbortsAndReplays
 // for the default path: nothing is emitted and lastSent does not advance, so
