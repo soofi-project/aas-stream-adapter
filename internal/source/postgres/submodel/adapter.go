@@ -76,12 +76,19 @@ type Adapter struct {
 	surrogate   *surrogateCache
 	log         *slog.Logger
 
-	// queryOwner, queryIdent and readElement are the live DB lookups element
-	// resolution and event construction need; New wires them to the
-	// reconstruct.go queries, tests stub them.
-	queryOwner  func(ctx context.Context, smeID string) (smID, rootID string, err error)
-	queryIdent  func(ctx context.Context, surrogateID string) (string, error)
-	readElement func(ctx context.Context, rootID string) (aastypes.ISubmodelElement, error)
+	// queryOwner, queryIdent, readElement and readFullSubmodel are the live DB
+	// lookups element resolution and event construction need; New wires them
+	// to the reconstruct.go queries, tests stub them.
+	queryOwner       func(ctx context.Context, smeID string) (smID, rootID string, err error)
+	queryIdent       func(ctx context.Context, surrogateID string) (string, error)
+	readElement      func(ctx context.Context, rootID string) (aastypes.ISubmodelElement, error)
+	readFullSubmodel func(ctx context.Context, smID string) (aastypes.ISubmodel, error)
+
+	// wholeEntity, when true, makes handleElementChanges emit one whole-entity
+	// SmUpdated per distinct submodel touched by a transaction instead of
+	// per-root SmeCreated/SmeUpdated/SmeDeleted events. See
+	// Config.WholeEntityEvents.
+	wholeEntity bool
 }
 
 type surrogateCache struct {
@@ -113,6 +120,17 @@ type Config struct {
 	SlotName        string
 	PublicationName string
 	Logger          *slog.Logger
+	// WholeEntityEvents makes handleElementChanges emit whole-submodel
+	// SmUpdated events (one per distinct submodel touched by a transaction)
+	// instead of the default element-granular SmeCreated/SmeUpdated/
+	// SmeDeleted events. BaSyx Go almost never touches the `submodel` row for
+	// an element-only write (see
+	// docs/knowledge/findings/postgresql/element-aenderungen-root-row.md), so
+	// consumers that need the full submodel on every change — e.g. the
+	// bridge's route index, which re-extracts BasicEventElement
+	// registrations from the whole submodel — set this; the event pipelines
+	// leave it false.
+	WholeEntityEvents bool
 }
 
 func New(ctx context.Context, cfg Config) (*Adapter, error) {
@@ -180,6 +198,7 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 		publication: pubName,
 		surrogate:   newSurrogateCache(),
 		log:         logger,
+		wholeEntity: cfg.WholeEntityEvents,
 	}
 	a.queryOwner = func(ctx context.Context, smeID string) (string, string, error) {
 		return querySMEOwner(ctx, streamer.QueryPool(), smeID)
@@ -189,6 +208,9 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	}
 	a.readElement = func(ctx context.Context, rootID string) (aastypes.ISubmodelElement, error) {
 		return readSubmodelElement(ctx, streamer.QueryPool(), rootID)
+	}
+	a.readFullSubmodel = func(ctx context.Context, smID string) (aastypes.ISubmodel, error) {
+		return readFullSubmodel(ctx, streamer.QueryPool(), smID)
 	}
 	return a, nil
 }
@@ -351,22 +373,35 @@ type smeRowInfo struct {
 // SmeCreated/SmeUpdated/SmeDeleted event per distinct root element touched in
 // the transaction.
 func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
+	roots := a.resolveTouchedRoots(ctx, tg)
+
 	var events []event.Event
-	for _, re := range a.resolveTouchedRoots(ctx, tg) {
-		ev, err := a.handleElementChange(ctx, re, tg.CommitTime)
+	if a.wholeEntity {
+		var err error
+		events, err = a.buildWholeEntityEvents(ctx, roots, tg.CommitTime)
 		if err != nil {
-			// Abort before emitting anything for this commit. A read-back
-			// failure is the one place an element event could be silently
-			// lost in steady state: once a later commit's item advances the
-			// flush LSN past this one, Postgres recycles this commit's WAL and
-			// the event is gone for good. Returning the error terminates the
-			// WAL stream; on restart mirror resumes from the last durably-
-			// stored checkpoint — which precedes this commit, since nothing
-			// here has advanced it — and replays the whole commit
-			// (at-least-once). Duplicates from replay are acceptable.
+			// See the non-whole-entity branch below: abort before emitting
+			// anything for this commit so it replays in full on restart
+			// (at-least-once) rather than losing the update.
 			return err
 		}
-		events = append(events, ev)
+	} else {
+		for _, re := range roots {
+			ev, err := a.handleElementChange(ctx, re, tg.CommitTime)
+			if err != nil {
+				// Abort before emitting anything for this commit. A read-back
+				// failure is the one place an element event could be silently
+				// lost in steady state: once a later commit's item advances the
+				// flush LSN past this one, Postgres recycles this commit's WAL and
+				// the event is gone for good. Returning the error terminates the
+				// WAL stream; on restart mirror resumes from the last durably-
+				// stored checkpoint — which precedes this commit, since nothing
+				// here has advanced it — and replays the whole commit
+				// (at-least-once). Duplicates from replay are acceptable.
+				return err
+			}
+			events = append(events, ev)
+		}
 	}
 
 	// A transaction touching only element tables may still produce zero events
@@ -572,6 +607,37 @@ func (a *Adapter) handleElementChange(ctx context.Context, re resolvedElement, t
 		return nil, fmt.Errorf("read element %s after change: %w", re.rootID, err)
 	}
 	return &event.SubmodelEvent{Type: elemType, SubmodelID: re.smID, Element: elem, Timestamp: ts}, nil
+}
+
+// buildWholeEntityEvents turns the transaction's resolved roots into one
+// event.SubmodelEvent{Type: SmUpdated} per distinct submodel touched, reading
+// each submodel back once regardless of how many roots resolved to it or
+// whether any of them were deletes: a deleted child still leaves the
+// submodel present, so SmUpdated with the post-change tree is always the
+// correct event (whole-entity mode has no per-root create/update/delete
+// distinction — that granularity is what SmeCreated/SmeUpdated/SmeDeleted
+// exists for). Submodels are read in first-seen order among roots, deduped by
+// smID, so a commit touching several submodels emits one event per submodel
+// rather than depending on iteration order of a map.
+func (a *Adapter) buildWholeEntityEvents(ctx context.Context, roots []resolvedElement, ts time.Time) ([]event.Event, error) {
+	var order []string
+	seen := make(map[string]bool)
+	for _, re := range roots {
+		if !seen[re.smID] {
+			seen[re.smID] = true
+			order = append(order, re.smID)
+		}
+	}
+
+	var events []event.Event
+	for _, smID := range order {
+		sm, err := a.readFullSubmodel(ctx, smID)
+		if err != nil {
+			return nil, fmt.Errorf("read submodel %s after element change: %w", smID, err)
+		}
+		events = append(events, &event.SubmodelEvent{Type: event.SmUpdated, Submodel: sm, Timestamp: ts})
+	}
+	return events, nil
 }
 
 func (a *Adapter) Close() error {
