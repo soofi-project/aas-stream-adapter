@@ -1,0 +1,101 @@
+# aas-stream-adapter Helm Chart
+
+Deploys `aas-stream-adapter` / `aas-stream-bridge` into Kubernetes.
+
+> **Status:** structure only. `Chart.yaml` and `values.yaml` are in place, but
+> `templates/` is still empty — the Deployment/ConfigMap templates that
+> actually render a workload land in #30, Secret handling and `NOTES.txt` in
+> #31. Until then `helm install`/`helm template` render nothing beyond the
+> optional subcharts below.
+
+## Prerequisites
+
+- Helm 3
+- A reachable AAS backend (MongoDB or PostgreSQL) — not part of this chart
+- A reachable message broker (NATS, MQTT, or Kafka), unless you enable one of
+  the bundled quick-start subcharts below
+
+## Quick Start
+
+```sh
+# fetch the Strimzi/NATS subchart dependencies (only needed once, or after
+# bumping their versions in Chart.yaml)
+helm dependency update deploy/chart
+
+# render/verify without installing
+helm lint deploy/chart
+helm template deploy/chart -f values.yaml
+
+# install
+helm install aas-stream-adapter deploy/chart -f values.yaml
+```
+
+## Configuration
+
+`values.yaml`'s `config:` block mirrors the adapter's actual environment-variable
+surface (`internal/config/config.go`) 1:1 — see the comments in
+[`values.yaml`](values.yaml) for the full list (`SOURCE_*`, `SINK_*`,
+`CHECKPOINT_*`, `PAYLOAD_ENCODING`, `EVENT_PERSPECTIVE`, `LOG_LEVEL`). Once #30
+lands, these values populate the Deployment's env vars / a ConfigMap.
+
+`config.source.uri` is sensitive (a database connection string) and will move
+into a Kubernetes Secret in #31 — until then, avoid committing real credentials
+into a values file that gets checked in.
+
+## Optional in-cluster brokers (quick-start / dev)
+
+By default `kafka.enabled` and `nats.enabled` are both `false`: the chart
+expects `config.sink.url` to point at an externally managed broker. For
+quick-start or dev use, Kafka and/or NATS can be deployed in-cluster instead,
+via the bundled official subcharts:
+
+```sh
+# in-cluster Kafka via the Strimzi Kafka Operator
+helm install aas-stream-adapter deploy/chart -f values.yaml --set kafka.enabled=true
+
+# in-cluster NATS via the official NATS chart
+helm install aas-stream-adapter deploy/chart -f values.yaml --set nats.enabled=true
+```
+
+Note that `kafka.enabled=true` only deploys the **Strimzi operator** — it does
+not by itself create a `Kafka` custom resource (cluster). Provisioning an
+actual Kafka cluster once the operator is running is out of scope for this
+chart.
+
+**Strimzi is a cluster singleton.** Its `ClusterRole`/`ClusterRoleBinding`
+names are fixed by the upstream chart (`strimzi-cluster-operator`, …) rather
+than parameterized by release name, so only **one** `kafka.enabled=true`
+install can exist per cluster — a second install (different namespace or
+release name) collides with the first's cluster-scoped RBAC objects. `nats`
+has no such restriction; it stays fully namespaced. See
+[`docs/knowledge/areas/deploy-chart.md`](../../docs/knowledge/areas/deploy-chart.md)
+for the verification.
+
+**MQTT has no bundled subchart** — there is no canonical, actively maintained
+community Helm chart for a standalone MQTT broker (Eclipse Mosquitto or
+otherwise) to depend on. However, if `nats.enabled=true` is already in use,
+NATS itself speaks MQTT natively: its built-in MQTT gateway can be turned on
+via
+
+```sh
+--set nats.enabled=true \
+--set nats.config.mqtt.enabled=true \
+--set nats.config.jetstream.enabled=true
+```
+
+(`jetstream.enabled=true` is **required** — NATS refuses to start in
+standalone mode with `mqtt.enabled=true` and JetStream off:
+`mqtt requires JetStream to be enabled if running in standalone mode`).
+This exposes port `1883` mapped onto NATS subjects — a real MQTT broker
+without a separate chart. Point `config.sink.url` at it
+(`tcp://<release>-nats:1883`). Kafka has no MQTT equivalent: Strimzi does not
+speak MQTT, and bridging it would need a separate Kafka Connect MQTT connector
+this chart does not provide. Without `nats.enabled=true`, the `mqtt` sink
+still requires an externally managed broker.
+
+## Dependencies
+
+| Chart                     | Repository                                       | Version | Condition       |
+|----------------------------|--------------------------------------------------|---------|------------------|
+| `strimzi-kafka-operator`   | https://strimzi.io/charts                        | 1.1.0   | `kafka.enabled`  |
+| `nats`                     | https://nats-io.github.io/k8s/helm/charts        | 2.14.2  | `nats.enabled`   |

@@ -1,0 +1,19 @@
+apiVersion: v2
+name: aas-stream-adapter
+description: Event bridge that connects AAS database change streams (MongoDB, PostgreSQL) to message brokers (NATS, MQTT, Kafka).
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: <internal-gitlab>
+sources:
+  - <internal-gitlab>
+
+dependencies:
+  - name: strimzi-kafka-operator
+    version: "1.1.0"
+    repository: https://strimzi.io/charts
+    condition: kafka.enabled
+  - name: nats
+    version: "2.14.2"
+    repository: https://nats-io.github.io/k8s/helm/charts
+    condition: nats.enabled

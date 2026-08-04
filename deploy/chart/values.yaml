@@ -1,0 +1,54 @@
+# Default values for aas-stream-adapter.
+# Deployment/ConfigMap templates that consume these values land in #30;
+# Secret handling for sensitive fields (config.source.uri) lands in #31.
+
+image:
+  repository: aas-stream-adapter
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# config mirrors the adapter's env-var configuration scheme
+# (internal/config/config.go) 1:1 — there are no per-broker value trees here,
+# only the generic SOURCE_*/SINK_*/CHECKPOINT_* surface the adapter itself
+# understands.
+config:
+  # source: database change-stream source (SOURCE_*)
+  source:
+    type: mongodb # SOURCE_TYPE: mongodb | postgresql
+    entity: aas # SOURCE_ENTITY: aas | submodel | conceptdescription
+    uri: "" # SOURCE_URI (sensitive — moves into a Secret in #31)
+    database: "" # SOURCE_DATABASE (optional, derived if empty)
+    collection: "" # SOURCE_COLLECTION (optional, source default if empty)
+    mongoPreImages: "on" # SOURCE_MONGO_PRE_IMAGES: on | off
+
+  # sink: message-broker sink (SINK_*). MQTT has no bundled subchart in this
+  # repository — there is no canonical, actively maintained community Helm
+  # chart for Mosquitto (or any other MQTT broker) to depend on, so point
+  # sinkUrl at an externally managed broker for the mqtt sink.
+  sink:
+    type: nats # SINK_TYPE: nats | mqtt | kafka | http
+    url: "" # SINK_URL
+    topic: "" # SINK_TOPIC (optional, sink default if empty)
+    mqttQos: "" # SINK_MQTT_QOS (optional, mqtt sink only)
+    httpTimeout: "" # SINK_HTTP_TIMEOUT (optional, http sink only)
+    httpMaxAttempts: "" # SINK_HTTP_MAX_ATTEMPTS (optional, http sink only)
+
+  # checkpoint: checkpoint store backend (CHECKPOINT_*), defaults to the sink's broker
+  checkpoint:
+    type: "" # CHECKPOINT_TYPE (optional, defaults to config.sink.type)
+    topic: "" # CHECKPOINT_TOPIC (optional, store default if empty)
+
+  payloadEncoding: json # PAYLOAD_ENCODING: json | json+blob
+  eventPerspective: change # EVENT_PERSPECTIVE: change | observable (cmd/bridge only)
+  logLevel: info # LOG_LEVEL: debug | info | warn | error
+
+# kafka toggles the bundled Strimzi Kafka Operator subchart for an in-cluster
+# quick-start/dev Kafka. Disabled by default so the chart works standalone
+# against an externally managed broker.
+kafka:
+  enabled: false
+
+# nats toggles the bundled official NATS subchart for an in-cluster
+# quick-start/dev NATS deployment. Disabled by default, same reasoning as kafka.
+nats:
+  enabled: false
