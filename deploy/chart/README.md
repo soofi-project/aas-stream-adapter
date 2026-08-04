@@ -62,10 +62,36 @@ not by itself create a `Kafka` custom resource (cluster). Provisioning an
 actual Kafka cluster once the operator is running is out of scope for this
 chart.
 
-**MQTT has no bundled subchart.** There is no canonical, actively maintained
-community Helm chart for an MQTT broker (Eclipse Mosquitto or otherwise), so
-the `mqtt` sink always requires an externally managed broker — point
-`config.sink.url` at it.
+**Strimzi is a cluster singleton.** Its `ClusterRole`/`ClusterRoleBinding`
+names are fixed by the upstream chart (`strimzi-cluster-operator`, …) rather
+than parameterized by release name, so only **one** `kafka.enabled=true`
+install can exist per cluster — a second install (different namespace or
+release name) collides with the first's cluster-scoped RBAC objects. `nats`
+has no such restriction; it stays fully namespaced. See
+[`docs/knowledge/areas/deploy-chart.md`](../../docs/knowledge/areas/deploy-chart.md)
+for the verification.
+
+**MQTT has no bundled subchart** — there is no canonical, actively maintained
+community Helm chart for a standalone MQTT broker (Eclipse Mosquitto or
+otherwise) to depend on. However, if `nats.enabled=true` is already in use,
+NATS itself speaks MQTT natively: its built-in MQTT gateway can be turned on
+via
+
+```sh
+--set nats.enabled=true \
+--set nats.config.mqtt.enabled=true \
+--set nats.config.jetstream.enabled=true
+```
+
+(`jetstream.enabled=true` is **required** — NATS refuses to start in
+standalone mode with `mqtt.enabled=true` and JetStream off:
+`mqtt requires JetStream to be enabled if running in standalone mode`).
+This exposes port `1883` mapped onto NATS subjects — a real MQTT broker
+without a separate chart. Point `config.sink.url` at it
+(`tcp://<release>-nats:1883`). Kafka has no MQTT equivalent: Strimzi does not
+speak MQTT, and bridging it would need a separate Kafka Connect MQTT connector
+this chart does not provide. Without `nats.enabled=true`, the `mqtt` sink
+still requires an externally managed broker.
 
 ## Dependencies
 
