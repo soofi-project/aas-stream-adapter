@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -158,6 +159,44 @@ func startNATS(ctx context.Context, t *testing.T) string {
 		t.Fatalf("matrix: nats connection string: %v", err)
 	}
 	return url
+}
+
+// startMQTT boots an Eclipse Mosquitto broker via testcontainers and returns
+// its connection URL (e.g. "tcp://localhost:32789"). Mosquitto 2.x denies
+// anonymous clients by default, so a minimal permissive config is written over
+// the default one before the broker starts. Mirrors internal/itest/mqtt.go,
+// re-implemented here because the evaluation module must not import internal/*.
+// The container is terminated via t.Cleanup.
+func startMQTT(ctx context.Context, t *testing.T) string {
+	t.Helper()
+
+	const config = "allow_anonymous true\nlistener 1883\n"
+	container, err := testcontainers.Run(ctx, "eclipse-mosquitto:2.0.18",
+		testcontainers.WithExposedPorts("1883/tcp"),
+		// The stock image entrypoint just execs mosquitto, so a shell wrapper
+		// is the simplest portable way to inject the config.
+		testcontainers.WithCmd("/bin/sh", "-c",
+			fmt.Sprintf("printf %q > /mosquitto/config/mosquitto.conf && exec mosquitto -c /mosquitto/config/mosquitto.conf", config)),
+		testcontainers.WithWaitStrategy(wait.ForLog("running").WithStartupTimeout(60*time.Second)),
+	)
+	if err != nil {
+		t.Fatalf("matrix: start mosquitto: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := container.Terminate(context.Background()); err != nil {
+			t.Logf("matrix: terminate mosquitto: %v", err)
+		}
+	})
+
+	host, err := container.Host(ctx)
+	if err != nil {
+		t.Fatalf("matrix: mosquitto host: %v", err)
+	}
+	port, err := container.MappedPort(ctx, "1883")
+	if err != nil {
+		t.Fatalf("matrix: mosquitto mapped port: %v", err)
+	}
+	return fmt.Sprintf("tcp://%s:%s", host, port.Port())
 }
 
 // bridgeProc bundles a running bridge binary with its shutdown handle.
@@ -370,26 +409,44 @@ func buildAdapter(ctx context.Context, t *testing.T) string {
 	return bin
 }
 
-// startAdapter runs the adapter binary with env wired to point at the live
-// infra and registers graceful shutdown via t.Cleanup.
+// startAdapter runs the adapter binary against the infra's Kafka sink. Thin
+// wrapper over startAdapterSink, kept because the three original matrix cells
+// (#108-#110) are all Kafka-sinked.
 func startAdapter(ctx context.Context, t *testing.T, bin string, in infra, topic, cpTopic string) *adapterProc {
+	t.Helper()
+	return startAdapterSink(ctx, t, bin, in, map[string]string{
+		"SINK_TYPE":        "kafka",
+		"SINK_URL":         in.brokers,
+		"SINK_TOPIC":       topic,
+		"CHECKPOINT_TYPE":  "kafka",
+		"CHECKPOINT_TOPIC": cpTopic,
+	})
+}
+
+// startAdapterSink runs the adapter binary with the MongoDB source env wired
+// to in, overlaid with sinkEnv (the sink/checkpoint half of the config), and
+// registers graceful shutdown via t.Cleanup. Splitting the sink half out lets
+// the #112 sink smokes drive NATS/MQTT/HTTP through the same harness path the
+// Kafka matrix cells use.
+//
+// By convention an empty value in the merged map means "omit this variable"
+// rather than "pass it as KEY=", so an overlay can unset an inherited entry.
+// (The config layer reads via os.Getenv and cannot tell "KEY=" from unset, so
+// nothing depends on this today — it is here to make the overlay predictable.)
+func startAdapterSink(ctx context.Context, t *testing.T, bin string, in infra, sinkEnv map[string]string) *adapterProc {
 	t.Helper()
 	runCtx, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(runCtx, bin)
-	cmd.Env = []string{
-		"SOURCE_TYPE=mongodb",
-		"SOURCE_ENTITY=submodel",
-		"SOURCE_URI=" + in.mongoHostURI,
-		"SOURCE_DATABASE=" + basyxDB,
-		"SOURCE_COLLECTION=" + basyxSMColl,
-		"SINK_TYPE=kafka",
-		"SINK_URL=" + in.brokers,
-		"SINK_TOPIC=" + topic,
-		"CHECKPOINT_TYPE=kafka",
-		"CHECKPOINT_TOPIC=" + cpTopic,
-		"PAYLOAD_ENCODING=json",
-		"LOG_LEVEL=info",
-	}
+	env := mergeEnv(map[string]string{
+		"SOURCE_TYPE":       "mongodb",
+		"SOURCE_ENTITY":     "submodel",
+		"SOURCE_URI":        in.mongoHostURI,
+		"SOURCE_DATABASE":   basyxDB,
+		"SOURCE_COLLECTION": basyxSMColl,
+		"PAYLOAD_ENCODING":  "json",
+		"LOG_LEVEL":         "info",
+	}, sinkEnv)
+	cmd.Env = flattenEnv(env)
 	p := &adapterProc{
 		cmd:    cmd,
 		stderr: &bytes.Buffer{},
@@ -628,11 +685,32 @@ func firstBroker(brokers string) string {
 // into the local black-box idtaPayload mirror of internal/event.IDTAEventPayload.
 func decodePayload(t *testing.T, m kafka.Message) idtaPayload {
 	t.Helper()
+	return decodePayloadBytes(t, m.Value)
+}
+
+// decodePayloadBytes is the transport-agnostic half of decodePayload: the
+// NATS/MQTT/HTTP sinks deliver raw bytes, not kafka.Messages.
+func decodePayloadBytes(t *testing.T, raw []byte) idtaPayload {
+	t.Helper()
 	var p idtaPayload
-	if err := json.Unmarshal(m.Value, &p); err != nil {
-		t.Fatalf("matrix: decode IDTA payload: %v\nraw: %s", err, string(m.Value))
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatalf("matrix: decode IDTA payload: %v\nraw: %s", err, string(raw))
 	}
 	return p
+}
+
+// flattenEnv turns an env map into the "KEY=VALUE" slice exec.Cmd wants,
+// dropping entries with an empty value (see startAdapterSink).
+func flattenEnv(env map[string]string) []string {
+	out := make([]string, 0, len(env))
+	for k, v := range env {
+		if v == "" {
+			continue
+		}
+		out = append(out, k+"="+v)
+	}
+	slices.Sort(out) // deterministic ordering keeps failure diagnostics stable
+	return out
 }
 
 // idtaPayload mirrors internal/event.IDTAEventPayload's wire shape. Re-declared
@@ -677,6 +755,18 @@ func streamForSubject(subject string) string {
 // or an error when the stream does not exist or no message arrives within
 // timeout. Non-fatal so it can drive an Eventually loop.
 func tryFindNATSMessage(url, subject string, timeout time.Duration) ([]byte, error) {
+	return findNATSMessageMatching(url, subject, func([]byte) bool { return true }, timeout)
+}
+
+// findNATSMessageMatching scans the JetStream stream backing subject from its
+// start and returns the first message payload satisfying pred, or an error
+// when nothing matches within timeout.
+//
+// A predicate is needed for the sink smokes, where "the first message on the
+// subject" is not enough: NATS/MQTT/HTTP carry no message key to filter on
+// (unlike Kafka), so warmup and seed events share the subject with the event
+// under test and the consumer must be scanned past them.
+func findNATSMessageMatching(url, subject string, pred func([]byte) bool, timeout time.Duration) ([]byte, error) {
 	nc, err := natsclient.Connect(url)
 	if err != nil {
 		return nil, err
@@ -703,7 +793,10 @@ func tryFindNATSMessage(url, subject string, timeout time.Duration) ([]byte, err
 			continue
 		}
 
-		consCtx, cancel := context.WithTimeout(context.Background(), remaining)
+		// A fresh OrderedConsumer per pass replays the stream from the
+		// beginning, so a match published before this pass started is still
+		// seen on the next one.
+		consCtx, cancel := context.WithTimeout(context.Background(), time.Until(deadline))
 		cons, err := js.OrderedConsumer(consCtx, stream, jetstream.OrderedConsumerConfig{
 			FilterSubjects: []string{subject},
 		})
@@ -711,14 +804,22 @@ func tryFindNATSMessage(url, subject string, timeout time.Duration) ([]byte, err
 			cancel()
 			return nil, fmt.Errorf("ordered consumer on %q: %w", subject, err)
 		}
-		msg, err := cons.Next(jetstream.FetchMaxWait(remaining))
-		cancel()
-		if err == nil {
-			return msg.Data(), nil
+		for time.Now().Before(deadline) {
+			// A short per-fetch wait means "no more messages right now" ends
+			// this pass instead of burning the whole budget on one Next.
+			msg, err := cons.Next(jetstream.FetchMaxWait(min(time.Until(deadline), 2*time.Second)))
+			if err != nil {
+				break
+			}
+			if pred(msg.Data()) {
+				cancel()
+				return msg.Data(), nil
+			}
 		}
+		cancel()
 		time.Sleep(500 * time.Millisecond)
 	}
-	return nil, fmt.Errorf("no message on %q within %s", subject, timeout)
+	return nil, fmt.Errorf("no matching message on %q within %s", subject, timeout)
 }
 
 // countNATSMessages returns the number of messages in the stream covering

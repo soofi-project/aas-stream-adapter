@@ -5,5 +5,9 @@
 //
 // Tracked as GitLab issues #107 (harness), #108 (adapter x MongoDB),
 // #109 (adapter x PostgreSQL), #110 (bridge x MongoDB), #111
-// (bridge x PostgreSQL).
+// (bridge x PostgreSQL) and #112 (the sink dimension: adapter x NATS,
+// MQTT and HTTP).
+//
+// Run the cells one at a time; see the "Integration test matrix" section
+// of evaluation/README.md for the invocations and their prerequisites.
 package matrix

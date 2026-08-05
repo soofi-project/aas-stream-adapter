@@ -18,10 +18,10 @@ imports `internal/*` packages from the root module.
 
 ## Layout
 
-- `matrix/` — shared test-matrix harness and per-cell scenarios (#107–#111)
+- `matrix/` — shared test-matrix harness, per-cell scenarios, and the
+  sink smoke tests (#107–#112)
 - `baseline/` — dual-write baseline services for direct comparison (#69, #70)
 - `benchmark/` — payload encoding size/throughput benchmark (#73)
-- `smoke/` — sink smoke tests: NATS, MQTT, HTTP (#112)
 - `docs/` — paper-input writeups, e.g. the edge-case catalogue (#113)
 - `compose/` — docker-compose overlays for evaluation runs, layered on top
   of `../deploy/compose/`
@@ -33,6 +33,72 @@ cd evaluation
 go build ./...
 go test ./...
 ```
+
+## Integration test matrix (#107–#112)
+
+`matrix/` drives the adapter and bridge binaries end-to-end against real
+infrastructure — MongoDB/PostgreSQL, BaSyx Java/Go, and the Kafka, NATS,
+MQTT and HTTP sinks — all as testcontainers plus a host-side binary built
+from the root module. Every cell is behind the `integration` build tag, so
+a plain `go test ./...` never touches Docker.
+
+### Prerequisites
+
+- A working Docker daemon (Rancher Desktop on the dev machine). The suite
+  pulls `mongo:7`, `confluentinc/confluent-local:7.5.0`,
+  `eclipsebasyx/aas-environment`, `postgres`, the BaSyx Go environment,
+  `nats:2.10` and `eclipse-mosquitto:2.0.18`.
+- `TESTCONTAINERS_RYUK_DISABLED=true` — on this machine the testcontainers
+  **ryuk** reaper container fails to start under Rancher/WSL. Each test
+  tears its own containers down via `t.Cleanup`; ryuk is only the
+  safety-net reaper, so disabling it is safe.
+- A generous `-timeout`. A cell boots several containers, builds the
+  binary, and waits out a live-tailing warmup; `-timeout=30m` leaves
+  headroom on a cold image cache.
+
+### Cells and their invocations
+
+Run **one cell at a time**, not `go test -tags=integration ./...` over the
+whole tree. Running everything in one invocation puts enough container
+pressure on Rancher/WSL that testcontainers' Docker network creation can
+intermittently panic (`StartNetwork`) — an environmental resource issue,
+not a test defect. See the "Known environment quirks" section in the repo
+root's development notes.
+
+```bash
+# adapter × MongoDB (BaSyx Java) → Kafka — S1–S9 change-type, key,
+# ObservableReference shape and payload granularity (#108)
+cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
+  go test ./matrix/ -tags=integration -run=TestAdapterMongoMatrix -v -timeout=30m
+
+# adapter × PostgreSQL (BaSyx Go) → Kafka — same catalogue, WAL source (#109)
+cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
+  go test ./matrix/ -tags=integration -run=TestAdapterPostgresMatrix -v -timeout=30m
+
+# bridge × MongoDB → NATS — which BasicEventElement registration levels
+# (R1–R5) receive a routed event per scenario (#110)
+cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
+  go test ./matrix/ -tags=integration -run=TestBridgeMongoMatrix -v -timeout=30m
+
+# sink dimension: adapter × MongoDB → NATS / MQTT / HTTP, scenario S1 (#112)
+cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
+  go test ./matrix/ -tags=integration -run=TestSinkSmokes -v -timeout=30m
+```
+
+`TestSinkSmokes` is the sink dimension the other three cells leave out —
+they all observe Kafka. It is also the only coverage of the HTTP sink and
+therefore of the `eventing.Run` pipeline (fire-and-forget, no checkpoint),
+which is structurally different from the checkpointed `mirror.Run`
+pipeline every other cell exercises.
+
+### Race detection
+
+`go test -race` needs cgo and a C compiler, neither of which is available
+on the Windows dev machine. The repo root's `scripts/race.sh` wrapper works
+around that by running inside a `golang` Docker image — but it mounts the
+repo at `/workspace` and runs with `-w /workspace`, i.e. inside the **root**
+module, so it cannot run these cells. Race-detecting the evaluation module
+would need the wrapper to switch to `-w /workspace/evaluation`.
 
 ## Payload-encoding benchmark (#73)
 
