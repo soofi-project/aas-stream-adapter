@@ -519,13 +519,18 @@ func (a *Adapter) resolveTouchedRoots(ctx context.Context, tg cdc.TxGroup) []res
 		if t, isRootChange := directRootType[rootID]; isRootChange {
 			typ = t
 		}
-		re := resolvedElement{rootID: rootID, smID: smID, typ: typ}
-		if typ == cdc.Delete {
-			// The root's own delete tuple is in this commit (that is what
-			// classified it as Delete), so its idshort_path is available.
-			re.idShortPath = rowInfo[rootID].idShortPath
-		}
-		result = append(result, re)
+		// The commit carries the root's own submodel_element tuple whenever the
+		// root row itself was written (always for a delete — that is what
+		// classified it as Delete — and usually for an insert). Its
+		// idshort_path column is authoritative: it already carries AASd-128
+		// bracket notation for SubmodelElementList children, which the
+		// read-back element's bare idShort would lose. For a detail-table-only
+		// change the tuple is absent and the path stays empty here;
+		// handleElementChange then falls back to the read-back element.
+		result = append(result, resolvedElement{
+			rootID: rootID, smID: smID, typ: typ,
+			idShortPath: rowInfo[rootID].idShortPath,
+		})
 	}
 	return result
 }
@@ -606,7 +611,35 @@ func (a *Adapter) handleElementChange(ctx context.Context, re resolvedElement, t
 	if err != nil {
 		return nil, fmt.Errorf("read element %s after change: %w", re.rootID, err)
 	}
-	return &event.SubmodelEvent{Type: elemType, SubmodelID: re.smID, Element: elem, Timestamp: ts}, nil
+	// ElementIDShortPath is load-bearing, not decorative. The payload layer
+	// falls back to Element.IDShort() when it is empty
+	// (event.submodelObservableRef), so a missing path is invisible in the
+	// mirroring adapter's wire output — but the bridge's router reads it
+	// directly as the event's change path, and an empty one makes an element
+	// change look like a submodel-level event: it is then fanned out to every
+	// BasicEventElement registration of the submodel rather than the matching
+	// ones, and in the observable perspective it triggers the parent-change
+	// cases (including spurious deletes) instead of the exact/below ones.
+	// Found empirically by the #111 bridge x PostgreSQL matrix cell.
+	//
+	// The WAL tuple's path wins when the commit carried it (AASd-128 bracket
+	// notation for SubmodelElementList children); otherwise the read-back
+	// element's idShort is exact, because resolveTouchedRoots collapses over
+	// root_sme_id and the root is therefore always a top-level element whose
+	// path is its idShort.
+	path := re.idShortPath
+	if path == "" {
+		if s := elem.IDShort(); s != nil {
+			path = *s
+		}
+	}
+	return &event.SubmodelEvent{
+		Type:               elemType,
+		SubmodelID:         re.smID,
+		ElementIDShortPath: path,
+		Element:            elem,
+		Timestamp:          ts,
+	}, nil
 }
 
 // buildWholeEntityEvents turns the transaction's resolved roots into one

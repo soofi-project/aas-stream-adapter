@@ -586,6 +586,99 @@ func TestHandleElementChange_UpdateBuildsSmeUpdated(t *testing.T) {
 	}
 }
 
+// Create/update element events must carry ElementIDShortPath, not only the
+// read-back Element. The payload layer papers over a missing path by falling
+// back to Element.IDShort() (see event.submodelObservableRef), which is why
+// the mirroring adapter looked correct — but the bridge's router reads
+// SubmodelEvent.ElementIDShortPath directly as the change path, and an empty
+// one makes an element change indistinguishable from a submodel-level event:
+// it is then fanned out to EVERY BasicEventElement registration of the
+// submodel instead of the matching ones (#111).
+//
+// The resolved root is always a top-level element (resolveTouchedRoots
+// collapses over root_sme_id), so its idShort path is its idShort.
+func TestHandleElementChange_SetsElementIDShortPath(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		typ      cdc.ChangeType
+		wantType event.SubmodelEventType
+	}{
+		{"insert", cdc.Insert, event.SmeCreated},
+		{"update", cdc.Update, event.SmeUpdated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestAdapter(t)
+			idShort := "Container"
+			prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+			prop.SetIDShort(&idShort)
+			a.readElement = func(context.Context, string) (aastypes.ISubmodelElement, error) {
+				return prop, nil
+			}
+
+			ev, err := a.handleElementChange(context.Background(), resolvedElement{
+				rootID: "10", smID: "https://example.com/sm/1", typ: tc.typ,
+			}, time.Time{})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			se := ev.(*event.SubmodelEvent)
+			if se.Type != tc.wantType {
+				t.Errorf("Type = %v, want %v", se.Type, tc.wantType)
+			}
+			if se.ElementIDShortPath != "Container" {
+				t.Errorf("ElementIDShortPath = %q, want %q", se.ElementIDShortPath, "Container")
+			}
+		})
+	}
+}
+
+// When the commit carries the element's own submodel_element tuple, its
+// idshort_path column is authoritative and is preferred over the read-back
+// element's idShort — the column already carries AASd-128 bracket notation for
+// SubmodelElementList children, which a bare idShort would lose.
+func TestHandleElementChange_PrefersWALIDShortPath(t *testing.T) {
+	a := newTestAdapter(t)
+	idShort := "Item"
+	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+	prop.SetIDShort(&idShort)
+	a.readElement = func(context.Context, string) (aastypes.ISubmodelElement, error) {
+		return prop, nil
+	}
+
+	ev, err := a.handleElementChange(context.Background(), resolvedElement{
+		rootID: "10", smID: "https://example.com/sm/1", typ: cdc.Update,
+		idShortPath: "List[0]",
+	}, time.Time{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := ev.(*event.SubmodelEvent).ElementIDShortPath; got != "List[0]" {
+		t.Errorf("ElementIDShortPath = %q, want %q", got, "List[0]")
+	}
+}
+
+// resolveTouchedRoots must carry the WAL tuple's idshort_path for non-delete
+// roots too, not only for deletes — otherwise handleElementChange has nothing
+// authoritative to prefer.
+func TestResolveTouchedRoots_CarriesIDShortPathForUpdates(t *testing.T) {
+	a := newTestAdapter(t)
+	a.surrogate.Set("s1", "https://example.com/sm/1")
+
+	roots := a.resolveTouchedRoots(context.Background(), cdc.TxGroup{
+		Changes: []cdc.Change{
+			change("submodel_element", cdc.Update, map[string]string{
+				"id": "10", "submodel_id": "s1", "idshort_path": "Container",
+			}),
+		},
+	})
+	if len(roots) != 1 {
+		t.Fatalf("roots = %d, want 1", len(roots))
+	}
+	if roots[0].idShortPath != "Container" {
+		t.Errorf("idShortPath = %q, want %q", roots[0].idShortPath, "Container")
+	}
+}
+
 // A read-back failure returns an error (not a silent drop): handleElementChanges
 // aborts the stream so the commit is replayed on restart, preserving
 // at-least-once — there is no minimal-element fallback to degrade to.
