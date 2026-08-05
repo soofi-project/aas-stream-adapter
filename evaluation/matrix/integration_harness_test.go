@@ -286,6 +286,14 @@ func (p *bridgeProc) hasExited() bool {
 	return p.done
 }
 
+// stderrSnapshot returns the captured stderr so far, guarded by mu (see
+// lockedWriter). Used by waitForLogMarker as its startup barrier.
+func (p *bridgeProc) stderrSnapshot() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.stderr.String()
+}
+
 func (p *bridgeProc) stderrForDiagnostics() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -492,6 +500,14 @@ func (p *adapterProc) hasExited() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.done
+}
+
+// stderrSnapshot returns the captured stderr so far, guarded by mu (see
+// lockedWriter). Used by waitForLogMarker as its startup barrier.
+func (p *adapterProc) stderrSnapshot() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.stderr.String()
 }
 
 // stderrForDiagnostics returns captured adapter stderr for failure messages,
@@ -718,6 +734,7 @@ func flattenEnv(env map[string]string) []string {
 // match idta_payload.go exactly (sourceSemanticId is camelCase, not
 // sourceSemanticID).
 type idtaPayload struct {
+	Source           map[string]any `json:"source,omitempty"`
 	SourceSemanticID string         `json:"sourceSemanticId,omitempty"`
 	Observable       map[string]any `json:"observableReference"`
 	Payload          any            `json:"payload,omitempty"`
@@ -820,6 +837,27 @@ func findNATSMessageMatching(url, subject string, pred func([]byte) bool, timeou
 		time.Sleep(500 * time.Millisecond)
 	}
 	return nil, fmt.Errorf("no matching message on %q within %s", subject, timeout)
+}
+
+// dumpNATSMessages renders every message currently on subject as a numbered
+// list, for failure diagnostics. "No matching message" is otherwise an almost
+// contentless failure: it cannot distinguish "nothing was published" from "the
+// predicate is wrong about what was published". Never fails the test — a
+// diagnostic helper must not mask the failure it is explaining.
+func dumpNATSMessages(url, subject string) string {
+	var sb strings.Builder
+	n := 0
+	// The predicate always returns false, so this scans the whole stream and
+	// then times out; the short budget bounds that.
+	_, _ = findNATSMessageMatching(url, subject, func(raw []byte) bool {
+		n++
+		fmt.Fprintf(&sb, "  [%d] %s\n", n, raw)
+		return false
+	}, 5*time.Second)
+	if n == 0 {
+		return "  (none)"
+	}
+	return sb.String()
 }
 
 // countNATSMessages returns the number of messages in the stream covering
