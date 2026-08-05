@@ -1,9 +1,11 @@
 package submodel
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -632,13 +634,15 @@ func TestHandleElementChange_SetsElementIDShortPath(t *testing.T) {
 	}
 }
 
-// When the commit carries the element's own submodel_element tuple, its
-// idshort_path column is authoritative and is preferred over the read-back
-// element's idShort — the column already carries AASd-128 bracket notation for
-// SubmodelElementList children, which a bare idShort would lose.
+// Precedence: when the commit carried the element's own submodel_element
+// tuple, its idshort_path column wins over the read-back element's idShort.
+// The column is what the database recorded; the idShort is a reconstruction
+// that happens to be exact for top-level roots. Pinned so a later refactor
+// cannot quietly invert the order — the two agree for every root the current
+// schema produces, so nothing else would catch the swap.
 func TestHandleElementChange_PrefersWALIDShortPath(t *testing.T) {
 	a := newTestAdapter(t)
-	idShort := "Item"
+	idShort := "Reconstructed"
 	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
 	prop.SetIDShort(&idShort)
 	a.readElement = func(context.Context, string) (aastypes.ISubmodelElement, error) {
@@ -647,13 +651,40 @@ func TestHandleElementChange_PrefersWALIDShortPath(t *testing.T) {
 
 	ev, err := a.handleElementChange(context.Background(), resolvedElement{
 		rootID: "10", smID: "https://example.com/sm/1", typ: cdc.Update,
-		idShortPath: "List[0]",
+		idShortPath: "FromWAL",
 	}, time.Time{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got := ev.(*event.SubmodelEvent).ElementIDShortPath; got != "List[0]" {
-		t.Errorf("ElementIDShortPath = %q, want %q", got, "List[0]")
+	if got := ev.(*event.SubmodelEvent).ElementIDShortPath; got != "FromWAL" {
+		t.Errorf("ElementIDShortPath = %q, want the WAL tuple's path", got)
+	}
+}
+
+// Both path sources can be empty: submodel_element.id_short is nullable
+// (#136) and a detail-table-only commit carries no submodel_element tuple.
+// The event is still emitted (dropping it would lose a change), but the empty
+// path must not pass silently — it is the exact degradation this code
+// prevents, so it is logged as a warning.
+func TestHandleElementChange_EmptyPathIsWarnedNotDropped(t *testing.T) {
+	var logged bytes.Buffer
+	a := newTestAdapter(t)
+	a.log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	a.readElement = func(context.Context, string) (aastypes.ISubmodelElement, error) {
+		return aastypes.NewProperty(aastypes.DataTypeDefXSDString), nil // no idShort
+	}
+
+	ev, err := a.handleElementChange(context.Background(), resolvedElement{
+		rootID: "10", smID: "https://example.com/sm/1", typ: cdc.Update,
+	}, time.Time{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ev == nil {
+		t.Fatal("event dropped; an unresolvable path must not lose the change")
+	}
+	if !strings.Contains(logged.String(), "without idShort path") {
+		t.Errorf("no warning logged for an empty idShort path; got: %s", logged.String())
 	}
 }
 

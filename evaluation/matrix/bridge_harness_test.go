@@ -181,16 +181,6 @@ func bridgeScenarioFixture(sc MatrixScenario, scoped func(RegistrationLevel) str
 	}
 }
 
-// levelSubjects maps each registration level to its NATS subject.
-func levelSubjects() map[RegistrationLevel]string {
-	return map[RegistrationLevel]string{
-		R1ExactElement:    "r1",
-		R2DeepPath:        "r2",
-		R3ParentContainer: "r3",
-		R4WholeSubmodel:   "r4",
-	}
-}
-
 // countSubjects returns the message count on every given NATS subject.
 func countSubjects(natsURL string, subjects map[string]bool) (map[string]int, error) {
 	counts := map[string]int{}
@@ -321,7 +311,19 @@ func runBridgeScenario(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL strin
 			fmt.Sprintf("%s: barrier", sc.ID), p)
 	}
 
-	// ---- Settle & post-mutate count ----
+	// ---- Wait for the expected events, then settle ----
+	// Poll the subjects that should fire until they do, instead of assuming a
+	// fixed delay covers the pipeline's latency. On the Rancher/WSL Docker
+	// this suite runs against (the development notes, "Known environment quirks") the
+	// PostgreSQL bridge drives two replication slots plus the index maintainer
+	// in one process; an event landing at 5.2s would otherwise read as
+	// "expected event, got none".
+	//
+	// The settle afterwards is still needed, but only for the opposite
+	// question: it gives a wrongly-delivered event time to show up on a
+	// subject that should have stayed silent. It no longer has to absorb
+	// delivery latency as well.
+	waitForExpectedSubjects(t, natsURL, exp, scoped, before, 45*time.Second)
 	time.Sleep(5 * time.Second)
 	after, err := countSubjects(natsURL, activeSubjects)
 	if err != nil {
@@ -352,6 +354,37 @@ func runBridgeScenario(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL strin
 				"the event was fanned out to every registration instead of matched on the change path",
 				sc.ID, negSubject, got)
 		}
+	}
+}
+
+// waitForExpectedSubjects blocks until every registration level that exp says
+// should fire has at least one message beyond its baseline count, or timeout
+// elapses. Returning on timeout is deliberate: the per-level assertion that
+// follows produces a far better failure message (which level, which subject,
+// what the counts were) than anything this helper could.
+func waitForExpectedSubjects(t *testing.T, natsURL string, exp map[RegistrationLevel]bool, scoped func(RegistrationLevel) string, before map[string]int, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		pending := false
+		for _, level := range RegistrationLevelOrder {
+			if !exp[level] {
+				continue
+			}
+			subject := scoped(level)
+			n, err := countNATSMessages(natsURL, subject)
+			if err != nil {
+				t.Fatalf("matrix: count %q: %v", subject, err)
+			}
+			if int(n) <= before[subject] {
+				pending = true
+				break
+			}
+		}
+		if !pending || time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
 	}
 }
 

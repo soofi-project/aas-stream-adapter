@@ -839,23 +839,68 @@ func findNATSMessageMatching(url, subject string, pred func([]byte) bool, timeou
 	return nil, fmt.Errorf("no matching message on %q within %s", subject, timeout)
 }
 
+// drainNATSSubject returns every message currently on subject, in stream
+// order. The NATS counterpart to drainKafkaMessages.
+//
+// Position in the returned slice is what makes an assertion anchorable to a
+// specific write: a test snapshots len() before mutating and then inspects
+// only the messages beyond that index. Scanning for "the first message
+// matching a predicate" cannot do that — findNATSMessageMatching replays the
+// stream from its start, so it keeps re-finding the seed and trigger traffic
+// that shares the subject.
+func drainNATSSubject(url, subject string) ([][]byte, error) {
+	nc, err := natsclient.Connect(url)
+	if err != nil {
+		return nil, err
+	}
+	defer nc.Drain()
+
+	js, err := jetstream.New(nc)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	stream, err := js.StreamNameBySubject(ctx, subject)
+	if err != nil {
+		// No stream yet means nothing was ever published on the subject — an
+		// empty drain, not an error, so callers can baseline before the first
+		// event exists.
+		return nil, nil
+	}
+	cons, err := js.OrderedConsumer(ctx, stream, jetstream.OrderedConsumerConfig{
+		FilterSubjects: []string{subject},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ordered consumer on %q: %w", subject, err)
+	}
+	var out [][]byte
+	for {
+		msg, err := cons.Next(jetstream.FetchMaxWait(2 * time.Second))
+		if err != nil {
+			return out, nil // no further message right now: the stream is drained
+		}
+		out = append(out, msg.Data())
+	}
+}
+
 // dumpNATSMessages renders every message currently on subject as a numbered
 // list, for failure diagnostics. "No matching message" is otherwise an almost
 // contentless failure: it cannot distinguish "nothing was published" from "the
-// predicate is wrong about what was published". Never fails the test — a
+// assertion is wrong about what was published". Never fails the test — a
 // diagnostic helper must not mask the failure it is explaining.
 func dumpNATSMessages(url, subject string) string {
-	var sb strings.Builder
-	n := 0
-	// The predicate always returns false, so this scans the whole stream and
-	// then times out; the short budget bounds that.
-	_, _ = findNATSMessageMatching(url, subject, func(raw []byte) bool {
-		n++
-		fmt.Fprintf(&sb, "  [%d] %s\n", n, raw)
-		return false
-	}, 5*time.Second)
-	if n == 0 {
+	msgs, err := drainNATSSubject(url, subject)
+	if err != nil {
+		return fmt.Sprintf("  (drain failed: %v)", err)
+	}
+	if len(msgs) == 0 {
 		return "  (none)"
+	}
+	var sb strings.Builder
+	for i, m := range msgs {
+		fmt.Fprintf(&sb, "  [%d] %s\n", i+1, m)
 	}
 	return sb.String()
 }

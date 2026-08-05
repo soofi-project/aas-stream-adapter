@@ -56,7 +56,11 @@ func TestBridgePostgresObservable(t *testing.T) {
 
 	api := NewBasyxAPI(stack.basyxURL)
 
-	cell := bridgeCell{name: "bridge-pgobs", expectations: bridgePostgresExpectations}
+	// No expectations table: this cell asserts payload content per level
+	// (bridgeObservableExpectations), not the fire/no-fire counts that
+	// bridgeCell.expectations drives for the change-mode cells. The struct is
+	// reused only for its subject-scoping.
+	cell := bridgeCell{name: "bridge-pgobs"}
 	bridgeWarmup(t, api, p, natsURL, cell.name)
 
 	for _, id := range []string{"S1", "S2", "S6"} {
@@ -85,22 +89,19 @@ type observableExpectation struct {
 	// payloadIDShort is the expected idShort of the payload body. Empty means
 	// no payload is expected (deleted lifecycles carry none).
 	payloadIDShort string
-	// marker, when non-empty, must appear in the raw message. It is what picks
-	// the mutation's event out of the seed and trigger traffic sharing the
-	// subject; when empty, changeType alone identifies it.
-	marker string
 }
 
 // bridgeObservableExpectations is the per-scenario, per-level expectation
 // table for the observable perspective. R4 is asserted separately (see
-// assertWholeSubmodelObservable) because trigger writes also route to it, so
-// no cheap predicate isolates the mutation's own event there.
+// assertWholeSubmodelObservable): it receives every write to the submodel, so
+// what holds there is an invariant over all its events rather than one
+// expected payload.
 var bridgeObservableExpectations = map[string]map[RegistrationLevel]observableExpectation{
 	// Control: exact match, identical in both perspectives.
 	"S1": {
 		R1ExactElement: {
 			changeType: "Updated", observedPath: "Prop1", beeIDShort: "BEE_R1",
-			payloadIDShort: "Prop1", marker: `"after"`,
+			payloadIDShort: "Prop1",
 		},
 	},
 	// The divergence. R2 observes below the (collapsed) change path, so the
@@ -110,11 +111,11 @@ var bridgeObservableExpectations = map[string]map[RegistrationLevel]observableEx
 	"S2": {
 		R2DeepPath: {
 			changeType: "Updated", observedPath: "Container.Prop1", beeIDShort: "BEE_R2",
-			payloadIDShort: "Prop1", marker: `"after"`,
+			payloadIDShort: "Prop1",
 		},
 		R3ParentContainer: {
 			changeType: "Updated", observedPath: "Container", beeIDShort: "BEE_R3",
-			payloadIDShort: "Container", marker: `"after"`,
+			payloadIDShort: "Container",
 		},
 	},
 	// Delete. The leaf is gone, but PostgreSQL collapses onto the surviving
@@ -159,6 +160,24 @@ func runBridgeObservableScenario(t *testing.T, api *BasyxAPI, p *bridgeProc, nat
 	waitForRoutedTrigger(t, api, natsURL, ids.SubmodelID, "Trigger", scoped(R4WholeSubmodel),
 		fmt.Sprintf("%s: seed", sc.ID), p)
 
+	// Baseline every subject BEFORE mutating. Position in the stream is what
+	// anchors the assertions to this mutation: the seed creation and the
+	// trigger writes have already published to these subjects, and several of
+	// them are indistinguishable from the mutation's event by content alone
+	// (S6/R3's post-delete container update looks like the seed's container
+	// event). Matching "the first message of the right change type" would
+	// silently assert against that older traffic — the same class of false
+	// pass that let the ElementIDShortPath bug through.
+	baseline := map[string]int{}
+	negSubject := fmt.Sprintf("neg-%s-%s", cell.name, sc.ID)
+	for _, subject := range append(subjectsOf(exp, scoped), negSubject) {
+		msgs, err := drainNATSSubject(natsURL, subject)
+		if err != nil {
+			t.Fatalf("%s: baseline drain %q: %v", sc.ID, subject, err)
+		}
+		baseline[subject] = len(msgs)
+	}
+
 	if err := sc.Mutate(api, ids); err != nil {
 		t.Fatalf("%s: mutate: %v", sc.ID, err)
 	}
@@ -169,32 +188,63 @@ func runBridgeObservableScenario(t *testing.T, api *BasyxAPI, p *bridgeProc, nat
 			continue
 		}
 		subject := scoped(level)
-		raw, err := findNATSMessageMatching(natsURL, subject,
-			observableMatcher(e), 45*time.Second)
-		if err != nil {
+		fresh := waitForNewNATSMessages(t, natsURL, subject, baseline[subject], 45*time.Second)
+		if len(fresh) == 0 {
 			// Errorf, not Fatalf: each level is an independent observation, and
 			// one missing event should not hide what the other levels did.
-			t.Errorf("%s/%s: no %s event on %q: %v\nmessages seen on the subject:\n%s\nstderr: %s",
-				sc.ID, level, e.changeType, subject, err,
+			t.Errorf("%s/%s: no %s event on %q after the mutation\nmessages seen on the subject:\n%s\nstderr: %s",
+				sc.ID, level, e.changeType, subject,
 				dumpNATSMessages(natsURL, subject), p.stderrForDiagnostics())
 			continue
 		}
-		assertObservablePayload(t, decodePayloadBytes(t, raw), ids.SubmodelID, e,
+		// Exactly one event per (observable, destination) per change, so the
+		// first message past the baseline is the mutation's.
+		assertObservablePayload(t, decodePayloadBytes(t, fresh[0]), ids.SubmodelID, e,
 			fmt.Sprintf("%s/%s", sc.ID, level))
 	}
 
-	assertWholeSubmodelObservable(t, p, natsURL, ids.SubmodelID, scoped(R4WholeSubmodel), sc.ID)
+	assertWholeSubmodelObservable(t, p, natsURL, ids.SubmodelID,
+		scoped(R4WholeSubmodel), baseline[scoped(R4WholeSubmodel)], sc.ID)
+
+	// Selectivity control, as in the change-mode cell — and it matters more
+	// here: a fan-out regression reaches BEE_NEG as a case-10 spurious delete
+	// on an observable that nothing touched.
+	if extra, err := drainNATSSubject(natsURL, negSubject); err != nil {
+		t.Errorf("%s: BEE_NEG drain: %v", sc.ID, err)
+	} else if got := len(extra) - baseline[negSubject]; got > 0 {
+		t.Errorf("%s: BEE_NEG: expected NO event on %q (it observes an element no scenario touches), got %d",
+			sc.ID, negSubject, got)
+	}
 }
 
-// observableMatcher builds the predicate that picks e's event out of the seed
-// and trigger traffic on the same subject.
-func observableMatcher(e observableExpectation) func([]byte) bool {
-	return func(raw []byte) bool {
-		s := string(raw)
-		if !strings.Contains(s, `/`+e.changeType+`"`) {
-			return false
+// subjectsOf lists the NATS subjects an expectation table covers.
+func subjectsOf(exp map[RegistrationLevel]observableExpectation, scoped func(RegistrationLevel) string) []string {
+	var out []string
+	for _, level := range RegistrationLevelOrder {
+		if _, want := exp[level]; want {
+			out = append(out, scoped(level))
 		}
-		return e.marker == "" || strings.Contains(s, e.marker)
+	}
+	return append(out, scoped(R4WholeSubmodel))
+}
+
+// waitForNewNATSMessages polls subject until more than baseline messages are
+// present and returns the ones past the baseline, or nil on timeout.
+func waitForNewNATSMessages(t *testing.T, url, subject string, baseline int, timeout time.Duration) [][]byte {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		msgs, err := drainNATSSubject(url, subject)
+		if err != nil {
+			t.Fatalf("matrix: drain %q: %v", subject, err)
+		}
+		if len(msgs) > baseline {
+			return msgs[baseline:]
+		}
+		if time.Now().After(deadline) {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
 	}
 }
 
@@ -237,24 +287,33 @@ func assertObservablePayload(t *testing.T, pl idtaPayload, submodelID string, e 
 }
 
 // assertWholeSubmodelObservable checks the R4 registration, which observes the
-// whole submodel. Its own trigger writes route here too, so instead of picking
-// out one specific event the assertion holds for EVERY event on the subject:
-// in the observable perspective a whole-submodel observer must always see a
-// bare one-key observableReference and its own BEE as source, whatever element
-// underneath actually changed.
-func assertWholeSubmodelObservable(t *testing.T, p *bridgeProc, natsURL, submodelID, subject, scID string) {
+// whole submodel. The invariant holds for EVERY event on the subject — in the
+// observable perspective a whole-submodel observer always sees a bare one-key
+// observableReference and its own BEE as source, whatever element underneath
+// actually changed — so every message past the baseline is checked, not just
+// the first.
+//
+// Checking only the first message on the subject would be near-worthless here:
+// R4 also receives the seed creation and every trigger write, so the first
+// message predates the mutation and a regression confined to element events
+// would pass unnoticed.
+func assertWholeSubmodelObservable(t *testing.T, p *bridgeProc, natsURL, submodelID, subject string, baseline int, scID string) {
 	t.Helper()
-	raw, err := findNATSMessageMatching(natsURL, subject, func([]byte) bool { return true }, 30*time.Second)
-	if err != nil {
-		t.Fatalf("%s/R4: no event on %q: %v\nstderr: %s", scID, subject, err, p.stderrForDiagnostics())
+	fresh := waitForNewNATSMessages(t, natsURL, subject, baseline, 30*time.Second)
+	if len(fresh) == 0 {
+		t.Errorf("%s/R4: no event on %q after the mutation\nstderr: %s", scID, subject, p.stderrForDiagnostics())
+		return
 	}
-	pl := decodePayloadBytes(t, raw)
-	assertRefKeys(t, observableKeys(pl.Observable),
-		[]refKey{{Type: "Submodel", Value: submodelID}}, scID+"/R4: observableReference")
-	assertRefKeys(t, observableKeys(pl.Source), []refKey{
-		{Type: "Submodel", Value: submodelID},
-		{Type: "BasicEventElement", Value: "BEE_R4"},
-	}, scID+"/R4: source")
+	for i, raw := range fresh {
+		pl := decodePayloadBytes(t, raw)
+		what := fmt.Sprintf("%s/R4[%d]", scID, i)
+		assertRefKeys(t, observableKeys(pl.Observable),
+			[]refKey{{Type: "Submodel", Value: submodelID}}, what+": observableReference")
+		assertRefKeys(t, observableKeys(pl.Source), []refKey{
+			{Type: "Submodel", Value: submodelID},
+			{Type: "BasicEventElement", Value: "BEE_R4"},
+		}, what+": source")
+	}
 }
 
 // assertObservableDedup pins the observable perspective's deduplication rule:

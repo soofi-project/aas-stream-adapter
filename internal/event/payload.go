@@ -133,6 +133,18 @@ func submodelObservableRef(e *SubmodelEvent) map[string]any {
 		if e.ElementIDShortPath != "" {
 			return ModelReference("Submodel", e.SubmodelID, "SubmodelElement", e.ElementIDShortPath)
 		}
+		// This fallback addresses the reference correctly, but it does NOT make
+		// an empty ElementIDShortPath harmless: it only hides one. The bridge's
+		// router reads SubmodelEvent.ElementIDShortPath directly as the event's
+		// change path, with no fallback, and an empty one degrades an element
+		// change into a submodel-level event that fans out to every
+		// BasicEventElement registration. A source that leaves the field unset
+		// therefore looks perfectly healthy on the wire while breaking routing
+		// — exactly how the PostgreSQL bug in
+		// docs/knowledge/findings/postgresql/element-idshortpath-fehlte.md
+		// survived. Sources must set the path; this stays because the
+		// observable-perspective translation stage (internal/route/perspective.go)
+		// synthesizes events that legitimately rely on it.
 		if e.Element != nil {
 			if idShort := e.Element.IDShort(); idShort != nil && *idShort != "" {
 				return ModelReference("Submodel", e.SubmodelID, "SubmodelElement", *idShort)
