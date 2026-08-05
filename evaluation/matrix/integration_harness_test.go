@@ -286,6 +286,14 @@ func (p *bridgeProc) hasExited() bool {
 	return p.done
 }
 
+// stderrSnapshot returns the captured stderr so far, guarded by mu (see
+// lockedWriter). Used by waitForLogMarker as its startup barrier.
+func (p *bridgeProc) stderrSnapshot() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.stderr.String()
+}
+
 func (p *bridgeProc) stderrForDiagnostics() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -492,6 +500,14 @@ func (p *adapterProc) hasExited() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.done
+}
+
+// stderrSnapshot returns the captured stderr so far, guarded by mu (see
+// lockedWriter). Used by waitForLogMarker as its startup barrier.
+func (p *adapterProc) stderrSnapshot() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.stderr.String()
 }
 
 // stderrForDiagnostics returns captured adapter stderr for failure messages,
@@ -718,6 +734,7 @@ func flattenEnv(env map[string]string) []string {
 // match idta_payload.go exactly (sourceSemanticId is camelCase, not
 // sourceSemanticID).
 type idtaPayload struct {
+	Source           map[string]any `json:"source,omitempty"`
 	SourceSemanticID string         `json:"sourceSemanticId,omitempty"`
 	Observable       map[string]any `json:"observableReference"`
 	Payload          any            `json:"payload,omitempty"`
@@ -820,6 +837,72 @@ func findNATSMessageMatching(url, subject string, pred func([]byte) bool, timeou
 		time.Sleep(500 * time.Millisecond)
 	}
 	return nil, fmt.Errorf("no matching message on %q within %s", subject, timeout)
+}
+
+// drainNATSSubject returns every message currently on subject, in stream
+// order. The NATS counterpart to drainKafkaMessages.
+//
+// Position in the returned slice is what makes an assertion anchorable to a
+// specific write: a test snapshots len() before mutating and then inspects
+// only the messages beyond that index. Scanning for "the first message
+// matching a predicate" cannot do that — findNATSMessageMatching replays the
+// stream from its start, so it keeps re-finding the seed and trigger traffic
+// that shares the subject.
+func drainNATSSubject(url, subject string) ([][]byte, error) {
+	nc, err := natsclient.Connect(url)
+	if err != nil {
+		return nil, err
+	}
+	defer nc.Drain()
+
+	js, err := jetstream.New(nc)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	stream, err := js.StreamNameBySubject(ctx, subject)
+	if err != nil {
+		// No stream yet means nothing was ever published on the subject — an
+		// empty drain, not an error, so callers can baseline before the first
+		// event exists.
+		return nil, nil
+	}
+	cons, err := js.OrderedConsumer(ctx, stream, jetstream.OrderedConsumerConfig{
+		FilterSubjects: []string{subject},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ordered consumer on %q: %w", subject, err)
+	}
+	var out [][]byte
+	for {
+		msg, err := cons.Next(jetstream.FetchMaxWait(2 * time.Second))
+		if err != nil {
+			return out, nil // no further message right now: the stream is drained
+		}
+		out = append(out, msg.Data())
+	}
+}
+
+// dumpNATSMessages renders every message currently on subject as a numbered
+// list, for failure diagnostics. "No matching message" is otherwise an almost
+// contentless failure: it cannot distinguish "nothing was published" from "the
+// assertion is wrong about what was published". Never fails the test — a
+// diagnostic helper must not mask the failure it is explaining.
+func dumpNATSMessages(url, subject string) string {
+	msgs, err := drainNATSSubject(url, subject)
+	if err != nil {
+		return fmt.Sprintf("  (drain failed: %v)", err)
+	}
+	if len(msgs) == 0 {
+		return "  (none)"
+	}
+	var sb strings.Builder
+	for i, m := range msgs {
+		fmt.Fprintf(&sb, "  [%d] %s\n", i+1, m)
+	}
+	return sb.String()
 }
 
 // countNATSMessages returns the number of messages in the stream covering

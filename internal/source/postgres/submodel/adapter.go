@@ -347,8 +347,11 @@ func newMinimalSubmodel(id string) aastypes.ISubmodel {
 }
 
 // resolvedElement is one distinct root SubmodelElement touched by a
-// transaction, with the change type to report for it. idShortPath is only set
-// for deletes, where the element can no longer be read back for its idShort.
+// transaction, with the change type to report for it. idShortPath carries the
+// WAL tuple's idshort_path when the commit wrote the root's own
+// submodel_element row (always for a delete, which is what classifies it as
+// one); it is empty for a detail-table-only change, where handleElementChange
+// falls back to the read-back element's idShort.
 type resolvedElement struct {
 	rootID      string
 	smID        string
@@ -519,13 +522,16 @@ func (a *Adapter) resolveTouchedRoots(ctx context.Context, tg cdc.TxGroup) []res
 		if t, isRootChange := directRootType[rootID]; isRootChange {
 			typ = t
 		}
-		re := resolvedElement{rootID: rootID, smID: smID, typ: typ}
-		if typ == cdc.Delete {
-			// The root's own delete tuple is in this commit (that is what
-			// classified it as Delete), so its idshort_path is available.
-			re.idShortPath = rowInfo[rootID].idShortPath
-		}
-		result = append(result, re)
+		// The commit carries the root's own submodel_element tuple whenever the
+		// root row itself was written (always for a delete — that is what
+		// classified it as Delete — and usually for an insert). Its
+		// idshort_path column is then authoritative. For a detail-table-only
+		// change the tuple is absent and the path stays empty here;
+		// handleElementChange falls back to the read-back element's idShort.
+		result = append(result, resolvedElement{
+			rootID: rootID, smID: smID, typ: typ,
+			idShortPath: rowInfo[rootID].idShortPath,
+		})
 	}
 	return result
 }
@@ -606,7 +612,56 @@ func (a *Adapter) handleElementChange(ctx context.Context, re resolvedElement, t
 	if err != nil {
 		return nil, fmt.Errorf("read element %s after change: %w", re.rootID, err)
 	}
-	return &event.SubmodelEvent{Type: elemType, SubmodelID: re.smID, Element: elem, Timestamp: ts}, nil
+	// ElementIDShortPath is load-bearing, not decorative. The payload layer
+	// falls back to Element.IDShort() when it is empty
+	// (event.submodelObservableRef), so a missing path is invisible in the
+	// mirroring adapter's wire output — but the bridge's router reads it
+	// directly as the event's change path, and an empty one makes an element
+	// change look like a submodel-level event: it is then fanned out to every
+	// BasicEventElement registration of the submodel rather than the matching
+	// ones, and in the observable perspective it triggers the parent-change
+	// cases (including spurious deletes) instead of the exact/below ones.
+	// Found empirically by the #111 bridge x PostgreSQL matrix cell.
+	//
+	// The WAL tuple's path wins when the commit carried it: it is what the
+	// database itself recorded for that row, whereas the idShort below is a
+	// reconstruction. The reconstruction is nonetheless exact here, because
+	// resolveTouchedRoots collapses over root_sme_id (the TOPMOST ancestor,
+	// not the parent — see
+	// docs/knowledge/findings/postgresql/element-aenderungen-root-row.md), so
+	// the root is always a top-level element, whose idshort_path is just its
+	// idShort. AASd-128 bracket notation only ever appears on children, which
+	// are never roots.
+	path := re.idShortPath
+	if path == "" {
+		if s := elem.IDShort(); s != nil {
+			path = *s
+		}
+	}
+	if path == "" {
+		// submodel_element.id_short is nullable in BaSyx Go's schema (#136,
+		// docs/knowledge/findings/postgresql/nullable-spalten-submodel-element.md),
+		// so both sources can come up empty. For a root this should not
+		// happen — a root is a direct child of the Submodel, and AASd-117
+		// requires an idShort there — so an empty path means the stored model
+		// violates the metamodel, not that this code has a case to handle.
+		//
+		// Warn rather than emit silently anyway: a path-less element event is
+		// exactly the degradation this code exists to prevent (the router
+		// would treat it as a submodel-level event and fan it out to every
+		// registration), and it must not be diagnosable only by noticing that
+		// routing has gone quietly wrong. The event is still emitted —
+		// dropping it would lose a real change.
+		a.log.Warn("postgres/submodel: element event without idShort path, routing will degrade to submodel level",
+			"root_id", re.rootID, "submodel_id", re.smID, "change_type", re.typ)
+	}
+	return &event.SubmodelEvent{
+		Type:               elemType,
+		SubmodelID:         re.smID,
+		ElementIDShortPath: path,
+		Element:            elem,
+		Timestamp:          ts,
+	}, nil
 }
 
 // buildWholeEntityEvents turns the transaction's resolved roots into one

@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +51,13 @@ const (
 	keyContainerPath = "/keys/rsa-key.pem"
 )
 
+// pgStack bundles the broker-free half of the PostgreSQL harness: the
+// database plus the BaSyx Go environment in front of it.
+type pgStack struct {
+	postgresHostURI string // host-reachable query DSN, sslmode=disable
+	basyxURL        string // host base URL for the BasyxAPI helper
+}
+
 // pgInfra bundles the live host-reachable endpoints a PostgreSQL matrix
 // cell drives.
 type pgInfra struct {
@@ -79,6 +87,42 @@ func generateDevRSAKeyPEM(t *testing.T) []byte {
 func startPostgresInfra(ctx context.Context, t *testing.T) pgInfra {
 	t.Helper()
 
+	stack := startPostgresStack(ctx, t)
+
+	kafkaC, err := tckafka.Run(ctx, "confluentinc/confluent-local:7.5.0")
+	if err != nil {
+		t.Fatalf("matrix: start kafka: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := kafkaC.Terminate(context.Background()); err != nil {
+			t.Logf("matrix: terminate kafka: %v", err)
+		}
+	})
+	brokers, err := kafkaC.Brokers(ctx)
+	if err != nil {
+		t.Fatalf("matrix: kafka brokers: %v", err)
+	}
+
+	return pgInfra{
+		postgresHostURI: stack.postgresHostURI,
+		brokers:         strings.Join(brokers, ","),
+		basyxURL:        stack.basyxURL,
+	}
+}
+
+// startPostgresStack boots PostgreSQL (wal_level=logical) + the BaSyx Go
+// stack (schema migration, then the AAS environment) on a shared Docker
+// network — everything startPostgresInfra provides except Kafka.
+//
+// The bridge cells (#111) publish to NATS and never touch Kafka, and on this
+// machine container pressure is a documented stability problem (the
+// StartNetwork panic under Rancher/WSL, see the development notes "Known environment
+// quirks"), so an unused broker container is a cost worth avoiding. Kafka
+// therefore lives in startPostgresInfra, which keeps its original signature
+// so the #109 adapter cells are unaffected.
+func startPostgresStack(ctx context.Context, t *testing.T) pgStack {
+	t.Helper()
+
 	nw, err := network.New(ctx)
 	if err != nil {
 		t.Fatalf("matrix: create network: %v", err)
@@ -102,8 +146,20 @@ func startPostgresInfra(ctx context.Context, t *testing.T) pgInfra {
 			"-c", "max_replication_slots=10",
 			"-c", "max_wal_senders=10",
 		),
+		// The occurrence count is load-bearing. The postgres entrypoint boots a
+		// temporary server to run the initdb scripts, logs "ready to accept
+		// connections", shuts it down, and only then starts the real one — so
+		// the FIRST occurrence is a server that is about to disappear. Waiting
+		// on it hands back a container whose next connection is refused.
+		// startPostgresInfra never saw this because tckafka.Run happened to sit
+		// between postgres and basyx-config-go and absorbed the gap; the
+		// Kafka-free startPostgresStack (#111) fails on it immediately, with
+		// basyx-config-go exiting 1 on "connection refused".
 		testcontainers.WithWaitStrategy(
-			wait.ForLog("database system is ready to accept connections"),
+			wait.ForAll(
+				wait.ForLog("database system is ready to accept connections").WithOccurrence(2),
+				wait.ForListeningPort("5432/tcp"),
+			).WithDeadline(120*time.Second),
 		),
 	)
 	if err != nil {
@@ -124,21 +180,6 @@ func startPostgresInfra(ctx context.Context, t *testing.T) pgInfra {
 	}
 	postgresHostURI := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable",
 		pgUser, pgPassword, pgHost, pgPort.Port(), pgDB)
-
-	kafkaC, err := tckafka.Run(ctx, "confluentinc/confluent-local:7.5.0")
-	if err != nil {
-		t.Fatalf("matrix: start kafka: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := kafkaC.Terminate(context.Background()); err != nil {
-			t.Logf("matrix: terminate kafka: %v", err)
-		}
-	})
-	brokers, err := kafkaC.Brokers(ctx)
-	if err != nil {
-		t.Fatalf("matrix: kafka brokers: %v", err)
-	}
-	brokersJoined := strings.Join(brokers, ",")
 
 	keyPEM := generateDevRSAKeyPEM(t)
 	keyFile := func() testcontainers.ContainerFile {
@@ -226,9 +267,8 @@ func startPostgresInfra(ctx context.Context, t *testing.T) pgInfra {
 		t.Fatalf("matrix: aas-environment-go mapped port: %v", err)
 	}
 
-	return pgInfra{
+	return pgStack{
 		postgresHostURI: postgresHostURI,
-		brokers:         brokersJoined,
 		basyxURL:        fmt.Sprintf("http://%s:%s", envHost, envPort.Port()),
 	}
 }
@@ -303,31 +343,113 @@ func startPostgresAdapter(ctx context.Context, t *testing.T, bin string, in pgIn
 		p.mu.Unlock()
 		p.doneCh <- err
 	}()
-	waitForAdapterStarted(t, p, entity)
+	waitForLogMarker(t, p, `"msg":"adapter starting"`, 20*time.Second,
+		fmt.Sprintf("postgres adapter (%s)", entity))
 	return p
 }
 
-// waitForAdapterStarted blocks until p's stderr contains the "adapter
-// starting" log line main.go/wiring.go emit only after source construction
-// (publication + replication slot setup for postgres sources) has succeeded,
-// or the process exits first, or timeout elapses.
-func waitForAdapterStarted(t *testing.T, p *adapterProc, entity string) {
+// startPostgresBridge runs the bridge binary with SOURCE_TYPE=postgresql
+// against stack, routing BasicEventElement-matched events to NATS. Mirrors
+// startBridge (integration_harness_test.go), which hardcodes
+// SOURCE_TYPE=mongodb, and startPostgresAdapter above.
+//
+// extraEnv is overlaid last, so a caller can add EVENT_PERSPECTIVE=observable
+// without a second constructor.
+//
+// It blocks until the bridge has logged "route index ready". That marker, not
+// "bridge starting", is the correct barrier: wiring.go logs "bridge starting"
+// while the maintainer's initial scan is still running, and only after
+// maintainer.Ready() fires does the pipeline source begin consuming. The same
+// reasoning as for the PostgreSQL adapter applies with full force (see the
+// comment on startPostgresAdapter): logical replication does not stream
+// changes from before a slot's consistent point, so a BaSyx write that the
+// test issues too early is unrecoverably lost, not delayed — and no test
+// assertion can distinguish that from the bridge routing nothing.
+//
+// Slot names are hardcoded in cmd/bridge/wiring.go ("..._bridge") and
+// internal/wiring/wiring.go ("..._maintainer"), so two bridge processes
+// against the same database collide. A caller that needs a second bridge
+// (e.g. the observable-perspective run) must give it its own
+// startPostgresStack.
+func startPostgresBridge(ctx context.Context, t *testing.T, bin string, stack pgStack, natsURL, eventSubject, cpSubject string, extraEnv map[string]string) *bridgeProc {
 	t.Helper()
-	const marker = `"msg":"adapter starting"`
-	deadline := time.Now().Add(20 * time.Second)
-	for {
+	runCtx, cancel := context.WithCancel(ctx)
+	cmd := exec.CommandContext(runCtx, bin)
+	cmd.Env = flattenEnv(mergeEnv(map[string]string{
+		"SOURCE_TYPE":           "postgresql",
+		"SOURCE_ENTITY":         "submodel",
+		"SOURCE_URI":            stack.postgresHostURI,
+		"SINK_TYPE":             "nats",
+		"SINK_URL":              natsURL,
+		"SINK_TOPIC":            eventSubject,
+		"CHECKPOINT_TYPE":       "nats",
+		"CHECKPOINT_TOPIC":      cpSubject,
+		"PAYLOAD_ENCODING":      "json",
+		"INDEX_CHECKPOINT_PATH": filepath.Join(t.TempDir(), "bridge-index-cp"),
+		"LOG_LEVEL":             "info",
+	}, extraEnv))
+	p := &bridgeProc{
+		cmd:    cmd,
+		stderr: &bytes.Buffer{},
+		cancel: cancel,
+		doneCh: make(chan error, 1),
+	}
+	cmd.Stderr = lockedWriter{buf: p.stderr, mu: &p.mu}
+	if err := cmd.Start(); err != nil {
+		cancel()
+		t.Fatalf("matrix: start postgres bridge: %v", err)
+	}
+	t.Cleanup(p.stop)
+	go func() {
+		err := cmd.Wait()
 		p.mu.Lock()
-		out := p.stderr.String()
-		done := p.done
+		p.done = true
+		p.exitErr = err
 		p.mu.Unlock()
-		if strings.Contains(out, marker) {
+		p.doneCh <- err
+	}()
+	// The initial BEE scan plus two replication-slot setups take noticeably
+	// longer than the adapter's single slot, hence the wider budget.
+	waitForLogMarker(t, p, `"msg":"route index ready"`, 60*time.Second, "postgres bridge")
+	return p
+}
+
+// logMarkerWaiter is the slice of adapterProc/bridgeProc that waitForLogMarker
+// needs: a mutex-guarded stderr snapshot plus liveness.
+type logMarkerWaiter interface {
+	stderrSnapshot() string
+	hasExited() bool
+	stderrForDiagnostics() string
+}
+
+// waitForLogMarker blocks until p's stderr contains marker, the process exits
+// first, or timeout elapses. what names the process in failure messages.
+//
+// Both process types use it as a startup barrier for a marker their wiring
+// emits only after source construction (publication + replication slot setup
+// for postgres sources) has succeeded. Without it, cmd.Start() returns as soon
+// as the OS has forked the process, but the freshly exec'd binary still has to
+// run several round-trip SQL statements before its replication slot exists. A
+// caller that starts mutating BaSyx in that window can win the race: the write
+// commits (and BaSyx/Postgres are otherwise perfectly healthy) before the
+// slot's consistent point, and logical replication does not stream changes
+// from before a slot's creation — the change is not delayed, it is
+// unrecoverably lost, and no test assertion can tell the difference from the
+// process simply doing nothing. Observed empirically in #109: the AAS smoke
+// test failed 3/3 runs with zero Kafka messages produced (not even a
+// checkpoint-only item) until this wait was added.
+func waitForLogMarker(t *testing.T, p logMarkerWaiter, marker string, timeout time.Duration, what string) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if strings.Contains(p.stderrSnapshot(), marker) {
 			return
 		}
-		if done {
-			t.Fatalf("matrix: postgres adapter (%s) exited before logging startup\nstderr: %s", entity, p.stderrForDiagnostics())
+		if p.hasExited() {
+			t.Fatalf("matrix: %s exited before logging %s\nstderr: %s", what, marker, p.stderrForDiagnostics())
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("matrix: postgres adapter (%s) did not log startup within 20s\nstderr: %s", entity, p.stderrForDiagnostics())
+			t.Fatalf("matrix: %s did not log %s within %s\nstderr: %s", what, marker, timeout, p.stderrForDiagnostics())
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
