@@ -80,6 +80,17 @@ cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
 cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
   go test ./matrix/ -tags=integration -run=TestBridgeMongoMatrix -v -timeout=30m
 
+# bridge × PostgreSQL (BaSyx Go) → NATS — same registration-level question
+# over a WAL source, change perspective (#111)
+cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
+  go test ./matrix/ -tags=integration -run=TestBridgePostgresMatrix -v -timeout=30m
+
+# bridge × PostgreSQL → NATS, EVENT_PERSPECTIVE=observable — the only
+# end-to-end coverage of the observable-perspective translation stage;
+# asserts payloads (observableReference, source, dedup), not just counts (#111)
+cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
+  go test ./matrix/ -tags=integration -run=TestBridgePostgresObservable -v -timeout=30m
+
 # sink dimension: adapter × MongoDB → NATS / MQTT / HTTP, scenario S1 (#112)
 cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
   go test ./matrix/ -tags=integration -run=TestSinkSmokes -v -timeout=30m
