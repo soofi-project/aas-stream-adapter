@@ -21,11 +21,28 @@ type BasyxAPI struct {
 	client  *http.Client
 }
 
+// maxIdleConnsPerHost sizes the connection pool for the most concurrent user
+// of this client: the write-path sweep, which drives up to 50 concurrent
+// sessions (WRITEPATH_CONCURRENCY). Headroom above that costs nothing — idle
+// connections are closed on timeout — while being short costs a fresh TCP
+// handshake per request.
+const maxIdleConnsPerHost = 128
+
 // NewBasyxAPI returns a BasyxAPI targeting baseURL (e.g. "http://localhost:8081").
+//
+// The client gets an explicitly sized connection pool. http.DefaultTransport
+// allows only 2 idle connections per host, so under concurrency every surplus
+// connection is closed immediately after use rather than reused. That churn
+// exhausted the Windows ephemeral port range mid-run ("Only one usage of each
+// socket address is normally permitted") during the 40k seeding for #128, and
+// it would hit the sweep itself at the higher concurrency levels.
 func NewBasyxAPI(baseURL string) *BasyxAPI {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = maxIdleConnsPerHost
+	transport.MaxIdleConns = maxIdleConnsPerHost
 	return &BasyxAPI{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		client:  &http.Client{},
+		client:  &http.Client{Transport: transport},
 	}
 }
 
