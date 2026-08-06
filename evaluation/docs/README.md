@@ -71,7 +71,12 @@ factor of 2.3 in throughput before converging to ±1.3%. Skipping this measures
 JVM warmth instead of the effect.
 
 **Supply the targets, do not discover them.** BaSyx Java cannot serve
-`GET /submodels` at 240k submodels — it reads the whole collection into memory
-and applies the limit afterwards, so even `limit=1` never returns and the JVM
-is eventually killed. Addressing a submodel by id is unaffected (146 ms), so
-the write path itself stays measurable.
+`GET /submodels` at 240k submodels. `CrudSubmodelRepository.getAllSubmodels(PaginationInfo)`
+calls `findAll()` and materialises the result twice — into a `List` and again
+into a sorted `TreeMap` — before the limit is applied in memory, so even
+`limit=1` never returns and the JVM is eventually killed. It sits in the
+backend-agnostic layer, so this is not a MongoDB-backend issue: the
+`semanticId`-filtered overload *does* push `$match`/`$sort`/`$limit` down to the
+database. The unoptimised path is the one that returns everything. Addressing a
+submodel by id is unaffected (146 ms), so the write path itself stays
+measurable.

@@ -67,11 +67,17 @@ coarse to isolate the decoding cost at this write volume. The latency answer
 (`C2-C0` within ±2%) does not depend on it.
 
 **The working set is supplied, not discovered.** BaSyx Java cannot serve
-`GET /submodels` over 240,000 submodels at all — it materialises the whole
-collection regardless of the requested limit, so even `limit=1` pins the heap
-and never returns. Addressing a submodel by id is unaffected (146 ms), so the
-write path is measurable; only discovery is not. The targets are therefore
-handed to the harness as a file.
+`GET /submodels` over 240,000 submodels at all. Verified against the source:
+`CrudSubmodelRepository.getAllSubmodels(PaginationInfo)` calls `findAll()` and
+materialises the result twice — into a `List` and again into a sorted
+`TreeMap` — before `PaginationSupport` applies the limit in memory, so even
+`limit=1` pins the heap and never returns. That method sits in the
+backend-agnostic layer rather than in the MongoDB backend, and the
+`semanticId`-filtered overload does push `$match`/`$sort`/`$limit` down to the
+database — so the optimised path is the one that already filters, and the
+unoptimised one is the one that returns everything. Addressing a submodel by id
+is unaffected (146 ms), so the write path is measurable; only discovery is not.
+The targets are therefore handed to the harness as a file.
 
 **Cross-backend numbers are observations, not one of the four deltas.** The
 arms are comparable within a backend, not across: BaSyx Go on PostgreSQL is

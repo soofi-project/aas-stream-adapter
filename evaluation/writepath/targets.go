@@ -32,10 +32,14 @@ func (t *Target) UnmarshalJSON(data []byte) error {
 // LoadTargets reads a working set from a JSON file, as an alternative to
 // DiscoverWorkingSet.
 //
-// Discovery pages GET /submodels, and BaSyx Java's MongoDB-backed submodel
-// repository cannot serve that at evaluation scale: it reads the whole
-// collection into memory and applies the limit afterwards, so at 240,000
-// submodels even limit=1 pins the heap and never returns.
+// Discovery pages GET /submodels, which BaSyx Java cannot serve at evaluation
+// scale. The unfiltered path, CrudSubmodelRepository.getAllSubmodels(
+// PaginationInfo), calls findAll() and then materialises the result twice — into
+// a List and again into a sorted TreeMap — before PaginationSupport applies the
+// limit in memory. At 240,000 submodels even limit=1 pins the heap and never
+// returns. This sits in the backend-agnostic layer, so it is not specific to
+// MongoDB; the semanticId-filtered overload does push $match/$sort/$limit down
+// to the database, so the path that returns everything is the unoptimised one.
 // The write path itself is unaffected — addressing a submodel by id is a
 // direct lookup — so supplying the targets sidesteps an operation the
 // measurement never needed in the first place.
