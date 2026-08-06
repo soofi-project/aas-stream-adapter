@@ -385,8 +385,15 @@ func TestNewBasyxAPI_PoolsConnectionsUnderConcurrency(t *testing.T) {
 	var mu sync.Mutex
 	conns := map[net.Conn]bool{}
 
+	// The handler MUST write a response body. A connection is only returned
+	// to the pool if the body was fully read before Close — closing an unread
+	// body forces Go to drop the connection. An empty-body handler therefore
+	// cannot catch that defect, and a first version of this test missed it
+	// for exactly that reason while the real run kept exhausting ports.
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
+		fmt.Fprintf(w, `{"id":%q,"modelType":"Submodel","submodelElements":[]}`, r.URL.Path)
 	}))
 	srv.Config.ConnState = func(c net.Conn, s http.ConnState) {
 		if s == http.StateNew {

@@ -79,8 +79,18 @@ func (a *BasyxAPI) doJSON(method, path string, body any) (*http.Response, error)
 	return resp, nil
 }
 
+// drainAndClose consumes the rest of the response body before closing it.
+// Closing an unread body makes net/http drop the connection instead of
+// returning it to the idle pool, so without this every request costs a fresh
+// TCP connection no matter how the pool is sized — which exhausted the
+// Windows ephemeral port range during the 40k seeding for #128.
+func drainAndClose(body io.ReadCloser) {
+	_, _ = io.Copy(io.Discard, body)
+	_ = body.Close()
+}
+
 func checkStatus(resp *http.Response, want ...int) error {
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 	for _, w := range want {
 		if resp.StatusCode == w {
 			return nil
@@ -109,7 +119,7 @@ func (a *BasyxAPI) createOrUpsert(collectionPath string, entity any) error {
 		return err
 	}
 	if resp.StatusCode == http.StatusConflict {
-		resp.Body.Close()
+		drainAndClose(resp.Body)
 		id, ok := idOf(entity)
 		if !ok {
 			return fmt.Errorf("matrix: %s: 409 conflict but entity has no string \"id\" field to upsert by", collectionPath)
@@ -152,10 +162,10 @@ func (a *BasyxAPI) GetElement(submodelID string, path ...string) (map[string]any
 	}
 	var out map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		resp.Body.Close()
+		drainAndClose(resp.Body)
 		return nil, fmt.Errorf("matrix: decode GET %s response: %w", p, err)
 	}
-	resp.Body.Close()
+	drainAndClose(resp.Body)
 	return out, nil
 }
 
@@ -168,7 +178,7 @@ func checkStatusKeepBody(resp *http.Response, want ...int) error {
 		}
 	}
 	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	drainAndClose(resp.Body)
 	return fmt.Errorf("matrix: %s %s: status %d: %s", resp.Request.Method, resp.Request.URL.Path, resp.StatusCode, body)
 }
 
@@ -195,10 +205,10 @@ func (a *BasyxAPI) listPage(collectionPath string, limit int, cursor string) ([]
 		Result []map[string]any `json:"result"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		resp.Body.Close()
+		drainAndClose(resp.Body)
 		return nil, "", fmt.Errorf("matrix: decode GET %s response: %w", p, err)
 	}
-	resp.Body.Close()
+	drainAndClose(resp.Body)
 	return out.Result, out.PagingMetadata.Cursor, nil
 }
 
