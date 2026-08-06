@@ -223,10 +223,15 @@ export WRITEPATH_DATASET_DIR=/path/to/aasx   # host folder with the .aasx files
 ```
 
 Duplicate ConceptDescriptions across the dataset's files are known; BaSyx
-Java's auto-ingest tolerated them in the ingest-bench run. BaSyx Go's
-preconfig loader has **not** been fed this dataset yet — whether it copes with
-40k files and the duplicate CDs is verified in #128, and if it chokes the
-postgres arms need a fallback (subset, or merged CDs). A finding either way.
+Java's auto-ingest tolerated them in the ingest-bench run. Measured over a
+2,000-file random sample: **135,015 CD occurrences resolving to 842 distinct
+ids** — a ~160× duplication factor, extrapolating to ~2.7M CD ingests across
+the full 39,508 files. 15 of those ids carry *differing* content between
+files, so the duplicates are not all byte-identical and last-write-wins is not
+a no-op. BaSyx Go's preconfig loader has **not** been fed this dataset yet —
+whether it copes with 40k files at that CD volume is verified in #128, and if
+it chokes the postgres arms need a fallback (subset, or merged CDs). A finding
+either way.
 
 **Ordering for the C2 arms (adapter arms):** bring up database + BaSyx
 *without* the adapter service first and let the ingest finish, **then** start
@@ -235,6 +240,62 @@ element events before the measurement starts. Concretely: run the arm's `up`
 command *without* `adapter-submodel`, wait until the shell count is stable
 (the harness's readiness gate does this — or poll `GET /shells` yourself),
 then re-run the same `up` command including `adapter-submodel`.
+
+### Seeding the synthetic dataset
+
+The ~39.5k AASX folder is machine-local, so a reviewer cannot reproduce a run
+from this repository. `../dataset/` generates an equivalent dataset over the
+REST API instead — the measurement depends on data volume and document size,
+not on realistic content. Its defaults are calibrated against a 200-file
+sample of the real dataset (6 submodels per shell, 3 top-level Property
+elements, p50 8.8 kB per submodel); see the package doc for the figures.
+
+Seed a **running** arm — brought up *without* `adapter-submodel`, see the
+ordering note above:
+
+```bash
+cd evaluation
+DATASET_SHELLS=40000 go test ./dataset/ -tags=integration -v -timeout 0
+```
+
+The synthetic path needs no compose overlay; `docker-compose.writepath.dataset.yml`
+stays as it is for the 40k AASX confirmation run.
+
+### Seed once per backend, not once per arm (#140)
+
+Neither database has a data volume, so every `down -v` between arms discards
+the dataset — and `down -v` is mandatory between arms (stale Kafka topics,
+leftover `changeStreamPreAndPostImages` flags). Re-seeding six times is what
+makes a run expensive.
+
+The arms differ only in database *configuration* (`wal_level`, pre-image
+flag), never in schema, so **one logical dump per backend is valid for every
+arm of that backend**. `seed-snapshot.sh` takes and replays it:
+
+```bash
+# once per backend, against the seeded arm (no adapter running):
+evaluation/compose/seed-snapshot.sh wait                    # stable shell count
+evaluation/compose/seed-snapshot.sh snapshot mongo synthetic
+
+# then for each arm of that backend:
+docker compose ... down -v
+docker compose ... up -d <arm services, WITHOUT adapter-submodel>
+evaluation/compose/seed-snapshot.sh restore mongo synthetic
+docker compose ... up -d <same command, now WITH adapter-submodel>
+```
+
+Starting the adapter **after** the restore is not optional: a restore through
+the normal write path produces exactly the change-stream/WAL flood the
+ordering note warns about.
+
+Snapshots land in `evaluation/compose/.snapshots/` and are gitignored. The
+name argument (`synthetic` above, default `writepath`) lets the synthetic and
+the 40k snapshots coexist.
+
+A logical dump rather than a data-directory copy on purpose: it is insensitive
+to the configuration differences between the arms. Fallback if the restore
+turns out too slow at 40k shells: copy the data directory with the container
+stopped.
 
 ### Running the harness (#126)
 
@@ -366,5 +427,6 @@ overlays and neither caused by them:
 - **Port conflicts.** Other projects on this host (e.g. `soofi-agent`) bind
   8081 / 27017 / 9093. Check `docker ps` before bringing an arm up.
 - **Seeding cost.** Neither database has a data volume, so the ~40k-shell
-  dataset is re-seeded after every `down -v` (see "Seeding the real dataset"
-  above). That is what makes a run expensive.
+  dataset is discarded on every `down -v` (see "Seeding the real dataset"
+  above). Use `seed-snapshot.sh` to seed once per backend and replay the dump
+  into each arm rather than re-seeding six times.
