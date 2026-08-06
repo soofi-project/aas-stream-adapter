@@ -37,11 +37,16 @@ type MongoAmp struct {
 	PreimageCountDelta  int64 `json:"preimage_count_delta"`
 	// SizeBytesDelta is the uncompressed BSON byte cost of the before-images
 	// written during the sweep (collStats "size").
-	SizeBytesBefore int64   `json:"size_bytes_before"`
-	SizeBytesAfter  int64   `json:"size_bytes_after"`
-	SizeBytesDelta  int64   `json:"size_bytes_delta"`
-	InsertsPerSec   float64 `json:"inserts_per_sec"`
-	BytesPerWrite   float64 `json:"bytes_per_write"`
+	SizeBytesBefore int64 `json:"size_bytes_before"`
+	SizeBytesAfter  int64 `json:"size_bytes_after"`
+	SizeBytesDelta  int64 `json:"size_bytes_delta"`
+	// InsertsPerSec divides the warmup-inclusive insert count by the measured
+	// phase's wall clock, because the warmup phase's duration is not recorded
+	// per cell. It therefore overstates the rate and is indicative only —
+	// BytesPerWrite is the figure to quote, its denominator does include the
+	// warmup ops.
+	InsertsPerSec float64 `json:"inserts_per_sec"`
+	BytesPerWrite float64 `json:"bytes_per_write"`
 	// SizeKnown reports whether the pre-image collection was measurable (C2b).
 	// False for arms without collMod (C0/C1/C2a), where size is structurally zero.
 	SizeKnown        bool  `json:"size_known"`

@@ -87,7 +87,13 @@ func TestWritePathSweep(t *testing.T) {
 	}
 
 	if probe != nil {
-		var totalOps int
+		// The probe samples the database before the first warmup op and after
+		// the last measured one, so its counters cover the warmup writes too.
+		// The denominator must therefore include them: dividing warmup-inclusive
+		// pre-image bytes by measured-only ops overstates the per-write cost by
+		// the warmup ratio (at the defaults, 7200 writes over 6000 ops — 20% high).
+		// Latency is unaffected; only the amplification figures are.
+		totalOps := len(cells) * cfg.WarmupOps
 		for _, c := range cells {
 			totalOps += c.Ops
 		}

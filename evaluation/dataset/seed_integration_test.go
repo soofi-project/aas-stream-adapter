@@ -61,17 +61,44 @@ func TestSeedSyntheticDataset(t *testing.T) {
 		stats.Shells, stats.Submodels, elapsed.Round(time.Second),
 		float64(stats.Shells)/elapsed.Seconds())
 
-	// Emit the working set the write-path sweep should PATCH. The harness
-	// cannot discover it at this scale — BaSyx Java materialises the whole
-	// submodel collection on any GET /submodels — but generation is
-	// deterministic, so the targets are known without asking the repository.
-	if path := os.Getenv("DATASET_TARGETS_OUT"); path != "" {
-		count := envInt(t, "DATASET_TARGETS_COUNT", 100)
-		if err := WriteTargets(path, p, count); err != nil {
-			t.Fatalf("write targets: %v", err)
-		}
-		t.Logf("wrote %d PATCH targets to %s", count, path)
+}
+
+// TestWriteSyntheticTargets emits the working set the write-path sweep should
+// PATCH, without touching the repository at all. The harness cannot discover
+// it at evaluation scale — BaSyx Java materialises the whole submodel
+// collection on any GET /submodels — but generation is deterministic, so the
+// target ids follow from the Params alone.
+//
+// Pass the SAME parameters the dataset was seeded with, or the targets will
+// name documents that do not exist:
+//
+//	cd evaluation && DATASET_SHELLS=40000 DATASET_TARGETS_OUT=/path/targets.json \
+//	  go test ./dataset/ -tags=integration -run TestWriteSyntheticTargets -v
+//
+// It carries the integration tag only to sit beside the seeding entry point;
+// it needs no running stack.
+func TestWriteSyntheticTargets(t *testing.T) {
+	out := os.Getenv("DATASET_TARGETS_OUT")
+	if out == "" {
+		t.Skip("DATASET_TARGETS_OUT unset — set it to the target file path to write")
 	}
+	shells := envInt(t, "DATASET_SHELLS", 0)
+	if shells <= 0 {
+		t.Fatal("DATASET_SHELLS must be set to the shell count the dataset was seeded with")
+	}
+
+	p := DefaultParams(shells, int64(envInt(t, "DATASET_SEED", 1)))
+	p.SubmodelsPerShell = envInt(t, "DATASET_SUBMODELS_PER_SHELL", p.SubmodelsPerShell)
+	p.ElementsPerSubmodel = envInt(t, "DATASET_ELEMENTS_PER_SUBMODEL", p.ElementsPerSubmodel)
+	if prefix := os.Getenv("DATASET_ID_PREFIX"); prefix != "" {
+		p.IDPrefix = prefix
+	}
+
+	count := envInt(t, "DATASET_TARGETS_COUNT", 100)
+	if err := WriteTargets(out, p, count); err != nil {
+		t.Fatalf("write targets: %v", err)
+	}
+	t.Logf("wrote %d PATCH targets to %s", count, out)
 }
 
 func envInt(t *testing.T, key string, def int) int {
