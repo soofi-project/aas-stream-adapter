@@ -2,8 +2,8 @@
 
 Docker Compose overlays layered on the adapter's `../../deploy/compose/` stack
 rather than duplicating it. Currently these cover the **write-path evaluation**
-(#124/#125); further overlays land here as the matrix harness (#107) and
-baseline services (#69, #70) are implemented.
+(the write-path evaluation); further overlays land here as the matrix harness and
+baseline services are implemented.
 
 The write-path evaluation asks whether the adapter slows the AAS service
 *itself*: it measures **client-observed AAS REST write latency**, not
@@ -11,8 +11,8 @@ event-pipeline latency. See
 `../../docs/superpowers/specs/2026-07-14-writepath-evaluation-design.md` for the
 design, the hypothesis and the threats to validity.
 
-The harness that drives these (#126), the amplification counters (#127) and the
-run itself (#128) sit on top of these overlays.
+The harness that drives these, the amplification counters and the
+run itself sit on top of these overlays.
 
 ## The six configurations
 
@@ -210,7 +210,7 @@ docker compose \
 
 Without further overlays every arm boots with the small MiR100 seed from
 `deploy/compose/aasx/` — that is the cheap smoke path for developing against
-an arm. The real write-path runs (#128) use a ~39.5k-shell AASX folder that is
+an arm. The real write-path runs use a ~39.5k-shell AASX folder that is
 machine-local and never committed. `docker-compose.writepath.dataset.yml`
 bind-mounts it over the seed path of both runtimes, so their own
 preconfiguration loaders do the ingest (the path the ingest-bench proved at
@@ -229,7 +229,7 @@ ids** — a ~160× duplication factor, extrapolating to ~2.7M CD ingests across
 the full 39,508 files. 15 of those ids carry *differing* content between
 files, so the duplicates are not all byte-identical and last-write-wins is not
 a no-op. BaSyx Go's preconfig loader has **not** been fed this dataset yet —
-whether it copes with 40k files at that CD volume is verified in #128, and if
+whether it copes with 40k files at that CD volume is verified by the benchmark run, and if
 it chokes the postgres arms need a fallback (subset, or merged CDs). A finding
 either way.
 
@@ -261,7 +261,7 @@ DATASET_SHELLS=40000 go test ./dataset/ -tags=integration -v -timeout 0
 The synthetic path needs no compose overlay; `docker-compose.writepath.dataset.yml`
 stays as it is for the 40k AASX confirmation run.
 
-### Seed once per backend, not once per arm (#140)
+### Seed once per backend, not once per arm
 
 Neither database has a data volume, so every `down -v` between arms discards
 the dataset — and `down -v` is mandatory between arms (stale Kafka topics,
@@ -297,7 +297,7 @@ to the configuration differences between the arms. Fallback if the restore
 turns out too slow at 40k shells: copy the data directory with the container
 stopped.
 
-### Running the harness (#126)
+### Running the harness
 
 `evaluation/writepath/` is the load generator: it drives repeated
 submodel-element PATCHes against the **running** arm from the host (using the
@@ -331,7 +331,7 @@ top-level `Property` elements with numeric/boolean/string value types as
 PATCH targets (other types, e.g. `xs:dateTime`, are skipped — the generator
 cannot render lexically valid fresh values for them), runs the sweep, and writes
 `<config>_<timestamp>.json` with the sweep table plus an empty
-`amplification` slot that #127 fills.
+`amplification` slot that the amplification probe fills.
 
 ### Between configurations
 
@@ -341,7 +341,7 @@ Tear down with the same `-f` list, then `down -v`.
 but **Kafka topics are not**, and a stale `submodel-events` topic makes the next
 arm's "did anything get published" check meaningless. On MongoDB it also
 guarantees no collection carries a `changeStreamPreAndPostImages` flag left over
-from a C2b run (the adapter clears it in C2a anyway, per #134 — but the arms
+from a C2b run (the adapter clears it in C2a anyway — but the arms
 should not depend on that).
 
 ## Verifying an arm
@@ -392,8 +392,8 @@ they publish over. The MQTT fallback is not needed.
 
 Note the format differs — BaSyx emits its own `SM_*`/`SME_*` events, the
 adapter emits `IDTAEventPayload`. That does not affect this evaluation, which
-measures the *client's* write latency and never consumes the events, but #127's
-counters should not assume one schema.
+measures the *client's* write latency and never consumes the events, but the
+amplification counters should not assume one schema.
 
 ## Verification results
 
@@ -409,16 +409,16 @@ which produced a full IDTA event for `BatteryLevel`. The **submodel-level**
 path (`SM_CREATED`/`SM_UPDATED`) is covered by integration tests rather than by
 the bring-up. That distinction matters because a failure there does not crash —
 it is caught and degrades to an id-only stub — so "events reach Kafka" cannot
-tell a full submodel from a gutted one. See #136.
+tell a full submodel from a gutted one.
 
 Two pre-existing defects surfaced during that bring-up, both unrelated to these
 overlays and neither caused by them:
 
-- **#135** — `deploy/compose/aasx/` seeds two files declaring the same submodel
+- **Duplicate seed ids** — `deploy/compose/aasx/` can hold two files declaring the same submodel
   id, so `aas-environment` crash-loops and the MongoDB stack does not start.
   **The Mongo arms cannot run until this is fixed.** It was worked around
   locally (moving `event-subscriptions.json` aside) to verify the overlays.
-- **#136** — the PostgreSQL submodel adapter crashed on `NULL` `category`,
+- **NULL `category`** — the PostgreSQL submodel adapter crashed on it,
   taking the WAL stream down on the first PATCH. Fixed in this branch, since
   postgres-C2 is unverifiable without it.
 

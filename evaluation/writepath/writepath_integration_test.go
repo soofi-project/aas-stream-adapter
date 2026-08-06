@@ -24,7 +24,7 @@ import (
 // corresponding amplification probe runs before and after the sweep to
 // collect DB-side counters (pre-image size for MongoDB, WAL bytes for
 // PostgreSQL) and attaches the result to the JSON output under the
-// "amplification" key (#127).
+// "amplification" key.
 func TestWritePathSweep(t *testing.T) {
 	cfg, err := LoadConfig(os.Getenv)
 	if err != nil {

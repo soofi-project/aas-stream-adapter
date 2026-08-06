@@ -86,7 +86,7 @@ type Delta struct {
 	ThroughputPct float64
 }
 
-// deltaSpec names one of the four comparisons #128 asks for.
+// deltaSpec names one of the four comparisons the benchmark run asks for.
 type deltaSpec struct {
 	Name     string
 	Arm      string
@@ -94,7 +94,7 @@ type deltaSpec struct {
 	Meaning  string
 }
 
-// DeltaSpecs are the four comparisons #128 requires, in reporting order. The
+// DeltaSpecs are the four comparisons the benchmark run requires, in reporting order. The
 // arm labels are the ones the harness records in WRITEPATH_CONFIG.
 var DeltaSpecs = []deltaSpec{
 	{"C1-C0", "mongo-c1", "mongo-c0", "cost of the legacy in-band eventing approach"},
@@ -178,7 +178,7 @@ func findCell(cells []CellResult, concurrency int) *CellResult {
 	return nil
 }
 
-// RunConstants are the reproducibility facts #124 requires alongside the
+// RunConstants are the reproducibility facts the write-path evaluation requires alongside the
 // numbers. They are not derivable from the result JSONs, so the caller
 // supplies them and the report carries them.
 type RunConstants struct {
@@ -199,7 +199,7 @@ func RenderReport(results []Result, constants RunConstants) string {
 
 	sb.WriteString("# Write-path benchmark results\n\n")
 	sb.WriteString("Client-observed AAS REST write latency across the six configurations of ")
-	sb.WriteString("story #124. Measured with `evaluation/writepath/` against the compose arms ")
+	sb.WriteString("the write-path evaluation. Measured with `evaluation/writepath/` against the compose arms ")
 	sb.WriteString("of `evaluation/compose/`. This measures the **client's** write latency, ")
 	sb.WriteString("not event-pipeline latency.\n\n")
 
@@ -243,7 +243,7 @@ func filterByPrefix(results []Result, prefix string) []Result {
 }
 
 // renderSweepTable renders configuration x N -> p50/p95/p99, throughput,
-// errors — the primary table #128 asks for.
+// errors — the primary table the benchmark run asks for.
 func renderSweepTable(results []Result) string {
 	var sb strings.Builder
 	sb.WriteString("### Latency and throughput\n\n")
@@ -327,7 +327,7 @@ func renderConstants(c RunConstants) string {
 	var sb strings.Builder
 	sb.WriteString("## Run constants\n\n")
 	sb.WriteString("Without these the numbers are not reproducible and the CPU-contention ")
-	sb.WriteString("threat cannot be assessed by a reader (AC of #124).\n\n")
+	sb.WriteString("threat cannot be assessed by a reader (its acceptance criteria).\n\n")
 	sb.WriteString("| Constant | Value |\n|---|---|\n")
 	for _, row := range [][2]string{
 		{"Dataset", c.Dataset},

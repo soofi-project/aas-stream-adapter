@@ -1,4 +1,4 @@
-# Write-path evaluation — C1: BaSyx Java built-in Kafka eventing, no adapter (#125).
+# Write-path evaluation — C1: BaSyx Java built-in Kafka eventing, no adapter.
 #
 # The baseline the hypothesis is aimed at: BaSyx publishes the event *inside*
 # the request path, so the client waits for the broker publish. C2 does not.

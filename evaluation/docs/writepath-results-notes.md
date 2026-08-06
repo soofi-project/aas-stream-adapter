@@ -33,8 +33,7 @@ individual tail cells as indicative.
 is not steady state: repeated runs of the same configuration differed by a
 factor of 2.3 in throughput between run 1 and run 2, then agreed within 1.3%.
 Without this protocol the deltas would have measured JVM warmth at several
-times the magnitude of the real effect. See
-`docs/knowledge/findings/mongodb/jvm-warmup-first-sweep.md`.
+times the magnitude of the real effect.
 
 **Amplification denominators include the warmup ops.** The probe samples the
 database before the first warmup op and after the last measured one, so
@@ -54,8 +53,7 @@ coarse to isolate the decoding cost at this write volume. The latency answer
 collection regardless of the requested limit, so even `limit=1` pins the heap
 and never returns. Addressing a submodel by id is unaffected (146 ms), so the
 write path is measurable; only discovery is not. The targets are therefore
-handed to the harness as a file. See
-`docs/knowledge/findings/mongodb/submodel-listing-materialises-collection.md`.
+handed to the harness as a file.
 
 **Cross-backend numbers are observations, not one of the four deltas.** The
 arms are comparable within a backend, not across: BaSyx Go on PostgreSQL is

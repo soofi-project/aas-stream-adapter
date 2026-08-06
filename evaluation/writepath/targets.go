@@ -33,10 +33,9 @@ func (t *Target) UnmarshalJSON(data []byte) error {
 // DiscoverWorkingSet.
 //
 // Discovery pages GET /submodels, and BaSyx Java's MongoDB-backed submodel
-// repository cannot serve that at evaluation scale: it materialises the whole
-// collection regardless of the requested limit, so at 240,000 submodels even
-// limit=1 pins the heap and never returns (see
-// docs/knowledge/findings/mongodb/submodel-listing-materialises-collection.md).
+// repository cannot serve that at evaluation scale: it reads the whole
+// collection into memory and applies the limit afterwards, so at 240,000
+// submodels even limit=1 pins the heap and never returns.
 // The write path itself is unaffected — addressing a submodel by id is a
 // direct lookup — so supplying the targets sidesteps an operation the
 // measurement never needed in the first place.

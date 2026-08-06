@@ -13,7 +13,7 @@ import (
 )
 
 // Pre-image collection where MongoDB stores before-images for change streams
-// (see docs/knowledge/findings/mongodb/differentielle-events-preimage.md).
+// (see the pre-image diffing notes in internal/source/mongo/cdc).
 const (
 	preimageDB   = "config"
 	preimageColl = "system.preimages"

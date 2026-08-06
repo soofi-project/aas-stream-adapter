@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Seed-once snapshot/restore for the write-path arms (#140).
+# Seed-once snapshot/restore for the write-path arms.
 #
 # Neither database in deploy/compose/ has a data volume, so every `down -v`
 # between arms discards the dataset. Re-seeding ~40k shells six times is the

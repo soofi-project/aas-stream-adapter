@@ -43,7 +43,7 @@ const requestTimeout = 2 * time.Minute
 // allows only 2 idle connections per host, so under concurrency every surplus
 // connection is closed immediately after use rather than reused. That churn
 // exhausted the Windows ephemeral port range mid-run ("Only one usage of each
-// socket address is normally permitted") during the 40k seeding for #128, and
+// socket address is normally permitted") during the 40k write-path seeding, and
 // it would hit the sweep itself at the higher concurrency levels.
 func NewBasyxAPI(baseURL string) *BasyxAPI {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -98,7 +98,7 @@ const maxDrainBytes = 1 << 16
 // Closing an unread body makes net/http drop the connection instead of
 // returning it to the idle pool, so without this every request costs a fresh
 // TCP connection no matter how the pool is sized — which exhausted the
-// Windows ephemeral port range during the 40k seeding for #128.
+// Windows ephemeral port range during the 40k write-path seeding.
 func drainAndClose(body io.ReadCloser) {
 	_, _ = io.Copy(io.Discard, io.LimitReader(body, maxDrainBytes))
 	_ = body.Close()

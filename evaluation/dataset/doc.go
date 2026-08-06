@@ -1,5 +1,5 @@
 // Package dataset generates and seeds a synthetic AAS dataset for the
-// write-path evaluation (#124/#139).
+// write-path evaluation.
 //
 // # Why synthetic
 //
@@ -11,7 +11,7 @@
 // not with how realistic the content is. A parameterised generator therefore
 // reproduces the scaling effect while being an artifact of the paper. The real
 // dataset stays as a confirmation run, for external validity and for
-// comparability with the event-pipeline measurement of story #1.
+// comparability with the event-pipeline measurement of the event-pipeline evaluation.
 //
 // # Shape
 //

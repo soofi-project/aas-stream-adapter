@@ -19,7 +19,7 @@ import (
 // Paths are relative to the writepath package directory, where `go test`
 // runs, so the values above resolve to evaluation/docs/. The run constants
 // come from the environment because they are not derivable from the result
-// JSONs, and #124 requires them published alongside the numbers.
+// JSONs, and the write-path evaluation requires them published alongside the numbers.
 func TestRenderCuratedReport(t *testing.T) {
 	inDir := os.Getenv("WRITEPATH_REPORT_IN")
 	if inDir == "" {

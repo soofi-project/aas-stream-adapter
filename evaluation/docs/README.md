@@ -4,9 +4,8 @@ Paper-input writeups produced by the evaluation runs, starting with the
 FINDINGS.md-style edge-case catalogue on element granularity and
 registration semantics.
 
-Tracked as GitLab issue #113.
 
-## Write-path benchmark (#124/#128)
+## Write-path benchmark
 
 `writepath-results.md` is the report; `writepath-results/` holds the curated
 result JSONs it is rendered from. Both are regenerated, not hand-edited —
@@ -69,10 +68,10 @@ the bring-up commands and the three things that bite).
 **Discard a full sweep per arm.** The first sweep after a container start is
 not steady state — repeated runs of the same configuration differed by a
 factor of 2.3 in throughput before converging to ±1.3%. Skipping this measures
-JVM warmth instead of the effect. See
-`../../docs/knowledge/findings/mongodb/jvm-warmup-first-sweep.md`.
+JVM warmth instead of the effect.
 
 **Supply the targets, do not discover them.** BaSyx Java cannot serve
-`GET /submodels` at 240k submodels — it materialises the whole collection
-whatever the limit, so even `limit=1` never returns. See
-`../../docs/knowledge/findings/mongodb/submodel-listing-materialises-collection.md`.
+`GET /submodels` at 240k submodels — it reads the whole collection into memory
+and applies the limit afterwards, so even `limit=1` never returns and the JVM
+is eventually killed. Addressing a submodel by id is unaffected (146 ms), so
+the write path itself stays measurable.
