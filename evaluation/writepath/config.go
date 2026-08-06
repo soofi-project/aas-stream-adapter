@@ -37,6 +37,11 @@ type Config struct {
 	// PostgresDSN is the PostgreSQL connection string for the amplification
 	// probe (WRITEPATH_POSTGRES_DSN). Empty = no Postgres amplification.
 	PostgresDSN string
+	// TargetsFile supplies the working set as a JSON file instead of
+	// discovering it over the API (WRITEPATH_TARGETS). Required at evaluation
+	// scale on MongoDB, where BaSyx cannot page GET /submodels at all; empty
+	// falls back to DiscoverWorkingSet. See LoadTargets.
+	TargetsFile string
 }
 
 func envInt(getenv func(string) string, key string, def, minimum int) (int, error) {
@@ -80,6 +85,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 	cfg.MongoDBURI = getenv("WRITEPATH_MONGODB_URI")
 	cfg.PostgresDSN = getenv("WRITEPATH_POSTGRES_DSN")
+	cfg.TargetsFile = getenv("WRITEPATH_TARGETS")
 	if raw := getenv("WRITEPATH_PREIMAGE_RETENTION_SEC"); raw != "" {
 		n, parseErr := strconv.ParseInt(raw, 10, 64)
 		if parseErr != nil {

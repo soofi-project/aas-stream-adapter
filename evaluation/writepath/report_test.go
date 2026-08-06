@@ -278,3 +278,23 @@ func TestRenderReportOmitsBackendsWithNoResults(t *testing.T) {
 		t.Error("a backend with no results must not get an empty section")
 	}
 }
+
+// TestRenderReportIgnoresNonArmLabels keeps smoke and probe runs out of the
+// report even if their JSONs are left in the curated directory. They are
+// already excluded from the deltas by exact-label matching; the latency table
+// used to show them anyway.
+func TestRenderReportIgnoresNonArmLabels(t *testing.T) {
+	results := append(fixture(),
+		Result{Config: "mongo-c0-smoke", Cells: []CellResult{cell(1, time.Millisecond, time.Millisecond, time.Millisecond, 1)}},
+		Result{Config: "mongo-c2b-probe3", Cells: []CellResult{cell(1, time.Millisecond, time.Millisecond, time.Millisecond, 1)}},
+	)
+	out := RenderReport(results, RunConstants{})
+	for _, unwanted := range []string{"mongo-c0-smoke", "mongo-c2b-probe3"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("report includes %q, which is not a canonical arm label", unwanted)
+		}
+	}
+	if !strings.Contains(out, "| mongo-c0 | 1 |") {
+		t.Error("filtering also removed the real arms")
+	}
+}

@@ -57,12 +57,12 @@ func TestWritePathSweep(t *testing.T) {
 	// cannot page GET /submodels over 240k submodels at all (it materialises
 	// the whole collection, see LoadTargets). Discovery stays the default so
 	// the harness remains dataset-neutral on repositories that can serve it.
-	if path := os.Getenv("WRITEPATH_TARGETS"); path != "" {
-		targets, err = LoadTargets(path, cfg.WorkingSet)
+	if cfg.TargetsFile != "" {
+		targets, err = LoadTargets(cfg.TargetsFile, cfg.WorkingSet)
 		if err != nil {
 			t.Fatalf("load targets: %v", err)
 		}
-		t.Logf("working set: %d PATCH targets from %s (requested %d)", len(targets), path, cfg.WorkingSet)
+		t.Logf("working set: %d PATCH targets from %s (requested %d)", len(targets), cfg.TargetsFile, cfg.WorkingSet)
 	} else {
 		targets, err = DiscoverWorkingSet(api, cfg.WorkingSet)
 		if err != nil {

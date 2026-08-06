@@ -74,10 +74,11 @@ func TestGenerateBundleShellReferencesItsSubmodels(t *testing.T) {
 	}
 }
 
-// renderable mirrors writepath.renderable. The two packages cannot import
-// each other's unexported helper, so the generated value types are asserted
-// against a copy — if writepath's list changes, this test keeps the generator
-// honest only as far as this copy is maintained.
+// renderable mirrors writepath.renderable so this package's tests stand alone.
+// A copy can drift, so it is NOT what guards the coupling: writepath's
+// TestEveryGeneratedValueTypeIsRenderable imports this package and checks the
+// generated value types against the real predicate. That test is the
+// authoritative one; this copy only keeps the generator's own tests readable.
 func renderable(valueType string) bool {
 	switch valueType {
 	case "xs:int", "xs:integer", "xs:long", "xs:short", "xs:byte",
@@ -256,5 +257,17 @@ func TestInitialValuesAreLexicallyValid(t *testing.T) {
 				t.Errorf("%v: xs:boolean value %q", el["idShort"], v)
 			}
 		}
+	}
+}
+
+func TestValidateRejectsAbsurdTargetSize(t *testing.T) {
+	p := DefaultParams(1, 1)
+	p.TargetSubmodelBytes = maxTargetSubmodelBytes + 1
+	if err := p.Validate(); err == nil {
+		t.Error("Validate accepted a target size above the bound")
+	}
+	p.TargetSubmodelBytes = maxTargetSubmodelBytes
+	if err := p.Validate(); err != nil {
+		t.Errorf("Validate rejected the boundary value: %v", err)
 	}
 }

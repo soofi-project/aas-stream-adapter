@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/soofi-project/aas-stream-adapter/evaluation/dataset"
 )
 
 func writeTargetsFile(t *testing.T, content string) string {
@@ -103,5 +105,52 @@ func TestLoadTargetsRejectsEmptyAndMalformedFiles(t *testing.T) {
 	}
 	if _, err := LoadTargets(filepath.Join(t.TempDir(), "missing.json"), 0); err == nil {
 		t.Error("LoadTargets accepted a missing file")
+	}
+}
+
+// TestDatasetTargetsAreLoadable closes the coupling between the two Target
+// types, which are related only by JSON field names and by the
+// renderable-valueType rule. Each side is tested on its own; without this the
+// pair could drift and the failure would surface mid-benchmark, after the
+// dataset had already been seeded.
+func TestDatasetTargetsAreLoadable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "targets.json")
+	p := dataset.DefaultParams(20, 42)
+	if err := dataset.WriteTargets(path, p, 50); err != nil {
+		t.Fatalf("dataset.WriteTargets: %v", err)
+	}
+
+	got, err := LoadTargets(path, 50)
+	if err != nil {
+		t.Fatalf("LoadTargets rejected a file dataset.WriteTargets produced: %v", err)
+	}
+	if len(got) != 50 {
+		t.Fatalf("targets = %d, want 50", len(got))
+	}
+	want := dataset.Targets(p, 50)
+	for i := range want {
+		if got[i].SubmodelID != want[i].SubmodelID ||
+			got[i].ElementPath != want[i].ElementPath ||
+			got[i].ValueType != want[i].ValueType {
+			t.Fatalf("target %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+// TestEveryGeneratedValueTypeIsRenderable is the other half of the coupling:
+// if writepath's renderable list ever narrows, seeding would still succeed and
+// LoadTargets would reject the file only at run time.
+func TestEveryGeneratedValueTypeIsRenderable(t *testing.T) {
+	p := dataset.DefaultParams(5, 1)
+	p.ElementsPerSubmodel = 12 // wider than the value-type rotation, so all are used
+	seen := map[string]bool{}
+	for _, tgt := range dataset.Targets(p, 200) {
+		seen[tgt.ValueType] = true
+		if !renderable(tgt.ValueType) {
+			t.Errorf("dataset generates valueType %q, which writepath cannot render", tgt.ValueType)
+		}
+	}
+	if len(seen) < 2 {
+		t.Errorf("only %d distinct value types exercised — the test is not covering the rotation", len(seen))
 	}
 }

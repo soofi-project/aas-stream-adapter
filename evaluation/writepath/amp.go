@@ -47,8 +47,12 @@ type MongoAmp struct {
 	// warmup ops.
 	InsertsPerSec float64 `json:"inserts_per_sec"`
 	BytesPerWrite float64 `json:"bytes_per_write"`
-	// SizeKnown reports whether the pre-image collection was measurable (C2b).
-	// False for arms without collMod (C0/C1/C2a), where size is structurally zero.
+	// SizeKnown reports whether collStats could be read at all. Observed true
+	// on every arm of the #128 run, including C0/C1/C2a: the pre-image
+	// namespace exists and is simply empty there, so the counters read as a
+	// genuine zero rather than as "unmeasured". It goes false only when
+	// collStats itself fails, so a zero must still be read together with this
+	// flag rather than assumed to mean "no pre-images written".
 	SizeKnown        bool  `json:"size_known"`
 	RetentionSeconds int64 `json:"retention_seconds"`
 }

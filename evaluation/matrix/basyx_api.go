@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // BasyxAPI is a thin client over the AAS Part 2 REST API surface needed to
@@ -28,6 +29,14 @@ type BasyxAPI struct {
 // handshake per request.
 const maxIdleConnsPerHost = 128
 
+// requestTimeout bounds a single request. It is far above anything legitimate
+// on this API (the slowest observed write-path op is well under 100 ms), so it
+// never fires during a sweep; its job is to turn a wedged server into an error
+// instead of a hang. That is not hypothetical here — GET /submodels against a
+// 240k-submodel repository never returns at all (see the finding on submodel
+// listing), and without a timeout a seeding worker would block forever.
+const requestTimeout = 2 * time.Minute
+
 // NewBasyxAPI returns a BasyxAPI targeting baseURL (e.g. "http://localhost:8081").
 //
 // The client gets an explicitly sized connection pool. http.DefaultTransport
@@ -42,7 +51,7 @@ func NewBasyxAPI(baseURL string) *BasyxAPI {
 	transport.MaxIdleConns = maxIdleConnsPerHost
 	return &BasyxAPI{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		client:  &http.Client{Transport: transport},
+		client:  &http.Client{Transport: transport, Timeout: requestTimeout},
 	}
 }
 
@@ -79,13 +88,19 @@ func (a *BasyxAPI) doJSON(method, path string, body any) (*http.Response, error)
 	return resp, nil
 }
 
+// maxDrainBytes caps the drain. Reading the remainder is what lets the
+// connection be reused, but an arbitrarily large body is not worth reading
+// just to save a handshake — beyond this the connection is dropped instead,
+// mirroring net/http's own bounded-drain convention.
+const maxDrainBytes = 1 << 16
+
 // drainAndClose consumes the rest of the response body before closing it.
 // Closing an unread body makes net/http drop the connection instead of
 // returning it to the idle pool, so without this every request costs a fresh
 // TCP connection no matter how the pool is sized — which exhausted the
 // Windows ephemeral port range during the 40k seeding for #128.
 func drainAndClose(body io.ReadCloser) {
-	_, _ = io.Copy(io.Discard, body)
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, maxDrainBytes))
 	_ = body.Close()
 }
 

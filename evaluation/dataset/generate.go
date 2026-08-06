@@ -98,8 +98,19 @@ func (p Params) Validate() error {
 	if p.TargetSubmodelBytes <= 0 {
 		return fmt.Errorf("dataset: TargetSubmodelBytes=%d: must be >= 1", p.TargetSubmodelBytes)
 	}
+	// growPayload re-serialises the submodel once per filler element, so the
+	// cost of reaching the target is quadratic in it. The bound is far above
+	// the reference dataset's p99 submodel (56,864 B) and exists so a mistyped
+	// DATASET_TARGET_SUBMODEL_BYTES fails immediately instead of turning a
+	// seeding run into hours of JSON marshalling.
+	if p.TargetSubmodelBytes > maxTargetSubmodelBytes {
+		return fmt.Errorf("dataset: TargetSubmodelBytes=%d: must be <= %d", p.TargetSubmodelBytes, maxTargetSubmodelBytes)
+	}
 	return nil
 }
+
+// maxTargetSubmodelBytes bounds the size-targeting loop. See Validate.
+const maxTargetSubmodelBytes = 1 << 20
 
 // Bundle is one generated shell together with the submodels it references.
 type Bundle struct {

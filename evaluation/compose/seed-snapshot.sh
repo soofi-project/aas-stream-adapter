@@ -130,12 +130,47 @@ postgres_restore() {
   info "restoring PostgreSQL database '$db' into $POSTGRES_CONTAINER"
   # BaSyx Go creates its schema at startup, so the target is never empty:
   # --clean --if-exists drops those objects first. pg_restore reports
-  # non-fatal errors on objects it cannot drop; --exit-on-error is therefore
-  # deliberately NOT set, and the row counts below are what actually confirms
-  # the restore.
+  # non-fatal errors on objects it cannot drop and exits non-zero even when
+  # the data landed, so --exit-on-error is deliberately NOT set and its exit
+  # status is deliberately not trusted. What confirms the restore is the row
+  # count checked afterwards by verify_restore.
   docker exec -i "$POSTGRES_CONTAINER" pg_restore \
     --username "$user" --dbname "$db" \
-    --clean --if-exists --no-owner --no-acl < "$in"
+    --clean --if-exists --no-owner --no-acl < "$in" || true
+}
+
+# postgres_count prints the number of restored shells.
+postgres_count() {
+  docker exec -i "$POSTGRES_CONTAINER" psql \
+    --username "$(env_value POSTGRES_USER)" --dbname "$(env_value POSTGRES_DB)" \
+    -tAc "SELECT count(*) FROM aas;" 2>/dev/null | tr -d '\r '
+}
+
+# mongo_count prints the number of restored shells.
+mongo_count() {
+  docker exec -i "$MONGO_CONTAINER" mongosh --quiet \
+    --username "$(env_value MONGODB_ROOT_USER)" --password "$(env_value MONGODB_ROOT_PASSWORD)" \
+    --authenticationDatabase admin "$(env_value MONGODB_DATABASE)" \
+    --eval 'db.getCollection("aas-repo").countDocuments()' 2>/dev/null | tr -d '\r '
+}
+
+# verify_restore fails loudly if the restore did not produce shells. A silently
+# short dataset is the dangerous outcome: the sweep would still run and still
+# report numbers, just for a different dataset than the other arms.
+verify_restore() {
+  local backend="$1" expected="${2:-}"
+  local count
+  count="$("${backend}_count")"
+  case "$count" in
+    ''|*[!0-9]*) die "restore verification failed: could not read the shell count from $backend" ;;
+  esac
+  if [[ "$count" -eq 0 ]]; then
+    die "restore produced 0 shells — the dump did not land"
+  fi
+  if [[ -n "$expected" && "$count" -ne "$expected" ]]; then
+    die "restore produced $count shells, expected $expected"
+  fi
+  info "restore verified: $count shells"
 }
 
 # --- readiness -------------------------------------------------------------
@@ -204,11 +239,21 @@ main() {
       path="$(snapshot_path "$backend" "$name")"
       if [[ "$cmd" == "snapshot" ]]; then
         mkdir -p "$SNAPSHOT_DIR"
-        "${backend}_snapshot" "$path"
+        # Dump to a temporary file and move it into place only on success.
+        # `docker exec ... > "$path"` truncates the target before the dump
+        # runs, so a failed or interrupted dump would otherwise leave a short
+        # file behind that `restore` cannot tell from a good one.
+        local tmp="${path}.partial"
+        trap 'rm -f "$tmp"' EXIT
+        "${backend}_snapshot" "$tmp"
+        [[ -s "$tmp" ]] || die "snapshot produced an empty file — nothing was dumped"
+        mv "$tmp" "$path"
+        trap - EXIT
         info "wrote $path ($(du -h "$path" | cut -f1))"
       else
         [[ -f "$path" ]] || die "no snapshot at $path — run 'snapshot $backend $name' first"
         "${backend}_restore" "$path"
+        verify_restore "$backend" "${EXPECTED_SHELLS:-}"
         info "restored $path"
       fi
       ;;

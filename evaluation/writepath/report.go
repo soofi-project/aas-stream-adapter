@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -224,10 +225,16 @@ func RenderReport(results []Result, constants RunConstants) string {
 	return sb.String()
 }
 
+// armLabel matches the canonical arm labels only, so a smoke or probe run
+// (mongo-c0-smoke, mongo-c2b-probe3) that ends up in the curated directory by
+// accident is left out of the report entirely rather than appearing as an
+// extra row in the latency table beside the real arms.
+var canonicalArmLabel = regexp.MustCompile(`^(mongo|postgres)-c[0-9]+[ab]?$`)
+
 func filterByPrefix(results []Result, prefix string) []Result {
 	var out []Result
 	for _, r := range results {
-		if strings.HasPrefix(r.Config, prefix) {
+		if strings.HasPrefix(r.Config, prefix) && canonicalArmLabel.MatchString(r.Config) {
 			out = append(out, r)
 		}
 	}

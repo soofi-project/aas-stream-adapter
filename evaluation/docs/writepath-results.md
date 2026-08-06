@@ -14,7 +14,7 @@ Without these the numbers are not reproducible and the CPU-contention threat can
 | BaSyx Java (C1) | 2.0.0-milestone-10 |
 | BaSyx Go | 1.0.0-rc.6 |
 | Pre-image retention | expireAfterSeconds = 3600 |
-| Adapter image commit | 888525c |
+| Adapter image commit | 70f19a1 (adapter source unchanged on this branch; images tagged fadef18 for the MongoDB arms and 888525c for the PostgreSQL arms were built from identical sources) |
 
 ## What the numbers say
 

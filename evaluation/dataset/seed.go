@@ -41,10 +41,26 @@ const (
 // not define. So a POST that races a connection close surfaces as EOF with no
 // trace on the server side at all. Over a 40k-shell seeding run that race is
 // a certainty, not a possibility.
+// Winsock error numbers, matched numerically because the syscall package's
+// portable names do not cover them: on Windows syscall.ECONNRESET is 536870935
+// and never equals the 10054 the socket layer actually returns, so
+// errors.Is(err, syscall.ECONNRESET) is dead code there. The numbers are
+// harmless on other platforms — nothing else produces them.
+const (
+	wsaeConnReset = syscall.Errno(10054)
+	wsaeConnAbort = syscall.Errno(10053)
+	wsaeAddrInUse = syscall.Errno(10048) // ephemeral port exhaustion
+)
+
 func isTransient(err error) bool {
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) {
-		return true
+	for _, target := range []error{
+		io.EOF, io.ErrUnexpectedEOF,
+		syscall.ECONNRESET, syscall.ECONNABORTED,
+		wsaeConnReset, wsaeConnAbort, wsaeAddrInUse,
+	} {
+		if errors.Is(err, target) {
+			return true
+		}
 	}
 	var netErr net.Error
 	return errors.As(err, &netErr) && netErr.Timeout()

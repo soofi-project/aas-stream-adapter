@@ -31,18 +31,36 @@
 //
 // # Calibration
 //
-// TargetSubmodelBytes is calibrated against the serialised size distribution
-// of the reference dataset. Measured so far, over the committed MiR100 seed in
-// deploy/compose/aasx/ (6 submodels, compact JSON, bytes):
+// The defaults are calibrated against the ~39.5k-shell industrial reference
+// dataset (39,508 AASX/JSON environment files). Measured over a random sample
+// of 200 of those files (1,136 submodels), compact JSON:
 //
-//	min 951 · median 3317 · max 7168
+//	shells per file          median 1
+//	submodels per shell      median 6      (min 5, max 7)
+//	submodel bytes           median 8,801  (min 702, p95 25,892, p99 56,864)
+//	top-level elements       median 3      (p95 14, max 89)
 //
-// DefaultTargetSubmodelBytes is 4096, just above that median. The ~39.5k-shell
-// industrial dataset has not been measured yet — its host path was not
-// available when this package was written. Once it is, measure the median and
-// p95 submodel bytes over it and re-set the default here; the MiR100 figures
-// are an interim baseline over six documents and carry no distributional
-// weight.
+// Hence DefaultSubmodelsPerShell = 6, DefaultElementsPerSubmodel = 3 and
+// DefaultTargetSubmodelBytes = 8800. The medians are what the write-path
+// measurement depends on: pre-image bytes and WAL bytes per write scale with
+// document size, so matching the median submodel keeps the per-write
+// amplification comparable to the real dataset.
+//
+// The distribution is heavily right-skewed (p99 is 6.5x the median), which the
+// generator does not reproduce — every generated submodel sits at the target
+// size. That is deliberate: a fixed size makes the arms comparable to each
+// other, which is what the four deltas need. It also means the figures
+// understate the tail behaviour of the real dataset.
+//
+// For reference, the same measurement over the committed MiR100 seed in
+// deploy/compose/aasx/ (6 submodels only, no distributional weight):
+// min 951, median 3,317, max 7,168 bytes.
+//
+// One further property of the reference dataset, relevant to seeding it
+// directly rather than synthetically: its ConceptDescriptions are massively
+// duplicated — 135,015 occurrences resolving to 842 distinct ids over a
+// 2,000-file sample (~160x), 15 of which carry differing content between
+// files. See evaluation/compose/README.md.
 //
 // # Determinism
 //

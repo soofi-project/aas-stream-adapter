@@ -2,6 +2,7 @@ package dataset
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -66,29 +67,55 @@ func TestSeedCreatesEveryShellAndSubmodel(t *testing.T) {
 	}
 }
 
+// TestSeedIsIndependentOfWorkerCount checks the payload bytes, not just the
+// id set: the claim in the package doc is that a given seed produces
+// byte-identical output regardless of worker count, and comparing ids alone
+// would pass even if the generated values differed.
 func TestSeedIsIndependentOfWorkerCount(t *testing.T) {
 	p := DefaultParams(6, 77)
-	sets := make([]map[string]bool, 0, 2)
+	payloads := make([]map[string]string, 0, 2)
 	for _, workers := range []int{1, 4} {
-		s := &recordingSeeder{}
+		s := &payloadSeeder{byID: map[string]string{}}
 		if _, err := Seed(context.Background(), s, p, workers); err != nil {
 			t.Fatalf("workers=%d: Seed: %v", workers, err)
 		}
-		set := map[string]bool{}
-		for _, id := range append(append([]string{}, s.shells...), s.submodels...) {
-			set[id] = true
-		}
-		sets = append(sets, set)
+		payloads = append(payloads, s.byID)
 	}
-	if len(sets[0]) != len(sets[1]) {
-		t.Fatalf("worker counts produced %d vs %d ids", len(sets[0]), len(sets[1]))
+	if len(payloads[0]) != len(payloads[1]) {
+		t.Fatalf("worker counts produced %d vs %d entities", len(payloads[0]), len(payloads[1]))
 	}
-	for id := range sets[0] {
-		if !sets[1][id] {
+	for id, body := range payloads[0] {
+		other, ok := payloads[1][id]
+		if !ok {
 			t.Errorf("id %q missing when seeded with 4 workers", id)
+			continue
+		}
+		if other != body {
+			t.Errorf("id %q: payload differs between worker counts\n 1 worker:  %s\n 4 workers: %s", id, body, other)
 		}
 	}
 }
+
+// payloadSeeder records the serialised body of every entity, keyed by id.
+type payloadSeeder struct {
+	mu   sync.Mutex
+	byID map[string]string
+}
+
+func (s *payloadSeeder) record(entity any) error {
+	m := entity.(map[string]any)
+	body, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.byID[m["id"].(string)] = string(body)
+	return nil
+}
+
+func (s *payloadSeeder) CreateShell(shell any) error       { return s.record(shell) }
+func (s *payloadSeeder) CreateSubmodel(submodel any) error { return s.record(submodel) }
 
 func TestSeedReturnsTheFirstError(t *testing.T) {
 	p := DefaultParams(4, 3)
@@ -237,4 +264,34 @@ func (s *orderedSeeder) CreateShell(shell any) error {
 func (s *orderedSeeder) CreateSubmodel(submodel any) error {
 	s.events = append(s.events, struct{ kind, id string }{"submodel", submodel.(map[string]any)["id"].(string)})
 	return nil
+}
+
+// TestIsTransientCoversWinsockErrors pins that the Windows socket errors are
+// matched. syscall.ECONNRESET is 536870935 on Windows and never equals the
+// 10054 the socket layer returns, so matching only the portable name left the
+// predicate dead on the machine the benchmark runs on.
+func TestIsTransientCoversWinsockErrors(t *testing.T) {
+	for name, err := range map[string]error{
+		"WSAECONNRESET":  wsaeConnReset,
+		"WSAECONNABORT":  wsaeConnAbort,
+		"WSAEADDRINUSE":  wsaeAddrInUse,
+		"EOF":            io.EOF,
+		"unexpected EOF": io.ErrUnexpectedEOF,
+		"wrapped EOF":    fmt.Errorf("matrix: POST /submodels: %w", io.EOF),
+	} {
+		if !isTransient(err) {
+			t.Errorf("%s: isTransient = false, want true", name)
+		}
+	}
+}
+
+func TestIsTransientRejectsApplicationErrors(t *testing.T) {
+	for name, err := range map[string]error{
+		"status 400": errors.New("matrix: POST /submodels: status 400: bad request"),
+		"nil-ish":    errors.New("some other failure"),
+	} {
+		if isTransient(err) {
+			t.Errorf("%s: isTransient = true, want false", name)
+		}
+	}
 }
