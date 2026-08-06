@@ -1,0 +1,161 @@
+package dataset
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+)
+
+// recordingSeeder records what was created, in a mutex so it is safe under
+// the seeding workers.
+type recordingSeeder struct {
+	mu        sync.Mutex
+	shells    []string
+	submodels []string
+	// failOn makes CreateSubmodel fail for that submodel id.
+	failOn string
+}
+
+var errSeed = errors.New("seed failed")
+
+func (s *recordingSeeder) CreateShell(shell any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shells = append(s.shells, shell.(map[string]any)["id"].(string))
+	return nil
+}
+
+func (s *recordingSeeder) CreateSubmodel(submodel any) error {
+	id := submodel.(map[string]any)["id"].(string)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id == s.failOn {
+		return errSeed
+	}
+	s.submodels = append(s.submodels, id)
+	return nil
+}
+
+func TestSeedCreatesEveryShellAndSubmodel(t *testing.T) {
+	p := DefaultParams(5, 21)
+	s := &recordingSeeder{}
+
+	stats, err := Seed(context.Background(), s, p, 3)
+	if err != nil {
+		t.Fatalf("Seed: %v", err)
+	}
+
+	wantSubmodels := p.Shells * p.SubmodelsPerShell
+	if stats.Shells != p.Shells || stats.Submodels != wantSubmodels {
+		t.Errorf("stats = %+v, want {Shells:%d Submodels:%d}", stats, p.Shells, wantSubmodels)
+	}
+	if len(s.shells) != p.Shells || len(s.submodels) != wantSubmodels {
+		t.Errorf("created %d shells / %d submodels, want %d / %d",
+			len(s.shells), len(s.submodels), p.Shells, wantSubmodels)
+	}
+	seen := map[string]bool{}
+	for _, id := range s.shells {
+		if seen[id] {
+			t.Errorf("shell %q created twice", id)
+		}
+		seen[id] = true
+	}
+}
+
+func TestSeedIsIndependentOfWorkerCount(t *testing.T) {
+	p := DefaultParams(6, 77)
+	sets := make([]map[string]bool, 0, 2)
+	for _, workers := range []int{1, 4} {
+		s := &recordingSeeder{}
+		if _, err := Seed(context.Background(), s, p, workers); err != nil {
+			t.Fatalf("workers=%d: Seed: %v", workers, err)
+		}
+		set := map[string]bool{}
+		for _, id := range append(append([]string{}, s.shells...), s.submodels...) {
+			set[id] = true
+		}
+		sets = append(sets, set)
+	}
+	if len(sets[0]) != len(sets[1]) {
+		t.Fatalf("worker counts produced %d vs %d ids", len(sets[0]), len(sets[1]))
+	}
+	for id := range sets[0] {
+		if !sets[1][id] {
+			t.Errorf("id %q missing when seeded with 4 workers", id)
+		}
+	}
+}
+
+func TestSeedReturnsTheFirstError(t *testing.T) {
+	p := DefaultParams(4, 3)
+	s := &recordingSeeder{failOn: p.SubmodelID(0, 0)}
+
+	_, err := Seed(context.Background(), s, p, 1)
+	if !errors.Is(err, errSeed) {
+		t.Fatalf("Seed error = %v, want %v", err, errSeed)
+	}
+}
+
+func TestSeedHonoursCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := Seed(ctx, &recordingSeeder{}, DefaultParams(1000, 1), 2)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Seed error = %v, want context.Canceled", err)
+	}
+}
+
+func TestSeedRejectsInvalidParams(t *testing.T) {
+	if _, err := Seed(context.Background(), &recordingSeeder{}, Params{Shells: 0}, 1); err == nil {
+		t.Fatal("Seed accepted Shells=0")
+	}
+}
+
+func TestSeedCreatesSubmodelsBeforeTheirShell(t *testing.T) {
+	// With one worker the recorded order is the creation order, so a shell
+	// may only appear after all of its submodels.
+	p := DefaultParams(2, 9)
+	s := &orderedSeeder{}
+	if _, err := Seed(context.Background(), s, p, 1); err != nil {
+		t.Fatalf("Seed: %v", err)
+	}
+	created := map[string]bool{}
+	for _, ev := range s.events {
+		if ev.kind == "shell" {
+			for smIdx := range p.SubmodelsPerShell {
+				id := p.SubmodelID(shellIndexOf(t, p, ev.id), smIdx)
+				if !created[id] {
+					t.Errorf("shell %q created before its submodel %q", ev.id, id)
+				}
+			}
+		}
+		created[ev.id] = true
+	}
+}
+
+func shellIndexOf(t *testing.T, p Params, shellID string) int {
+	t.Helper()
+	for i := range p.Shells {
+		if p.ShellID(i) == shellID {
+			return i
+		}
+	}
+	t.Fatalf("unknown shell id %q", shellID)
+	return -1
+}
+
+type orderedSeeder struct {
+	events []struct{ kind, id string }
+}
+
+func (s *orderedSeeder) CreateShell(shell any) error {
+	s.events = append(s.events, struct{ kind, id string }{"shell", shell.(map[string]any)["id"].(string)})
+	return nil
+}
+
+func (s *orderedSeeder) CreateSubmodel(submodel any) error {
+	s.events = append(s.events, struct{ kind, id string }{"submodel", submodel.(map[string]any)["id"].(string)})
+	return nil
+}
