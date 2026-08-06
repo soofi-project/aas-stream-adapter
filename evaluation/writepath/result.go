@@ -9,7 +9,7 @@ import (
 )
 
 // Result is one harness run: the arm label, the run constants, and the sweep
-// table. Amplification stays nil here — #127 fills that slot with per-arm
+// table. Amplification stays nil here — the amplification probe fills that slot with per-arm
 // write-amplification counters without changing this schema.
 type Result struct {
 	Config        string         `json:"config"`

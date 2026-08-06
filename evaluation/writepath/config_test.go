@@ -79,3 +79,28 @@ func TestLoadConfig_MalformedNumbersAreErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadConfigReadsTargetsFile(t *testing.T) {
+	cfg, err := LoadConfig(func(k string) string {
+		if k == "WRITEPATH_TARGETS" {
+			return "/tmp/targets.json"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.TargetsFile != "/tmp/targets.json" {
+		t.Errorf("TargetsFile = %q, want /tmp/targets.json", cfg.TargetsFile)
+	}
+}
+
+func TestLoadConfigDefaultsToDiscovery(t *testing.T) {
+	cfg, err := LoadConfig(func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.TargetsFile != "" {
+		t.Errorf("TargetsFile = %q, want empty (discovery is the default)", cfg.TargetsFile)
+	}
+}

@@ -1,4 +1,4 @@
-# Write-path evaluation — shared adapter shaping for the Mongo C2 arms (#125).
+# Write-path evaluation — shared adapter shaping for the Mongo C2 arms.
 #
 # Layered on deploy/compose/docker-compose.adapter.mongo-kafka.yml by BOTH C2a
 # and C2b, so the only difference those two files express is the pre-image

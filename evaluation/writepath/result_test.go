@@ -41,9 +41,9 @@ func TestWriteResult_FileNameAndRoundTrip(t *testing.T) {
 	if got["config"] != "mongo-c0-smoke" {
 		t.Errorf("config = %v, want mongo-c0-smoke", got["config"])
 	}
-	// The amplification slot must exist (as null/empty) for #127 to fill.
+	// The amplification slot must exist (as null/empty) for the probe to fill.
 	if _, ok := got["amplification"]; !ok {
-		t.Error("result JSON has no amplification key — #127 needs the slot reserved")
+		t.Error("result JSON has no amplification key — the probe needs the slot reserved")
 	}
 	cells, _ := got["cells"].([]any)
 	if len(cells) != 1 {

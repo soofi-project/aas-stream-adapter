@@ -1,4 +1,4 @@
-# Write-path evaluation — pre-image retention (#125).
+# Write-path evaluation — pre-image retention.
 #
 # Pins how long MongoDB keeps change-stream pre-images. The design spec lists
 # unbounded retention under threats to validity: pre-images accumulate over a

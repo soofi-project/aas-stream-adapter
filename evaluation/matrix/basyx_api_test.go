@@ -4,9 +4,12 @@ package matrix
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 )
 
@@ -368,5 +371,65 @@ func TestCreateShell_UnexpectedStatusIsError(t *testing.T) {
 	api := NewBasyxAPI(srv.URL)
 	if err := api.CreateShell(map[string]any{"id": "x"}); err == nil {
 		t.Fatal("CreateShell: want error on 500, got nil")
+	}
+}
+
+// TestNewBasyxAPI_PoolsConnectionsUnderConcurrency pins the defect that broke
+// the 40k seeding run twice: with http.DefaultTransport's MaxIdleConnsPerHost
+// of 2, concurrent workers close every surplus connection right after use
+// instead of pooling it. On Windows the resulting TIME_WAIT churn exhausts the
+// ephemeral port range ("Only one usage of each socket address ...") long
+// before the load itself is a problem — and the write-path sweep drives up to
+// 50 concurrent sessions against this client.
+func TestNewBasyxAPI_PoolsConnectionsUnderConcurrency(t *testing.T) {
+	var mu sync.Mutex
+	conns := map[net.Conn]bool{}
+
+	// The handler MUST write a response body. A connection is only returned
+	// to the pool if the body was fully read before Close — closing an unread
+	// body forces Go to drop the connection. An empty-body handler therefore
+	// cannot catch that defect, and a first version of this test missed it
+	// for exactly that reason while the real run kept exhausting ports.
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprintf(w, `{"id":%q,"modelType":"Submodel","submodelElements":[]}`, r.URL.Path)
+	}))
+	srv.Config.ConnState = func(c net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			mu.Lock()
+			conns[c] = true
+			mu.Unlock()
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	const workers, perWorker = 12, 40
+	api := NewBasyxAPI(srv.URL)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range perWorker {
+				if err := api.CreateSubmodel(map[string]any{"id": fmt.Sprintf("urn:x:%d", i)}); err != nil {
+					t.Errorf("CreateSubmodel: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	mu.Lock()
+	opened := len(conns)
+	mu.Unlock()
+
+	// With pooling, connection count tracks concurrency, not request count.
+	// The default transport opens hundreds here.
+	if opened > workers*2 {
+		t.Errorf("opened %d connections for %d requests at concurrency %d — connections are not being pooled",
+			opened, workers*perWorker, workers)
 	}
 }

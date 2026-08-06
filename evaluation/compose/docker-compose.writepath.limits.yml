@@ -1,4 +1,4 @@
-# Write-path evaluation — resource limits (#125).
+# Write-path evaluation — resource limits.
 #
 # The design spec names adapter CPU contention as a threat to validity: on one
 # host the adapter takes CPU from BaSyx and makes C2 look worse than the

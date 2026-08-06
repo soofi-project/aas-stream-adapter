@@ -1,4 +1,4 @@
-# Write-path evaluation — PostgreSQL C0: wal_level=replica, no adapter (#125).
+# Write-path evaluation — PostgreSQL C0: wal_level=replica, no adapter.
 #
 # The baseline for the Go/PostgreSQL backend. C2 − C0 is the cost of
 # `wal_level=logical` plus the replication slot, which is PostgreSQL's whole

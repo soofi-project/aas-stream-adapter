@@ -10,7 +10,7 @@ import (
 // primary latency numbers: how many extra bytes the database wrote on top of
 // the application's own write, as a consequence of the change-capture mechanism
 // the arm uses. It is populated by sampling the database once before and once
-// after the sweep (#127); the design calls these the "secondary metrics".
+// after the sweep; the design calls these the "secondary metrics".
 //
 // Only the block matching the arm's backend is filled; the other stays nil and
 // is omitted from the result JSON. WriteOps and SweepSec carry the denominators
@@ -37,13 +37,22 @@ type MongoAmp struct {
 	PreimageCountDelta  int64 `json:"preimage_count_delta"`
 	// SizeBytesDelta is the uncompressed BSON byte cost of the before-images
 	// written during the sweep (collStats "size").
-	SizeBytesBefore int64   `json:"size_bytes_before"`
-	SizeBytesAfter  int64   `json:"size_bytes_after"`
-	SizeBytesDelta  int64   `json:"size_bytes_delta"`
-	InsertsPerSec   float64 `json:"inserts_per_sec"`
-	BytesPerWrite   float64 `json:"bytes_per_write"`
-	// SizeKnown reports whether the pre-image collection was measurable (C2b).
-	// False for arms without collMod (C0/C1/C2a), where size is structurally zero.
+	SizeBytesBefore int64 `json:"size_bytes_before"`
+	SizeBytesAfter  int64 `json:"size_bytes_after"`
+	SizeBytesDelta  int64 `json:"size_bytes_delta"`
+	// InsertsPerSec divides the warmup-inclusive insert count by the measured
+	// phase's wall clock, because the warmup phase's duration is not recorded
+	// per cell. It therefore overstates the rate and is indicative only —
+	// BytesPerWrite is the figure to quote, its denominator does include the
+	// warmup ops.
+	InsertsPerSec float64 `json:"inserts_per_sec"`
+	BytesPerWrite float64 `json:"bytes_per_write"`
+	// SizeKnown reports whether collStats could be read at all. Observed true
+	// on every arm of the six-arm run, including C0/C1/C2a: the pre-image
+	// namespace exists and is simply empty there, so the counters read as a
+	// genuine zero rather than as "unmeasured". It goes false only when
+	// collStats itself fails, so a zero must still be read together with this
+	// flag rather than assumed to mean "no pre-images written".
 	SizeKnown        bool  `json:"size_known"`
 	RetentionSeconds int64 `json:"retention_seconds"`
 }
@@ -78,8 +87,14 @@ type amplificationProbe interface {
 func newAmplificationProbe(cfg Config) amplificationProbe {
 	switch backendOf(cfg.ConfigLabel) {
 	case "mongodb":
+		if cfg.MongoDBURI == "" {
+			return nil
+		}
 		return &mongoProbe{uri: cfg.MongoDBURI, retentionSec: cfg.PreImageRetentionSec, arm: cfg.ConfigLabel}
 	case "postgresql":
+		if cfg.PostgresDSN == "" {
+			return nil
+		}
 		return &postgresProbe{dsn: cfg.PostgresDSN, arm: cfg.ConfigLabel}
 	default:
 		return nil

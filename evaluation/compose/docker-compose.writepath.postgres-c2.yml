@@ -1,4 +1,4 @@
-# Write-path evaluation — PostgreSQL C2: wal_level=logical + slot + adapter (#125).
+# Write-path evaluation — PostgreSQL C2: wal_level=logical + slot + adapter.
 #
 # wal_level=logical is already the base file's setting, so this overlay does not
 # restate the command — C2 is the base, C0 is the deviation.

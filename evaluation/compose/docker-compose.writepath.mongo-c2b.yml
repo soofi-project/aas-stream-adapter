@@ -1,4 +1,4 @@
-# Write-path evaluation — C2b: adapter, pre-images ON (#125).
+# Write-path evaluation — C2b: adapter, pre-images ON.
 #
 # Layered on docker-compose.writepath.mongo-adapter.yml, which carries
 # everything C2a and C2b have in common. Identical to C2a but for the toggle

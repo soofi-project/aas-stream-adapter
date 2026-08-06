@@ -136,3 +136,32 @@ func TestRedactDSN_KeywordStyleHidesPassword(t *testing.T) {
 		t.Errorf("redactDSN(keyword dsn) = %q, want other fields preserved", got)
 	}
 }
+
+// TestNewAmplificationProbeHonoursEmptyConnectionString pins the documented
+// contract on Config.MongoDBURI / Config.PostgresDSN ("Empty = no
+// amplification collected"). The probe used to be built regardless, so an arm
+// run without a DSN did not skip the probe — it connected with an empty
+// connection string, fell back to libpq's defaults and failed the whole sweep
+// with "password authentication failed for user <local OS user>".
+func TestNewAmplificationProbeHonoursEmptyConnectionString(t *testing.T) {
+	for name, cfg := range map[string]Config{
+		"mongo arm, no URI":    {ConfigLabel: "mongo-c0"},
+		"postgres arm, no DSN": {ConfigLabel: "postgres-c0"},
+	} {
+		if got := newAmplificationProbe(cfg); got != nil {
+			t.Errorf("%s: probe = %T, want nil", name, got)
+		}
+	}
+}
+
+func TestNewAmplificationProbeBuiltWhenConnectionStringGiven(t *testing.T) {
+	if got := newAmplificationProbe(Config{ConfigLabel: "mongo-c0", MongoDBURI: "mongodb://x"}); got == nil {
+		t.Error("mongo probe not built although a URI was given")
+	}
+	if got := newAmplificationProbe(Config{ConfigLabel: "postgres-c0", PostgresDSN: "postgres://x"}); got == nil {
+		t.Error("postgres probe not built although a DSN was given")
+	}
+	if got := newAmplificationProbe(Config{ConfigLabel: "unknown-arm", MongoDBURI: "mongodb://x"}); got != nil {
+		t.Errorf("probe = %T for an unrecognised backend, want nil", got)
+	}
+}

@@ -1,4 +1,4 @@
-# Write-path evaluation — real-scale dataset (#126).
+# Write-path evaluation — real-scale dataset.
 #
 # Bind-mounts a host AASX folder over the seed path of BOTH BaSyx runtimes,
 # replacing the small MiR100 seed from deploy/compose/aasx/. The runtimes'

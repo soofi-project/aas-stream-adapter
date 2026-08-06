@@ -24,7 +24,7 @@ import (
 // corresponding amplification probe runs before and after the sweep to
 // collect DB-side counters (pre-image size for MongoDB, WAL bytes for
 // PostgreSQL) and attaches the result to the JSON output under the
-// "amplification" key (#127).
+// "amplification" key.
 func TestWritePathSweep(t *testing.T) {
 	cfg, err := LoadConfig(os.Getenv)
 	if err != nil {
@@ -51,11 +51,25 @@ func TestWritePathSweep(t *testing.T) {
 	shellCount := waitForStableShellCount(t, api)
 	t.Logf("repository ready: %d shells at %s", shellCount, cfg.BasyxURL)
 
-	targets, err := DiscoverWorkingSet(api, cfg.WorkingSet)
-	if err != nil {
-		t.Fatalf("discover working set: %v", err)
+	var targets []Target
+	// WRITEPATH_TARGETS supplies the working set as a file instead of
+	// discovering it. Required at evaluation scale on MongoDB: BaSyx Java
+	// cannot page GET /submodels over 240k submodels at all (it materialises
+	// the whole collection, see LoadTargets). Discovery stays the default so
+	// the harness remains dataset-neutral on repositories that can serve it.
+	if cfg.TargetsFile != "" {
+		targets, err = LoadTargets(cfg.TargetsFile, cfg.WorkingSet)
+		if err != nil {
+			t.Fatalf("load targets: %v", err)
+		}
+		t.Logf("working set: %d PATCH targets from %s (requested %d)", len(targets), cfg.TargetsFile, cfg.WorkingSet)
+	} else {
+		targets, err = DiscoverWorkingSet(api, cfg.WorkingSet)
+		if err != nil {
+			t.Fatalf("discover working set: %v", err)
+		}
+		t.Logf("working set: %d PATCH targets discovered (requested %d)", len(targets), cfg.WorkingSet)
 	}
-	t.Logf("working set: %d PATCH targets (requested %d)", len(targets), cfg.WorkingSet)
 
 	cells, err := NewLoadGen(api, targets).RunSweep(cfg.Concurrency, cfg.WarmupOps, cfg.Ops, t.Logf)
 	if err != nil {
@@ -73,7 +87,13 @@ func TestWritePathSweep(t *testing.T) {
 	}
 
 	if probe != nil {
-		var totalOps int
+		// The probe samples the database before the first warmup op and after
+		// the last measured one, so its counters cover the warmup writes too.
+		// The denominator must therefore include them: dividing warmup-inclusive
+		// pre-image bytes by measured-only ops overstates the per-write cost by
+		// the warmup ratio (at the defaults, 7200 writes over 6000 ops — 20% high).
+		// Latency is unaffected; only the amplification figures are.
+		totalOps := len(cells) * cfg.WarmupOps
 		for _, c := range cells {
 			totalOps += c.Ops
 		}
