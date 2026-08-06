@@ -2,9 +2,14 @@ package dataset
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"sync"
 	"sync/atomic"
+	"syscall"
+	"time"
 )
 
 // Seeder is the slice of matrix.BasyxAPI the seeding needs. Both create
@@ -18,6 +23,60 @@ type Seeder interface {
 // DefaultWorkers is the seeding concurrency used when Seed is called with
 // workers <= 0.
 const DefaultWorkers = 8
+
+// Retry bounds for transient transport failures. See withRetry for why they
+// are needed at all.
+const (
+	maxAttempts  = 5
+	retryBackoff = 100 * time.Millisecond
+)
+
+// isTransient reports whether err is a connection-level failure that a retry
+// can plausibly clear, as opposed to the server rejecting the request.
+//
+// The case that matters in practice is a bare io.EOF on a POST. Tomcat
+// recycles keep-alive connections (maxKeepAliveRequests, 100 by default), and
+// Go's http.Transport will not replay a POST onto a fresh connection — a POST
+// is only "replayable" with an Idempotency-Key header, which the AAS API does
+// not define. So a POST that races a connection close surfaces as EOF with no
+// trace on the server side at all. Over a 40k-shell seeding run that race is
+// a certainty, not a possibility.
+func isTransient(err error) bool {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// withRetry runs op, retrying transient transport failures up to maxAttempts.
+// Retrying is only sound because the create calls are idempotent — BasyxAPI's
+// createOrUpsert falls back to PUT on 409 — so a request that in fact reached
+// the server before the connection broke converges rather than duplicating.
+// Application-level errors (a 4xx from BaSyx) are returned immediately: they
+// will not become true on a second attempt, and retrying them would hide the
+// defect.
+func withRetry(ctx context.Context, op func() error) error {
+	var err error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if err = op(); err == nil {
+			return nil
+		}
+		if !isTransient(err) {
+			return err
+		}
+		if attempt == maxAttempts {
+			break
+		}
+		select {
+		case <-time.After(time.Duration(attempt) * retryBackoff):
+		case <-ctx.Done():
+			return err
+		}
+	}
+	return fmt.Errorf("after %d attempts: %w", maxAttempts, err)
+}
 
 // Stats reports what a seeding run created.
 type Stats struct {
@@ -83,13 +142,13 @@ func Seed(parent context.Context, api Seeder, p Params, workers int) (Stats, err
 				}
 				bundle := GenerateBundle(p, shellIdx)
 				for _, sm := range bundle.Submodels {
-					if err := api.CreateSubmodel(sm); err != nil {
+					if err := withRetry(ctx, func() error { return api.CreateSubmodel(sm) }); err != nil {
 						fail(fmt.Errorf("dataset: seed submodel %v: %w", sm["id"], err))
 						return
 					}
 					submodels.Add(1)
 				}
-				if err := api.CreateShell(bundle.Shell); err != nil {
+				if err := withRetry(ctx, func() error { return api.CreateShell(bundle.Shell) }); err != nil {
 					fail(fmt.Errorf("dataset: seed shell %v: %w", bundle.Shell["id"], err))
 					return
 				}

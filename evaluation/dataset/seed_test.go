@@ -3,6 +3,9 @@ package dataset
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net/url"
 	"sync"
 	"testing"
 )
@@ -104,6 +107,82 @@ func TestSeedHonoursCancellation(t *testing.T) {
 	_, err := Seed(ctx, &recordingSeeder{}, DefaultParams(1000, 1), 2)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Seed error = %v, want context.Canceled", err)
+	}
+}
+
+// flakySeeder fails the first n calls of each kind with err, then succeeds.
+type flakySeeder struct {
+	mu             sync.Mutex
+	failuresLeft   int
+	err            error
+	shells, submds int
+}
+
+func (s *flakySeeder) fail() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failuresLeft > 0 {
+		s.failuresLeft--
+		return true
+	}
+	return false
+}
+
+func (s *flakySeeder) CreateShell(any) error {
+	if s.fail() {
+		return s.err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shells++
+	return nil
+}
+
+func (s *flakySeeder) CreateSubmodel(any) error {
+	if s.fail() {
+		return s.err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.submds++
+	return nil
+}
+
+// TestSeedRetriesTransientTransportErrors pins the failure that aborted the
+// first 40k seeding run at 4,053 shells: BaSyx logged nothing at all, because
+// Tomcat had recycled a keep-alive connection and Go's transport will not
+// replay a POST onto a fresh one. createOrUpsert is idempotent (409 falls back
+// to PUT), so retrying is safe — and required, or a run of this length cannot
+// finish.
+func TestSeedRetriesTransientTransportErrors(t *testing.T) {
+	p := DefaultParams(2, 5)
+	s := &flakySeeder{failuresLeft: 3, err: fmt.Errorf("matrix: POST /submodels: %w",
+		&url.Error{Op: "Post", URL: "http://localhost:8081/submodels", Err: io.EOF})}
+
+	stats, err := Seed(context.Background(), s, p, 1)
+	if err != nil {
+		t.Fatalf("Seed aborted on a transient transport error: %v", err)
+	}
+	want := p.Shells * p.SubmodelsPerShell
+	if stats.Submodels != want || stats.Shells != p.Shells {
+		t.Errorf("stats = %+v, want {Shells:%d Submodels:%d}", stats, p.Shells, want)
+	}
+}
+
+func TestSeedGivesUpOnPersistentTransportErrors(t *testing.T) {
+	s := &flakySeeder{failuresLeft: 1 << 30, err: &url.Error{Op: "Post", Err: io.EOF}}
+	if _, err := Seed(context.Background(), s, DefaultParams(1, 1), 1); err == nil {
+		t.Fatal("Seed retried forever instead of giving up")
+	}
+}
+
+// TestSeedDoesNotRetryApplicationErrors keeps the retry narrow: a 400 from
+// BaSyx means the payload is wrong and will stay wrong, so retrying it only
+// hides the defect.
+func TestSeedDoesNotRetryApplicationErrors(t *testing.T) {
+	s := &flakySeeder{failuresLeft: 1, err: errors.New("matrix: POST /submodels: status 400: bad request")}
+	if _, err := Seed(context.Background(), s, DefaultParams(1, 1), 1); err == nil {
+		t.Fatal("Seed retried an application-level error")
 	}
 }
 
