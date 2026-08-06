@@ -60,6 +60,18 @@ func TestSeedSyntheticDataset(t *testing.T) {
 	t.Logf("seeded %d shells / %d submodels in %v (%.1f shells/s)",
 		stats.Shells, stats.Submodels, elapsed.Round(time.Second),
 		float64(stats.Shells)/elapsed.Seconds())
+
+	// Emit the working set the write-path sweep should PATCH. The harness
+	// cannot discover it at this scale — BaSyx Java materialises the whole
+	// submodel collection on any GET /submodels — but generation is
+	// deterministic, so the targets are known without asking the repository.
+	if path := os.Getenv("DATASET_TARGETS_OUT"); path != "" {
+		count := envInt(t, "DATASET_TARGETS_COUNT", 100)
+		if err := WriteTargets(path, p, count); err != nil {
+			t.Fatalf("write targets: %v", err)
+		}
+		t.Logf("wrote %d PATCH targets to %s", count, path)
+	}
 }
 
 func envInt(t *testing.T, key string, def int) int {

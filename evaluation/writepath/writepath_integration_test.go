@@ -51,11 +51,25 @@ func TestWritePathSweep(t *testing.T) {
 	shellCount := waitForStableShellCount(t, api)
 	t.Logf("repository ready: %d shells at %s", shellCount, cfg.BasyxURL)
 
-	targets, err := DiscoverWorkingSet(api, cfg.WorkingSet)
-	if err != nil {
-		t.Fatalf("discover working set: %v", err)
+	var targets []Target
+	// WRITEPATH_TARGETS supplies the working set as a file instead of
+	// discovering it. Required at evaluation scale on MongoDB: BaSyx Java
+	// cannot page GET /submodels over 240k submodels at all (it materialises
+	// the whole collection, see LoadTargets). Discovery stays the default so
+	// the harness remains dataset-neutral on repositories that can serve it.
+	if path := os.Getenv("WRITEPATH_TARGETS"); path != "" {
+		targets, err = LoadTargets(path, cfg.WorkingSet)
+		if err != nil {
+			t.Fatalf("load targets: %v", err)
+		}
+		t.Logf("working set: %d PATCH targets from %s (requested %d)", len(targets), path, cfg.WorkingSet)
+	} else {
+		targets, err = DiscoverWorkingSet(api, cfg.WorkingSet)
+		if err != nil {
+			t.Fatalf("discover working set: %v", err)
+		}
+		t.Logf("working set: %d PATCH targets discovered (requested %d)", len(targets), cfg.WorkingSet)
 	}
-	t.Logf("working set: %d PATCH targets (requested %d)", len(targets), cfg.WorkingSet)
 
 	cells, err := NewLoadGen(api, targets).RunSweep(cfg.Concurrency, cfg.WarmupOps, cfg.Ops, t.Logf)
 	if err != nil {
