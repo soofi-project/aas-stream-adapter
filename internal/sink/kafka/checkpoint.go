@@ -119,6 +119,11 @@ func NewCheckpointStore(cfg CheckpointConfig) (*CheckpointStore, error) {
 		Balancer:     singlePartitionBalancer{},
 		RequiredAcks: acks,
 		MaxAttempts:  maxAttempts,
+		// Store is called synchronously once per published event; with the
+		// kafka-go defaults (BatchSize=100, BatchTimeout=1s) every checkpoint
+		// would wait out the full batch timeout, adding ~1s per event on top
+		// of the publisher's own write (#147). BatchSize=1 sends immediately.
+		BatchSize: 1,
 		// Local/dev brokers (auto.create.topics.enable=true) get a default,
 		// non-compacted topic on first write; production should pre-create it
 		// compacted via CreateCheckpointTopic.
