@@ -1,13 +1,1 @@
-# Normalise line endings in the repository: the working tree may use whatever
-# the platform prefers, but what is committed is always LF. Without this, an
-# editor on Windows silently rewrites a whole file to CRLF and a 70-line change
-# arrives as an 800-line diff that cannot be reviewed.
 * text=auto eol=lf
-
-# Binary and generated artifacts that must not be touched.
-*.png binary
-*.jpg binary
-*.pdf binary
-*.aasx binary
-*.gz binary
-*.dump binary
