@@ -32,25 +32,29 @@
 //
 // # The CDC arm is not exempt
 //
-// All three MongoDB sources request the post-image with
-// SetFullDocument(options.UpdateLookup), which is also a follow-up read. The
-// adapter's *ordering* comes from the oplog and cannot be attacked — inversions
-// are structurally zero — but its per-commit *fidelity* rests on that lookup,
-// so this arm can show loss or staleness too. That is measured and reported
-// rather than repaired in advance. If it shows up, the fix is small
-// (options.WhenAvailable over an already-enabled pre/post-image collection) and
-// belongs in its own bug ticket, whereas the in-request decorator has no
-// equivalent available to it without a transaction. That is the stronger claim
-// for the paper: under CDC, ordering is free and fidelity is reachable; under
-// dual-write, fidelity is not.
+// The adapter's *ordering* comes from the oplog and cannot be attacked —
+// inversions are structurally zero. Its per-commit *fidelity* rests on the
+// post-image the source reads: the MongoDB sources request
+// fullDocument=whenAvailable over collections with
+// changeStreamPreAndPostImages enabled, so the server delivers the image
+// recorded for the commit rather than the document state at fetch time. The
+// fetch-time variant (options.UpdateLookup) is a follow-up read that
+// resolves whenever the consumer gets to the event — which even with
+// sequential writes can be after the next commit — and the first live run of
+// this harness measured exactly that collapse before the sources were
+// switched. Under CDC the recorded image makes fidelity reachable; the
+// in-request decorator has no equivalent without a transaction. That is the
+// stronger claim for the paper: under CDC, ordering is free and fidelity is
+// reachable; under dual-write, fidelity is not. Any loss or staleness this
+// arm still shows is a publisher defect and is reported as one.
 //
 // # Ground truth
 //
 // Truth opens its own change stream with SetFullDocument(options.Required) on a
 // collection with changeStreamPreAndPostImages enabled. The stream's delivery
 // order is the oplog order, and Required delivers the image recorded for that
-// commit rather than whatever the document holds at read time — the difference
-// from UpdateLookup is exactly what qualifies this reader as the yardstick.
+// commit and errors if there is none — no silent fallback to the fetch-time
+// lookup, which is what qualifies this reader as the yardstick.
 //
 // # Running
 //
