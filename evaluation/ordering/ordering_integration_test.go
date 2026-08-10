@@ -1,0 +1,318 @@
+//go:build integration
+
+package ordering
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/soofi-project/aas-stream-adapter/evaluation/matrix"
+)
+
+// TestOrderingRun drives the ordering measurement against a RUNNING compose
+// stack (bring-up per ../compose/README.md — the harness does not orchestrate
+// compose). Run explicitly, e.g.:
+//
+//	cd evaluation && ORDERING_CONFIG=mongo-kafka \
+//	  go test ./ordering/ -tags=integration -v -timeout 0
+//
+// Both arms are measured in the same run: BaSyx Java's own repository feature
+// publishes in-band to one topic while the adapter publishes from the change
+// stream to another, driven by one load and scored against one ground truth.
+// Measuring them together is what removes run-to-run variance from the
+// comparison — the difference that remains is the mechanism.
+func TestOrderingRun(t *testing.T) {
+	cfg, err := LoadConfig(os.Getenv)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if cfg.ConfigLabel == "" {
+		t.Skip("ORDERING_CONFIG unset — set it to the run label (e.g. mongo-kafka) to measure a running stack")
+	}
+	ctx := context.Background()
+
+	api := matrix.NewBasyxAPI(cfg.BasyxURL)
+	submodelID, err := resolveSubmodelID(cfg, api)
+	if err != nil {
+		t.Fatalf("resolve probe submodel: %v", err)
+	}
+	cfg.SubmodelID = submodelID
+	if err := ensureProbeElement(api, cfg); err != nil {
+		t.Fatalf("prepare probe element: %v", err)
+	}
+	t.Logf("probe element: %s / %s", cfg.SubmodelID, cfg.ElementPath)
+
+	// The ground truth first: its stream must be open before any load runs, or
+	// commits would be missing from the yardstick rather than from an arm.
+	truth, err := NewTruth(ctx, cfg)
+	if err != nil {
+		t.Fatalf("connect ground truth: %v", err)
+	}
+	defer func() {
+		if cerr := truth.Close(context.Background()); cerr != nil {
+			t.Logf("close ground truth: %v", cerr)
+		}
+	}()
+	if err := truth.Start(ctx); err != nil {
+		t.Fatalf("start ground truth: %v", err)
+	}
+
+	arms := startRecorders(t, ctx, cfg)
+
+	result := Result{
+		Config:      cfg.ConfigLabel,
+		Timestamp:   time.Now(),
+		Transport:   cfg.Transport,
+		SubmodelID:  cfg.SubmodelID,
+		ElementPath: cfg.ElementPath,
+	}
+	writer := NewWriter(api, cfg.SubmodelID, cfg.ElementPath)
+	cursor := newCursor(truth, arms)
+
+	// The sanity gate. With a single session there is no race to lose, so
+	// every counter in every arm must be zero. If it is not, the harness is
+	// measuring itself and no number from the sweep would mean anything —
+	// which is why this runs before the sweep and aborts it.
+	result.Gate = runCell(t, cfg, writer, cursor, 1, cfg.GateOps)
+	logCell(t, "gate", result.Gate)
+	assertCellSound(t, result.Gate)
+	for _, arm := range result.Gate.Arms {
+		if !arm.Defects.Clean() {
+			t.Fatalf("sanity gate failed: arm %q reported %+v at concurrency 1 — "+
+				"the measurement is defective, not the publisher", arm.Arm, arm.Defects)
+		}
+	}
+	t.Log("sanity gate passed: both arms clean at concurrency 1")
+
+	for _, n := range cfg.Concurrency {
+		cell := runCell(t, cfg, writer, cursor, n, cfg.Ops)
+		logCell(t, fmt.Sprintf("N=%d", n), cell)
+		assertCellSound(t, cell)
+		result.Cells = append(result.Cells, cell)
+	}
+
+	path, err := WriteResult(cfg.OutDir, result)
+	if err != nil {
+		t.Fatalf("write result: %v", err)
+	}
+	t.Logf("result written: %s", path)
+
+	reportPath := filepath.Join(cfg.OutDir, "README.md")
+	results, err := LoadResults(cfg.OutDir)
+	if err != nil {
+		t.Fatalf("load results for the report: %v", err)
+	}
+	if err := os.WriteFile(reportPath, []byte(RenderReport(results)), 0o644); err != nil {
+		t.Fatalf("write report: %v", err)
+	}
+	t.Logf("report written: %s", reportPath)
+}
+
+// armRecorder pairs a recorder with the schema its topic carries. The two arms
+// publish different formats, so the reader cannot be shared.
+type armRecorder struct {
+	arm      Arm
+	schema   Schema
+	recorder Recorder
+}
+
+func startRecorders(t *testing.T, ctx context.Context, cfg Config) []armRecorder {
+	t.Helper()
+	specs := []struct {
+		arm    Arm
+		schema Schema
+		topic  string
+	}{
+		{ArmBasyx, SchemaBasyx, cfg.BasyxTopic},
+		{ArmAdapter, SchemaIDTA, cfg.AdapterTopic},
+	}
+	arms := make([]armRecorder, 0, len(specs))
+	for _, spec := range specs {
+		rec, err := NewRecorder(cfg, spec.topic)
+		if err != nil {
+			t.Fatalf("build %s recorder: %v", spec.arm, err)
+		}
+		if err := rec.Start(ctx); err != nil {
+			t.Fatalf("start %s recorder on %s: %v", spec.arm, spec.topic, err)
+		}
+		t.Cleanup(func() {
+			if cerr := rec.Close(); cerr != nil {
+				t.Logf("close %s recorder: %v", spec.arm, cerr)
+			}
+		})
+		arms = append(arms, armRecorder{arm: spec.arm, schema: spec.schema, recorder: rec})
+	}
+	return arms
+}
+
+// cursor remembers how much of each sequence previous cells already consumed,
+// so a cell is scored on its own delta rather than on the whole run.
+type cursor struct {
+	truth *Truth
+	arms  []armRecorder
+	// consumed[i] is how many messages of arm i earlier cells accounted for;
+	// truthConsumed is the same for the commit sequence.
+	consumed      []int
+	truthConsumed int
+}
+
+func newCursor(truth *Truth, arms []armRecorder) *cursor {
+	return &cursor{truth: truth, arms: arms, consumed: make([]int, len(arms))}
+}
+
+// take returns everything recorded since the previous call and advances.
+func (c *cursor) take() (truthDelta []int64, armDeltas [][][]byte) {
+	all := c.truth.Values()
+	truthDelta = all[c.truthConsumed:]
+	c.truthConsumed = len(all)
+
+	armDeltas = make([][][]byte, len(c.arms))
+	for i, a := range c.arms {
+		msgs := a.recorder.Messages()
+		armDeltas[i] = msgs[c.consumed[i]:]
+		c.consumed[i] = len(msgs)
+	}
+	return truthDelta, armDeltas
+}
+
+// runCell drives one concurrency level and scores both arms on it.
+func runCell(t *testing.T, cfg Config, writer *Writer, cur *cursor, concurrency, ops int) CellResult {
+	t.Helper()
+
+	phase, err := writer.Run(concurrency, ops)
+	if err != nil {
+		t.Fatalf("write phase N=%d: %v", concurrency, err)
+	}
+	// Everything the load produced must have arrived before the cell is
+	// scored: an event still in flight would be counted as loss.
+	waitQuiet(t, cfg, cur)
+
+	truthDelta, armDeltas := cur.take()
+	domain := NewDomain(phase.Issued)
+	own, foreign := SplitTruth(truthDelta, domain)
+
+	cell := CellResult{
+		Concurrency:    concurrency,
+		Ops:            len(phase.Issued),
+		TruthEvents:    len(own),
+		ForeignCommits: foreign,
+		Duration:       phase.Duration,
+	}
+	for i, a := range cur.arms {
+		values, skipped, err := ExtractSequence(a.schema, cfg.ElementPath, armDeltas[i])
+		if err != nil {
+			t.Fatalf("arm %s N=%d: %v", a.arm, concurrency, err)
+		}
+		cell.Arms = append(cell.Arms, ArmResult{
+			Arm:     a.arm,
+			Topic:   a.recorder.Topic(),
+			Schema:  a.schema,
+			Skipped: skipped,
+			Defects: Analyze(own, values),
+		})
+	}
+	return cell
+}
+
+// waitQuiet blocks until neither the ground truth nor any arm has seen a new
+// entry for cfg.Settle, giving the brokers time to drain. Without it a slow
+// publisher's events would be scored as loss.
+func waitQuiet(t *testing.T, cfg Config, cur *cursor) {
+	t.Helper()
+	const maxWait = 10 * time.Minute
+	deadline := time.Now().Add(maxWait)
+	last := -1
+	quietSince := time.Now()
+	for {
+		total := len(cur.truth.Values())
+		for _, a := range cur.arms {
+			total += len(a.recorder.Messages())
+		}
+		if total != last {
+			last = total
+			quietSince = time.Now()
+		}
+		if time.Since(quietSince) >= cfg.Settle {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("streams never went quiet within %v (last count %d)", maxWait, total)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// assertCellSound fails the run on conditions that void the numbers rather
+// than being a finding: a broken recorder, a broken ground truth, or a foreign
+// writer on the probe element.
+func assertCellSound(t *testing.T, cell CellResult) {
+	t.Helper()
+	if cell.ForeignCommits > 0 {
+		t.Fatalf("N=%d: %d commits on the probe element came from outside this run — "+
+			"the measurement is not isolated", cell.Concurrency, cell.ForeignCommits)
+	}
+	if cell.TruthEvents == 0 {
+		t.Fatalf("N=%d: the change stream recorded no commit for the probe element — "+
+			"check ORDERING_MONGO_DB/ORDERING_MONGO_COLLECTION", cell.Concurrency)
+	}
+}
+
+func logCell(t *testing.T, label string, cell CellResult) {
+	t.Helper()
+	for _, arm := range cell.Arms {
+		d := arm.Defects
+		t.Logf("%-6s N=%-3d %-8s commits=%-5d events=%-5d inversions=%d/%d (%.4f%%) lost=%d stale=%d unexpected=%d skipped=%d",
+			label, cell.Concurrency, arm.Arm, cell.TruthEvents, d.ObservedEvents,
+			d.InvertedPairs, d.ComparablePairs, d.InversionRate*100, d.Lost, d.Stale, d.Unexpected, arm.Skipped)
+	}
+}
+
+// resolveSubmodelID returns the configured probe submodel, or the first one the
+// repository lists.
+//
+// Discovery is a convenience for the small seed. At evaluation scale it is not
+// usable — BaSyx Java materialises the whole collection to serve GET /submodels
+// (see writepath.LoadTargets) — so a large dataset must set
+// ORDERING_SUBMODEL_ID.
+func resolveSubmodelID(cfg Config, api *matrix.BasyxAPI) (string, error) {
+	if cfg.SubmodelID != "" {
+		return cfg.SubmodelID, nil
+	}
+	page, _, err := api.ListSubmodels(1, "")
+	if err != nil {
+		return "", fmt.Errorf("list submodels (set ORDERING_SUBMODEL_ID to skip discovery): %w", err)
+	}
+	if len(page) == 0 {
+		return "", fmt.Errorf("the repository holds no submodels")
+	}
+	id, _ := page[0]["id"].(string)
+	if id == "" {
+		return "", fmt.Errorf("the first submodel has no id")
+	}
+	return id, nil
+}
+
+// ensureProbeElement makes sure the probe Property exists and is writable.
+//
+// A dedicated element with an integer valueType, created by the harness rather
+// than picked from the dataset: every session writes the same element on
+// purpose, and the encoded probe values must be lexically valid for its type.
+func ensureProbeElement(api *matrix.BasyxAPI, cfg Config) error {
+	if _, err := api.GetElement(cfg.SubmodelID, cfg.ElementPath); err == nil {
+		return api.PatchElementValue(cfg.SubmodelID, "0", cfg.ElementPath)
+	}
+	element := map[string]any{
+		"modelType": "Property",
+		"idShort":   cfg.ElementPath,
+		"valueType": "xs:long",
+		"value":     "0",
+	}
+	if err := api.CreateElement(cfg.SubmodelID, element); err != nil {
+		return fmt.Errorf("create probe element %s: %w", cfg.ElementPath, err)
+	}
+	return api.PatchElementValue(cfg.SubmodelID, "0", cfg.ElementPath)
+}

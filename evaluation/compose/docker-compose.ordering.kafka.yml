@@ -1,0 +1,56 @@
+# Ordering evaluation — Kafka. Both publishers run at once, on separate topics.
+#
+# The point of this overlay is that the two arms of the comparison are live in
+# the SAME stack under the SAME load: BaSyx Java's Kafka repository feature
+# publishes in-band from inside the request, the adapter publishes out-of-band
+# from the change stream, and one ground-truth reader on the oplog scores both.
+# Running them in separate passes would put run-to-run variance between the
+# numbers being compared; running them together removes it by construction.
+#
+# Only ONE BaSyx eventing feature is enabled — never Kafka and MQTT together.
+# Stacked decorators would put two re-reads and two publishes into every
+# request and shift exactly the timing that is being measured.
+#
+# The adapter moves off the default topic, not BaSyx. `submodel-events` is the
+# Kafka feature's default *and* the adapter's configured SINK_TOPIC in
+# deploy/compose/docker-compose.adapter.mongo-kafka.yml — deliberately shared
+# for the write-path arms, which never consume. Here the sequences must stay
+# apart, and the adapter's topic is the one that is ours to set.
+#
+# Layer on top of (first file first — Compose resolves relative bind mounts and
+# build contexts against it):
+#
+#   -f deploy/compose/docker-compose.yml
+#   -f deploy/compose/docker-compose.adapter.mongo-kafka.yml
+#   -f evaluation/compose/docker-compose.writepath.limits.yml
+#   -f evaluation/compose/docker-compose.writepath.preimage-retention.yml
+#   -f evaluation/compose/docker-compose.writepath.mongo-adapter.yml
+#   -f evaluation/compose/docker-compose.writepath.mongo-c2b.yml
+#   -f evaluation/compose/docker-compose.ordering.kafka.yml
+#
+# mongo-adapter.yml disables the aas and conceptdescription adapters and moves
+# the `build:` onto adapter-submodel; mongo-c2b.yml turns pre-images on, so the
+# adapter emits element-granular SmeUpdated events rather than whole-submodel
+# fallbacks. Both payload shapes are readable by the harness (see extract.go),
+# but the element-granular one is the configuration the project actually ships.
+
+name: aas-stream-adapter
+
+services:
+
+  aas-environment:
+    environment:
+      # Exists despite the wiki listing only MQTT for the repositories, and
+      # verified live on 2.0.0-milestone-10 — see
+      # docs/knowledge/findings/mongodb/basyx-java-kafka-feature.md.
+      BASYX_SUBMODELREPOSITORY_FEATURE_KAFKA_ENABLED: "true"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: PLAINTEXT://kafka:9092
+    depends_on:
+      # Merged with the base file's `mongo: service_healthy` rather than
+      # replacing it — Compose merges mappings and only replaces sequences.
+      kafka:
+        condition: service_healthy
+
+  adapter-submodel:
+    environment:
+      SINK_TOPIC: ordering-adapter

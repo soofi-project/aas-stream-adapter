@@ -1,0 +1,226 @@
+package ordering
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Arm names one of the two publishers under comparison.
+type Arm string
+
+const (
+	// ArmBasyx is BaSyx Java's repository feature: it writes the element, reads
+	// it back, and publishes what it read — all inside the request, with no
+	// transaction spanning write and publish.
+	ArmBasyx Arm = "basyx"
+	// ArmAdapter is this project's CDC adapter, publishing from the change
+	// stream out of band.
+	ArmAdapter Arm = "adapter"
+)
+
+// Clean reports whether no defect of any class was counted. It is the sanity
+// gate's criterion: without concurrency there is no race to lose, so any
+// non-zero counter at one session means the harness is measuring itself.
+func (d Defects) Clean() bool {
+	return d.InvertedPairs == 0 && d.Lost == 0 && d.Stale == 0 && d.Unexpected == 0
+}
+
+// ArmResult is one publisher's verdict for one cell.
+type ArmResult struct {
+	Arm    Arm    `json:"arm"`
+	Topic  string `json:"topic"`
+	Schema Schema `json:"schema"`
+	// Skipped counts messages on the topic that were not about the probe
+	// element (seeding events, other elements) and were therefore not scored.
+	Skipped int     `json:"skipped"`
+	Defects Defects `json:"defects"`
+}
+
+// CellResult is one concurrency level, measured once and scored per arm
+// against the same ground truth.
+type CellResult struct {
+	Concurrency int `json:"concurrency"`
+	Ops         int `json:"ops"`
+	// TruthEvents is the number of commits the change stream recorded for the
+	// probe element in this cell — the denominator both arms are held to.
+	TruthEvents int `json:"truth_events"`
+	// ForeignCommits counts commits on the probe element carrying a value this
+	// phase never issued — someone else is writing to it, and the run is not
+	// isolated. Non-zero voids the cell.
+	ForeignCommits int           `json:"foreign_commits"`
+	Duration       time.Duration `json:"-"`
+	DurationSec    float64       `json:"duration_sec"`
+	Arms           []ArmResult   `json:"arms"`
+}
+
+// Result is one harness run: one transport, both arms, the sanity gate and the
+// sweep.
+type Result struct {
+	Config      string    `json:"config"`
+	Timestamp   time.Time `json:"timestamp"`
+	Transport   Transport `json:"transport"`
+	SubmodelID  string    `json:"submodel_id"`
+	ElementPath string    `json:"element_path"`
+	// Gate is the single-session run that must show no defect at all before
+	// any sweep number is worth reading.
+	Gate  CellResult   `json:"gate"`
+	Cells []CellResult `json:"cells"`
+}
+
+// MarshalJSON renders the cell with its duration in seconds, so result files
+// are readable and unit-unambiguous.
+func (c CellResult) MarshalJSON() ([]byte, error) {
+	type alias CellResult
+	c.DurationSec = c.Duration.Seconds()
+	return json.Marshal(alias(c))
+}
+
+// UnmarshalJSON restores Duration from the seconds on the wire. Without it the
+// aggregator would silently read zero durations.
+func (c *CellResult) UnmarshalJSON(data []byte) error {
+	type alias CellResult
+	var a alias
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	*c = CellResult(a)
+	c.Duration = time.Duration(c.DurationSec * float64(time.Second))
+	return nil
+}
+
+// WriteResult writes r as <config>_<timestamp>.json under dir, creating the
+// directory if needed, and returns the file path.
+func WriteResult(dir string, r Result) (string, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("ordering: create results dir: %w", err)
+	}
+	name := fmt.Sprintf("%s_%s.json", r.Config, r.Timestamp.UTC().Format("20060102T150405Z"))
+	path := filepath.Join(dir, name)
+	data, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("ordering: marshal result: %w", err)
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+		return "", fmt.Errorf("ordering: write result: %w", err)
+	}
+	return path, nil
+}
+
+// LoadResults reads every *.json in dir as a Result. A file that does not
+// parse is an error rather than a skip: a malformed run must not silently
+// vanish from the report.
+func LoadResults(dir string) ([]Result, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil {
+		return nil, fmt.Errorf("ordering: list %s: %w", dir, err)
+	}
+	results := make([]Result, 0, len(paths))
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("ordering: read %s: %w", path, err)
+		}
+		var r Result
+		if err := json.Unmarshal(data, &r); err != nil {
+			return nil, fmt.Errorf("ordering: parse %s: %w", path, err)
+		}
+		if r.Config == "" {
+			return nil, fmt.Errorf("ordering: %s: no \"config\" run label", path)
+		}
+		results = append(results, r)
+	}
+	if len(results) == 0 {
+		return nil, fmt.Errorf("ordering: no result JSONs in %s", dir)
+	}
+	return results, nil
+}
+
+// RenderReport renders the Markdown report: the sanity gate first, because a
+// failed gate invalidates everything below it, then one defect table per run.
+func RenderReport(results []Result) string {
+	var sb strings.Builder
+
+	sb.WriteString("# Dual-write vs. CDC: event ordering\n\n")
+	sb.WriteString("BaSyx Java's Kafka/MQTT repository features publish inside the request path: ")
+	sb.WriteString("they write the element, read it back, and publish what the read returned, with no ")
+	sb.WriteString("transaction spanning the two. The adapter publishes from the MongoDB change stream, ")
+	sb.WriteString("whose delivery order is the oplog order. Both run at the same time against the same ")
+	sb.WriteString("load, on separate topics of the same broker, scored against the same ground truth — ")
+	sb.WriteString("so run-to-run variance cannot account for a difference between them.\n\n")
+
+	sb.WriteString("Three defect classes, not one. The re-read means a value that lost the race is ")
+	sb.WriteString("never published while the winner's is published twice, so the damage is loss and ")
+	sb.WriteString("duplication as well as reordering.\n\n")
+	sb.WriteString("| Defect | Definition |\n|---|---|\n")
+	sb.WriteString("| Inversion | broker order contradicts commit order, over pairs present in both |\n")
+	sb.WriteString("| Lost | a committed value that no event ever carried |\n")
+	sb.WriteString("| Stale | a value published more often than it was committed |\n")
+	sb.WriteString("| Unexpected | an event carrying a value that was never committed — a leaking measurement, not a publisher defect |\n\n")
+
+	if len(results) == 0 {
+		sb.WriteString("_No runs recorded yet._\n")
+		return sb.String()
+	}
+
+	for _, r := range results {
+		fmt.Fprintf(&sb, "## %s (%s)\n\n", r.Config, r.Transport)
+		fmt.Fprintf(&sb, "Probe element `%s` on `%s`, %s.\n\n",
+			r.ElementPath, r.SubmodelID, r.Timestamp.UTC().Format(time.RFC3339))
+		sb.WriteString(renderGate(r.Gate))
+		sb.WriteString(renderCells(r.Cells))
+	}
+	return sb.String()
+}
+
+// renderGate renders the single-session verdict. It comes first and says so
+// loudly when it failed: a sweep run on a harness that cannot get concurrency 1
+// right reports its own defects, not the publishers'.
+func renderGate(gate CellResult) string {
+	var sb strings.Builder
+	sb.WriteString("### Sanity gate (concurrency 1)\n\n")
+	failed := false
+	for _, arm := range gate.Arms {
+		if !arm.Defects.Clean() {
+			failed = true
+		}
+	}
+	if failed {
+		sb.WriteString("**FAILED** — with one session there is no race to lose, so a non-zero counter here ")
+		sb.WriteString("means the measurement is defective. Every number below is void.\n\n")
+	} else {
+		sb.WriteString("Passed: both arms reported zero of every defect class without concurrency.\n\n")
+	}
+	sb.WriteString(defectTable([]CellResult{gate}))
+	return sb.String()
+}
+
+func renderCells(cells []CellResult) string {
+	var sb strings.Builder
+	sb.WriteString("### Sweep\n\n")
+	if len(cells) == 0 {
+		sb.WriteString("_No sweep cells recorded._\n\n")
+		return sb.String()
+	}
+	sb.WriteString(defectTable(cells))
+	return sb.String()
+}
+
+func defectTable(cells []CellResult) string {
+	var sb strings.Builder
+	sb.WriteString("| N | Arm | Topic | Commits | Events | Inversion rate | Inverted/comparable | Lost | Stale | Unexpected |\n")
+	sb.WriteString("|---:|---|---|---:|---:|---:|---:|---:|---:|---:|\n")
+	for _, c := range cells {
+		for _, arm := range c.Arms {
+			d := arm.Defects
+			fmt.Fprintf(&sb, "| %d | %s | `%s` | %d | %d | %.4f%% | %d/%d | %d | %d | %d |\n",
+				c.Concurrency, arm.Arm, arm.Topic, c.TruthEvents, d.ObservedEvents,
+				d.InversionRate*100, d.InvertedPairs, d.ComparablePairs, d.Lost, d.Stale, d.Unexpected)
+		}
+	}
+	sb.WriteString("\n")
+	return sb.String()
+}

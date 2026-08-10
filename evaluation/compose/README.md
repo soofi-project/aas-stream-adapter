@@ -51,6 +51,8 @@ knob to toggle.
 | `docker-compose.writepath.postgres-c0.yml` | postgres-C0 | `wal_level=replica` |
 | `docker-compose.writepath.postgres-c2.yml` | postgres-C2 | Introduces the PostgreSQL adapter service |
 | `docker-compose.writepath.dataset.yml` | all six, opt-in | Mounts `${WRITEPATH_DATASET_DIR}` as the AASX seed |
+| `docker-compose.ordering.kafka.yml` | ordering run | BaSyx Kafka eventing **and** the adapter, on separate topics |
+| `docker-compose.ordering.mqtt.yml` | ordering run | The same over MQTT |
 
 `limits.yml` is shared rather than copied per arm on purpose: limits that
 differed between arms would confound the very quantity being measured.
@@ -332,6 +334,90 @@ PATCH targets (other types, e.g. `xs:dateTime`, are skipped — the generator
 cannot render lexically valid fresh values for them), runs the sweep, and writes
 `<config>_<timestamp>.json` with the sweep table plus an empty
 `amplification` slot that the amplification probe fills.
+
+## The ordering run
+
+A second evaluation on the same overlays, answering a different question: not
+what the adapter costs the write path, but what dual-write publishing does to
+event *ordering* and event *fidelity*.
+
+The baseline is not written by this project. BaSyx Java ships it — the Kafka
+and MQTT repository features write the element, read it back, and publish what
+the read returned, all inside the request and with nothing spanning the write
+and the publish. Measuring against shipped software rather than a baseline of
+one's own construction is the whole point of the arrangement.
+
+Unlike the write-path arms, the two publishers run **at the same time in one
+stack**: BaSyx' feature is on *and* the adapter is running, driven by one load,
+publishing to two different topics, scored against one change-stream ground
+truth. That is what removes run-to-run variance from the comparison. The two
+arms must not share a topic (the write-path arms deliberately do), so the
+adapter is moved to `ordering-adapter` and BaSyx keeps its own default.
+
+Only one BaSyx eventing feature at a time — stacking Kafka and MQTT decorators
+would put two re-reads and two publishes into every request and shift exactly
+the timing under measurement.
+
+```bash
+export ADAPTER_IMAGE_VERSION=$(git rev-parse --short HEAD)
+docker compose \
+  -f deploy/compose/docker-compose.yml \
+  -f deploy/compose/docker-compose.adapter.mongo-kafka.yml \
+  -f evaluation/compose/docker-compose.writepath.limits.yml \
+  -f evaluation/compose/docker-compose.writepath.preimage-retention.yml \
+  -f evaluation/compose/docker-compose.writepath.mongo-adapter.yml \
+  -f evaluation/compose/docker-compose.writepath.mongo-c2b.yml \
+  -f evaluation/compose/docker-compose.ordering.kafka.yml \
+  --env-file deploy/compose/.env \
+  --profile aas-java-mongo --profile kafka \
+  up -d --build mongo aas-environment kafka mongo-preimage-retention adapter-submodel
+```
+
+For MQTT, swap `docker-compose.adapter.mongo-mqtt.yml` and
+`docker-compose.ordering.mqtt.yml` in, and `--profile mqtt` for
+`--profile kafka`.
+
+Then drive the harness from the host:
+
+```bash
+cd evaluation
+ORDERING_CONFIG=mongo-kafka go test ./ordering/ -tags=integration -v -timeout 0
+```
+
+The run label picks the transport by its suffix (`-kafka` / `-mqtt`), so a run
+cannot be labelled for one broker while measuring the other. Knobs, all
+optional: `ORDERING_BASYX_URL`, `ORDERING_MONGODB_URI`, `ORDERING_SUBMODEL_ID`
+(required at dataset scale — discovery pages `GET /submodels`, which BaSyx Java
+cannot serve over a large repository), `ORDERING_ELEMENT`,
+`ORDERING_CONCURRENCY`, `ORDERING_OPS`, `ORDERING_GATE_OPS`, `ORDERING_SETTLE`,
+`ORDERING_BASYX_TOPIC`, `ORDERING_ADAPTER_TOPIC`, `ORDERING_OUT`.
+
+The harness creates its own probe Property (`OrderingProbe`, `xs:long`) on the
+target submodel and has every session write *that one element*: contention is
+the measurement, so a working set would spread the load and make even a broken
+publisher look correct.
+
+### The sanity gate is not optional
+
+Before the sweep, the harness runs a single-session cell. With one session
+there is no race to lose, so every defect counter in every arm must be zero. If
+any is not, the harness is measuring itself and the run aborts — no number from
+the sweep would mean anything. Treat a failing gate as a harness bug, not as a
+finding.
+
+### Verifying the ordering arms
+
+| Arm | Assertion |
+|-----|-----------|
+| BaSyx (Kafka) | a PATCH produces an `SME_UPDATED` on `submodel-events` |
+| BaSyx (MQTT) | a PATCH produces an element event — **topic and payload shape unverified**, confirm with `mosquitto_sub -h localhost -t '#' -v` and pin via `ORDERING_BASYX_TOPIC` |
+| Adapter | the same PATCH produces an `IDTAEventPayload` on `ordering-adapter` |
+| Ground truth | `db.getSiblingDB("aas-env").getCollectionInfos({name:"submodel-repo"})` shows `changeStreamPreAndPostImages.enabled: true` (the harness sets it) |
+
+Kafka topics must have exactly one partition — Kafka orders within a partition
+only, so more than one would scatter the events and produce inversions no
+publisher caused. `KAFKA_NUM_PARTITIONS: 1` in the broker overlay already gives
+auto-created topics one, and the recorder checks rather than trusts it.
 
 ### Between configurations
 

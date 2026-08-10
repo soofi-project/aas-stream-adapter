@@ -1,0 +1,223 @@
+package ordering
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
+)
+
+// MongoDB server error codes used below.
+const (
+	codeNamespaceNotFound = 26
+	codeNamespaceExists   = 48
+)
+
+// Truth records the database's commit sequence: the value the probe element
+// held after each commit, in oplog order.
+//
+// It is deliberately an independent reader rather than a tap on the adapter.
+// The change stream's delivery order *is* the oplog order, so no arm can
+// influence it, and the sequence it produces is the yardstick both arms are
+// measured against.
+//
+// The post-image is requested with options.Required, not UpdateLookup. That
+// difference is the whole reason this reader qualifies as truth: UpdateLookup
+// re-reads the current document *after* the fact, so under concurrency it can
+// return a later write's value for an earlier commit — precisely the error the
+// measurement is looking for elsewhere. options.Required delivers the image the
+// storage engine recorded for that commit, so each entry is the value of that
+// commit and no other.
+type Truth struct {
+	client      *mongo.Client
+	coll        *mongo.Collection
+	submodelID  string
+	elementPath string
+
+	stream *mongo.ChangeStream
+	cancel context.CancelFunc
+	done   chan struct{}
+
+	mu     sync.Mutex
+	values []int64
+	err    error
+}
+
+// NewTruth connects to MongoDB and makes sure the observed collection records
+// post-images. It does not open the stream yet — see Start.
+func NewTruth(ctx context.Context, cfg Config) (*Truth, error) {
+	client, err := mongo.Connect(options.Client().ApplyURI(cfg.MongoURI))
+	if err != nil {
+		return nil, fmt.Errorf("ordering: mongo connect: %w", err)
+	}
+	if err := client.Ping(ctx, readpref.Primary()); err != nil {
+		_ = client.Disconnect(ctx)
+		return nil, fmt.Errorf("ordering: mongo ping: %w", err)
+	}
+	db := client.Database(cfg.MongoDatabase)
+	if err := enablePostImages(ctx, db, cfg.MongoCollection); err != nil {
+		_ = client.Disconnect(ctx)
+		return nil, err
+	}
+	return &Truth{
+		client:      client,
+		coll:        db.Collection(cfg.MongoCollection),
+		submodelID:  cfg.SubmodelID,
+		elementPath: cfg.ElementPath,
+	}, nil
+}
+
+// enablePostImages turns changeStreamPreAndPostImages on for the collection.
+//
+// Reimplemented here rather than imported from internal/source/mongo/cdc: the
+// evaluation module treats the adapter as a black box and must not link its
+// internals. The lazy-collection dance is not optional — Spring Data creates
+// its collections on first write, so collMod fails with NamespaceNotFound
+// against a repository that has not been written to yet (see
+// docs/knowledge/findings/mongodb/preimage-collmod-lazy.md).
+func enablePostImages(ctx context.Context, db *mongo.Database, collection string) error {
+	enabled := bson.D{{Key: "enabled", Value: true}}
+	collMod := bson.D{
+		{Key: "collMod", Value: collection},
+		{Key: "changeStreamPreAndPostImages", Value: enabled},
+	}
+	err := db.RunCommand(ctx, collMod).Err()
+	if err == nil {
+		return nil
+	}
+	if !isServerErrorCode(err, codeNamespaceNotFound) {
+		return fmt.Errorf("ordering: enable post-images on %s.%s: %w", db.Name(), collection, err)
+	}
+	create := bson.D{
+		{Key: "create", Value: collection},
+		{Key: "changeStreamPreAndPostImages", Value: enabled},
+	}
+	err = db.RunCommand(ctx, create).Err()
+	if err == nil {
+		return nil
+	}
+	if isServerErrorCode(err, codeNamespaceExists) {
+		if err := db.RunCommand(ctx, collMod).Err(); err != nil {
+			return fmt.Errorf("ordering: enable post-images on %s.%s: %w", db.Name(), collection, err)
+		}
+		return nil
+	}
+	return fmt.Errorf("ordering: create %s.%s with post-images: %w", db.Name(), collection, err)
+}
+
+func isServerErrorCode(err error, code int32) bool {
+	var ce mongo.CommandError
+	if errors.As(err, &ce) {
+		return ce.Code == code
+	}
+	var we mongo.WriteException
+	if errors.As(err, &we) && we.WriteConcernError != nil && int32(we.WriteConcernError.Code) == code {
+		return true
+	}
+	return false
+}
+
+// Start opens the change stream and begins recording in the background. The
+// stream is opened before any load runs, so nothing the writer commits can be
+// missed.
+func (t *Truth) Start(ctx context.Context) error {
+	// Only the probe submodel: every other document in the repository is
+	// noise, and at evaluation scale there is a great deal of it.
+	pipeline := mongo.Pipeline{{{Key: "$match", Value: bson.D{
+		{Key: "documentKey._id", Value: t.submodelID},
+	}}}}
+	opts := options.ChangeStream().SetFullDocument(options.Required)
+
+	streamCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stream, err := t.coll.Watch(streamCtx, pipeline, opts)
+	if err != nil {
+		cancel()
+		return fmt.Errorf("ordering: open ground-truth change stream on %s: %w", t.coll.Name(), err)
+	}
+	t.stream = stream
+	t.cancel = cancel
+	t.done = make(chan struct{})
+	go t.consume(streamCtx)
+	return nil
+}
+
+// consume appends the probe value of every commit, in stream order.
+func (t *Truth) consume(ctx context.Context) {
+	defer close(t.done)
+	for t.stream.Next(ctx) {
+		var ev struct {
+			FullDocument map[string]any `bson:"fullDocument"`
+		}
+		if err := t.stream.Decode(&ev); err != nil {
+			t.fail(fmt.Errorf("ordering: decode change event: %w", err))
+			return
+		}
+		if ev.FullDocument == nil {
+			// A delete, or a commit whose post-image the server could not
+			// supply. Either would break the one-entry-per-commit contract, so
+			// it is recorded as a failure rather than skipped.
+			t.fail(errors.New("ordering: change event carried no post-image — is changeStreamPreAndPostImages still enabled?"))
+			return
+		}
+		value, ok, err := probeValueFromDocument(ev.FullDocument, t.elementPath)
+		if err != nil {
+			t.fail(err)
+			return
+		}
+		if !ok {
+			continue
+		}
+		t.mu.Lock()
+		t.values = append(t.values, value)
+		t.mu.Unlock()
+	}
+	if err := t.stream.Err(); err != nil && ctx.Err() == nil {
+		t.fail(fmt.Errorf("ordering: ground-truth change stream: %w", err))
+	}
+}
+
+func (t *Truth) fail(err error) {
+	t.mu.Lock()
+	if t.err == nil {
+		t.err = err
+	}
+	t.mu.Unlock()
+}
+
+// Values returns the commit sequence recorded so far, in oplog order.
+func (t *Truth) Values() []int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]int64(nil), t.values...)
+}
+
+// Err reports the first failure the recorder hit, if any. A run whose ground
+// truth failed has no yardstick and must not be reported.
+func (t *Truth) Err() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.err
+}
+
+// Close stops the stream and disconnects.
+func (t *Truth) Close(ctx context.Context) error {
+	if t.cancel != nil {
+		t.cancel()
+		<-t.done
+		_ = t.stream.Close(context.WithoutCancel(ctx))
+	}
+	return t.client.Disconnect(ctx)
+}
+
+// probeValueFromDocument reads the probe element's value out of a submodel
+// document. The stored shape is Spring Data's Java class image rather than AAS
+// JSON, but the element list and the idShort/value fields are the same, so the
+// IDTA payload reader applies unchanged.
+func probeValueFromDocument(doc map[string]any, elementPath string) (int64, bool, error) {
+	return extractIDTA(map[string]any{"payload": doc}, elementPath)
+}
