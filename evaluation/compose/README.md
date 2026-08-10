@@ -1,9 +1,9 @@
 # Evaluation compose overlays
 
 Docker Compose overlays layered on the adapter's `../../deploy/compose/` stack
-rather than duplicating it. Currently these cover the **write-path evaluation**
-(the write-path evaluation); further overlays land here as the matrix harness and
-baseline services are implemented.
+rather than duplicating it. These cover the **write-path evaluation** and the
+**ordering evaluation**; further overlays land here as the remaining evaluation
+dimensions are implemented.
 
 The write-path evaluation asks whether the adapter slows the AAS service
 *itself*: it measures **client-observed AAS REST write latency**, not

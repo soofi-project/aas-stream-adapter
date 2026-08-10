@@ -1,7 +1,7 @@
 # Evaluation
 
 Evaluation code: cross-backend test
-matrix, dual-write baselines, and payload-encoding benchmarks. This is a
+matrix, the dual-write comparison, and payload-encoding benchmarks. This is a
 **separate Go module** from the adapter/bridge — it is not part of the
 adapter's release surface and is not built or tested by the root
 `go test ./...` / `go build ./...`.
@@ -21,10 +21,8 @@ imports `internal/*` packages from the root module.
 - `matrix/` — shared test-matrix harness, per-cell scenarios, and the
   sink smoke tests (#107–#112)
 - `ordering/` — dual-write vs. CDC event ordering and fidelity, measured
-  against BaSyx Java's own repository eventing
+  against BaSyx Java's own repository eventing, over Kafka and over MQTT
 - `writepath/` — client-observed AAS REST write latency across the compose arms
-- `baseline/` — dual-write baseline service for PostgreSQL / BaSyx Go, which
-  ships no eventing to measure against
 - `benchmark/` — payload encoding size/throughput benchmark (#73)
 - `docs/` — paper-input writeups, e.g. the edge-case catalogue (#113)
 - `compose/` — docker-compose overlays for evaluation runs, layered on top
