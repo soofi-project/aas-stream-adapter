@@ -101,7 +101,7 @@ cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
 # at once on one stack, separate topics — the same mutation seen by both.
 # Characterizes operation-driven vs. state-driven eventing (#132)
 cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
-  SEMANTICS_REPORT_OUT=docs/semantics-divergence-measured.md \
+  SEMANTICS_REPORT_OUT=../docs/semantics-divergence-generated.md \
   go test ./matrix/ -tags=integration -run=TestSemanticsDivergence -v -timeout=30m
 ```
 
@@ -111,9 +111,12 @@ observed twice rather than a comparison across runs. It is also the only
 cell that writes outside the REST API — the out-of-band case updates the
 submodel document straight in MongoDB, which is invisible to an
 application-layer decorator by construction. `SEMANTICS_REPORT_OUT` is
-optional; without it the report only goes to the test log. The measured
-output is committed at `docs/semantics-divergence-measured.md` and
-interpreted in `docs/knowledge/findings/idta/operation-vs-zustand-semantik.md`.
+optional; without it the report only goes to the test log. The path is
+resolved from the **package** directory (`evaluation/matrix/`), which is
+where `go test` runs the binary — hence the `../`. The measured output is
+committed at `docs/semantics-divergence-generated.md`, wrapped with its
+provenance in `docs/semantics-divergence-measured.md`, and interpreted in
+`docs/knowledge/findings/idta/operation-vs-zustand-semantik.md`.
 
 `TestSinkSmokes` is the sink dimension the other three cells leave out —
 they all observe Kafka. It is also the only coverage of the HTTP sink and

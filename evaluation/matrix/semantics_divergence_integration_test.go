@@ -4,10 +4,8 @@ package matrix
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -53,20 +51,33 @@ func TestSemanticsDivergence(t *testing.T) {
 	api := NewBasyxAPI(in.basyxURL)
 	mc := connectMongo(ctx, t, in.mongoHostURI)
 
-	// Warm up the adapter's change stream the same way the other cells do: it
-	// live-tails, so a submodel created before the stream opens is missed.
+	// Warm up the adapter's change stream: it live-tails, so a submodel created
+	// before the stream opens is missed and a fresh create is what proves the
+	// stream is open.
+	//
+	// Unlike the other cells this reuses one id and re-PATCHes it instead of
+	// creating a new submodel per attempt. Every drain in this test re-reads its
+	// topic from offset 0, so warmup traffic is paid for again on each of the
+	// ~8 drains per case; a warmup that created dozens of submodels would make
+	// the whole run quadratic in how long the adapter took to come up.
+	warmupID := fmt.Sprintf("https://example.com/sm/semantics-warmup-%d", time.Now().UnixNano())
+	if err := api.CreateSubmodel(seedSubmodel(warmupID, "warmup")); err != nil {
+		t.Fatalf("warmup create: %v", err)
+	}
+	warmupSeq := 0
 	eventually(t, 120*time.Second, func() error {
 		if p.hasExited() {
 			return fmt.Errorf("adapter exited before warmup completed\nstderr: %s", p.stderrForDiagnostics())
 		}
-		warmupID := fmt.Sprintf("https://example.com/sm/semantics-warmup-%d", time.Now().UnixNano())
-		if err := api.CreateSubmodel(seedSubmodel(warmupID, "warmup")); err != nil {
-			return fmt.Errorf("warmup create: %w", err)
+		warmupSeq++
+		// A distinct value each attempt keeps this a real state change, so the
+		// no-op suppression cannot swallow the very event being waited for.
+		if err := api.PatchElementValue(warmupID, fmt.Sprintf("warmup-%d", warmupSeq), "Prop1"); err != nil {
+			return fmt.Errorf("warmup patch: %w", err)
 		}
 		_, err := tryReadOneKafkaMessage(ctx, in.brokers, cdcTopic, time.Second)
 		return err
 	})
-	_ = drainKafkaMessages(ctx, in.brokers, cdcTopic, time.Second)
 
 	// Prove the native observer is live before drawing any conclusion from its
 	// silence. Without this gate, a BaSyx that never had the Kafka feature
@@ -82,9 +93,22 @@ func TestSemanticsDivergence(t *testing.T) {
 		})
 	}
 
+	for _, r := range results {
+		if !r.Confirmed() {
+			t.Errorf("%s %s: prediction refuted — native=%d cdc=%d, predicted native=%v cdc=%v.\n"+
+				"This is a result, not necessarily a bug: record it in the finding.",
+				r.Case.ID, r.Case.Name, r.Native.Count, r.CDC.Count, r.Case.ExpectNative, r.Case.ExpectCDC)
+		}
+	}
+
+	// A -run filter that selects one case leaves the cross-case conclusions
+	// unsupportable, so they are skipped rather than reported as failures — a
+	// case that actually failed has already failed its own subtest.
 	if len(results) != len(DivergenceCases) {
-		t.Fatalf("only %d of %d cases produced a result; the report would be partial",
+		t.Logf("only %d of %d cases ran (filtered?); skipping the report and the "+
+			"cross-case assertions, which need the full catalogue",
 			len(results), len(DivergenceCases))
+		return
 	}
 
 	report := RenderDivergenceReport(results)
@@ -96,22 +120,24 @@ func TestSemanticsDivergence(t *testing.T) {
 		t.Logf("report written: %s", out)
 	}
 
-	// The paper's claim is that the two mechanisms diverge in both directions.
-	// Assert on the measurement, so a run where they agreed everywhere fails
-	// loudly instead of producing a report that quietly says nothing.
-	var divergent int
+	// The paper's claim is specifically that the divergence goes BOTH ways —
+	// one direction alone would read as a feature gap. Counting divergences
+	// would not distinguish that, so the directions are counted separately, and
+	// from the measurement rather than from the predictions.
+	var nativeOnly, cdcOnly int
 	for _, r := range results {
-		if r.Divergent() {
-			divergent++
-		}
-		if !r.Confirmed() {
-			t.Errorf("%s %s: prediction refuted — native=%d cdc=%d, predicted native=%v cdc=%v.\n"+
-				"This is a result, not necessarily a bug: record it in the finding.",
-				r.Case.ID, r.Case.Name, r.Native.Count, r.CDC.Count, r.Case.ExpectNative, r.Case.ExpectCDC)
+		switch {
+		case r.Native.Count > 0 && r.CDC.Count == 0:
+			nativeOnly++
+		case r.CDC.Count > 0 && r.Native.Count == 0:
+			cdcOnly++
 		}
 	}
-	if divergent < 2 {
-		t.Errorf("only %d case(s) diverged; the characterization needs a divergence in each direction", divergent)
+	if nativeOnly == 0 {
+		t.Errorf("no case where only BaSyx emitted; the over-emission direction is unsupported by this run")
+	}
+	if cdcOnly == 0 {
+		t.Errorf("no case where only the adapter emitted; the out-of-band direction is unsupported by this run")
 	}
 }
 
@@ -127,13 +153,11 @@ func assertNativeObserverLive(ctx context.Context, t *testing.T, api *BasyxAPI, 
 	if err := api.PatchElementValue(id, "after", "Prop1"); err != nil {
 		t.Fatalf("native-observer check: patch: %v", err)
 	}
-	eventually(t, 90*time.Second, func() error {
-		msgs := drainKafkaMessages(ctx, in.brokers, basyxEventTopic, time.Second)
-		if len(msgs) == 0 {
-			return fmt.Errorf("no message on %q yet — is BASYX_SUBMODELREPOSITORY_FEATURE_KAFKA_ENABLED taking effect?", basyxEventTopic)
-		}
-		return nil
-	})
+	// Wait for an event about THIS submodel, not merely for the topic to be
+	// non-empty: the warmup above already created submodels over REST, so a
+	// bare non-empty check would pass on warmup traffic and prove nothing about
+	// the PATCH path that D1 and D3 depend on.
+	waitForNativeEventAbout(ctx, t, in, id, 90*time.Second)
 }
 
 // runDivergenceCase seeds a fresh submodel, applies the case's mutation, then
@@ -153,9 +177,11 @@ func runDivergenceCase(ctx context.Context, t *testing.T, api *BasyxAPI, mc *mon
 	waitForNativeEventAbout(ctx, t, in, smID, 60*time.Second)
 
 	// Everything on either topic up to here belongs to the seed, not the
-	// mutation. Record the counts and subtract them below.
-	beforeNative := countMessagesAbout(drainKafkaMessages(ctx, in.brokers, basyxEventTopic, time.Second), smID)
-	beforeCDC := countMessagesAbout(drainKafkaMessages(ctx, in.brokers, cdcTopic, time.Second), smID)
+	// mutation. Record the offset watermark rather than a count: drains re-read
+	// from offset 0 every time, so a positional "subtract what was there"
+	// scheme would mislabel evidence whenever two drains disagreed.
+	beforeNative := MaxOffset(MessagesAbout(drainKafkaMessages(ctx, in.brokers, basyxEventTopic, time.Second), smID))
+	beforeCDC := MaxOffset(MessagesAbout(drainKafkaMessages(ctx, in.brokers, cdcTopic, time.Second), smID))
 
 	switch c.ID {
 	case "D1": // no-op: write back the value it already has
@@ -184,70 +210,37 @@ func runDivergenceCase(ctx context.Context, t *testing.T, api *BasyxAPI, mc *mon
 	findKafkaMsgByKey(ctx, t, in.brokers, cdcTopic, barrierID, 60*time.Second)
 	waitForNativeEventAbout(ctx, t, in, barrierID, 60*time.Second)
 
-	nativeMsgs := messagesAbout(drainKafkaMessages(ctx, in.brokers, basyxEventTopic, time.Second), smID)
-	cdcMsgs := messagesAbout(drainKafkaMessages(ctx, in.brokers, cdcTopic, time.Second), smID)
+	// The barrier above was confirmed by separate readers. That is not enough:
+	// the drains that actually produce the numbers are fresh single-shot reads,
+	// and a truncated one would turn a missing mutation event into a reported
+	// absence — precisely the result this case exists to establish. Since the
+	// mutation necessarily precedes the barrier on the partition, requiring the
+	// barrier *in the counting drain itself* proves that drain ran to the end.
+	nativeAll := drainCountingTopic(ctx, t, in, basyxEventTopic, barrierID, c.ID, "native")
+	cdcAll := drainCountingTopic(ctx, t, in, cdcTopic, barrierID, c.ID, "cdc")
 
 	return CaseResult{
 		Case:   c,
-		Native: observedFrom(ObserverNative, nativeMsgs, beforeNative),
-		CDC:    observedFrom(ObserverCDC, cdcMsgs, beforeCDC),
+		Native: ObservedAfter(ObserverNative, MessagesAbout(nativeAll, smID), beforeNative),
+		CDC:    ObservedAfter(ObserverCDC, MessagesAbout(cdcAll, smID), beforeCDC),
 	}
 }
 
-// observedFrom builds the evidence for one observer, discounting the events
-// that were already there before the mutation (the seed's).
-func observedFrom(o Observer, msgs []kafka.Message, before int) ObservedEvent {
-	ev := ObservedEvent{Observer: o, Count: len(msgs) - before}
-	if ev.Count < 0 {
-		ev.Count = 0
-	}
-	if ev.Count == 0 {
-		return ev
-	}
-	// The mutation's messages are the ones after the seed's.
-	post := msgs[before:]
-	keys := make([]string, 0, len(post))
-	for _, m := range post {
-		keys = append(keys, string(m.Key))
-	}
-	ev.Keys = dedupeSorted(keys)
-	ev.Sample = summarize(post[0])
-	return ev
-}
-
-// summarize renders a message compactly enough to sit in a committed report
-// while still showing what the observer actually said.
-func summarize(m kafka.Message) string {
-	const max = 400
-	body := string(m.Value)
-	var probe map[string]any
-	if err := json.Unmarshal(m.Value, &probe); err == nil {
-		if compact, err := json.Marshal(probe); err == nil {
-			body = string(compact)
+// drainCountingTopic reads the topic for counting and refuses to return a drain
+// that did not reach the barrier, retrying rather than reporting a truncated
+// read as evidence.
+func drainCountingTopic(ctx context.Context, t *testing.T, in infra, topic, barrierID, caseID, label string) []kafka.Message {
+	t.Helper()
+	var msgs []kafka.Message
+	eventually(t, 60*time.Second, func() error {
+		msgs = drainKafkaMessages(ctx, in.brokers, topic, time.Second)
+		if CountMessagesAbout(msgs, barrierID) == 0 {
+			return fmt.Errorf("%s: %s counting drain of %s did not reach the barrier %s — a truncated drain would report an absence that is an artefact",
+				caseID, label, topic, barrierID)
 		}
-	}
-	if len(body) > max {
-		body = body[:max] + "…"
-	}
-	return fmt.Sprintf("key `%s`, payload `%s`", m.Key, body)
-}
-
-// messagesAbout filters to the messages that mention submodelID, in topic
-// order. Both observers key on the submodel id (the adapter may append an
-// element path), and BaSyx's payload carries the id even where its key does
-// not, so the value is checked as well as the key.
-func messagesAbout(msgs []kafka.Message, submodelID string) []kafka.Message {
-	var out []kafka.Message
-	for _, m := range msgs {
-		if strings.Contains(string(m.Key), submodelID) || strings.Contains(string(m.Value), submodelID) {
-			out = append(out, m)
-		}
-	}
-	return out
-}
-
-func countMessagesAbout(msgs []kafka.Message, submodelID string) int {
-	return len(messagesAbout(msgs, submodelID))
+		return nil
+	})
+	return msgs
 }
 
 // waitForNativeEventAbout blocks until BaSyx's own topic carries a message
@@ -256,7 +249,7 @@ func waitForNativeEventAbout(ctx context.Context, t *testing.T, in infra, submod
 	t.Helper()
 	eventually(t, timeout, func() error {
 		msgs := drainKafkaMessages(ctx, in.brokers, basyxEventTopic, time.Second)
-		if countMessagesAbout(msgs, submodelID) == 0 {
+		if CountMessagesAbout(msgs, submodelID) == 0 {
 			return fmt.Errorf("no native event about %s on %s yet", submodelID, basyxEventTopic)
 		}
 		return nil
@@ -299,6 +292,26 @@ func connectMongo(ctx context.Context, t *testing.T, uri string) *mongo.Client {
 func mutateSubmodelInMongo(ctx context.Context, t *testing.T, mc *mongo.Client, submodelID, value string) {
 	t.Helper()
 	coll := mc.Database(basyxDB).Collection(basyxSMColl)
+
+	// Read the field first. $set happily *creates* a path that does not exist,
+	// which would report ModifiedCount 1 while overwriting nothing — the guards
+	// below would pass on a document whose shape had changed, and the case
+	// would be measuring a write to a field BaSyx does not read.
+	var before struct {
+		SubmodelElements []struct {
+			Value string `bson:"value"`
+		} `bson:"submodelElements"`
+	}
+	if err := coll.FindOne(ctx, bson.M{"_id": submodelID}).Decode(&before); err != nil {
+		t.Fatalf("out-of-band: read %s before update: %v", submodelID, err)
+	}
+	if len(before.SubmodelElements) == 0 {
+		t.Fatalf("out-of-band: %s has no submodelElements — the document shape is not what this case assumes", submodelID)
+	}
+	if before.SubmodelElements[0].Value == value {
+		t.Fatalf("out-of-band: submodelElements.0.value is already %q, so the update would not be a state change", value)
+	}
+
 	res, err := coll.UpdateOne(ctx,
 		bson.M{"_id": submodelID},
 		bson.M{"$set": bson.M{"submodelElements.0.value": value}},

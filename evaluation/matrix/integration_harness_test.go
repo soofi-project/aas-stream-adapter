@@ -46,11 +46,17 @@ const (
 	mongoNetworkAL = "mongo"
 	mongoInternal  = "mongodb://" + mongoNetworkAL + ":27017/?directConnection=true"
 	kafkaNetworkAL = "kafka"
-	// kafkaInternal is the broker address from inside the shared network. The
-	// testcontainers Kafka module advertises a second listener, BROKER, on
+	// kafkaInternal is the bootstrap address from inside the shared network —
+	// host:port, not a listener URL, which is what bootstrap.servers expects.
+	// The testcontainers Kafka module binds a second listener named BROKER on
 	// 9092 alongside the host-facing one, so an in-network client reaches the
 	// same broker the host tests drain.
-	kafkaInternal = "PLAINTEXT://" + kafkaNetworkAL + ":9092"
+	//
+	// One subtlety when debugging a connection failure here: the alias gets the
+	// client to the broker, but the broker then advertises BROKER as the
+	// *container's own hostname*, not as this alias. That resolves only because
+	// Docker registers container hostnames on user-defined networks.
+	kafkaInternal = kafkaNetworkAL + ":9092"
 	// basyxEventTopic is where BaSyx's own Kafka feature publishes. The
 	// feature defaults to this topic and the default is deliberately not
 	// overridden, matching the compose overlays.

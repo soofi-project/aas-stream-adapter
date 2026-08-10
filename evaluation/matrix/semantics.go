@@ -2,9 +2,14 @@
 package matrix
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/segmentio/kafka-go"
 )
 
 // Observer names one of the two event mechanisms under comparison. They answer
@@ -114,6 +119,116 @@ func (r CaseResult) Confirmed() bool {
 // it is derived from what was measured rather than from the prediction.
 func (r CaseResult) Divergent() bool {
 	return (r.Native.Count > 0) != (r.CDC.Count > 0)
+}
+
+// NoBaseline is the watermark to pass to ObservedAfter when nothing was on the
+// topic about this entity before the mutation. Kafka offsets are non-negative,
+// so it admits every message.
+const NoBaseline int64 = -1
+
+// maxKeyCount caps how many distinct keys the report lists per observer. A case
+// that emitted many element-level events would otherwise produce an unbounded
+// table cell in a committed document.
+const maxKeyCount = 12
+
+// MessagesAbout filters to the messages mentioning entityID, preserving topic
+// order. Both observers carry the id — the adapter in the key (possibly with an
+// element path appended), BaSyx at least in the payload — so key and value are
+// both checked.
+//
+// The match is a substring test, which is only safe because no id used in a run
+// is a prefix of another: ids are "<base>-<case>-<nanos>" and the barrier ids
+// insert "barrier-" before the case, so the trailing separator after the case
+// name blocks any overlap. A future case id that extends an existing one (a
+// "D1a" beside "D1") would silently over-count, so keep case ids mutually
+// non-prefixing.
+func MessagesAbout(msgs []kafka.Message, entityID string) []kafka.Message {
+	var out []kafka.Message
+	for _, m := range msgs {
+		if strings.Contains(string(m.Key), entityID) || strings.Contains(string(m.Value), entityID) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// CountMessagesAbout is MessagesAbout's length.
+func CountMessagesAbout(msgs []kafka.Message, entityID string) int {
+	return len(MessagesAbout(msgs, entityID))
+}
+
+// MaxOffset returns the highest offset in msgs, or NoBaseline when msgs is
+// empty. This is the watermark separating what a mutation produced from what
+// was already there.
+func MaxOffset(msgs []kafka.Message) int64 {
+	high := NoBaseline
+	for _, m := range msgs {
+		if m.Offset > high {
+			high = m.Offset
+		}
+	}
+	return high
+}
+
+// ObservedAfter builds one observer's evidence from the messages that arrived
+// strictly after the watermark.
+//
+// Selecting by offset rather than by position matters: every drain re-reads the
+// topic from offset 0, so a "count before, subtract after" scheme silently
+// mislabels evidence whenever the two drains disagree — a seed event that
+// landed late would be attributed to the mutation and reported as its payload.
+// Offsets identify the messages themselves, so the two drains need not agree.
+func ObservedAfter(o Observer, msgs []kafka.Message, after int64) ObservedEvent {
+	post := make([]kafka.Message, 0, len(msgs))
+	for _, m := range msgs {
+		if m.Offset > after {
+			post = append(post, m)
+		}
+	}
+	ev := ObservedEvent{Observer: o, Count: len(post)}
+	if len(post) == 0 {
+		return ev
+	}
+	keys := make([]string, 0, len(post))
+	for _, m := range post {
+		keys = append(keys, string(m.Key))
+	}
+	ev.Keys = dedupeSorted(keys)
+	if len(ev.Keys) > maxKeyCount {
+		extra := len(ev.Keys) - maxKeyCount
+		ev.Keys = append(ev.Keys[:maxKeyCount:maxKeyCount], fmt.Sprintf("… +%d more", extra))
+	}
+	ev.Sample = Summarize(post[0])
+	return ev
+}
+
+// Summarize renders a message compactly enough to sit in a committed report
+// while still showing what the observer actually said.
+//
+// The payload is compacted, not re-marshalled: a decode/encode round trip
+// through map[string]any reorders keys and turns every number into a float64,
+// so a large integer would appear in a paper artifact as 1.786e+18. This is
+// primary evidence — it gets whitespace removed and nothing else.
+func Summarize(m kafka.Message) string {
+	const max = 400
+	body := string(m.Value)
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, m.Value); err == nil {
+		body = buf.String()
+	}
+	if len(body) > max {
+		// Cut on a rune boundary — a split multi-byte rune would put U+FFFD
+		// into the committed report.
+		cut := max
+		for cut > 0 && !utf8.RuneStart(body[cut]) {
+			cut--
+		}
+		body = body[:cut] + "…"
+	}
+	// A backtick in the payload would end the Markdown code span early.
+	body = strings.ReplaceAll(body, "`", "'")
+	key := strings.ReplaceAll(string(m.Key), "`", "'")
+	return fmt.Sprintf("key `%s`, payload `%s`", key, body)
 }
 
 // dedupeSorted returns the unique values of in, sorted, so a key list is stable
