@@ -18,7 +18,7 @@ import (
 // nil for operations that do not map to an AAS lifecycle event (drop,
 // invalidate, dropDatabase, rename).
 //
-// Mapping (see tasks #11, #86):
+// Mapping:
 //
 //   - insert  → AasCreated
 //   - delete  → AasDeleted
@@ -30,7 +30,7 @@ import (
 // fullDocumentBeforeChange, pre-images enabled on the collection — see
 // cdc.EnablePreImages), the pre and post shells are diffed into SmRefAdded /
 // SmRefDeleted / AssetInformationSet events plus a trailing AasUpdated when
-// other parts changed (#86). Without a pre-image, when the diff fails, or
+// other parts changed. Without a pre-image, when the diff fails, or
 // when it detects no change, the mapping falls back to a single whole-entity
 // AasUpdated so no change is ever swallowed.
 func mapChangeEvents(raw bson.Raw, log *slog.Logger) ([]event.Event, error) {
@@ -94,7 +94,7 @@ func mapChangeEvents(raw bson.Raw, log *slog.Logger) ([]event.Event, error) {
 	}
 }
 
-// tryDiff attempts pre-image-based differential expansion (#86) of an
+// tryDiff attempts pre-image-based differential expansion of an
 // update/replace change. It returns nil when expansion is not possible — no
 // pre-image on the event, pre-image undecodable, or a no-op write — in which
 // case the caller emits a whole-entity AasUpdated.

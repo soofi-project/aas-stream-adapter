@@ -10,7 +10,7 @@
 // each change event to an event.ConceptDescriptionEvent, and emits it on a
 // channel together with the MongoDB resume token as the StreamItem.Checkpoint.
 //
-// Lifecycle mapping (see task #13):
+// Lifecycle mapping:
 //
 //   - insert  → CdCreated
 //   - delete  → CdDeleted
@@ -159,7 +159,7 @@ func (a *Adapter) Close() error {
 // pump drains the change stream and forwards decoded events to ch. It
 // closes both ch and stream on exit.
 //
-// TODO(#86): classify resumable vs fatal errors and resume the change
+// TODO: classify resumable vs fatal errors and resume the change
 // stream with the last resume token on transient failures instead of
 // terminating. For now any error from stream.Err() is treated as terminal.
 func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<- mirror.StreamItem) {

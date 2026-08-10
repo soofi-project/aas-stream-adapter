@@ -203,7 +203,7 @@ func TestRunCheckpointOnlyItemAdvancesCheckpointWithoutPublishing(t *testing.T) 
 }
 
 // droppingRouter drops every event (a selective router with no matching
-// subscription, cf. the BasicEventElementRouter in #98).
+// subscription, cf. the BasicEventElementRouter).
 type droppingRouter struct{}
 
 func (droppingRouter) Route(context.Context, event.Event) ([]RoutedEvent, error) {
@@ -233,7 +233,7 @@ func TestRunDroppedEventsStillAdvanceCheckpoint(t *testing.T) {
 }
 
 // expandingRouter turns one observed change into two outgoing events (cascade
-// expansion, cf. #100).
+// expansion).
 type expandingRouter struct{}
 
 func (expandingRouter) Route(_ context.Context, ev event.Event) ([]RoutedEvent, error) {

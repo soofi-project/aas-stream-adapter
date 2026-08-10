@@ -1,6 +1,6 @@
 # Default values for aas-stream-adapter.
-# Deployment/ConfigMap templates that consume these values land in #30;
-# Secret handling for sensitive fields (config.source.uri) lands in #31.
+# The Deployment/ConfigMap templates that consume these values, and Secret
+# handling for sensitive fields (config.source.uri), are not implemented yet.
 
 image:
   repository: aas-stream-adapter
@@ -16,7 +16,7 @@ config:
   source:
     type: mongodb # SOURCE_TYPE: mongodb | postgresql
     entity: aas # SOURCE_ENTITY: aas | submodel | conceptdescription
-    uri: "" # SOURCE_URI (sensitive — moves into a Secret in #31)
+    uri: "" # SOURCE_URI (sensitive — will move into a Secret)
     database: "" # SOURCE_DATABASE (optional, derived if empty)
     collection: "" # SOURCE_COLLECTION (optional, source default if empty)
     mongoPreImages: "on" # SOURCE_MONGO_PRE_IMAGES: on | off

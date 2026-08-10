@@ -50,8 +50,8 @@ type pipeline struct {
 }
 
 // startPipeline builds the AAS source against the given Mongo and runs the
-// real MongoDB→Kafka path. It is the #49 (controlled-insert) harness; the BaSyx
-// contract test (#66) uses startPipelineWithSource with the other entity
+// real MongoDB→Kafka path. It is the controlled-insert harness; the BaSyx
+// contract test uses startPipelineWithSource with the other entity
 // sources. The pipeline is stopped (and its components closed) via t.Cleanup
 // unless the test stops it earlier with stop().
 func startPipeline(ctx context.Context, t *testing.T, mongoURI, brokers, eventTopic, cpTopic string) *pipeline {

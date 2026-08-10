@@ -133,8 +133,8 @@ func TestPublisher_Integration_Encodings(t *testing.T) {
 
 // TestPublisher_Integration_PublishTo verifies the per-message subject path
 // against a real JetStream server: PublishTo publishes to a routed subject
-// (covered by its own pre-provisioned stream, as the wiring must ensure — cf.
-// #99) while the publisher's configured default subject stays untouched.
+// (covered by its own pre-provisioned stream, as the wiring must ensure)
+// while the publisher's configured default subject stays untouched.
 func TestPublisher_Integration_PublishTo(t *testing.T) {
 	ctx := context.Background()
 	url := itest.StartNATS(ctx, t)

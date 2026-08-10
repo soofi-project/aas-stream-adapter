@@ -1,6 +1,6 @@
 # MongoDB backend — BaSyx Java V2. Gated on the `aas-java-mongo` profile.
-# Operational gotchas (RS, healthcheck, keyFile, init ordering) are documented
-# in docs/knowledge/findings/mongodb/betrieb-dev-compose.md.
+# Operational gotchas (RS, healthcheck, keyFile, init ordering) are called out
+# inline below.
 
 services:
 

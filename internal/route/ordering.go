@@ -6,13 +6,13 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 )
 
-// Hierarchical lifecycle ordering for fan-out events (#116, SPEC
+// Hierarchical lifecycle ordering for fan-out events (SPEC
 // "Event-Reihenfolge"): when one DB event fans out into multiple delivered
 // events, they are emitted so a consumer never sees a child event for a
 // container it does not know yet:
 //
 //   - across change types: deleted → created → updated (consistent with the
-//     MongoDB pre-image diff expansion, #86)
+//     MongoDB pre-image diff expansion)
 //   - created/updated: parent before child (path depth ascending)
 //   - deleted: child before parent (path depth descending)
 //   - tie-break at equal depth: lexicographic by path, then by the matching

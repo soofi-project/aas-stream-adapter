@@ -36,9 +36,7 @@ var monitoredTables = []string{
 // submodel_element_payload reference it via a separate submodel_element_id FK
 // column, and submodel_element_semantic_id_reference_key via reference_id
 // (which equals submodel_element_semantic_id_reference.id, i.e. the same id
-// transitively). See
-// docs/knowledge/findings/postgresql/element-aenderungen-root-row.md for the
-// schema evidence.
+// transitively).
 var smeIDColumn = map[string]string{
 	"submodel_element":                           "id",
 	"property_element":                           "id",
@@ -124,8 +122,7 @@ type Config struct {
 	// SmUpdated events (one per distinct submodel touched by a transaction)
 	// instead of the default element-granular SmeCreated/SmeUpdated/
 	// SmeDeleted events. BaSyx Go almost never touches the `submodel` row for
-	// an element-only write (see
-	// docs/knowledge/findings/postgresql/element-aenderungen-root-row.md), so
+	// an element-only write, so
 	// consumers that need the full submodel on every change — e.g. the
 	// bridge's route index, which re-extracts BasicEventElement
 	// registrations from the whole submodel — set this; the event pipelines
@@ -268,7 +265,7 @@ func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan
 	}
 	if ev == nil {
 		// No event produced for this transaction — emit a checkpoint-only
-		// item so the durable checkpoint advances (#129).
+		// item so the durable checkpoint advances.
 		item := mirror.StreamItem{
 			Checkpoint:     cdc.LSNToCheckpoint(tg.CommitLSN),
 			CheckpointOnly: true,
@@ -370,9 +367,7 @@ type smeRowInfo struct {
 
 // handleElementChanges resolves WAL changes on SubmodelElement-family tables
 // to their owning root SubmodelElement (BaSyx Go never bumps the `submodel`
-// row for an element-only write — see
-// docs/knowledge/findings/postgresql/element-aenderungen-root-row.md) and
-// emits one
+// row for an element-only write) and emits one
 // SmeCreated/SmeUpdated/SmeDeleted event per distinct root element touched in
 // the transaction.
 func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
@@ -410,7 +405,7 @@ func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch c
 	// A transaction touching only element tables may still produce zero events
 	// (e.g. a write to an unrelated SubmodelElement variant that resolveTouchedRoots
 	// does not track) — emit a checkpoint-only item so the durable checkpoint
-	// advances (#129).
+	// advances.
 	if len(events) == 0 {
 		item := mirror.StreamItem{
 			Checkpoint:     cdc.LSNToCheckpoint(tg.CommitLSN),
@@ -621,14 +616,13 @@ func (a *Adapter) handleElementChange(ctx context.Context, re resolvedElement, t
 	// BasicEventElement registration of the submodel rather than the matching
 	// ones, and in the observable perspective it triggers the parent-change
 	// cases (including spurious deletes) instead of the exact/below ones.
-	// Found empirically by the #111 bridge x PostgreSQL matrix cell.
+	// Found empirically by the bridge x PostgreSQL matrix cell.
 	//
 	// The WAL tuple's path wins when the commit carried it: it is what the
 	// database itself recorded for that row, whereas the idShort below is a
 	// reconstruction. The reconstruction is nonetheless exact here, because
 	// resolveTouchedRoots collapses over root_sme_id (the TOPMOST ancestor,
-	// not the parent — see
-	// docs/knowledge/findings/postgresql/element-aenderungen-root-row.md), so
+	// not the parent), so
 	// the root is always a top-level element, whose idshort_path is just its
 	// idShort. AASd-128 bracket notation only ever appears on children, which
 	// are never roots.
@@ -639,8 +633,7 @@ func (a *Adapter) handleElementChange(ctx context.Context, re resolvedElement, t
 		}
 	}
 	if path == "" {
-		// submodel_element.id_short is nullable in BaSyx Go's schema (#136,
-		// docs/knowledge/findings/postgresql/nullable-spalten-submodel-element.md),
+		// submodel_element.id_short is nullable in BaSyx Go's schema,
 		// so both sources can come up empty. For a root this should not
 		// happen — a root is a direct child of the Submodel, and AASd-117
 		// requires an idShort there — so an empty path means the stored model

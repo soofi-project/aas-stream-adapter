@@ -9,8 +9,8 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 )
 
-// Change kinds carried on Operation (the seam for #81 idempotent apply and
-// #82 echo suppression).
+// Change kinds carried on Operation (the seam for idempotent apply and
+// echo suppression).
 const (
 	ChangeCreated = "created"
 	ChangeUpdated = "updated"
@@ -27,7 +27,7 @@ const (
 
 // Operation is one BaSyx REST call derived from an IDTA event. Method, Path
 // and Body fully describe the HTTP request; ChangeKind, EntityKind and ID
-// describe the change semantically for downstream layers (#81/#82).
+// describe the change semantically for downstream layers.
 type Operation struct {
 	Method string
 	Path   string
@@ -53,7 +53,7 @@ type Operation struct {
 //
 // SubmodelElement creates use PUT rather than POST-on-the-parent: the
 // observable reference names the element itself, and PUT-as-upsert avoids
-// parent-path arithmetic (and is the seam for #86 differential SME events).
+// parent-path arithmetic (and is the seam for differential SME events).
 func MapOperation(p event.IDTAEventPayload, sem event.ChangeTypeSemantics) (Operation, error) {
 	var change string
 	switch p.SourceSemanticID {
@@ -144,7 +144,7 @@ type refKey struct {
 	value string
 }
 
-// referenceKeys decodes the keys array of a Reference map (shape per #94, see
+// referenceKeys decodes the keys array of a Reference map (shape per
 // event.modelReference), skipping malformed or empty entries.
 func referenceKeys(ref map[string]any) []refKey {
 	rawKeys, ok := ref["keys"].([]any)

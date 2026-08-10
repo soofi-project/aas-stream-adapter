@@ -106,7 +106,7 @@ func TestLookup_AncestorMatch(t *testing.T) {
 	// A change elsewhere in the submodel matches only the whole-submodel observer.
 	assertTopics(t, ix.Lookup("urn:sm:1", "Other.Path"), "submodel-observer")
 	// A submodel-level change (empty path) matches every registration of the
-	// submodel — descendant matching (#104), consistent with LookupSubmodel.
+	// submodel — descendant matching, consistent with LookupSubmodel.
 	assertTopics(t, ix.Lookup("urn:sm:1", ""), "container-observer", "submodel-observer")
 }
 
@@ -125,7 +125,7 @@ func TestLookup_AncestorMatchWithSML(t *testing.T) {
 		"element-observer", "list-observer", "submodel-observer")
 
 	// Change at SML_1 matches the list and submodel observers plus, via
-	// descendant matching (#104), the observers of elements inside the list.
+	// descendant matching, the observers of elements inside the list.
 	assertTopics(t, ix.Lookup("urn:sm:1", "SML_1"),
 		"list-observer", "submodel-observer",
 		"element-observer", "nested-element-observer")
@@ -146,7 +146,7 @@ func TestLookup_DescendantMatch(t *testing.T) {
 	})
 
 	// An event at the container SMC_1 matches the deep observer below it
-	// (descendant-wise matching, #104).
+	// (descendant-wise matching).
 	assertTopics(t, ix.Lookup("urn:sm:1", "SMC_1"), "deep-observer")
 	// An event at submodel granularity (empty path) matches every registration.
 	assertTopics(t, ix.Lookup("urn:sm:1", ""), "deep-observer")
@@ -343,7 +343,7 @@ func TestApply_IgnoresOtherEvents(t *testing.T) {
 
 	// Nil submodel must not panic and must not change the index.
 	ix.Apply(&event.SubmodelEvent{Type: event.SmUpdated, Submodel: nil})
-	// SME-level events are not applied (never emitted today, cf. #86).
+	// SME-level events are not applied (never emitted today).
 	ix.Apply(&event.SubmodelEvent{Type: event.SmeDeleted, SubmodelID: "urn:sm:1"})
 	// Non-submodel events are ignored.
 	ix.Apply(&event.AasEvent{})

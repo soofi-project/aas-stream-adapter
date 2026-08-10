@@ -1,8 +1,8 @@
 //go:build integration
 
 // Package mongo_test holds cross-adapter tests for the MongoDB sources. This
-// file covers the SOURCE_MONGO_PRE_IMAGES toggle (#134), which the write-path
-// evaluation (#124) needs in order to measure what change-stream pre-image
+// file covers the SOURCE_MONGO_PRE_IMAGES toggle, which the write-path
+// evaluation needs in order to measure what change-stream pre-image
 // capture costs the AAS service's own writes.
 //
 // Every case shares one MongoDB container and isolates itself by database name
@@ -69,7 +69,7 @@ func discardLogger() *slog.Logger {
 // nextEvent receives the next real event from an adapter channel, skipping
 // checkpoint-only items, and fails the test if none arrives in time. A timeout
 // here means the event was dropped (or never produced) rather than late — the
-// regression this file guards against is silent drops (#146).
+// regression this file guards against is silent drops.
 func nextEvent(t *testing.T, ch <-chan mirror.StreamItem) event.Event {
 	t.Helper()
 	timeout := time.After(30 * time.Second)
@@ -165,7 +165,7 @@ func TestMongoPreImageToggle(t *testing.T) {
 		}
 	})
 
-	// fullDocument mode regression (#146): an update must still produce an event
+	// fullDocument mode regression: an update must still produce an event
 	// in every pre-image configuration. whenAvailable returns an empty
 	// fullDocument on a collection without recorded pre/post-images, and the
 	// mapping drops such events — so the pre-images-off configurations keep the
@@ -240,7 +240,7 @@ func TestMongoPreImageToggle(t *testing.T) {
 	// open. So on a collection a previous run left enabled — e.g. a Mongo
 	// volume reused to avoid re-seeding the evaluation's 40k-shell dataset — a
 	// passive "off" would still pay the full pre-image cost, and the write-path
-	// evaluation's C2a would silently measure C2b (#124).
+	// evaluation's C2a would silently measure C2b.
 	t.Run("OffIsAuthoritative", func(t *testing.T) {
 		t.Run("aas", func(t *testing.T) {
 			db := dbFor(t)

@@ -6,7 +6,7 @@
 # transport keeps the finding from resting on one broker's behaviour.
 #
 # The MQTT feature does NOT publish what the Kafka feature publishes. Observed
-# live on milestone-10 (docs/knowledge/findings/mongodb/basyx-java-mqtt-feature.md):
+# live on milestone-10:
 #
 #   * one topic per element, carrying the identity the Kafka envelope carries in
 #     its body:

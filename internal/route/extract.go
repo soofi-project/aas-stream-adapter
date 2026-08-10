@@ -1,6 +1,6 @@
 // Package route hosts the BasicEventElement routing infrastructure: the
 // observed-path index built from scanner results and kept current from the
-// change stream (#39), and — later — the Router implementations that consult
+// change stream, and — later — the Router implementations that consult
 // it (see the development notes "Architecture & Project Split").
 package route
 
@@ -19,7 +19,7 @@ import (
 //
 // This is the stream-side counterpart of the MongoDB scanner's Go-side tree
 // walk (walkBasicEventElements); both descend the full SME tree so the startup
-// scan and the live change stream agree on which BEEs exist (#101).
+// scan and the live change stream agree on which BEEs exist.
 //
 // The field mapping mirrors the scanners' map-based extraction
 // (internal/aasref, elementToDiscovered): the element's own semanticId feeds

@@ -31,12 +31,11 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-// Shared integration-test infrastructure for the matrix cells (#108-#111).
+// Shared integration-test infrastructure for the matrix cells.
 // Mirrors the layout of internal/itest (same BaSyx image, same database and
 // collection names, same networked-mongo + directConnection pattern, same
 // kafka-go reader/drain helpers), but re-implemented here because the
-// evaluation module must not import internal/* (black-box-only — see
-// docs/superpowers/specs/2026-07-13-evaluation-subfolder-design.md).
+// evaluation module must not import internal/* (black-box-only).
 
 const (
 	basyxImage     = "eclipsebasyx/aas-environment:2.0.0-milestone-11"
@@ -472,7 +471,7 @@ func buildAdapter(ctx context.Context, t *testing.T) string {
 
 // startAdapter runs the adapter binary against the infra's Kafka sink. Thin
 // wrapper over startAdapterSink, kept because the three original matrix cells
-// (#108-#110) are all Kafka-sinked.
+// are all Kafka-sinked.
 func startAdapter(ctx context.Context, t *testing.T, bin string, in infra, topic, cpTopic string) *adapterProc {
 	t.Helper()
 	return startAdapterSink(ctx, t, bin, in, map[string]string{
@@ -487,7 +486,7 @@ func startAdapter(ctx context.Context, t *testing.T, bin string, in infra, topic
 // startAdapterSink runs the adapter binary with the MongoDB source env wired
 // to in, overlaid with sinkEnv (the sink/checkpoint half of the config), and
 // registers graceful shutdown via t.Cleanup. Splitting the sink half out lets
-// the #112 sink smokes drive NATS/MQTT/HTTP through the same harness path the
+// the sink smokes drive NATS/MQTT/HTTP through the same harness path the
 // Kafka matrix cells use.
 //
 // By convention an empty value in the merged map means "omit this variable"

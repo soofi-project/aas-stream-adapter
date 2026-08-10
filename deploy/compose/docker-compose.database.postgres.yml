@@ -1,6 +1,6 @@
 # PostgreSQL backend — BaSyx Go Components. Gated on the `aas-go-postgres` profile.
 # Bringup gotchas (RSA key perms, distroless healthcheck, API-at-root) are
-# documented in docs/knowledge/findings/postgresql/stack-bringup-blocker.md.
+# called out inline below.
 
 services:
 
@@ -11,8 +11,8 @@ services:
     restart: unless-stopped
     profiles:
       - aas-go-postgres
-    # wal_level=logical is required for the planned PostgreSQL WAL listener
-    # (#17/#18/#19). See docs/knowledge/findings/postgresql/wal-prototyp-pgoutput.md.
+    # wal_level=logical is required for the PostgreSQL WAL listener; the
+    # adapter decodes the stream with the built-in pgoutput plugin.
     command:
       - "postgres"
       - "-c"
@@ -39,7 +39,7 @@ services:
   ########### BaSyx Go Components (PostgreSQL) #########################################
   # Preview (RC): single AAS Environment with integrated registries/discovery.
   # basyx-config-go initialises the schema once; basyx-keygen-go emits a dev-only
-  # RSA key. See docs/knowledge/findings/postgresql/stack-bringup-blocker.md.
+  # RSA key.
 
   basyx-keygen-go:
     image: alpine/openssl:latest

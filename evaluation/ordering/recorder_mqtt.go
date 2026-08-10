@@ -19,8 +19,7 @@ import (
 //
 // This only ever *caps* the delivery, though: MQTT delivers at
 // min(publish QoS, subscription QoS). BaSyx Java's MQTT repository feature
-// publishes at QoS 0 (observed — see
-// docs/knowledge/findings/mongodb/basyx-java-mqtt-feature.md), so the BaSyx arm
+// publishes at QoS 0 (observed live), so the BaSyx arm
 // is delivered at QoS 0 whatever is asked for here, and the ordering overlay
 // pins the adapter to QoS 0 as well rather than let the two arms differ in
 // their delivery guarantee. Subscribing at 1 costs nothing and keeps the

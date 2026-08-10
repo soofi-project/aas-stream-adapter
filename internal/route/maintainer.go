@@ -13,7 +13,7 @@ import (
 // ErrStreamEnded is returned by Maintainer.Run when the source's change
 // stream terminates without the context being cancelled. The caller should
 // treat this as a crash and restart the maintainer, which rescans and
-// rebuilds the index (in-process stream resumption is deferred, cf. #86).
+// rebuilds the index (in-process stream resumption is deferred).
 var ErrStreamEnded = errors.New("route: source stream ended")
 
 // MaintainerConfig wires the collaborators of a Maintainer. All fields except
@@ -35,7 +35,7 @@ type MaintainerConfig struct {
 }
 
 // Maintainer builds the BasicEventElement Index at startup and keeps it
-// current from the change stream (#39):
+// current from the change stream:
 //
 //  1. Scan the database → initial registrations + pre-scan stream position.
 //  2. Build the index from the scan result.

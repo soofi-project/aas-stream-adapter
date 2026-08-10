@@ -15,7 +15,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 )
 
-// TestEnablePreImages_CollectionDoesNotExist reproduces #103: BaSyx creates
+// TestEnablePreImages_CollectionDoesNotExist reproduces the startup race: BaSyx creates
 // its collections lazily on first write, so at adapter startup the target
 // collection usually does not exist yet. EnablePreImages must still succeed
 // (by creating the collection with changeStreamPreAndPostImages enabled)
@@ -34,7 +34,7 @@ func TestEnablePreImages_CollectionDoesNotExist(t *testing.T) {
 	db := client.Database("preimages-test")
 	const collName = "lazy-collection"
 
-	// Collection does not exist yet — this is the #103 startup situation.
+	// Collection does not exist yet — this is the startup situation.
 	if err := cdc.EnablePreImages(ctx, db, collName); err != nil {
 		t.Fatalf("EnablePreImages on missing collection: %v", err)
 	}

@@ -40,7 +40,7 @@ func NewSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger
 // (Config.WholeEntityEvents): no differential expansion, every change carries
 // the full submodel. The bridge's index maintainer uses it — re-extracting
 // BasicEventElement registrations needs the whole document, and an
-// element-level event would leave the index stale (#86). The configuration
+// element-level event would leave the index stale. The configuration
 // must select the submodel entity (the bridge validates this); MongoDB and
 // PostgreSQL are both supported backends.
 func NewWholeEntitySubmodelSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger) (mirror.SourceAdapter, error) {
@@ -132,7 +132,7 @@ func newPostgresSource(ctx context.Context, cfg config.SourceConfig, logger *slo
 
 // NewPublisher constructs the Publisher selected by the configuration.
 //
-// Kafka (#22), NATS (#20) and MQTT (#21) are wired. Encoding (json/json+blob)
+// Kafka, NATS and MQTT are wired. Encoding (json/json+blob)
 // is passed through so the publisher can honor PAYLOAD_ENCODING. Sink-specific
 // tuning (e.g. MQTT QoS via SINK_MQTT_QOS) is loaded by the sink itself, not
 // threaded through this generic seam — same pattern as Kafka's Acks.

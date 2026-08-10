@@ -51,7 +51,7 @@ func NewIndex() *Index {
 //   - exact and ancestor observers — a BasicEventElement observing "SMC_1"
 //     matches a change at "SMC_1.Property_1", and one with an empty observed
 //     path (observing the whole submodel) matches every path in it;
-//   - descendant observers (#104) — a change reported at container
+//   - descendant observers — a change reported at container
 //     granularity "SMC_1" also matches a BasicEventElement observing
 //     "SMC_1.Property_1", because sources emit differential events at
 //     top-level idShort granularity and would otherwise never reach deep
@@ -92,7 +92,7 @@ func (ix *Index) Lookup(submodelID, observedPath string) []scanner.DiscoveredEve
 
 // LookupSubmodel returns every registration within submodelID, for changes
 // reported at submodel granularity (the only granularity the sources emit
-// today, cf. #86). The result is a copy.
+// today). The result is a copy.
 func (ix *Index) LookupSubmodel(submodelID string) []scanner.DiscoveredEventElement {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
@@ -106,7 +106,7 @@ func (ix *Index) LookupSubmodel(submodelID string) []scanner.DiscoveredEventElem
 
 // HasSubmodel reports whether at least one registration exists for
 // submodelID. The router consults it to decide whether a submodel's elements
-// are worth caching for SME expansion (#117).
+// are worth caching for SME expansion.
 func (ix *Index) HasSubmodel(submodelID string) bool {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
@@ -118,7 +118,7 @@ func (ix *Index) HasSubmodel(submodelID string) bool {
 // SetOnSubmodelEmptied registers fn to be called whenever a submodel that had
 // registrations ends up with none (empty SetSubmodel, RemoveSubmodel, or a
 // ReplaceAll no longer containing it). The router uses it to evict the
-// submodel's cached snapshot (#117). Set once during wiring, before
+// submodel's cached snapshot. Set once during wiring, before
 // concurrent use; fn is invoked without holding the index lock.
 func (ix *Index) SetOnSubmodelEmptied(fn func(submodelID string)) {
 	ix.onSubmodelEmptied = fn

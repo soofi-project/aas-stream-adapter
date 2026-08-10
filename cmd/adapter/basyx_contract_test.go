@@ -27,7 +27,7 @@ import (
 // the adapter publishes exactly one decoded event per element keyed by its id,
 // whose payload carries the AAS id and is free of MongoDB/Spring metadata.
 //
-// Unlike the #49 controlled-insert test (which writes hand-built documents
+// Unlike the controlled-insert test (which writes hand-built documents
 // straight into Mongo), this is a true contract test: BaSyx owns the document
 // shape, so the decode path (cdc reserved-key strip + id/modelType synthesis +
 // enum normalization + jsonization) is exercised against what a real BaSyx
@@ -191,7 +191,7 @@ func runBasyxContractCase(ctx context.Context, t *testing.T, c basyxEntityCase, 
 	verifyNormalizedElements(t, entity)
 
 	// Verify the real document shape BaSyx persists, confirming the cdc decode
-	// assumptions hold against a live BaSyx server (see TODO(#86) in cdc.go).
+	// assumptions hold against a live BaSyx server.
 	verifyPersistedShape(ctx, t, mongoURI, c.collName, c.entityID)
 }
 
@@ -240,7 +240,7 @@ func verifyPersistedShape(ctx context.Context, t *testing.T, mongoURI, collName,
 	}
 
 	// AAS payload at the document root (idShort), not nested under a custom
-	// field — resolves the payload-nesting concern behind TODO(#86) in cdc.go.
+	// field — this is what rules out a nested-payload document shape.
 	if idShort, _ := doc["idShort"].(string); idShort == "" {
 		t.Errorf("persisted %s document has no idShort at root — payload may be nested", collName)
 	}
@@ -331,8 +331,8 @@ func submodelBody(id string) string {
 	// modelType (only _class) and enum values are Java names (valueType "INT",
 	// not "xs:int"). Without modelType synthesis + enum normalization this body
 	// fails to decode ("submodelElements[0]: required property modelType is
-	// missing"). See #66 and
-	// docs/knowledge/findings/mongodb/serialisierung-grundstruktur.md.
+	// missing"): BaSyx stores neither modelType nor the spec's enum
+	// spelling, so both have to be reconstructed on the way out.
 	return fmt.Sprintf(`{
   "modelType": "Submodel",
   "id": %q,

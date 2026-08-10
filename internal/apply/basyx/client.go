@@ -40,11 +40,11 @@ const (
 const maxErrorBody = 2048
 
 // maxEntityBody caps how much of a GET response body getCurrent reads for the
-// no-op comparison (#82). An entity larger than this fails the JSON parse of
+// no-op comparison. An entity larger than this fails the JSON parse of
 // the truncated body and falls open to a normal write.
 const maxEntityBody = 8 << 20
 
-// DefaultSuppressNoop is the default for no-op apply suppression (#82): before
+// DefaultSuppressNoop is the default for no-op apply suppression: before
 // a create/update the applier GETs the current state and skips the write when
 // it is semantically identical to the event payload, so a dual-adapter echo
 // loop terminates after exactly one echo event per direction.
@@ -109,7 +109,7 @@ type Config struct {
 	// MaxAttempts is the total number of request attempts (initial + retries).
 	// Defaults to DefaultMaxAttempts when <= 0.
 	MaxAttempts int
-	// DisableSuppressNoop turns off no-op apply suppression (#82). The zero
+	// DisableSuppressNoop turns off no-op apply suppression. The zero
 	// value keeps suppression enabled (DefaultSuppressNoop); use
 	// LoadSuppressNoop to derive this field from the environment.
 	DisableSuppressNoop bool
@@ -208,7 +208,7 @@ func (a *Applier) Publish(ctx context.Context, ev event.Event) error {
 // and 404 match ErrConflict/ErrNotFound via errors.Is).
 //
 // For ops carrying a ChangeKind (i.e. everything mapped from an IDTA event),
-// Apply is idempotent under at-least-once replay (#81):
+// Apply is idempotent under at-least-once replay:
 //
 //   - created + 409: the resource already exists (replay, or a POST whose
 //     response was lost) — the create is reissued as a PUT upsert on the
@@ -254,7 +254,7 @@ func (a *Applier) Apply(ctx context.Context, op Operation) error {
 	return err
 }
 
-// shouldSuppress implements no-op apply suppression (#82): for a create/update
+// shouldSuppress implements no-op apply suppression: for a create/update
 // it GETs the current state of the target resource and reports true when that
 // state is semantically identical to the event payload. Skipping the write
 // produces no DB change, hence no change event, so the dual-adapter echo loop
@@ -343,7 +343,7 @@ func (a *Applier) attempt(ctx context.Context, method, path string, body []byte)
 			// Note: a retried POST is not idempotent — if the first attempt
 			// succeeded but its response was lost, the retry yields a 409 for
 			// an event that WAS applied. Apply resolves this via the
-			// ErrConflict sentinel (409→PUT fallback, #81).
+			// ErrConflict sentinel (409→PUT fallback).
 			// A cancelled/expired context is terminal, not a transient failure.
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return fmt.Errorf("basyx: %s %s: %w", method, path, ctxErr)

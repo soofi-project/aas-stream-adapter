@@ -28,8 +28,8 @@ import (
 //
 // The bridge runs in change mode (EVENT_PERSPECTIVE default).  Assertions
 // check event PRESENCE per level, not match kind — the match-kind assertions
-// live on the unit level (#115–#117) and, end-to-end, in
-// TestBridgePostgresObservable (#111).
+// live on the unit level and, end-to-end, in
+// TestBridgePostgresObservable.
 func TestBridgeMongoMatrix(t *testing.T) {
 	ctx := context.Background()
 
@@ -53,9 +53,9 @@ func TestBridgeMongoMatrix(t *testing.T) {
 }
 
 // bridgeMongoExpectations defines per-scenario which registration levels
-// should receive an event, derived from the expected-outcome matrix in
-// docs/superpowers/specs/2026-07-14-matrix-integration-tests-design.md §5
-// and adjusted for the MongoDB top-level-idShort diff granularity.
+// should receive an event, derived from the expected-outcome matrix of the
+// design notes and adjusted for the MongoDB top-level-idShort diff
+// granularity.
 //
 // S7 (NoOpWrite) fires nothing here: a byte-identical document write produces
 // no oplog entry at all on MongoDB. The PostgreSQL cell diverges on exactly

@@ -18,7 +18,7 @@ import (
 // nil for operations that do not map to a Submodel lifecycle event (drop,
 // invalidate, dropDatabase, rename).
 //
-// Mapping (see tasks #57, #86):
+// Mapping:
 //
 //   - insert  → SmCreated
 //   - delete  → SmDeleted
@@ -30,7 +30,7 @@ import (
 // fullDocumentBeforeChange, pre-images enabled on the collection — see
 // cdc.EnablePreImages), the pre and post submodels are diffed into
 // element-granular SmeCreated / SmeUpdated / SmeDeleted events plus a
-// trailing SmUpdated when non-element parts changed (#86). A true no-op
+// trailing SmUpdated when non-element parts changed. A true no-op
 // (successful diff with zero changes) intentionally emits no event — see
 // tryDiff. Without a pre-image or when the diff itself fails, the mapping
 // falls back to a single whole-entity SmUpdated so a real change is never
@@ -88,7 +88,7 @@ func mapChangeEvents(raw bson.Raw, log *slog.Logger, wholeEntity bool) ([]event.
 				// A non-nil slice — including an empty one — is the
 				// authoritative diff result. An empty slice means a true
 				// no-op (pre == post at the SDK-visible level): emit nothing
-				// rather than a false-positive SmUpdated (#108).
+				// rather than a false-positive SmUpdated.
 				return events, nil
 			}
 		}
@@ -104,7 +104,7 @@ func mapChangeEvents(raw bson.Raw, log *slog.Logger, wholeEntity bool) ([]event.
 	}
 }
 
-// tryDiff attempts pre-image-based differential expansion (#86) of an
+// tryDiff attempts pre-image-based differential expansion of an
 // update/replace change. It returns nil when expansion is not possible — no
 // pre-image on the event, pre-image undecodable, or diffEvents erroring — in
 // which case the caller emits a whole-entity SmUpdated fallback so a real
@@ -113,8 +113,8 @@ func mapChangeEvents(raw bson.Raw, log *slog.Logger, wholeEntity bool) ([]event.
 // It returns a non-nil slice (possibly empty) when expansion succeeded: the
 // empty-slice case is a true no-op (pre and post are identical at the
 // SDK-visible level — no element-level change and no non-element change),
-// intentionally emitting no event rather than a false-positive SmUpdated
-// (#108). The trailing SmUpdated that diffEvents appends for a non-element
+// intentionally emitting no event rather than a false-positive SmUpdated.
+// The trailing SmUpdated that diffEvents appends for a non-element
 // change (idShort/description/administration) is still emitted.
 func tryDiff(ce cdc.ChangeEvent, post aastypes.ISubmodel, ts time.Time, log *slog.Logger) []event.Event {
 	if len(ce.FullDocumentBeforeChange) == 0 {

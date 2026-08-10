@@ -4,7 +4,7 @@
 //
 // The types in this package are adapter-internal. Publishing to a message
 // broker happens through the IDTAEventPayload (see idta_payload.go), which
-// is produced from these events by the EventPayload mapper (story #40).
+// is produced from these events by the EventPayload mapper.
 package event
 
 import (
@@ -17,7 +17,7 @@ import (
 type Event interface {
 	// ChangeType returns the stable wire-name of the event (e.g. "AAS_CREATED").
 	// This is the internal enum value; mapping to IDTA semantic IDs happens
-	// in the EventPayload mapper (#40) using the IRI constants in semantic_ids.go.
+	// in the EventPayload mapper using the IRI constants in semantic_ids.go.
 	ChangeType() string
 
 	// OccurredAt returns the time the change was observed. For database

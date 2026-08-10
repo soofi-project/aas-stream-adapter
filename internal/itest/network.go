@@ -19,7 +19,7 @@ const MongoNetworkAlias = "mongo"
 // StartNetwork creates a Docker network shared by containers that must talk to
 // each other (e.g. BaSyx → MongoDB), terminated via t.Cleanup.
 //
-// Multi-container integration tests (#66) need a user-defined network so the
+// Multi-container integration tests need a user-defined network so the
 // containers resolve one another by alias; the host-only single-container
 // helpers (StartMongo, StartKafka) do not.
 func StartNetwork(ctx context.Context, t *testing.T) *testcontainers.DockerNetwork {

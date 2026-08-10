@@ -19,9 +19,9 @@ import (
 //
 // The reconstruction path scanned those columns into plain string/int, so the
 // first change to any such element killed the WAL stream with
-// "cannot scan NULL into *string" and took the adapter down with it (#136).
+// "cannot scan NULL into *string" and took the adapter down with it.
 // That was invisible until the PostgreSQL adapter was first deployed against a
-// real BaSyx Go database for the write-path evaluation (#125).
+// real BaSyx Go database for the write-path evaluation.
 //
 // The schema below is the subset of base.sql these queries touch, kept
 // nullable exactly as upstream declares it — the point of the test is the

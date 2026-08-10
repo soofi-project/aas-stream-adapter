@@ -26,9 +26,8 @@ func regs(r1, r2, r3, r4, r5 ExpectedEvent) []RegistrationExpectation {
 	}
 }
 
-// Scenarios is the S1-S9 change-scenario catalogue. See
-// docs/superpowers/specs/2026-07-14-matrix-integration-tests-design.md §3-§5
-// for the full rationale behind each scenario and its expected-outcome row.
+// Scenarios is the S1-S9 change-scenario catalogue. Each scenario carries its
+// own rationale in the Description field below.
 var Scenarios = []MatrixScenario{
 	{
 		ID:          "S1",
@@ -58,7 +57,7 @@ var Scenarios = []MatrixScenario{
 	{
 		ID:          "S2",
 		Name:        "ChildOfContainerChange",
-		Description: "Patch a leaf inside an SMC; diff granularity is the container's idShort (flagship descendant-match case, #104).",
+		Description: "Patch a leaf inside an SMC; diff granularity is the container's idShort (flagship descendant-match case).",
 		Seed: func(api *BasyxAPI, ids ScenarioIDs) error {
 			return api.CreateSubmodel(map[string]any{
 				"modelType": "Submodel",
@@ -127,7 +126,7 @@ var Scenarios = []MatrixScenario{
 	{
 		ID:          "S4",
 		Name:        "ElementCreate",
-		Description: "POST new child under container/submodel. Diff granularity (leaf vs parent container) is backend-dependent — see spec §9 open questions; #108-#111 settle this empirically per backend.",
+		Description: "POST new child under container/submodel. Diff granularity (leaf vs parent container) is backend-dependent — see the design notes' open questions; the matrix cells settle this empirically per backend.",
 		Seed: func(api *BasyxAPI, ids ScenarioIDs) error {
 			return api.CreateSubmodel(map[string]any{
 				"modelType": "Submodel",
@@ -214,7 +213,7 @@ var Scenarios = []MatrixScenario{
 	{
 		ID:          "S7",
 		Name:        "NoOpWrite",
-		Description: "PUT identical value back. Expect NO event, but MongoDB's pre-image diff is document-shape based and may still fire — flag this per-backend caveat rather than asserting blindly; #108/#110 (MongoDB) must treat this as a soft expectation.",
+		Description: "PUT identical value back. Expect NO event, but MongoDB's pre-image diff is document-shape based and may still fire — flag this per-backend caveat rather than asserting blindly; the MongoDB cells must treat this as a soft expectation.",
 		Seed: func(api *BasyxAPI, ids ScenarioIDs) error {
 			return api.CreateSubmodel(map[string]any{
 				"modelType": "Submodel",

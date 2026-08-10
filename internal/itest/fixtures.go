@@ -48,15 +48,14 @@ func setField(doc *bson.D, key, val string) {
 }
 
 // springClass is the BaSyx-Java / Spring Data class-name prefix carried in
-// every document's "_class" type hint (see
-// docs/knowledge/findings/mongodb/serialisierung-grundstruktur.md).
+// every document's "_class" type hint.
 const springClass = "org.eclipse.digitaltwin.aas4j.v3.model.impl."
 
 // SubmodelDoc builds a BaSyx-Java-shaped submodel document without any
 // BasicEventElement: the submodel payload at the root, "_id" as the submodel
-// id, Spring "_class" hints on every level, and Java enum names (see
-// docs/knowledge/findings/mongodb/enums-java-konstantennamen.md) — the shape
-// cdc.DecodeDocument normalizes.
+// id, Spring "_class" hints on every level, and Java enum names (the Java
+// constant spelling, not the spec's) — the shape cdc.DecodeDocument
+// normalizes.
 func SubmodelDoc(t *testing.T, submodelID string) bson.D {
 	t.Helper()
 
@@ -122,13 +121,13 @@ func SubmodelWithBEEDoc(t *testing.T, submodelID, observedIDShort, topic string)
 
 // SubmodelWithNestedBEEDoc builds a BaSyx-Java-shaped submodel document whose
 // only BasicEventElement is nested inside a SubmodelElementCollection's `value`
-// array — the shape the pre-#101 scanner missed (its aggregation unwound only
+// array — the shape an earlier scanner missed (its aggregation unwound only
 // top-level submodelElements). The BEE observes the top-level property
 // observedIDShort and publishes to topic; the wrapping SMC is named "Container".
 //
 // This mirrors the shape route.DiscoverFromSubmodel has always handled (via
 // sm.Descend); the scanner integration test uses it to prove the startup scan
-// now agrees (#101).
+// now agrees.
 func SubmodelWithNestedBEEDoc(t *testing.T, submodelID, observedIDShort, topic string) bson.D {
 	t.Helper()
 

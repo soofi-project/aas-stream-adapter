@@ -4,7 +4,7 @@
 // The adapter follows a 12-factor configuration model: every setting comes from
 // the process environment, with no config files. Load reads the environment
 // once at startup, applies defaults, validates enum values and required fields,
-// and returns a Config ready to drive the composition root (#48).
+// and returns a Config ready to drive the composition root.
 package config
 
 import (
@@ -56,7 +56,7 @@ const (
 )
 
 // Perspective selects what the bridge delivers per matched BasicEventElement
-// registration (EVENT_PERSPECTIVE, #115). Kept as its own type here so the
+// registration (EVENT_PERSPECTIVE). Kept as its own type here so the
 // route package does not depend on config; the wiring converts.
 type Perspective string
 
@@ -78,11 +78,11 @@ type PreImages string
 const (
 	// PreImagesOn (default): enable changeStreamPreAndPostImages, so
 	// update/replace changes are diffed against their pre-image into
-	// differential events (#86).
+	// differential events.
 	PreImagesOn PreImages = "on"
 	// PreImagesOff: disable changeStreamPreAndPostImages, degrading to
 	// whole-entity events and stopping the database writing a pre-image on
-	// every update. The write-path evaluation (#124) toggles this to attribute
+	// every update. The write-path evaluation toggles this to attribute
 	// the cost that capture imposes on the AAS service's own writes.
 	PreImagesOff PreImages = "off"
 )

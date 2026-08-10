@@ -31,7 +31,7 @@ limits, same dataset, same probe, same parameters. Mosquitto carries no
 resource limit — the limits overlay shapes `kafka`, and the broker was never the
 bottleneck in either run.
 
-Same constants as the write-path runs (#128) — the two evaluations share the
+Same constants as the write-path runs — the two evaluations share the
 overlays and the limits on purpose.
 
 ## Dataset
@@ -41,7 +41,7 @@ submodels**, idPrefix `urn:synthetic:writepath`, restored from the
 `synthetic.mongo.archive.gz` snapshot — the identical dataset and snapshot
 the write-path runs measured against. Seeded into an arm brought up with an
 empty seed directory (the committed `deploy/compose/aasx/` seed cannot start
-the Java stack, #135), adapter started only after the restore.
+the Java stack), adapter started only after the restore.
 
 Probe: element `OrderingProbe` (`xs:long`, created by the harness) on
 submodel `urn:synthetic:writepath:submodel:000000:00`.
@@ -51,16 +51,14 @@ submodel `urn:synthetic:writepath:submodel:000000:00`.
 Image `aas-stream-adapter:e39737e` — main at `6fc851f` plus the two bug
 fixes this run exposed, merged locally for the build:
 
-- `2494a2a` — kafka sink `BatchSize=1` (#147); without it every event cost
+- `2494a2a` — kafka sink `BatchSize=1`; without it every event cost
   ~2.1 s (kafka-go default batching) and the first attempt of this run
-  collapsed before the gate (see
-  `../../../docs/knowledge/findings/mongodb/kafka-go-batch-latenz.md`).
-- `2170153` — `fullDocument=whenAvailable` on the submodel/aas sources
-  (#146); the first attempt measured the UpdateLookup fetch-time race:
-  lost=98 / stale=98 of 100 at concurrency 1 (see
-  `../../../docs/knowledge/findings/mongodb/update-lookup-spaetes-post-image.md`).
+  collapsed before the gate.
+- `2170153` — `fullDocument=whenAvailable` on the submodel/aas sources;
+  the first attempt measured the UpdateLookup fetch-time race:
+  lost=98 / stale=98 of 100 at concurrency 1.
 
-Once #146/#147 are merged the measured state is main.
+Once both fixes are merged the measured state is main.
 
 The **same image tag** ran both transports — pinned via `ADAPTER_IMAGE_VERSION`
 rather than left to default to the branch HEAD. The two runs are meant to differ
@@ -86,7 +84,7 @@ Identical across both runs except for the transport and the topics it implies.
 - One run per configuration. The write-path warm-up finding (first sweep is
   JVM warm-up) does not transfer: the ordering metrics are defect counts,
   not latencies, and the sanity gate precedes the sweep.
-- The sanity gate settled the question #144 posed: after the two fixes it
+- The sanity gate settled the open question: after the two fixes it
   passes (both arms all-zero at concurrency 1); the pre-fix attempt is the
   evidence recorded in the two findings above.
 - Bring-up per the *ordering run* section of `../../compose/README.md`,
@@ -98,6 +96,4 @@ Identical across both runs except for the transport and the topics it implies.
   the adapter resume from the previous run's stream position.
 - MQTT delivered fewer events than commits in the two densest cells (486/500
   at 20 sessions, 455/500 at 50). That is QoS 0, not the publisher; the
-  rendered report and
-  `../../../docs/knowledge/findings/mongodb/basyx-java-mqtt-feature.md`
-  state how it bounds those cells' numbers.
+  rendered report states how it bounds those cells' numbers.

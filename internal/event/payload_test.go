@@ -304,7 +304,7 @@ func TestToIDTAPayload_DeepElementUsesFullPath(t *testing.T) {
 	}
 }
 
-// Synthesized Sm* events (observable-perspective translation, #115) carry only
+// Synthesized Sm* events (observable-perspective translation) carry only
 // the submodel ID; the mapper must not dereference the nil Submodel.
 func TestToIDTAPayload_SmEventNilSubmodelFallsBackToSubmodelID(t *testing.T) {
 	ev := &SubmodelEvent{

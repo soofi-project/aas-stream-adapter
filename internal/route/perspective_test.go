@@ -256,7 +256,7 @@ func TestTranslate_MissingPostImage_CountsAsAbsent(t *testing.T) {
 }
 
 // The translated event carries the registered observable's semantic ID from
-// the observed reference's referredSemanticId (#120) — including deleted
+// the observed reference's referredSemanticId — including deleted
 // lifecycles, where the registration is the only surviving source.
 func TestTranslate_ObservableSemanticID_FromRegistration(t *testing.T) {
 	reg := regObserving("P")

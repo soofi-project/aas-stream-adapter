@@ -2,7 +2,7 @@
 // decodes each received IDTAEventPayload (change type, entity type, id,
 // payload) and issues the matching BaSyx AAS REST call — the inverse of
 // event.ToIDTAPayload. It is driven by mirror.Run behind the Kafka/NATS IN
-// consumers (#79); wiring into cmd happens in #83.
+// consumers; wiring into cmd happens separately.
 package basyx
 
 import (

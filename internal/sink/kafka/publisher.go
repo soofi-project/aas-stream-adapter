@@ -142,7 +142,7 @@ func New(cfg Config) (*Publisher, error) {
 		// acknowledged — batching can never accumulate more than one message
 		// here. With the kafka-go defaults (BatchSize=100, BatchTimeout=1s)
 		// every single message would wait out the full batch timeout, costing
-		// ~1s of latency per event (#147). BatchSize=1 sends immediately.
+		// ~1s of latency per event. BatchSize=1 sends immediately.
 		BatchSize: 1,
 		// kafka-go defaults this to false, which leaves the event topic
 		// permanently unwritable if it wasn't pre-created (the checkpoint

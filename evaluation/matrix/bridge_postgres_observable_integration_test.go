@@ -12,12 +12,12 @@ import (
 
 // TestBridgePostgresObservable exercises EVENT_PERSPECTIVE=observable
 // end-to-end: bridge (cmd/bridge) + PostgreSQL (BaSyx Go) + NATS, with the
-// translation stage (internal/route/perspective.go, #115) live inside the real
+// translation stage (internal/route/perspective.go) live inside the real
 // process over a real WAL source.
 //
-// Story #114 (#115–#117, #119) is unit-tested down to all twelve cases of the
-// SPEC matrix, but until #111 no matrix cell ever ran the observable
-// perspective against real infrastructure — #110 left it out. This test closes
+// The observable perspective is unit-tested down to all twelve cases of the
+// SPEC matrix, but until this cell no matrix cell ever ran the observable
+// perspective against real infrastructure. This test closes
 // that gap. It is deliberately a SUBSET, not a second full catalogue: the
 // case matrix is pinned on the unit level, so what is worth paying container
 // time for is the evidence that the stage is reached at all, with the paths

@@ -19,7 +19,7 @@ import (
 // The importer is the OUT adapter's pipeline run in reverse: the broker is the
 // source, the target AAS environment is the sink, and the checkpoint store
 // lives in the source broker (the importer's only broker connection) so the
-// pod stays stateless. Idempotent apply (#81) and echo suppression (#82) live
+// pod stays stateless. Idempotent apply and echo suppression live
 // in the apply client; the pipeline itself is the unchanged mirror.Run.
 //
 // It returns the first construction or pipeline error so main can exit

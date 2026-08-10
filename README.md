@@ -239,8 +239,8 @@ go test -tags=integration ./...
 What they cover: the MongoDB change-stream → Kafka publish → Kafka checkpoint
 path end-to-end (`cmd/adapter`), crash/resume via a round-tripped resume token,
 and the compacted checkpoint topic round-trip (`internal/sink/kafka`). The NATS
-path is present but skipped until the NATS publisher (#20) and checkpoint store
-(#50) land.
+path is present but skipped until the NATS publisher and checkpoint store
+land.
 
 > **Rancher Desktop / WSL:** if the Testcontainers *Ryuk* reaper fails to start
 > (`"Started" matched 0 times`), set `TESTCONTAINERS_RYUK_DISABLED=true`. The

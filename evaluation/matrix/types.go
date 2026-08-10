@@ -2,8 +2,7 @@
 package matrix
 
 // RegistrationLevel identifies which of the five BasicEventElement
-// registration positions (R1-R5) a RegistrationExpectation describes. See
-// docs/superpowers/specs/2026-07-14-matrix-integration-tests-design.md §4.
+// registration positions (R1-R5) a RegistrationExpectation describes.
 type RegistrationLevel string
 
 const (
@@ -45,7 +44,7 @@ const (
 )
 
 // ScenarioIDs are the concrete identifiers a scenario run uses. Callers in
-// #108-#111 generate fresh values per attempt; uniqueness and warmup are
+// The matrix cells generate fresh values per attempt; uniqueness and warmup are
 // their concern, not the scenario table's.
 type ScenarioIDs struct {
 	ShellID     string

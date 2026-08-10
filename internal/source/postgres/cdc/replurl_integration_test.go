@@ -24,7 +24,7 @@ import (
 // connection, while the configured DSN still serves ordinary queries — the two
 // protocols are mutually exclusive on a single connection, which is why the old
 // `replURI = cfg.URI` fallback could never have worked and the postgres adapter
-// was not deployable from the environment at all (#125).
+// was not deployable from the environment at all.
 func TestReplicationURI_DerivedDSNDrivesBothProtocols(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()

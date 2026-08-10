@@ -6,8 +6,7 @@ import (
 )
 
 // basyxSMEUpdated is the shape BaSyx Java's *Kafka* repository feature
-// publishes, verified live during the write-path bring-up (see
-// docs/knowledge/findings/mongodb/basyx-java-kafka-feature.md). The MQTT
+// publishes, verified live during the write-path bring-up. The MQTT
 // feature publishes something else entirely — see basyxMQTTElementUpdated.
 const basyxSMEUpdated = `{
   "type": "SME_UPDATED",

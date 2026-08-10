@@ -45,8 +45,7 @@ func TestProbeValueFromDocument_ReadsADriverDecodedPostImage(t *testing.T) {
 
 // mongoSubmodelDoc is the shape BaSyx Java persists through Spring Data: the
 // Java class image, not AAS JSON — no modelType, a _class type hint on every
-// level, and the AAS id in _id. See
-// docs/knowledge/findings/mongodb/serialisierung-grundstruktur.md.
+// level, and the AAS id in _id.
 var mongoSubmodelDoc = map[string]any{
 	"_id":     "urn:submodel:probe",
 	"idShort": "ProbeSubmodel",

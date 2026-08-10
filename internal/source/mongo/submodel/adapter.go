@@ -13,7 +13,7 @@
 // each change event to an event.SubmodelEvent, and emits it on a channel
 // together with the MongoDB resume token as the StreamItem.Checkpoint.
 //
-// Lifecycle mapping (see task #57):
+// Lifecycle mapping:
 //
 //   - insert  → SmCreated
 //   - delete  → SmDeleted
@@ -23,12 +23,11 @@
 //
 // SubmodelElement-level differential events (SME_CREATED / SME_UPDATED /
 // SME_DELETED) are expanded from update/replace changes via change-stream
-// pre-image diffing (#86): New enables changeStreamPreAndPostImages on the
+// pre-image diffing: New enables changeStreamPreAndPostImages on the
 // collection (best-effort) and Start opens the stream with
 // fullDocumentBeforeChange, so pre and post document arrive in one event and
 // are diffed per top-level element. Without a pre-image the adapter falls
-// back to whole-entity SmUpdated events. See
-// docs/knowledge/findings/mongodb/differentielle-events-preimage.md.
+// back to whole-entity SmUpdated events.
 package submodel
 
 import (
@@ -67,8 +66,8 @@ type Config struct {
 	// Logger receives warnings for change-stream events that could not be
 	// decoded or mapped. Defaults to slog.Default() when nil.
 	Logger *slog.Logger
-	// WholeEntityEvents disables the pre-image based differential expansion
-	// (#86): the adapter emits only whole-entity SmCreated / SmUpdated /
+	// WholeEntityEvents disables the pre-image based differential expansion:
+	// the adapter emits only whole-entity SmCreated / SmUpdated /
 	// SmDeleted and does not enable pre-images on the collection. Consumers
 	// that need the full document on every change — e.g. the bridge's index
 	// maintainer, which re-extracts BasicEventElement registrations from the
@@ -82,8 +81,8 @@ type Config struct {
 	// DisablePreImages turns changeStreamPreAndPostImages off on the
 	// collection, degrading to whole-entity SmUpdated events. Distinct from
 	// WholeEntityEvents on purpose: that one is the bridge's index-maintainer
-	// requirement (#86) and only declines pre-images for itself, whereas this
-	// is the write-path evaluation's knob (#124) and must actually stop the
+	// requirement and only declines pre-images for itself, whereas this
+	// is the write-path evaluation's knob and must actually stop the
 	// database paying the pre-image write cost — see cdc.DisablePreImages for
 	// why "don't enable" is not the same as "off". Do not merge the two: a
 	// bridge maintainer that disabled pre-images would break its own sibling.
@@ -102,7 +101,7 @@ type Adapter struct {
 	// preImages records whether this source actually enabled
 	// changeStreamPreAndPostImages on the collection: only then do update
 	// events carry a post-image recorded for the commit, which is what
-	// fullDocument=whenAvailable returns (#146).
+	// fullDocument=whenAvailable returns.
 	preImages bool
 }
 
@@ -139,12 +138,12 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 
 	db := client.Database(cfg.DatabaseName)
 	// Three-way, and the middle case is the subtle one. Best-effort either way:
-	// pre-images only decide differential vs whole-entity events (#86).
+	// pre-images only decide differential vs whole-entity events.
 	//
 	// preImages records whether this source left the collection with
 	// changeStreamPreAndPostImages enabled, which is exactly the condition
 	// under which update events carry a recorded post-image and
-	// fullDocument=whenAvailable may be used (#146). When this source does not
+	// fullDocument=whenAvailable may be used. When this source does not
 	// enable pre-images, whenAvailable would deliver an empty fullDocument and
 	// the mapping would drop the event, so those configurations keep the
 	// fetch-time UpdateLookup.
@@ -152,7 +151,7 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	switch {
 	case cfg.DisablePreImages:
 		// Actively clear the persistent option, so a previous run cannot leave
-		// the pre-image write cost being paid behind our back (#134).
+		// the pre-image write cost being paid behind our back.
 		if err := cdc.DisablePreImages(ctx, db, cfg.CollectionName); err != nil {
 			logger.Warn("mongo/submodel: could not disable change-stream pre-images; they may still be captured", "error", err)
 		}
@@ -160,7 +159,7 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 		// Neither enable nor disable: this source does not want pre-images, but
 		// the bridge runs a whole-entity maintainer source alongside a
 		// differential pipeline source on the *same* collection, and disabling
-		// here would switch them off underneath that sibling (#86).
+		// here would switch them off underneath that sibling.
 	default:
 		if err := cdc.EnablePreImages(ctx, db, cfg.CollectionName); err != nil {
 			logger.Warn("mongo/submodel: could not enable change-stream pre-images; differential SME events disabled", "error", err)
@@ -197,7 +196,7 @@ func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mir
 	// WhenAvailable delivers the post-image recorded for the commit — exact
 	// per-commit fidelity no matter when the adapter fetches the event, unlike
 	// UpdateLookup, which resolves the document at fetch time and so trails
-	// the write flow (#146). But a recorded image only exists where this
+	// the write flow. But a recorded image only exists where this
 	// source enabled changeStreamPreAndPostImages: without one, whenAvailable
 	// returns an empty fullDocument (there is no lookup fallback), and the
 	// mapping would drop the event outright. Configurations without pre-images
@@ -209,7 +208,7 @@ func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mir
 	opts := options.ChangeStream().
 		SetFullDocument(fullDocument).
 		// WhenAvailable (not Required): events without a pre-image degrade to
-		// whole-entity SmUpdated instead of erroring the stream (#86).
+		// whole-entity SmUpdated instead of erroring the stream.
 		SetFullDocumentBeforeChange(options.WhenAvailable)
 	if len(from) > 0 {
 		var tok any
@@ -295,7 +294,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 
 		// A change that maps to zero events gets a checkpoint-only item so the
 		// durable checkpoint advances even when there is nothing to publish
-		// (no-op diff, drop/invalidate, etc. — #129).
+		// (no-op diff, drop/invalidate, etc.).
 		if len(events) == 0 {
 			item := mirror.StreamItem{
 				Checkpoint:     mirror.Checkpoint(resumeToken),
@@ -316,7 +315,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 		// two items would resume past the change and drop the remaining
 		// events. Non-final items carry the previous token instead, so a
 		// crash mid-expansion re-emits the whole change on resume
-		// (at-least-once, #86; same pattern as the postgres adapter).
+		// (at-least-once; same pattern as the postgres adapter).
 		for i, ev := range events {
 			cp := mirror.Checkpoint(resumeToken)
 			if i < len(events)-1 {

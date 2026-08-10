@@ -199,8 +199,7 @@ func TestPostgresSubmodel_WholeEntityMode_SmUpdated(t *testing.T) {
 	}
 
 	// A detail-table-only write: BaSyx Go never bumps the submodel row for an
-	// element-only write (see docs/knowledge/findings/postgresql/
-	// element-aenderungen-root-row.md), so this exercises handleElementChanges
+	// element-only write, so this exercises handleElementChanges
 	// -> buildWholeEntityEvents, not handleTransaction's submodel-row branch.
 	if _, err := pool.Exec(ctx, `UPDATE property_element SET value_num = 99 WHERE id = 5`); err != nil {
 		t.Fatalf("update property_element: %v", err)
