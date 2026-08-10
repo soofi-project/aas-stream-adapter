@@ -158,12 +158,12 @@ func TestMongoPreImageToggle(t *testing.T) {
 				}
 				t.Cleanup(func() { _ = a.Close() })
 
-			if got := preImagesEnabled(ctx, t, client.Database(db), "submodel-repo"); got != tc.want {
-				t.Errorf("changeStreamPreAndPostImages enabled = %v, want %v", got, tc.want)
-			}
-		})
-	}
-})
+				if got := preImagesEnabled(ctx, t, client.Database(db), "submodel-repo"); got != tc.want {
+					t.Errorf("changeStreamPreAndPostImages enabled = %v, want %v", got, tc.want)
+				}
+			})
+		}
+	})
 
 	// fullDocument mode regression (#146): an update must still produce an event
 	// in every pre-image configuration. whenAvailable returns an empty

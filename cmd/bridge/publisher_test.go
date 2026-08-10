@@ -17,9 +17,9 @@ type fakeTopicPublisher struct {
 	published []string
 }
 
-func (f *fakeTopicPublisher) Name() string                                  { return "fake" }
-func (f *fakeTopicPublisher) Publish(context.Context, event.Event) error    { return nil }
-func (f *fakeTopicPublisher) Close() error                                  { return nil }
+func (f *fakeTopicPublisher) Name() string                               { return "fake" }
+func (f *fakeTopicPublisher) Publish(context.Context, event.Event) error { return nil }
+func (f *fakeTopicPublisher) Close() error                               { return nil }
 func (f *fakeTopicPublisher) PublishTo(_ context.Context, topic string, _ event.Event) error {
 	f.published = append(f.published, topic)
 	return nil

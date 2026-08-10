@@ -304,11 +304,11 @@ type blobEnvelope struct {
 	Source               map[string]any `json:"source,omitempty"`
 	SourceSemanticID     string         `json:"sourceSemanticId,omitempty"`
 	ObservableReference  map[string]any `json:"observableReference"`
-	ObservableSemanticID string     `json:"observableSemanticId,omitempty"`
-	Topic                string     `json:"topic,omitempty"`
-	SubjectID            string     `json:"subjectId,omitempty"`
-	Timestamp            time.Time  `json:"timestamp"`
-	Payload              *blobField `json:"payload,omitempty"`
+	ObservableSemanticID string         `json:"observableSemanticId,omitempty"`
+	Topic                string         `json:"topic,omitempty"`
+	SubjectID            string         `json:"subjectId,omitempty"`
+	Timestamp            time.Time      `json:"timestamp"`
+	Payload              *blobField     `json:"payload,omitempty"`
 }
 
 type blobField struct {

@@ -254,11 +254,11 @@ func (p *outPipeline) stop() {
 
 // inPipeline is the IN path: Kafka consumer → BaSyx applier.
 type inPipeline struct {
-	source *kafkasource.Consumer
+	source  *kafkasource.Consumer
 	applier *basyx.Applier
-	store  *kafka.CheckpointStore
-	cancel context.CancelFunc
-	errCh  chan error
+	store   *kafka.CheckpointStore
+	cancel  context.CancelFunc
+	errCh   chan error
 }
 
 // startInPipeline boots the IN pipeline: Kafka event topic → BaSyx apply
@@ -547,9 +547,9 @@ func TestRoundtripEvaluationHarness(t *testing.T) {
 			t.Fatalf("create shell %d: %v", i, err)
 		}
 		measurements[i] = measurement{
-			id:        id,
-			createdAt: time.Now(),
-			seq:       i,
+			id:         id,
+			createdAt:  time.Now(),
+			seq:        i,
 			arrivalIdx: -1,
 		}
 	}

@@ -93,12 +93,12 @@ func (s *postgresScanner) Close() {
 // scanRow is the intermediate result of the SQL query before conversion to
 // scanner.DiscoveredEventElement.
 type scanRow struct {
-	SMEID           int64
-	SubmodelID      string
-	MessageTopic    *string
-	MessageBroker   *string
-	Observed        *string
-	IDShortPath     *string
+	SMEID         int64
+	SubmodelID    string
+	MessageTopic  *string
+	MessageBroker *string
+	Observed      *string
+	IDShortPath   *string
 }
 
 // Scan implements scanner.BasicEventElementScanner.

@@ -20,8 +20,8 @@ func TestProcessorBeginCommitNoChanges(t *testing.T) {
 	}
 
 	group = p.Process(&pglogrepl.CommitMessage{
-		CommitLSN:        0x200,
-		CommitTime:       time.Now(),
+		CommitLSN:         0x200,
+		CommitTime:        time.Now(),
 		TransactionEndLSN: 0x200,
 	})
 	if group == nil {

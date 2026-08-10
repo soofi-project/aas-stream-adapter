@@ -82,7 +82,7 @@ func TestHandleDeleteUnderFull(t *testing.T) {
 		Type:  cdc.Delete,
 		Table: "submodel",
 		Columns: map[string][]byte{
-			"id":                   []byte("42"),
+			"id":                  []byte("42"),
 			"submodel_identifier": []byte("https://example.com/sm/1"),
 		},
 	}

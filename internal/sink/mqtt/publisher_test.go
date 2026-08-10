@@ -76,10 +76,10 @@ func (f *fakePublisher) Publish(topic string, qos byte, retained bool, payload a
 
 func testPublisher(pub mqttPublisher, enc encoder, qos byte) *Publisher {
 	return &Publisher{
-		pub:    pub,
-		topic:  "aas/events",
-		qos:    qos,
-		enc:    enc,
+		pub:   pub,
+		topic: "aas/events",
+		qos:   qos,
+		enc:   enc,
 		sem: event.ChangeTypeSemantics{
 			Created: event.IRIChangeTypeCreated,
 			Updated: event.IRIChangeTypeUpdated,
@@ -315,7 +315,7 @@ func TestLoadQoS(t *testing.T) {
 		err  bool
 	}{
 		{"", DefaultQoS, false}, // unset → default
-		{"0", 0, false},          // QoS 0 must round-trip (fire-and-forget)
+		{"0", 0, false},         // QoS 0 must round-trip (fire-and-forget)
 		{"1", 1, false},
 		{"2", 2, false},
 		{"  2  ", 2, false}, // surrounding whitespace trimmed

@@ -937,4 +937,3 @@ func countNATSMessages(url, subject string) (uint64, error) {
 	}
 	return info.State.Msgs, nil
 }
-

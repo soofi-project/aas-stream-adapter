@@ -134,7 +134,7 @@ func TestBridgeRoutesSubscribedChanges(t *testing.T) {
 		topicA         = "bee.itest.a"
 		// MQTT-style slash topic: model authors write these in the wild; the
 		// routed stream name must be sanitized (routedStreamName).
-		topicC = "factory/line1/pressure"
+		topicC         = "factory/line1/pressure"
 		defaultSubject = "bridge-events-itest"
 	)
 

@@ -54,9 +54,9 @@ func StartBasyxEnvironment(ctx context.Context, t *testing.T, nw *testcontainers
 		testcontainers.WithExposedPorts(basyxPort),
 		network.WithNetwork([]string{"basyx"}, nw),
 		testcontainers.WithEnv(map[string]string{
-			"BASYX_BACKEND":                 "MongoDB",
-			"SPRING_DATA_MONGODB_URI":       InternalMongoURI,
-			"SPRING_DATA_MONGODB_DATABASE":  BasyxDatabase,
+			"BASYX_BACKEND":                "MongoDB",
+			"SPRING_DATA_MONGODB_URI":      InternalMongoURI,
+			"SPRING_DATA_MONGODB_DATABASE": BasyxDatabase,
 		}),
 		testcontainers.WithWaitStrategy(
 			wait.ForHTTP("/shells").

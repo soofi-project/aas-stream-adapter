@@ -69,11 +69,11 @@ type basyxEntityCase struct {
 func basyxEntityCases() []basyxEntityCase {
 	return []basyxEntityCase{
 		{
-			name:      "aas",
-			collName:   itest.BasyxAASCollection,
-			restPath:  "/shells",
-			entityID:  "https://example.com/aas/basyx-contract-aas",
-			body:      aasBody,
+			name:     "aas",
+			collName: itest.BasyxAASCollection,
+			restPath: "/shells",
+			entityID: "https://example.com/aas/basyx-contract-aas",
+			body:     aasBody,
 			newSource: func(ctx context.Context, mongoURI string) (closableSource, error) {
 				return aas.New(ctx, aas.Config{
 					URI:            mongoURI,
@@ -83,11 +83,11 @@ func basyxEntityCases() []basyxEntityCase {
 			},
 		},
 		{
-			name:      "submodel",
-			collName:   itest.BasyxSubmodelCollection,
-			restPath:  "/submodels",
-			entityID:  "https://example.com/sm/basyx-contract-sm",
-			body:      submodelBody,
+			name:     "submodel",
+			collName: itest.BasyxSubmodelCollection,
+			restPath: "/submodels",
+			entityID: "https://example.com/sm/basyx-contract-sm",
+			body:     submodelBody,
 			newSource: func(ctx context.Context, mongoURI string) (closableSource, error) {
 				// BaSyx aas-environment persists submodels into "submodel-repo",
 				// not the submodel adapter's "submodel-service" default, so the
@@ -100,11 +100,11 @@ func basyxEntityCases() []basyxEntityCase {
 			},
 		},
 		{
-			name:      "conceptdescription",
-			collName:   itest.BasyxConceptDescriptionCollection,
-			restPath:  "/concept-descriptions",
-			entityID:  "https://example.com/cd/basyx-contract-cd",
-			body:      cdBody,
+			name:     "conceptdescription",
+			collName: itest.BasyxConceptDescriptionCollection,
+			restPath: "/concept-descriptions",
+			entityID: "https://example.com/cd/basyx-contract-cd",
+			body:     cdBody,
 			newSource: func(ctx context.Context, mongoURI string) (closableSource, error) {
 				return conceptdescription.New(ctx, conceptdescription.Config{
 					URI:            mongoURI,

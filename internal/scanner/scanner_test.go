@@ -49,11 +49,11 @@ func TestDiscoveredEventElement_Construction(t *testing.T) {
 	obsSemID := "https://example.com/semantic/observable"
 
 	d := DiscoveredEventElement{
-		SubmodelID:          "http://example.com/submodel/1",
-		ObservedIDShortPath: "SMC_1.Property_1",
-		ObservedSemanticID:  &semID,
-		MessageTopic:        "aas/events",
-		MessageBroker:       "http://broker.example.com",
+		SubmodelID:           "http://example.com/submodel/1",
+		ObservedIDShortPath:  "SMC_1.Property_1",
+		ObservedSemanticID:   &semID,
+		MessageTopic:         "aas/events",
+		MessageBroker:        "http://broker.example.com",
 		ObservableSemanticID: &obsSemID,
 	}
 

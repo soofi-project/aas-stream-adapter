@@ -43,9 +43,9 @@ type submodelRow struct {
 	// path fails more quietly than the element one — handleInsert/handleUpdate
 	// catch a readFullSubmodel error and emit an id-only stub — so a plain
 	// string here strips the content out of every event instead of crashing.
-	IDShort  *string
-	Category *string
-	Kind     *int
+	IDShort                          *string
+	Category                         *string
+	Kind                             *int
 	DescriptionPayload               *string
 	DisplayNamePayload               *string
 	AdministrativeInformationPayload *string
