@@ -20,7 +20,11 @@ imports `internal/*` packages from the root module.
 
 - `matrix/` — shared test-matrix harness, per-cell scenarios, and the
   sink smoke tests (#107–#112)
-- `baseline/` — dual-write baseline services for direct comparison (#69, #70)
+- `ordering/` — dual-write vs. CDC event ordering and fidelity, measured
+  against BaSyx Java's own repository eventing
+- `writepath/` — client-observed AAS REST write latency across the compose arms
+- `baseline/` — dual-write baseline service for PostgreSQL / BaSyx Go, which
+  ships no eventing to measure against
 - `benchmark/` — payload encoding size/throughput benchmark (#73)
 - `docs/` — paper-input writeups, e.g. the edge-case catalogue (#113)
 - `compose/` — docker-compose overlays for evaluation runs, layered on top

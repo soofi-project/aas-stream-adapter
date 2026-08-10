@@ -1,0 +1,49 @@
+# Ordering evaluation — MQTT. Same design as the Kafka overlay; see its header
+# for why both arms run in one stack and why only one BaSyx feature is enabled.
+#
+# The MQTT run exists because the defect under test is a timing defect, and the
+# timing of a publish is not the same on MQTT as on Kafka. Repeating the run per
+# transport keeps the finding from resting on one broker's behaviour.
+#
+# UNVERIFIED, and a bring-up gate rather than an assumption: the Kafka feature's
+# topic and payload were confirmed live during the write-path bring-up, the MQTT
+# feature's were not. Two things must be observed before a run counts:
+#
+#   1. which topic BaSyx publishes element updates on. The harness defaults to
+#      the wildcard `sm-repository/#`; confirm with
+#      `mosquitto_sub -h localhost -t '#' -v` (or the mqttui at :8088) while
+#      PATCHing an element, then pin it via ORDERING_BASYX_TOPIC.
+#   2. that the payload is the same SM_*/SME_* JSON the Kafka feature emits.
+#      extract.go reads `smElementPath` and `smElement.value`; a different
+#      shape makes the harness abort with a decode error rather than quietly
+#      score zero — but it has to be seen once.
+#
+# Layer on top of:
+#
+#   -f deploy/compose/docker-compose.yml
+#   -f deploy/compose/docker-compose.adapter.mongo-mqtt.yml
+#   -f evaluation/compose/docker-compose.writepath.limits.yml
+#   -f evaluation/compose/docker-compose.writepath.preimage-retention.yml
+#   -f evaluation/compose/docker-compose.writepath.mongo-adapter.yml
+#   -f evaluation/compose/docker-compose.writepath.mongo-c2b.yml
+#   -f evaluation/compose/docker-compose.ordering.mqtt.yml
+#
+# and select `--profile aas-java-mongo --profile mqtt`.
+
+name: aas-stream-adapter
+
+services:
+
+  aas-environment:
+    environment:
+      BASYX_SUBMODELREPOSITORY_FEATURE_MQTT_ENABLED: "true"
+      MQTT_CLIENTID: aas-environment-ordering
+      MQTT_HOSTNAME: mqtt
+      MQTT_PORT: "1883"
+    depends_on:
+      mqtt:
+        condition: service_healthy
+
+  adapter-submodel:
+    environment:
+      SINK_TOPIC: ordering-adapter
