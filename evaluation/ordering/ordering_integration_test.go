@@ -80,7 +80,10 @@ func TestOrderingRun(t *testing.T) {
 	// the recorders' end-offset seek, where they would score as "unexpected"
 	// in the gate although they belong to the setup. Wait for the streams to
 	// go quiet and discard whatever arrived, so the gate scores only its own
-	// writes.
+	// writes. The quiet window also separates this run from a killed previous
+	// one: a straggler from an earlier run that arrives inside the window is
+	// discarded here rather than scored, so a dirty broker must be ruled out
+	// by the between-run teardown, not by this drain.
 	waitQuiet(t, cfg, cursor)
 	strayTruth, strayArms := cursor.take()
 	strayEvents := 0
@@ -105,16 +108,19 @@ func TestOrderingRun(t *testing.T) {
 			// For the in-request publisher there is genuinely no race at one
 			// session, so anything non-zero is a harness fault. For the CDC
 			// arm the per-commit fidelity rests on the recorded post-image
-			// (fullDocument=whenAvailable over enabled pre/post-images); if
-			// that recording is missing or disabled the arm degrades to the
-			// fetch-time lookup, which resolves when the adapter gets to the
-			// event — after the next commit even under sequential writes.
-			// Either way the sweep is not interpretable until it is settled,
-			// so the run stops here and says which arm it was.
+			// (fullDocument=whenAvailable over enabled pre/post-images). Two
+			// ways that can still fail at one session: pre/post-images are not
+			// enabled on the collection — the adapter then keeps the
+			// fetch-time UpdateLookup, which resolves when it gets to the
+			// event, after the next commit even under sequential writes — or a
+			// recorded image is missing, which drops the event and scores as
+			// loss. Either way the sweep is not interpretable until it is
+			// settled, so the run stops here and says which arm it was.
 			t.Fatalf("sanity gate failed: arm %q reported %+v at concurrency 1. "+
-				"For %q this is a harness fault; for %q it may instead be the post-image "+
-				"degrading to the fetch-time lookup (recorded image missing or pre/post-images "+
-				"disabled; see doc.go). Settle which before reading any sweep number",
+				"For %q this is a harness fault; for %q it may instead be the fetch-time "+
+				"UpdateLookup fallback (pre/post-images not enabled) resolving past the commit, "+
+				"or a missing recorded image dropping events (see doc.go). "+
+				"Settle which before reading any sweep number",
 				arm.Arm, arm.Defects, ArmBasyx, ArmAdapter)
 		}
 	}
