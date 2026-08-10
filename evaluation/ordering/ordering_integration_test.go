@@ -79,11 +79,23 @@ func TestOrderingRun(t *testing.T) {
 	// which is why this runs before the sweep and aborts it.
 	result.Gate = runCell(t, cfg, writer, cursor, 1, cfg.GateOps)
 	logCell(t, "gate", result.Gate)
-	assertCellSound(t, result.Gate)
+	assertCellSound(t, result.Gate, cursor)
 	for _, arm := range result.Gate.Arms {
 		if !arm.Defects.Clean() {
-			t.Fatalf("sanity gate failed: arm %q reported %+v at concurrency 1 — "+
-				"the measurement is defective, not the publisher", arm.Arm, arm.Defects)
+			// Two readings, and they are not equally likely for the two arms.
+			// For the in-request publisher there is genuinely no race at one
+			// session, so anything non-zero is a harness fault. For the CDC
+			// arm the UpdateLookup post-image is resolved when the adapter
+			// gets to the event, which even with sequential writes can be
+			// after the next commit — a real property of that arm rather than
+			// a harness fault. Either way the sweep is not interpretable
+			// until it is settled, so the run stops here and says which arm
+			// it was.
+			t.Fatalf("sanity gate failed: arm %q reported %+v at concurrency 1. "+
+				"For %q this is a harness fault; for %q it may instead be the UpdateLookup "+
+				"post-image resolving past the commit it belongs to (see doc.go). "+
+				"Settle which before reading any sweep number",
+				arm.Arm, arm.Defects, ArmBasyx, ArmAdapter)
 		}
 	}
 	t.Log("sanity gate passed: both arms clean at concurrency 1")
@@ -91,7 +103,7 @@ func TestOrderingRun(t *testing.T) {
 	for _, n := range cfg.Concurrency {
 		cell := runCell(t, cfg, writer, cursor, n, cfg.Ops)
 		logCell(t, fmt.Sprintf("N=%d", n), cell)
-		assertCellSound(t, cell)
+		assertCellSound(t, cell, cursor)
 		result.Cells = append(result.Cells, cell)
 	}
 
@@ -247,10 +259,24 @@ func waitQuiet(t *testing.T, cfg Config, cur *cursor) {
 }
 
 // assertCellSound fails the run on conditions that void the numbers rather
-// than being a finding: a broken recorder, a broken ground truth, or a foreign
-// writer on the probe element.
-func assertCellSound(t *testing.T, cell CellResult) {
+// than being a finding.
+//
+// Every check here separates a broken measurement from a publisher defect,
+// because the two look alike in the output: a recorder that died reports the
+// same near-total loss that a catastrophically broken publisher would. Silence
+// on any of these would turn a harness failure into a paper claim.
+func assertCellSound(t *testing.T, cell CellResult, cur *cursor) {
 	t.Helper()
+	if err := cur.truth.Err(); err != nil {
+		t.Fatalf("N=%d: the ground-truth reader failed — the run has no yardstick: %v",
+			cell.Concurrency, err)
+	}
+	for _, a := range cur.arms {
+		if err := a.recorder.Err(); err != nil {
+			t.Fatalf("N=%d: the %s recorder failed — its events were not observed, they were not lost: %v",
+				cell.Concurrency, a.arm, err)
+		}
+	}
 	if cell.ForeignCommits > 0 {
 		t.Fatalf("N=%d: %d commits on the probe element came from outside this run — "+
 			"the measurement is not isolated", cell.Concurrency, cell.ForeignCommits)
@@ -258,6 +284,22 @@ func assertCellSound(t *testing.T, cell CellResult) {
 	if cell.TruthEvents == 0 {
 		t.Fatalf("N=%d: the change stream recorded no commit for the probe element — "+
 			"check ORDERING_MONGO_DB/ORDERING_MONGO_COLLECTION", cell.Concurrency)
+	}
+	for _, arm := range cell.Arms {
+		// Total silence from an arm is a wiring failure, not a finding: the
+		// wrong topic, or a payload shape the extractor does not recognise
+		// (see the MQTT caveat in ../compose/README.md). Scored, it would read
+		// as a publisher that lost every single event.
+		if arm.Defects.ObservedEvents == 0 {
+			t.Fatalf("N=%d: arm %q scored no event at all on %q (%d messages skipped as not about the probe "+
+				"element) — wrong topic or an unrecognised payload shape, not a publisher defect",
+				cell.Concurrency, arm.Arm, arm.Topic, arm.Skipped)
+		}
+		if arm.Defects.Unexpected > 0 {
+			t.Fatalf("N=%d: arm %q carried %d events with values this run never committed — "+
+				"a foreign publisher or a topic still holding an earlier run's messages",
+				cell.Concurrency, arm.Arm, arm.Defects.Unexpected)
+		}
 	}
 }
 

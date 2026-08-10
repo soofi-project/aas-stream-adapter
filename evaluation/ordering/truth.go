@@ -151,7 +151,11 @@ func (t *Truth) consume(ctx context.Context) {
 	defer close(t.done)
 	for t.stream.Next(ctx) {
 		var ev struct {
-			FullDocument map[string]any `bson:"fullDocument"`
+			// bson.D, not map[string]any: the driver decodes embedded
+			// documents and arrays into bson.D/bson.A, which
+			// probeValueFromDocument normalises. Decoding straight into a map
+			// would only push the same problem one level down.
+			FullDocument bson.D `bson:"fullDocument"`
 		}
 		if err := t.stream.Decode(&ev); err != nil {
 			t.fail(fmt.Errorf("ordering: decode change event: %w", err))
@@ -215,9 +219,59 @@ func (t *Truth) Close(ctx context.Context) error {
 }
 
 // probeValueFromDocument reads the probe element's value out of a submodel
-// document. The stored shape is Spring Data's Java class image rather than AAS
-// JSON, but the element list and the idShort/value fields are the same, so the
-// IDTA payload reader applies unchanged.
-func probeValueFromDocument(doc map[string]any, elementPath string) (int64, bool, error) {
-	return extractIDTA(map[string]any{"payload": doc}, elementPath)
+// post-image. The stored shape is Spring Data's Java class image rather than
+// AAS JSON, but the element list and the idShort/value fields are the same, so
+// the IDTA payload reader applies once the BSON types are normalised.
+func probeValueFromDocument(doc any, elementPath string) (int64, bool, error) {
+	normalised, _ := normalizeBSON(doc).(map[string]any)
+	if normalised == nil {
+		return 0, false, fmt.Errorf("ordering: post-image is %T, not a document", doc)
+	}
+	return extractIDTA(map[string]any{"payload": normalised}, elementPath)
+}
+
+// normalizeBSON rewrites the driver's BSON types into the plain Go types the
+// payload readers work in.
+//
+// Not cosmetic: decoding a fullDocument into an `any` gives bson.D for embedded
+// documents and bson.A for arrays, and both are *defined* types, so
+// `v.([]any)` and `v.(map[string]any)` fail on them. Without this the reader
+// would find no element in any real commit and the ground truth would come back
+// empty — a failure that looks like a misconfigured collection rather than a
+// decoding bug.
+func normalizeBSON(v any) any {
+	switch t := v.(type) {
+	case bson.D:
+		m := make(map[string]any, len(t))
+		for _, e := range t {
+			m[e.Key] = normalizeBSON(e.Value)
+		}
+		return m
+	case bson.M:
+		m := make(map[string]any, len(t))
+		for k, val := range t {
+			m[k] = normalizeBSON(val)
+		}
+		return m
+	case map[string]any:
+		m := make(map[string]any, len(t))
+		for k, val := range t {
+			m[k] = normalizeBSON(val)
+		}
+		return m
+	case bson.A:
+		a := make([]any, len(t))
+		for i, e := range t {
+			a[i] = normalizeBSON(e)
+		}
+		return a
+	case []any:
+		a := make([]any, len(t))
+		for i, e := range t {
+			a[i] = normalizeBSON(e)
+		}
+		return a
+	default:
+		return v
+	}
 }

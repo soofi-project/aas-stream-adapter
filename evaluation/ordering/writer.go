@@ -72,9 +72,16 @@ func NewWriter(api patcher, submodelID, elementPath string) *Writer {
 }
 
 // Run drives ops writes spread over the given number of concurrent sessions
-// and returns the values it issued. The first PATCH error aborts the phase and
-// is returned: a partially failed phase would show up as event loss and be
-// indistinguishable from the defect being measured.
+// and returns the values it issued.
+//
+// A PATCH error ends the session that hit it — the other sessions run to
+// completion, because stopping them mid-flight would leave the brokers with a
+// half-drained load — and Run then returns the error with no result at all. A
+// partially failed phase must not be scored: its missing writes would appear
+// as event loss and be indistinguishable from the defect being measured.
+//
+// Not safe for concurrent use: consecutive phases must see the session
+// counter advance in order.
 func (w *Writer) Run(sessions, ops int) (PhaseResult, error) {
 	if sessions < 1 {
 		return PhaseResult{}, fmt.Errorf("ordering: write phase needs at least one session, got %d", sessions)
