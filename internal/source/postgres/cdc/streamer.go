@@ -428,4 +428,3 @@ func (s *WalStreamer) Close() {
 		}
 	})
 }
-

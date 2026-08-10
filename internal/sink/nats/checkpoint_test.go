@@ -48,12 +48,12 @@ func (f *fakeKVStore) Put(_ context.Context, key string, value []byte) (uint64, 
 // fakeKVEntry implements jetstream.KeyValueEntry for unit tests.
 type fakeKVEntry struct{ val []byte }
 
-func (e *fakeKVEntry) Value() []byte      { return e.val }
-func (e *fakeKVEntry) Bucket() string     { return "fake" }
-func (e *fakeKVEntry) Key() string        { return "" }
-func (e *fakeKVEntry) Revision() uint64   { return 0 }
-func (e *fakeKVEntry) Created() time.Time { return time.Time{} }
-func (e *fakeKVEntry) Delta() uint64      { return 0 }
+func (e *fakeKVEntry) Value() []byte                   { return e.val }
+func (e *fakeKVEntry) Bucket() string                  { return "fake" }
+func (e *fakeKVEntry) Key() string                     { return "" }
+func (e *fakeKVEntry) Revision() uint64                { return 0 }
+func (e *fakeKVEntry) Created() time.Time              { return time.Time{} }
+func (e *fakeKVEntry) Delta() uint64                   { return 0 }
 func (e *fakeKVEntry) Operation() jetstream.KeyValueOp { return jetstream.KeyValuePut }
 
 const testSource = "mongodb-aas"
@@ -82,7 +82,7 @@ func TestLoadReturnsNilOnFirstStart(t *testing.T) {
 // Entries for other sources share the bucket but must not be returned.
 func TestLoadIgnoresOtherSources(t *testing.T) {
 	kv := &fakeKVStore{entries: map[string][]byte{
-		"postgres-submodel":              []byte("lsn-1"),
+		"postgres-submodel":          []byte("lsn-1"),
 		"mongodb-conceptdescription": []byte("token-x"),
 	}}
 	s := testStore(kv)

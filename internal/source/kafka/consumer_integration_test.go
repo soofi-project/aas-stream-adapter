@@ -38,8 +38,8 @@ func TestConsumer_Integration(t *testing.T) {
 	}
 
 	w := &kafkago.Writer{
-		Addr:  kafkago.TCP(splitBrokers(brokers)...),
-		Topic: topic,
+		Addr:     kafkago.TCP(splitBrokers(brokers)...),
+		Topic:    topic,
 		Balancer: &kafkago.Hash{},
 	}
 	itest.Eventually(t, 15*time.Second, func() error {

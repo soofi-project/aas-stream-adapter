@@ -41,8 +41,8 @@ type ChangeEvent struct {
 	DocumentKey struct {
 		ID string `bson:"_id"`
 	} `bson:"documentKey"`
-	ClusterTime       bson.Timestamp      `bson:"clusterTime"`
-	WallTime          time.Time           `bson:"wallTime"`
+	ClusterTime       bson.Timestamp     `bson:"clusterTime"`
+	WallTime          time.Time          `bson:"wallTime"`
 	UpdateDescription *UpdateDescription `bson:"updateDescription"`
 }
 

@@ -86,8 +86,8 @@ func TestElementToDiscovered_WithObservedSemanticID(t *testing.T) {
 
 func TestElementToDiscovered_MessageBrokerString(t *testing.T) {
 	elem := map[string]any{
-		"idShort":      "BEE_3",
-		"messageTopic": "aas/events",
+		"idShort":       "BEE_3",
+		"messageTopic":  "aas/events",
 		"messageBroker": "http://broker.example.com",
 	}
 	d := elementToDiscovered("sm1", elem)

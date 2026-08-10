@@ -54,10 +54,10 @@ func DefaultStreamName(subject string) string {
 // Consumer implements mirror.SourceAdapter by reading IDTAEventPayload
 // messages from a NATS JetStream subject and emitting them as IngestedEvent.
 type Consumer struct {
-	nc   *nats.Conn
-	js   jetstream.JetStream
-	cfg  Config
-	log  *slog.Logger
+	nc  *nats.Conn
+	js  jetstream.JetStream
+	cfg Config
+	log *slog.Logger
 }
 
 // Compile-time assertion.
