@@ -44,7 +44,14 @@ func TestOrderingRun(t *testing.T) {
 	if err := ensureProbeElement(api, cfg); err != nil {
 		t.Fatalf("prepare probe element: %v", err)
 	}
+	// Only now can the BaSyx topic be named: the MQTT feature publishes one
+	// topic per element, so the topic contains the submodel that was just
+	// discovered.
+	if err := cfg.ResolveBasyxTopic(); err != nil {
+		t.Fatalf("resolve BaSyx topic: %v", err)
+	}
 	t.Logf("probe element: %s / %s", cfg.SubmodelID, cfg.ElementPath)
+	t.Logf("topics: basyx=%s adapter=%s", cfg.BasyxTopic, cfg.AdapterTopic)
 
 	// The ground truth first: its stream must be open before any load runs, or
 	// commits would be missing from the yardstick rather than from an arm.
@@ -165,7 +172,7 @@ func startRecorders(t *testing.T, ctx context.Context, cfg Config) []armRecorder
 		schema Schema
 		topic  string
 	}{
-		{ArmBasyx, SchemaBasyx, cfg.BasyxTopic},
+		{ArmBasyx, BasyxSchema(cfg.Transport), cfg.BasyxTopic},
 		{ArmAdapter, SchemaIDTA, cfg.AdapterTopic},
 	}
 	arms := make([]armRecorder, 0, len(specs))
@@ -313,9 +320,10 @@ func assertCellSound(t *testing.T, cell CellResult, cur *cursor) {
 	}
 	for _, arm := range cell.Arms {
 		// Total silence from an arm is a wiring failure, not a finding: the
-		// wrong topic, or a payload shape the extractor does not recognise
-		// (see the MQTT caveat in ../compose/README.md). Scored, it would read
-		// as a publisher that lost every single event.
+		// wrong topic, or a payload shape the extractor does not recognise —
+		// the two arms carry different formats, and on MQTT the topic is
+		// derived rather than fixed. Scored, it would read as a publisher that
+		// lost every single event.
 		if arm.Defects.ObservedEvents == 0 {
 			t.Fatalf("N=%d: arm %q scored no event at all on %q (%d messages skipped as not about the probe "+
 				"element) — wrong topic or an unrecognised payload shape, not a publisher defect",

@@ -14,8 +14,14 @@ type Schema string
 
 const (
 	// SchemaBasyx is BaSyx Java's own repository event format (SM_*/SME_*),
-	// emitted in-band by the Kafka and MQTT repository features.
+	// emitted in-band by the Kafka repository feature.
 	SchemaBasyx Schema = "basyx"
+	// SchemaBasyxMQTT is what the MQTT repository feature emits instead: the
+	// bare serialised SubmodelElement, with the element's identity carried by
+	// the topic rather than by an envelope around the body. The two features
+	// do not share a format — observed live, see
+	// docs/knowledge/findings/mongodb/basyx-java-mqtt-feature.md.
+	SchemaBasyxMQTT Schema = "basyx-mqtt"
 	// SchemaIDTA is the adapter's IDTAEventPayload, emitted out-of-band from
 	// the change stream.
 	SchemaIDTA Schema = "idta"
@@ -26,11 +32,26 @@ func ParseSchema(s string) (Schema, error) {
 	switch Schema(strings.ToLower(strings.TrimSpace(s))) {
 	case SchemaBasyx:
 		return SchemaBasyx, nil
+	case SchemaBasyxMQTT:
+		return SchemaBasyxMQTT, nil
 	case SchemaIDTA:
 		return SchemaIDTA, nil
 	default:
-		return "", fmt.Errorf("ordering: unknown payload schema %q (want %q or %q)", s, SchemaBasyx, SchemaIDTA)
+		return "", fmt.Errorf("ordering: unknown payload schema %q (want %q, %q or %q)",
+			s, SchemaBasyx, SchemaBasyxMQTT, SchemaIDTA)
 	}
+}
+
+// BasyxSchema is the payload format BaSyx' own repository feature publishes on
+// the given transport. It is a property of the runtime, not a choice: the
+// Kafka feature wraps the element in an SME_* envelope, the MQTT feature
+// publishes the element itself. Deriving it from the transport keeps the two
+// from being paired up wrongly in the recorder wiring.
+func BasyxSchema(transport Transport) Schema {
+	if transport == TransportMQTT {
+		return SchemaBasyxMQTT
+	}
+	return SchemaBasyx
 }
 
 // ExtractValue recovers the probe value an event carries for the element at
@@ -47,6 +68,8 @@ func ExtractValue(schema Schema, elementPath string, data []byte) (int64, bool, 
 	switch schema {
 	case SchemaBasyx:
 		return extractBasyx(msg, elementPath)
+	case SchemaBasyxMQTT:
+		return extractBasyxMQTT(msg, elementPath)
 	case SchemaIDTA:
 		return extractIDTA(msg, elementPath)
 	default:
@@ -71,6 +94,36 @@ func extractBasyx(msg map[string]any, elementPath string) (int64, bool, error) {
 		return 0, false, nil
 	}
 	return propertyValue(element)
+}
+
+// extractBasyxMQTT reads the value out of a bare SubmodelElement, the shape
+// BaSyx Java's MQTT repository feature publishes. There is no envelope: the
+// message body *is* the element, and the element's identity lives in the topic
+// (.../submodels/<id>/submodelElements/<idShortPath>/updated), which is why the
+// harness subscribes to one concrete element topic rather than to a wildcard.
+//
+// The body still carries an idShort, and it is checked — but only against the
+// last segment of the path, because that is what BaSyx serialises there: a
+// PATCH on "Nest.Inner" publishes idShort "Inner". It is a guard against a
+// mis-pinned topic, not the identification itself.
+//
+// Submodel-level events (.../submodels/created carries a whole Submodel) have
+// no value and a different idShort, so they skip rather than fail — the
+// concrete subscription means they should never arrive in the first place.
+func extractBasyxMQTT(msg map[string]any, elementPath string) (int64, bool, error) {
+	idShort, _ := msg["idShort"].(string)
+	if idShort != "" && idShort != lastPathSegment(elementPath) {
+		return 0, false, nil
+	}
+	return propertyValue(msg)
+}
+
+// lastPathSegment returns the trailing idShort of a dotted idShort path.
+func lastPathSegment(elementPath string) string {
+	if i := strings.LastIndex(elementPath, "."); i >= 0 {
+		return elementPath[i+1:]
+	}
+	return elementPath
 }
 
 // extractIDTA reads the value out of an IDTAEventPayload. The payload is

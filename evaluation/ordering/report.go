@@ -161,6 +161,15 @@ func RenderReport(results []Result) string {
 	sb.WriteString("| Stale | a value published more often than it was committed |\n")
 	sb.WriteString("| Unexpected | an event carrying a value that was never committed — a leaking measurement, not a publisher defect |\n\n")
 
+	sb.WriteString("Where a cell shows fewer **events** than **commits** on an MQTT run, part of the ")
+	sb.WriteString("gap is transport, not publisher: BaSyx' MQTT feature publishes at QoS 0, so the ")
+	sb.WriteString("broker is free to drop under load, and a subscription cannot ask for more than ")
+	sb.WriteString("was published. Each dropped message either raises `Lost` by one (it carried a ")
+	sb.WriteString("value nothing else carried) or lowers `Stale` by one (it was the duplicate), and ")
+	sb.WriteString("which of the two is not recoverable — so the publisher's own loss in such a cell ")
+	sb.WriteString("is bounded below by `Stale` and above by `Lost` rather than being a single ")
+	sb.WriteString("number. Cells with `Events` = `Commits` are unaffected, as are all Kafka cells.\n\n")
+
 	if len(results) == 0 {
 		sb.WriteString("_No runs recorded yet._\n")
 		return sb.String()

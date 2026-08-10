@@ -1,6 +1,7 @@
 package ordering
 
 import (
+	"encoding/base64"
 	"fmt"
 	"strconv"
 	"strings"
@@ -45,22 +46,54 @@ const DefaultElementPath = "OrderingProbe"
 // BaSyx keeps its own default and the *adapter* is moved, because the adapter's
 // topic is ours to set through SINK_TOPIC while BaSyx' is a property of the
 // runtime. On Kafka that default is `submodel-events`, verified live during the
-// write-path bring-up. On MQTT the feature publishes under a topic hierarchy
-// whose exact shape has not been observed here, so the default is a wildcard
-// filter and the README makes confirming it a bring-up step.
+// write-path bring-up. On MQTT the feature publishes one topic *per element*,
+// verified live during this run's bring-up — see
+// docs/knowledge/findings/mongodb/basyx-java-mqtt-feature.md — so the default is
+// derived from the probe rather than fixed.
 const (
 	DefaultBasyxKafkaTopic = "submodel-events"
-	DefaultBasyxMQTTFilter = "sm-repository/#"
 	DefaultAdapterTopic    = "ordering-adapter"
+
+	// BasyxMQTTTopicRoot and BasyxMQTTRepositoryID are the first two levels of
+	// the MQTT feature's topic hierarchy. `sm-repo` is the submodel
+	// repository's id; nothing in the compose stack sets it, so it is BaSyx'
+	// own default and would move with a configured repository id.
+	BasyxMQTTTopicRoot    = "sm-repository"
+	BasyxMQTTRepositoryID = "sm-repo"
 )
 
-// defaultBasyxTopic is the topic or filter BaSyx' own events are expected on
-// for the given transport.
-func defaultBasyxTopic(transport Transport) string {
-	if transport == TransportMQTT {
-		return DefaultBasyxMQTTFilter
+// BasyxMQTTTopic builds the topic BaSyx Java's MQTT submodel-repository feature
+// publishes updates of one element on:
+//
+//	sm-repository/sm-repo/submodels/<b64url(id)>/submodelElements/<idShortPath>/updated
+//
+// Both encodings are as observed, not as assumed: the submodel id is base64url
+// **without padding** (`urn:a?aa` → `dXJuOmE_YWE`, the same encoding the REST
+// API uses in its path segments), and the idShort path stays dotted —
+// `Nest.Inner` is one topic level, not two.
+//
+// A concrete topic rather than the `sm-repository/#` wildcard the harness used
+// to default to: both arms publish to the same broker, and a wildcard that also
+// swallowed the adapter's topic would merge the two sequences the comparison is
+// drawn from without tripping the equality check below.
+func BasyxMQTTTopic(submodelID, elementPath string) string {
+	return fmt.Sprintf("%s/%s/submodels/%s/submodelElements/%s/updated",
+		BasyxMQTTTopicRoot, BasyxMQTTRepositoryID,
+		base64.RawURLEncoding.EncodeToString([]byte(submodelID)), elementPath)
+}
+
+// defaultBasyxTopic is the topic BaSyx' own events are expected on for the
+// given transport. On MQTT the topic names the probe, so it can only be built
+// once the submodel is known; an empty result means "derive it later", which
+// ResolveBasyxTopic does after discovery has run.
+func defaultBasyxTopic(transport Transport, submodelID, elementPath string) string {
+	if transport != TransportMQTT {
+		return DefaultBasyxKafkaTopic
 	}
-	return DefaultBasyxKafkaTopic
+	if submodelID == "" {
+		return ""
+	}
+	return BasyxMQTTTopic(submodelID, elementPath)
 }
 
 // Config holds one run's parameters, read from ORDERING_* env vars.
@@ -81,6 +114,8 @@ type Config struct {
 	MQTTURL string
 	// BasyxTopic carries BaSyx' own in-band events, AdapterTopic the
 	// adapter's IDTA events (ORDERING_BASYX_TOPIC, ORDERING_ADAPTER_TOPIC).
+	// On MQTT, BasyxTopic names the probe element and is empty here until
+	// ResolveBasyxTopic has run — see there.
 	BasyxTopic   string
 	AdapterTopic string
 	// MongoURI, MongoDatabase and MongoCollection address the collection the
@@ -157,24 +192,26 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 
+	submodelID := getenv("ORDERING_SUBMODEL_ID")
+	elementPath := envString(getenv, "ORDERING_ELEMENT", DefaultElementPath)
+
 	cfg := Config{
 		ConfigLabel:     label,
 		BasyxURL:        envString(getenv, "ORDERING_BASYX_URL", "http://localhost:8081"),
 		Transport:       transport,
 		KafkaBrokers:    envString(getenv, "ORDERING_KAFKA_BROKERS", "localhost:9093"),
 		MQTTURL:         envString(getenv, "ORDERING_MQTT_URL", "tcp://localhost:1883"),
-		BasyxTopic:      envString(getenv, "ORDERING_BASYX_TOPIC", defaultBasyxTopic(transport)),
+		BasyxTopic:      envString(getenv, "ORDERING_BASYX_TOPIC", defaultBasyxTopic(transport, submodelID, elementPath)),
 		AdapterTopic:    envString(getenv, "ORDERING_ADAPTER_TOPIC", DefaultAdapterTopic),
 		MongoURI:        envString(getenv, "ORDERING_MONGODB_URI", "mongodb://mongoAdmin:mongoPassword@localhost:27017/aas-env?authSource=admin&directConnection=true"),
 		MongoDatabase:   envString(getenv, "ORDERING_MONGO_DB", "aas-env"),
 		MongoCollection: envString(getenv, "ORDERING_MONGO_COLLECTION", "submodel-repo"),
-		SubmodelID:      getenv("ORDERING_SUBMODEL_ID"),
-		ElementPath:     envString(getenv, "ORDERING_ELEMENT", DefaultElementPath),
+		SubmodelID:      submodelID,
+		ElementPath:     elementPath,
 		OutDir:          envString(getenv, "ORDERING_OUT", "results"),
 	}
-	if cfg.BasyxTopic == cfg.AdapterTopic {
-		return Config{}, fmt.Errorf("ordering: ORDERING_BASYX_TOPIC and ORDERING_ADAPTER_TOPIC are both %q — "+
-			"the two arms run at the same time and one topic would merge the sequences being compared", cfg.BasyxTopic)
+	if err := cfg.checkTopicsDistinct(); err != nil {
+		return Config{}, err
 	}
 
 	if cfg.Ops, err = envInt(getenv, "ORDERING_OPS", 500, 1); err != nil {
@@ -201,4 +238,56 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		cfg.Concurrency = append(cfg.Concurrency, n)
 	}
 	return cfg, nil
+}
+
+// ResolveBasyxTopic fills in the BaSyx topic once the probe submodel is known,
+// and must be called after discovery and before the recorders start.
+//
+// It exists because of MQTT: there the feature publishes one topic per element,
+// so the topic cannot be named until the probe is. On Kafka, and whenever
+// ORDERING_BASYX_TOPIC pins one explicitly, the topic is already set and this
+// only re-runs the collision check — cheap, and it keeps the caller from having
+// to know which case it is in.
+func (c *Config) ResolveBasyxTopic() error {
+	if c.BasyxTopic == "" {
+		if c.SubmodelID == "" {
+			return fmt.Errorf("ordering: cannot derive the BaSyx MQTT topic without a probe submodel — " +
+				"set ORDERING_SUBMODEL_ID, or ORDERING_BASYX_TOPIC to pin the topic directly")
+		}
+		c.BasyxTopic = BasyxMQTTTopic(c.SubmodelID, c.ElementPath)
+	}
+	return c.checkTopicsDistinct()
+}
+
+// checkTopicsDistinct rejects a configuration in which both arms would land on
+// one topic. The two arms run at the same time against one load, so a shared
+// topic would merge the very sequences the comparison is drawn from — and the
+// merged sequence would look plausible rather than obviously broken.
+//
+// Equality is a sufficient test only against concrete topics, so on MQTT
+// concreteness is enforced rather than assumed: a filter containing `+` or `#`
+// can swallow the other arm without ever being equal to it — `sm-repository/#`
+// (the harness' own former default) versus a topic under it is exactly that
+// case, and an overridden ORDERING_ADAPTER_TOPIC could reintroduce it from the
+// other side. Rejecting wildcards outright is cheaper and less breakable than
+// reasoning about filter overlap, and nothing about this measurement needs one.
+func (c *Config) checkTopicsDistinct() error {
+	if c.BasyxTopic != "" && c.BasyxTopic == c.AdapterTopic {
+		return fmt.Errorf("ordering: ORDERING_BASYX_TOPIC and ORDERING_ADAPTER_TOPIC are both %q — "+
+			"the two arms run at the same time and one topic would merge the sequences being compared", c.BasyxTopic)
+	}
+	if c.Transport != TransportMQTT {
+		return nil
+	}
+	for name, topic := range map[string]string{
+		"ORDERING_BASYX_TOPIC":   c.BasyxTopic,
+		"ORDERING_ADAPTER_TOPIC": c.AdapterTopic,
+	} {
+		if strings.ContainsAny(topic, "+#") {
+			return fmt.Errorf("ordering: %s=%q is a wildcard filter — the two arms share a broker, "+
+				"and a filter that also matches the other arm's topic would merge the sequences "+
+				"being compared without ever being equal to it; name one concrete topic", name, topic)
+		}
+	}
+	return nil
 }

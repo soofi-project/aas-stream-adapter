@@ -5,14 +5,45 @@ import (
 	"testing"
 )
 
-// basyxSMEUpdated is the shape BaSyx Java's Kafka/MQTT repository features
-// publish, verified live during the write-path bring-up (see
-// docs/knowledge/findings/mongodb/basyx-java-kafka-feature.md).
+// basyxSMEUpdated is the shape BaSyx Java's *Kafka* repository feature
+// publishes, verified live during the write-path bring-up (see
+// docs/knowledge/findings/mongodb/basyx-java-kafka-feature.md). The MQTT
+// feature publishes something else entirely — see basyxMQTTElementUpdated.
 const basyxSMEUpdated = `{
   "type": "SME_UPDATED",
   "id": "urn:submodel:probe",
   "smElement": {"modelType": "Property", "value": "1000042", "valueType": "xs:int", "idShort": "OrderingProbe"},
   "smElementPath": "OrderingProbe"
+}`
+
+// basyxMQTTElementUpdated is a message captured verbatim off the broker during
+// the MQTT bring-up — payload as BaSyx wrote it, whitespace included — on
+//
+//	sm-repository/sm-repo/submodels/dXJuOm9yZGVyaW5nOm1xdHQ6cHJvYmU6c3VibW9kZWw/submodelElements/OrderingProbe/updated
+//
+// after a single PATCH of OrderingProbe to "42". There is no envelope: the body
+// is the SubmodelElement itself, and nothing in it names the submodel. A
+// hand-written sample would have hidden exactly that.
+const basyxMQTTElementUpdated = `{
+  "modelType" : "Property",
+  "value" : "42",
+  "valueType" : "xs:long",
+  "idShort" : "OrderingProbe"
+}`
+
+// basyxMQTTSubmodelCreated is the other message that capture produced, on
+// `sm-repository/sm-repo/submodels/created` — a whole Submodel, no value.
+const basyxMQTTSubmodelCreated = `{
+  "modelType" : "Submodel",
+  "kind" : "Instance",
+  "id" : "urn:ordering:mqtt:probe:submodel",
+  "idShort" : "MqttProbe",
+  "submodelElements" : [ {
+    "modelType" : "Property",
+    "value" : "0",
+    "valueType" : "xs:long",
+    "idShort" : "OrderingProbe"
+  } ]
 }`
 
 // idtaSmeUpdated is the adapter's IDTAEventPayload for an element update: the
@@ -181,6 +212,89 @@ func TestExtractSequence_KeepsBrokerOrderAndSkipsForeignEvents(t *testing.T) {
 	}
 }
 
+func TestExtractValue_BasyxMQTTBareElement(t *testing.T) {
+	got, ok, err := ExtractValue(SchemaBasyxMQTT, "OrderingProbe", []byte(basyxMQTTElementUpdated))
+
+	if err != nil {
+		t.Fatalf("ExtractValue: %v", err)
+	}
+	if !ok {
+		t.Fatal("captured element update was skipped")
+	}
+	if got != 42 {
+		t.Errorf("value = %d, want 42", got)
+	}
+}
+
+// The MQTT body carries only the trailing idShort of a nested path, so the
+// guard has to compare against that rather than against the whole path — a
+// PATCH on "Nest.Inner" publishes idShort "Inner" (observed).
+func TestExtractValue_BasyxMQTTNestedElementMatchesOnLastSegment(t *testing.T) {
+	nested := strings.ReplaceAll(basyxMQTTElementUpdated, "OrderingProbe", "Inner")
+
+	got, ok, err := ExtractValue(SchemaBasyxMQTT, "Nest.Inner", []byte(nested))
+
+	if err != nil {
+		t.Fatalf("ExtractValue: %v", err)
+	}
+	if !ok {
+		t.Fatal("nested element update was skipped")
+	}
+	if got != 42 {
+		t.Errorf("value = %d, want 42", got)
+	}
+}
+
+func TestExtractValue_BasyxMQTTForeignElementIsSkipped(t *testing.T) {
+	foreign := strings.ReplaceAll(basyxMQTTElementUpdated, "OrderingProbe", "SomethingElse")
+
+	_, ok, err := ExtractValue(SchemaBasyxMQTT, "OrderingProbe", []byte(foreign))
+
+	if err != nil {
+		t.Fatalf("ExtractValue: %v", err)
+	}
+	if ok {
+		t.Fatal("an update of another element was scored as the probe")
+	}
+}
+
+// A submodel-level event should never reach a per-element subscription, but if
+// one does it must skip rather than abort the run.
+func TestExtractValue_BasyxMQTTSubmodelCreatedIsSkipped(t *testing.T) {
+	_, ok, err := ExtractValue(SchemaBasyxMQTT, "OrderingProbe", []byte(basyxMQTTSubmodelCreated))
+
+	if err != nil {
+		t.Fatalf("ExtractValue: %v", err)
+	}
+	if ok {
+		t.Fatal("a submodel-created event was scored as a probe value")
+	}
+}
+
+// The idShort guard is only one of the two ways a message skips. A body that
+// passes the guard but carries no value must skip as well, not abort the run —
+// aborting is reserved for a payload nobody can read.
+func TestExtractValue_BasyxMQTTMatchingElementWithoutAValueIsSkipped(t *testing.T) {
+	_, ok, err := ExtractValue(SchemaBasyxMQTT, "OrderingProbe",
+		[]byte(`{"modelType":"Property","valueType":"xs:long","idShort":"OrderingProbe"}`))
+
+	if err != nil {
+		t.Fatalf("ExtractValue: %v", err)
+	}
+	if ok {
+		t.Fatal("an element event without a value was scored as a probe value")
+	}
+}
+
+func TestBasyxSchema_FollowsTheTransport(t *testing.T) {
+	if got := BasyxSchema(TransportKafka); got != SchemaBasyx {
+		t.Errorf("BasyxSchema(kafka) = %q, want %q", got, SchemaBasyx)
+	}
+	if got := BasyxSchema(TransportMQTT); got != SchemaBasyxMQTT {
+		t.Errorf("BasyxSchema(mqtt) = %q, want %q", got, SchemaBasyxMQTT)
+	}
+}
+
 func TestParseSchema(t *testing.T) {
 	for _, tc := range []struct {
 		in   string
@@ -188,6 +302,7 @@ func TestParseSchema(t *testing.T) {
 		ok   bool
 	}{
 		{"basyx", SchemaBasyx, true},
+		{"basyx-mqtt", SchemaBasyxMQTT, true},
 		{"idta", SchemaIDTA, true},
 		{"BaSyx", SchemaBasyx, true},
 		{"", "", false},

@@ -422,7 +422,7 @@ finding.
 | Arm | Assertion |
 |-----|-----------|
 | BaSyx (Kafka) | a PATCH produces an `SME_UPDATED` on `submodel-events` |
-| BaSyx (MQTT) | a PATCH produces an element event — **topic and payload shape unverified**, confirm with `mosquitto_sub -h localhost -t '#' -v` and pin via `ORDERING_BASYX_TOPIC` |
+| BaSyx (MQTT) | a PATCH produces the bare element JSON on `sm-repository/sm-repo/submodels/<b64url(id)>/submodelElements/<path>/updated`, at QoS 0, not retained — the harness derives that topic from the probe; `ORDERING_BASYX_TOPIC` overrides |
 | Adapter | the same PATCH produces an `IDTAEventPayload` on `ordering-adapter` |
 | Ground truth | `db.getSiblingDB("aas-env").getCollectionInfos({name:"submodel-repo"})` shows `changeStreamPreAndPostImages.enabled: true` (the harness sets it) |
 
@@ -436,11 +436,23 @@ auto-created topics one, and the recorder checks rather than trusts it.
 Tear down with the same `-f` list, then `down -v`.
 
 `-v` matters: neither database has a data volume, so their state is ephemeral —
-but **Kafka topics are not**, and a stale `submodel-events` topic makes the next
-arm's "did anything get published" check meaningless. On MongoDB it also
-guarantees no collection carries a `changeStreamPreAndPostImages` flag left over
-from a C2b run (the adapter clears it in C2a anyway — but the arms
-should not depend on that).
+but the **brokers' volumes are not**, and both survive a `down` without it:
+
+- **Kafka topics.** A stale `submodel-events` topic makes the next arm's "did
+  anything get published" check meaningless.
+- **`mosquitto_data`.** Mosquitto persists retained messages there. Neither arm
+  publishes its *events* retained — BaSyx' feature does not (observed), the
+  adapter's publisher passes `retained=false` — so no stale event lands in a
+  recorder directly. The adapter's **checkpoint** store does publish retained,
+  by design, and that is the one that bites: survive the teardown and the next
+  run's adapter resumes from the previous run's change-stream position, replays
+  commits that predate the recorders, and every one of them scores as
+  `Unexpected` on the adapter arm. The databases being wiped by the same `-v` is
+  what makes that resume point meaningless as well as stale.
+
+On MongoDB `-v` also guarantees no collection carries a
+`changeStreamPreAndPostImages` flag left over from a C2b run (the adapter clears
+it in C2a anyway — but the arms should not depend on that).
 
 ## Verifying an arm
 
