@@ -11,11 +11,20 @@ import (
 
 // mqttRecorder subscribes to one topic at QoS 1 and records arrival order.
 //
-// QoS 1, not 0: at QoS 0 the broker may drop a message under load, and a drop
-// is indistinguishable from the event loss being measured. QoS 1 is
-// at-least-once, so it can duplicate instead — a duplicate is visible in the
-// stale counter and, unlike a silent drop, cannot be mistaken for a
-// publisher defect (see the note in the report).
+// QoS 1, not 0, on the subscription: at QoS 0 the broker may drop a message
+// under load, and a drop is indistinguishable from the event loss being
+// measured. QoS 1 is at-least-once, so it can duplicate instead — a duplicate
+// is visible in the stale counter and, unlike a silent drop, cannot be mistaken
+// for a publisher defect (see the note in the report).
+//
+// This only ever *caps* the delivery, though: MQTT delivers at
+// min(publish QoS, subscription QoS). BaSyx Java's MQTT repository feature
+// publishes at QoS 0 (observed — see
+// docs/knowledge/findings/mongodb/basyx-java-mqtt-feature.md), so the BaSyx arm
+// is delivered at QoS 0 whatever is asked for here, and the ordering overlay
+// pins the adapter to QoS 0 as well rather than let the two arms differ in
+// their delivery guarantee. Subscribing at 1 costs nothing and keeps the
+// recorder correct for a publisher that does use it.
 //
 // Ordering comes from paho's ordered delivery (the default): the handler is
 // called from a single goroutine in the order messages arrived, so the recorded

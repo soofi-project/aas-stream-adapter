@@ -51,6 +51,9 @@ func TestLoadConfig_TransportSelectsTheDefaultTopicPair(t *testing.T) {
 		t.Fatalf("both arms default to topic %q", kafka.BasyxTopic)
 	}
 
+	// On MQTT the BaSyx topic names the probe element, so with no submodel
+	// configured there is nothing to name yet — ResolveBasyxTopic fills it in
+	// after discovery.
 	mqtt, err := LoadConfig(env(map[string]string{"ORDERING_CONFIG": "a", "ORDERING_TRANSPORT": "mqtt"}))
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
@@ -58,8 +61,140 @@ func TestLoadConfig_TransportSelectsTheDefaultTopicPair(t *testing.T) {
 	if mqtt.Transport != TransportMQTT {
 		t.Errorf("Transport = %q, want mqtt", mqtt.Transport)
 	}
-	if mqtt.BasyxTopic == mqtt.AdapterTopic {
-		t.Fatalf("both arms default to topic %q", mqtt.BasyxTopic)
+	if mqtt.BasyxTopic != "" {
+		t.Errorf("BasyxTopic = %q, want it deferred until the probe is known", mqtt.BasyxTopic)
+	}
+
+	withProbe, err := LoadConfig(env(map[string]string{
+		"ORDERING_CONFIG": "a", "ORDERING_TRANSPORT": "mqtt",
+		"ORDERING_SUBMODEL_ID": "urn:ordering:mqtt:probe:submodel",
+	}))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if withProbe.BasyxTopic == withProbe.AdapterTopic {
+		t.Fatalf("both arms default to topic %q", withProbe.BasyxTopic)
+	}
+}
+
+// The topic is the one captured off the broker during bring-up, not a
+// reconstruction of it: base64url without padding, dotted idShort path left as
+// one topic level.
+func TestBasyxMQTTTopic_MatchesTheObservedTopic(t *testing.T) {
+	got := BasyxMQTTTopic("urn:ordering:mqtt:probe:submodel", "OrderingProbe")
+	want := "sm-repository/sm-repo/submodels/" +
+		"dXJuOm9yZGVyaW5nOm1xdHQ6cHJvYmU6c3VibW9kZWw/submodelElements/OrderingProbe/updated"
+	if got != want {
+		t.Errorf("topic =\n  %s\nwant\n  %s", got, want)
+	}
+
+	// `urn:a?aa` is the id the bring-up used to settle base64url vs standard
+	// base64: standard would put a `/` here and split the topic level.
+	if got, want := BasyxMQTTTopic("urn:a?aa", "P"),
+		"sm-repository/sm-repo/submodels/dXJuOmE_YWE/submodelElements/P/updated"; got != want {
+		t.Errorf("topic = %s, want %s", got, want)
+	}
+
+	if got, want := BasyxMQTTTopic("urn:a?aa", "Nest.Inner"),
+		"sm-repository/sm-repo/submodels/dXJuOmE_YWE/submodelElements/Nest.Inner/updated"; got != want {
+		t.Errorf("nested topic = %s, want %s", got, want)
+	}
+}
+
+func TestResolveBasyxTopic_DerivesTheMQTTTopicAfterDiscovery(t *testing.T) {
+	cfg, err := LoadConfig(env(map[string]string{"ORDERING_CONFIG": "mongo-mqtt"}))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	cfg.SubmodelID = "urn:ordering:mqtt:probe:submodel" // as discovery would set it
+
+	if err := cfg.ResolveBasyxTopic(); err != nil {
+		t.Fatalf("ResolveBasyxTopic: %v", err)
+	}
+	// The literal, not BasyxMQTTTopic(...) — comparing the function under test
+	// against itself would pass for any construction, right or wrong.
+	want := "sm-repository/sm-repo/submodels/" +
+		"dXJuOm9yZGVyaW5nOm1xdHQ6cHJvYmU6c3VibW9kZWw/submodelElements/OrderingProbe/updated"
+	if cfg.BasyxTopic != want {
+		t.Errorf("BasyxTopic =\n  %s\nwant\n  %s", cfg.BasyxTopic, want)
+	}
+}
+
+// A wildcard cannot be equal to the other arm's topic and can still swallow it,
+// so equality alone would not catch this.
+func TestResolveBasyxTopic_RejectsAWildcardOnMQTT(t *testing.T) {
+	for _, topics := range []map[string]string{
+		{"ORDERING_BASYX_TOPIC": "sm-repository/#"},
+		{"ORDERING_ADAPTER_TOPIC": "#"},
+		{"ORDERING_ADAPTER_TOPIC": "ordering/+/events"},
+	} {
+		vars := map[string]string{"ORDERING_CONFIG": "mongo-mqtt"}
+		for k, v := range topics {
+			vars[k] = v
+		}
+		cfg, err := LoadConfig(env(vars))
+		if err == nil {
+			cfg.SubmodelID = "urn:ordering:mqtt:probe:submodel"
+			err = cfg.ResolveBasyxTopic()
+		}
+		if err == nil {
+			t.Errorf("%v was accepted, want a wildcard rejection", topics)
+		}
+	}
+}
+
+// The same filters are legitimate topic names on Kafka, where '#' and '+' carry
+// no meaning — the guard must not leak across transports.
+func TestLoadConfig_WildcardCharactersAreFineOnKafka(t *testing.T) {
+	if _, err := LoadConfig(env(map[string]string{
+		"ORDERING_CONFIG":        "mongo-kafka",
+		"ORDERING_ADAPTER_TOPIC": "weird#topic",
+	})); err != nil {
+		t.Errorf("LoadConfig: %v", err)
+	}
+}
+
+func TestResolveBasyxTopic_KeepsAPinnedTopic(t *testing.T) {
+	cfg, err := LoadConfig(env(map[string]string{
+		"ORDERING_CONFIG":      "mongo-mqtt",
+		"ORDERING_BASYX_TOPIC": "pinned/topic",
+	}))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	cfg.SubmodelID = "urn:ordering:mqtt:probe:submodel"
+
+	if err := cfg.ResolveBasyxTopic(); err != nil {
+		t.Fatalf("ResolveBasyxTopic: %v", err)
+	}
+	if cfg.BasyxTopic != "pinned/topic" {
+		t.Errorf("BasyxTopic = %q, want the pinned topic", cfg.BasyxTopic)
+	}
+}
+
+// Without a submodel there is no topic to subscribe to, and a wildcard is not
+// an acceptable fallback — it would also match the adapter's arm.
+func TestResolveBasyxTopic_WithoutAProbeIsAnError(t *testing.T) {
+	cfg, err := LoadConfig(env(map[string]string{"ORDERING_CONFIG": "mongo-mqtt"}))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+
+	if err := cfg.ResolveBasyxTopic(); err == nil {
+		t.Fatal("expected an error when the probe submodel is unknown")
+	}
+}
+
+func TestResolveBasyxTopic_RejectsADerivedTopicThatCollides(t *testing.T) {
+	cfg, err := LoadConfig(env(map[string]string{"ORDERING_CONFIG": "mongo-mqtt"}))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	cfg.SubmodelID = "urn:ordering:mqtt:probe:submodel"
+	cfg.AdapterTopic = BasyxMQTTTopic(cfg.SubmodelID, cfg.ElementPath)
+
+	if err := cfg.ResolveBasyxTopic(); err == nil {
+		t.Fatal("expected an error when the derived topic is the adapter's")
 	}
 }
 

@@ -5,18 +5,18 @@
 # timing of a publish is not the same on MQTT as on Kafka. Repeating the run per
 # transport keeps the finding from resting on one broker's behaviour.
 #
-# UNVERIFIED, and a bring-up gate rather than an assumption: the Kafka feature's
-# topic and payload were confirmed live during the write-path bring-up, the MQTT
-# feature's were not. Two things must be observed before a run counts:
+# The MQTT feature does NOT publish what the Kafka feature publishes. Observed
+# live on milestone-10 (docs/knowledge/findings/mongodb/basyx-java-mqtt-feature.md):
 #
-#   1. which topic BaSyx publishes element updates on. The harness defaults to
-#      the wildcard `sm-repository/#`; confirm with
-#      `mosquitto_sub -h localhost -t '#' -v` (or the mqttui at :8088) while
-#      PATCHing an element, then pin it via ORDERING_BASYX_TOPIC.
-#   2. that the payload is the same SM_*/SME_* JSON the Kafka feature emits.
-#      extract.go reads `smElementPath` and `smElement.value`; a different
-#      shape makes the harness abort with a decode error rather than quietly
-#      score zero — but it has to be seen once.
+#   * one topic per element, carrying the identity the Kafka envelope carries in
+#     its body:
+#       sm-repository/sm-repo/submodels/<b64url(id)>/submodelElements/<path>/updated
+#     — base64url without padding, idShort path left dotted. The harness derives
+#     it from the probe (ordering/config.go, BasyxMQTTTopic); ORDERING_BASYX_TOPIC
+#     still overrides.
+#   * the bare serialised SubmodelElement as the body — no SM_*/SME_* envelope,
+#     hence the separate `basyx-mqtt` schema in ordering/extract.go.
+#   * QoS 0, not retained.
 #
 # Layer on top of:
 #
@@ -47,3 +47,10 @@ services:
   adapter-submodel:
     environment:
       SINK_TOPIC: ordering-adapter
+      # QoS 0 — not the adapter's default of 1, and lower than it would run in
+      # production. BaSyx publishes at QoS 0 and that is not ours to change, so
+      # leaving the adapter at 1 would give the two arms different delivery
+      # guarantees over the same broker: a drop under load could then hit the
+      # BaSyx arm only and be scored as publisher loss. The run compares *when*
+      # each side publishes, so everything else has to be equal, including this.
+      SINK_MQTT_QOS: "0"

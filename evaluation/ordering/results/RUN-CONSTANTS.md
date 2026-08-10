@@ -1,4 +1,4 @@
-# Ordering run — recorded constants (mongo-kafka, 2026-08-10)
+# Ordering run — recorded constants (mongo-kafka + mongo-mqtt, 2026-08-10)
 
 Recorded alongside the numbers so the run is reproducible, the way the
 write-path results do it (`../../docs/writepath-results.md`). `README.md` in
@@ -9,6 +9,7 @@ this directory is re-rendered on every run; this file is hand-maintained.
 | File | Run |
 |---|---|
 | `mongo-kafka_20260810T091905Z.json` | Kafka arm, first successful sweep |
+| `mongo-mqtt_20260810T122152Z.json` | MQTT arm, first successful sweep |
 
 ## Stack constants
 
@@ -17,12 +18,18 @@ this directory is re-rendered on every run; this file is hand-maintained.
 | BaSyx Java | `2.0.0-milestone-10` | `BASYX_VERSION` in `deploy/compose/.env` |
 | MongoDB | `8.0.9` | `MONGODB_VERSION` |
 | Kafka | `7.9.1` (Confluent cp-kafka, KRaft single-node) | `KAFKA_VERSION` |
+| Mosquitto | `2.1.2` (image tag `eclipse-mosquitto:2`) | `MOSQUITTO_VERSION`, version read off the broker log |
 | Pre-image retention | `3600 s` | `docker-compose.writepath.preimage-retention.yml` |
 | BaSyx limit | 4 CPU / 4 GiB | `docker-compose.writepath.limits.yml` |
 | Database limit | 4 CPU / 8 GiB | `docker-compose.writepath.limits.yml` |
 | Kafka limit | 2 CPU / 2 GiB | `docker-compose.writepath.limits.yml` |
 | Adapter limit | 2 CPU / 1 GiB | `docker-compose.writepath.mongo-adapter.yml` |
 | Host headroom | 24 CPUs / 31 GiB in the Docker VM; harness runs on the host | `docker info` |
+
+The MQTT run swaps the broker and nothing else: same BaSyx, same MongoDB, same
+limits, same dataset, same probe, same parameters. Mosquitto carries no
+resource limit — the limits overlay shapes `kafka`, and the broker was never the
+bottleneck in either run.
 
 Same constants as the write-path runs (#128) — the two evaluations share the
 overlays and the limits on purpose.
@@ -55,15 +62,24 @@ fixes this run exposed, merged locally for the build:
 
 Once #146/#147 are merged the measured state is main.
 
+The **same image tag** ran both transports — pinned via `ADAPTER_IMAGE_VERSION`
+rather than left to default to the branch HEAD. The two runs are meant to differ
+in the broker and in nothing else; a rebuilt adapter binary between them would
+have been a second variable, however innocuous the intervening commits.
+
 ## Harness parameters
+
+Identical across both runs except for the transport and the topics it implies.
 
 | Parameter | Value |
 |---|---|
-| `ORDERING_CONFIG` | `mongo-kafka` |
+| `ORDERING_CONFIG` | `mongo-kafka` / `mongo-mqtt` |
 | Gate ops / sweep ops per cell | 100 / 500 |
 | Concurrency levels | 1, 2, 5, 10, 20, 50 |
 | Settle | 15 s |
-| Topics | `submodel-events` (BaSyx), `ordering-adapter` (adapter), one partition each |
+| Topics (Kafka) | `submodel-events` (BaSyx), `ordering-adapter` (adapter), one partition each |
+| Topics (MQTT) | `sm-repository/sm-repo/submodels/dXJuOnN5bnRoZXRpYzp3cml0ZXBhdGg6c3VibW9kZWw6MDAwMDAwOjAw/submodelElements/OrderingProbe/updated` (BaSyx, derived from the probe), `ordering-adapter` (adapter) |
+| QoS (MQTT) | 0 on both arms — BaSyx publishes at 0 and that is not configurable from the outside, so the adapter is pinned to 0 via `SINK_MQTT_QOS` rather than being left at its default of 1. Unequal delivery guarantees over one broker would have let a drop hit one arm only |
 
 ## Protocol notes
 
@@ -76,3 +92,12 @@ Once #146/#147 are merged the measured state is main.
 - Bring-up per the *ordering run* section of `../../compose/README.md`,
   with the dataset overlay on an empty seed directory and the
   snapshot-restore sequence of `run-arm.sh` (adapter last).
+- The MQTT run was preceded by a `down -v`, which drops `mosquitto_data`
+  along with the databases. Retained messages persist in that volume, and the
+  adapter's checkpoint is retained by design — a surviving one would have made
+  the adapter resume from the previous run's stream position.
+- MQTT delivered fewer events than commits in the two densest cells (486/500
+  at 20 sessions, 455/500 at 50). That is QoS 0, not the publisher; the
+  rendered report and
+  `../../../docs/knowledge/findings/mongodb/basyx-java-mqtt-feature.md`
+  state how it bounds those cells' numbers.
