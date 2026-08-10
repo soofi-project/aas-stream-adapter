@@ -39,13 +39,18 @@ the bring-up commands and the three things that bite).
    ```
 
 3. **Per arm:** `down -v`, bring the arm up without the adapter, restore the
-   snapshot, start the adapter, then **run the sweep twice and keep the
-   second**:
+   snapshot, start the adapter, then **discard one sweep and keep the next
+   k**:
 
    ```bash
    WRITEPATH_CONFIG=mongo-c2b-warmup ... go test ./writepath/ -tags=integration -timeout 0   # discard
-   WRITEPATH_CONFIG=mongo-c2b        ... go test ./writepath/ -tags=integration -timeout 0   # keep
+   for i in 1 2 3 4 5; do                                                                    # keep all 5
+     WRITEPATH_CONFIG=mongo-c2b      ... go test ./writepath/ -tags=integration -timeout 0
+   done
    ```
+
+   `run-arm.sh` does this for you; `REPEATS` (default 5) is k. Each repeat
+   writes its own file under the same arm label and the aggregator groups them.
 
    with `WRITEPATH_TARGETS=/path/targets.json`,
    `WRITEPATH_PREIMAGE_RETENTION_SEC=3600`, and the probe DSN for the backend
@@ -53,7 +58,8 @@ the bring-up commands and the three things that bite).
    for everything else: `WRITEPATH_CONCURRENCY=1,2,5,10,20,50`,
    `WRITEPATH_OPS=1000`, `WRITEPATH_WARMUP_OPS=200`, `WRITEPATH_WORKINGSET=100`.
 
-4. **Render:** copy the kept result JSONs into `writepath-results/`, then
+4. **Render:** copy **all** kept result JSONs into `writepath-results/` —
+   every repeat of every arm, not one per arm — then
 
    ```bash
    WRITEPATH_REPORT_IN=../docs/writepath-results \
@@ -63,12 +69,31 @@ the bring-up commands and the three things that bite).
      go test ./writepath/ -run TestRenderCuratedReport -v
    ```
 
-### Two things that are not optional
+### Three things that are not optional
 
 **Discard a full sweep per arm.** The first sweep after a container start is
 not steady state — repeated runs of the same configuration differed by a
 factor of 2.3 in throughput before converging to ±1.3%. Skipping this measures
 JVM warmth instead of the effect.
+
+**Repeat the measured sweep (k ≥ 3, preferably 5).** p50 and sustained
+throughput are stable enough to read from one sweep, but the tails are not: in
+the single-run benchmark several Δp95/Δp99 cells were run-to-run noise rather
+than effects, most visibly at N=10 where one baseline cell happened to carry a
+tail spike and inverted the sign of two deltas. The repeats run back to back
+after the discarded sweep, on the same warm process and without restoring in
+between, so what they capture is run-to-run variance. The report then shows the
+median per cell with the min–max range, and computes every delta from medians.
+A sweep is ~25 s, so k = 5 across six arms costs ~10 minutes against a run
+whose dominant cost is dataset preparation.
+
+One caveat before publishing that range as "run-to-run noise": nothing is
+restored between repeats and pre-image retention is 3600 s, so on `mongo-c2b`
+repeat *k* runs against a pre-image collection holding *k−1* sweeps' worth of
+accumulated pre-images. Look at the per-repeat series first — if it trends
+monotonically rather than scattering, the min–max is a drift range and the
+median is biased toward the middle of the drift. Lowering
+`WRITEPATH_PREIMAGE_RETENTION_SEC` toward the sweep duration is the lever.
 
 **Supply the targets, do not discover them.** BaSyx Java cannot serve
 `GET /submodels` at 240k submodels. `CrudSubmodelRepository.getAllSubmodels(PaginationInfo)`

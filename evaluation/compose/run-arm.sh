@@ -9,7 +9,21 @@
 #     the change stream / WAL before the measurement begins;
 #   * a full sweep must be DISCARDED before the measured one, or the numbers
 #     carry JVM warm-up instead of the effect (factor 2.3 in throughput between
-#     run 1 and run 2 of the same configuration, then stable within 1.3%).
+#     run 1 and run 2 of the same configuration, then stable within 1.3%);
+#   * the measured sweep must be REPEATED, or the tails are unusable — a single
+#     sweep per arm cannot separate a real tail effect from run-to-run noise,
+#     and single-run p95/p99 deltas turned out to be noise in places. The
+#     repeats come after the discarded sweep, on the same warm process, so what
+#     they capture is run-to-run variance rather than warm-up.
+#
+# One caveat on that last point, which matters when reporting the spread:
+# nothing is restored between repeats, and pre-image retention defaults to
+# 3600 s, so on mongo-c2b repeat k runs against a pre-image collection holding
+# k-1 sweeps' worth of accumulated pre-images. If the per-repeat series trends
+# monotonically instead of scattering, the min-max range is a drift range and
+# not run-to-run noise. Check the series before publishing it as dispersion;
+# lowering WRITEPATH_PREIMAGE_RETENTION_SEC toward the sweep duration is the
+# lever if it does drift.
 #
 # Usage:
 #   run-arm.sh <arm> <targets-file>
@@ -20,9 +34,14 @@
 #                   is not usable at evaluation scale on MongoDB.
 #
 # Sequence: down -v, bring the arm up without the adapter, restore the seed
-# snapshot, start the adapter, discard one sweep, measure one sweep.
+# snapshot, start the adapter, discard one sweep, then measure REPEATS sweeps.
 #
 # Environment:
+#   REPEATS         measured sweeps per arm (default 5). The aggregator reports
+#                   the median across them with the min-max range. A sweep is
+#                   ~25 s, so the repeats are cheap next to dataset preparation;
+#                   set REPEATS=1 only for a smoke run, which yields a report
+#                   with no dispersion.
 #   SNAPSHOT_NAME   snapshot to restore (default "synthetic")
 #   SEED_DIR        host folder mounted as the AASX seed. Default: an empty
 #                   directory, so the repository boots empty and is filled from
@@ -30,6 +49,12 @@
 #                   preconfig-loader path instead.
 #   WARMUP_OUT      where the discarded sweep's result goes (default: a temp
 #                   dir; it is thrown away either way)
+#   WRITEPATH_OUT   where the measured repeats go. Default is a fresh
+#                   writepath/results/<arm>_<UTC timestamp>/ per invocation:
+#                   the aggregator groups on the arm label alone, so a leftover
+#                   file from an earlier run of the same arm would otherwise
+#                   join this run's median. Override only to collect several
+#                   invocations deliberately.
 #   Everything else is passed through to the harness — see README.md.
 
 set -euo pipefail
@@ -64,6 +89,13 @@ mkdir -p "$SEED_DIR"
 
 SNAPSHOT_NAME="${SNAPSHOT_NAME:-synthetic}"
 WARMUP_OUT="${WARMUP_OUT:-${TMPDIR:-/tmp}/writepath-warmup-results}"
+
+REPEATS="${REPEATS:-5}"
+[[ "$REPEATS" =~ ^0*[1-9][0-9]*$ ]] || die "REPEATS must be a positive integer, got '$REPEATS'"
+
+# Stamps this invocation's results directory, so repeats of one run stay
+# separable from an earlier run of the same arm.
+run_id="$(date -u +%Y%m%dT%H%M%SZ)"
 
 case "$arm" in
   mongo-*)
@@ -159,7 +191,31 @@ step "discarded warmup sweep (NOT a measurement — see the JVM warm-up finding)
 env "${common[@]}" WRITEPATH_CONFIG="${arm}-warmup" WRITEPATH_OUT="$WARMUP_OUT" \
   go test ./writepath/ -tags=integration -run TestWritePathSweep -timeout 0 >/dev/null
 
-step "measured sweep"
-env "${common[@]}" WRITEPATH_CONFIG="$arm" \
-  go test ./writepath/ -tags=integration -run TestWritePathSweep -v -timeout 0 \
-  | grep -E "N=|result written|FAIL|^ok"
+# Each repeat writes its own result file under the same arm label; the
+# aggregator groups them by that label. Nothing is restarted or restored
+# between repeats — that is the point, the stack stays warm and identical.
+#
+# The repeats go into a directory of their own rather than the shared default.
+# The aggregator groups purely on the arm label, so a leftover file from an
+# earlier run of the same arm would silently join this run's median and turn
+# two unrelated stacks into a "dispersion". One directory per invocation makes
+# the set that belongs together explicit.
+run_out="${WRITEPATH_OUT:-${repo_root}/evaluation/writepath/results/${arm}_${run_id}}"
+mkdir -p "$run_out"
+
+for ((i = 1; i <= REPEATS; i++)); do
+  step "measured sweep ${i}/${REPEATS}"
+  # Two things are going on here. The `|| true` covers the grep alone: without
+  # it a repeat whose output happened not to match would trip pipefail and kill
+  # the remaining repeats over nothing. Running the pipeline as an `if`
+  # condition covers the sweep: `set -e` is suspended there, so a failed repeat
+  # reaches the die below with a usable message instead of aborting silently —
+  # and it does still stop the arm, rather than quietly lowering k.
+  if ! env "${common[@]}" WRITEPATH_CONFIG="$arm" WRITEPATH_OUT="$run_out" \
+    go test ./writepath/ -tags=integration -run TestWritePathSweep -v -timeout 0 \
+    | { grep -E "N=|result written|FAIL|^ok" || true; }; then
+    die "repeat ${i}/${REPEATS} of ${arm} failed; the ${arm} results so far are in ${run_out} and are NOT a complete set"
+  fi
+done
+
+step "done — ${REPEATS} measured sweep(s) in ${run_out}"

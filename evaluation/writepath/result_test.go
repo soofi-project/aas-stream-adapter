@@ -58,6 +58,34 @@ func TestWriteResult_FileNameAndRoundTrip(t *testing.T) {
 	}
 }
 
+// TestWriteResult_DoesNotOverwriteASameSecondResult matters once an arm is
+// measured k times into one directory: the file name has second resolution, so
+// without a suffix a repeat that starts in the same second as its predecessor
+// would replace it and quietly reduce k.
+func TestWriteResult_DoesNotOverwriteASameSecondResult(t *testing.T) {
+	dir := t.TempDir()
+	res := Result{Config: "mongo-c0", Timestamp: time.Date(2026, 7, 15, 12, 30, 45, 0, time.UTC)}
+
+	first, err := WriteResult(dir, res)
+	if err != nil {
+		t.Fatalf("first WriteResult: %v", err)
+	}
+	second, err := WriteResult(dir, res)
+	if err != nil {
+		t.Fatalf("second WriteResult: %v", err)
+	}
+	if first == second {
+		t.Fatalf("both repeats wrote to %s — one measurement was lost", first)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Errorf("files = %d, want 2", len(entries))
+	}
+}
+
 func TestWriteResult_CreatesOutDir(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "nested", "results")
 	if _, err := WriteResult(dir, Result{Config: "x", Timestamp: time.Now()}); err != nil {

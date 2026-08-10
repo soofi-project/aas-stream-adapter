@@ -114,15 +114,24 @@ var PostgresDeltaSpecs = []deltaSpec{
 // level present in both arms. A spec whose arms are not both present yields
 // no deltas rather than an error — a partial sweep should still report what
 // it has.
+//
+// The results are aggregated by arm label first, so every delta is a
+// difference of per-cell medians over the repeats of each arm. With one result
+// file per arm the median is that file's value and this reduces to the
+// single-run behaviour.
 func ComputeDeltas(results []Result, spec deltaSpec) []Delta {
-	arm := findResult(results, spec.Arm)
-	base := findResult(results, spec.Baseline)
+	return computeDeltas(Aggregate(results), spec)
+}
+
+func computeDeltas(aggs []ArmAggregate, spec deltaSpec) []Delta {
+	arm := findAggregate(aggs, spec.Arm)
+	base := findAggregate(aggs, spec.Baseline)
 	if arm == nil || base == nil {
 		return nil
 	}
 	var deltas []Delta
 	for _, ac := range arm.Cells {
-		bc := findCell(base.Cells, ac.Concurrency)
+		bc := findAggregateCell(base.Cells, ac.Concurrency)
 		if bc == nil {
 			continue
 		}
@@ -131,13 +140,13 @@ func ComputeDeltas(results []Result, spec deltaSpec) []Delta {
 			Arm:           spec.Arm,
 			Baseline:      spec.Baseline,
 			Concurrency:   ac.Concurrency,
-			P50Delta:      ac.P50 - bc.P50,
-			P95Delta:      ac.P95 - bc.P95,
-			P99Delta:      ac.P99 - bc.P99,
-			P50Pct:        pctChange(bc.P50, ac.P50),
-			P95Pct:        pctChange(bc.P95, ac.P95),
-			P99Pct:        pctChange(bc.P99, ac.P99),
-			ThroughputPct: pctChangeF(bc.Throughput, ac.Throughput),
+			P50Delta:      ac.P50.Median - bc.P50.Median,
+			P95Delta:      ac.P95.Median - bc.P95.Median,
+			P99Delta:      ac.P99.Median - bc.P99.Median,
+			P50Pct:        pctChange(bc.P50.Median, ac.P50.Median),
+			P95Pct:        pctChange(bc.P95.Median, ac.P95.Median),
+			P99Pct:        pctChange(bc.P99.Median, ac.P99.Median),
+			ThroughputPct: pctChangeF(bc.Throughput.Median, ac.Throughput.Median),
 		})
 	}
 	slices.SortFunc(deltas, func(a, b Delta) int { return a.Concurrency - b.Concurrency })
@@ -155,27 +164,6 @@ func pctChangeF(base, arm float64) float64 {
 		return 0
 	}
 	return (arm - base) / base * 100
-}
-
-// findResult returns the result for armLabel, or nil. Exact match on the
-// recorded label — a smoke run labelled "mongo-c0-smoke" is deliberately not
-// treated as "mongo-c0".
-func findResult(results []Result, armLabel string) *Result {
-	for i := range results {
-		if results[i].Config == armLabel {
-			return &results[i]
-		}
-	}
-	return nil
-}
-
-func findCell(cells []CellResult, concurrency int) *CellResult {
-	for i := range cells {
-		if cells[i].Concurrency == concurrency {
-			return &cells[i]
-		}
-	}
-	return nil
 }
 
 // RunConstants are the reproducibility facts the write-path evaluation requires alongside the
@@ -205,6 +193,7 @@ func RenderReport(results []Result, constants RunConstants) string {
 
 	sb.WriteString(renderConstants(constants))
 
+	aggs := Aggregate(results)
 	for _, backend := range []struct {
 		name  string
 		match string
@@ -213,7 +202,7 @@ func RenderReport(results []Result, constants RunConstants) string {
 		{"MongoDB / BaSyx Java", "mongo", DeltaSpecs},
 		{"PostgreSQL / BaSyx Go", "postgres", PostgresDeltaSpecs},
 	} {
-		subset := filterByPrefix(results, backend.match)
+		subset := filterByPrefix(aggs, backend.match)
 		if len(subset) == 0 {
 			continue
 		}
@@ -231,11 +220,11 @@ func RenderReport(results []Result, constants RunConstants) string {
 // extra row in the latency table beside the real arms.
 var canonicalArmLabel = regexp.MustCompile(`^(mongo|postgres)-c[0-9]+[ab]?$`)
 
-func filterByPrefix(results []Result, prefix string) []Result {
-	var out []Result
-	for _, r := range results {
-		if strings.HasPrefix(r.Config, prefix) && canonicalArmLabel.MatchString(r.Config) {
-			out = append(out, r)
+func filterByPrefix(aggs []ArmAggregate, prefix string) []ArmAggregate {
+	var out []ArmAggregate
+	for _, a := range aggs {
+		if strings.HasPrefix(a.Config, prefix) && canonicalArmLabel.MatchString(a.Config) {
+			out = append(out, a)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Config < out[j].Config })
@@ -243,32 +232,92 @@ func filterByPrefix(results []Result, prefix string) []Result {
 }
 
 // renderSweepTable renders configuration x N -> p50/p95/p99, throughput,
-// errors — the primary table the benchmark run asks for.
-func renderSweepTable(results []Result) string {
+// errors — the primary table the benchmark run asks for. Each cell shows the
+// median over the arm's k repeats followed by the min–max range; k = 1 cells
+// show the bare value, because a zero-width range would suggest a dispersion
+// that was never measured.
+func renderSweepTable(aggs []ArmAggregate) string {
 	var sb strings.Builder
 	sb.WriteString("### Latency and throughput\n\n")
-	sb.WriteString("| Config | N | p50 (ms) | p95 (ms) | p99 (ms) | Throughput (ops/s) | Errors |\n")
-	sb.WriteString("|---|---:|---:|---:|---:|---:|---:|\n")
-	for _, r := range results {
-		cells := slices.Clone(r.Cells)
-		slices.SortFunc(cells, func(a, b CellResult) int { return a.Concurrency - b.Concurrency })
-		for _, c := range cells {
-			fmt.Fprintf(&sb, "| %s | %d | %.2f | %.2f | %.2f | %.1f | %d |\n",
-				r.Config, c.Concurrency, millis(c.P50), millis(c.P95), millis(c.P99), c.Throughput, c.Errors)
+	sb.WriteString(repeatNote(aggs))
+	sb.WriteString("| Config | N | k | p50 (ms) | p95 (ms) | p99 (ms) | Throughput (ops/s) | Errors |\n")
+	sb.WriteString("|---|---:|---:|---:|---:|---:|---:|---:|\n")
+	for _, a := range aggs {
+		for _, c := range a.Cells {
+			fmt.Fprintf(&sb, "| %s | %d | %d | %s | %s | %s | %s | %d |\n",
+				a.Config, c.Concurrency, c.Repeats,
+				formatDurationSpread(c.P50, c.Repeats), formatDurationSpread(c.P95, c.Repeats),
+				formatDurationSpread(c.P99, c.Repeats),
+				formatFloatSpread(c.Throughput, c.Repeats), c.Errors)
 		}
 	}
 	sb.WriteString("\n")
 	return sb.String()
 }
 
+// repeatNote states the repeat count in prose above the table, so a reader does
+// not have to infer the protocol from the k column. The range is taken over the
+// per-cell counts the k column actually prints, not over the per-arm file
+// counts, so the prose cannot claim a k the rows contradict.
+func repeatNote(aggs []ArmAggregate) string {
+	lo, hi := 0, 0
+	for _, a := range aggs {
+		for _, c := range a.Cells {
+			if lo == 0 || c.Repeats < lo {
+				lo = c.Repeats
+			}
+			if c.Repeats > hi {
+				hi = c.Repeats
+			}
+		}
+	}
+	switch {
+	case hi <= 1:
+		return "Each arm was measured once (k = 1), so these cells carry no dispersion: " +
+			"single-run tails are not separable from run-to-run noise.\n\n"
+	case lo == hi:
+		return fmt.Sprintf("Cells are the **median of %d repeats** of the same arm, with the "+
+			"min–max range in brackets (k = %d). Each arm's repeats run back to back on the "+
+			"same warm process, after the discarded warm-up sweep, so the spread is "+
+			"run-to-run variance and not warm-up.\n\n", hi, hi)
+	default:
+		return fmt.Sprintf("Cells are the **median of the repeats** of the same arm, with the "+
+			"min–max range in brackets. The repeat count varies by arm (k = %d–%d) and is "+
+			"given per row; a k of 1 means the cell is a single measurement with no "+
+			"dispersion behind it.\n\n", lo, hi)
+	}
+}
+
+// formatDurationSpread and formatFloatSpread branch on the repeat count, not on
+// Min == Max. Equal bounds over several repeats are a signal in their own right
+// — most often the same result file counted twice — and printing those as a
+// bare number would read as "one measurement" instead of "these agreed".
+func formatDurationSpread(s DurationSpread, repeats int) string {
+	if repeats <= 1 {
+		return fmt.Sprintf("%.2f", millis(s.Median))
+	}
+	return fmt.Sprintf("%.2f [%.2f–%.2f]", millis(s.Median), millis(s.Min), millis(s.Max))
+}
+
+func formatFloatSpread(s FloatSpread, repeats int) string {
+	if repeats <= 1 {
+		return fmt.Sprintf("%.1f", s.Median)
+	}
+	return fmt.Sprintf("%.1f [%.1f–%.1f]", s.Median, s.Min, s.Max)
+}
+
 // renderAmplificationTable renders the DB-side counters. Arms without an
 // amplification block are listed as "not collected" rather than omitted, so a
 // missing probe is visible instead of looking like a zero.
-func renderAmplificationTable(results []Result) string {
+func renderAmplificationTable(aggs []ArmAggregate) string {
 	var sb strings.Builder
 	sb.WriteString("### DB-side amplification\n\n")
+	sb.WriteString("These counters are a whole-run delta carried over from **one repeat per arm**, " +
+		"not aggregated across repeats: summing deltas from separate sweeps would state a total " +
+		"no single run measured. Unlike the latency cells above they therefore carry no " +
+		"dispersion, and which repeat they come from is unspecified.\n\n")
 	sb.WriteString("| Config | Write ops | Counter | Value |\n|---|---:|---|---:|\n")
-	for _, r := range results {
+	for _, r := range aggs {
 		if len(r.Amplification) == 0 {
 			fmt.Fprintf(&sb, "| %s | — | not collected | — |\n", r.Config)
 			continue
@@ -294,12 +343,15 @@ func renderAmplificationTable(results []Result) string {
 	return sb.String()
 }
 
-func renderDeltas(results []Result, specs []deltaSpec) string {
+func renderDeltas(aggs []ArmAggregate, specs []deltaSpec) string {
 	var sb strings.Builder
 	sb.WriteString("### Deltas\n\n")
+	sb.WriteString("Every delta is a difference of the **per-cell medians** above, not of single " +
+		"runs. Read it against the min–max ranges in the latency table: a delta smaller than " +
+		"the overlap of the two arms' ranges is not an effect.\n\n")
 	any := false
 	for _, spec := range specs {
-		deltas := ComputeDeltas(results, spec)
+		deltas := computeDeltas(aggs, spec)
 		if len(deltas) == 0 {
 			fmt.Fprintf(&sb, "**%s** (%s) — not computable: %s or %s missing from this run.\n\n",
 				spec.Name, spec.Meaning, spec.Arm, spec.Baseline)

@@ -318,8 +318,11 @@ required (the test skips without it). Knobs, all optional:
 `WRITEPATH_CONCURRENCY` (default `1,2,5,10,20,50`), `WRITEPATH_OPS` (measured
 ops per cell, default 1000), `WRITEPATH_WARMUP_OPS` (discarded per cell,
 default 200), `WRITEPATH_WORKINGSET` (PATCH targets, default 100),
-`WRITEPATH_OUT` (default `writepath/results/`). A cheap smoke against
-mongo-C0 with the MiR100 seed:
+`WRITEPATH_OUT` (default `writepath/results/`). Running the test repeatedly
+with the same `WRITEPATH_CONFIG` is the intended way to build up repeats of one
+arm: each run writes its own file and the report aggregates them per label into
+a median with a min–max range. `run-arm.sh` automates that via `REPEATS`
+(default 5). A cheap smoke against mongo-C0 with the MiR100 seed:
 
 ```bash
 WRITEPATH_CONFIG=mongo-c0-smoke WRITEPATH_OPS=200 WRITEPATH_WARMUP_OPS=50 \
