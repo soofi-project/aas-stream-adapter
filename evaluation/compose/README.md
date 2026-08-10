@@ -377,6 +377,18 @@ For MQTT, swap `docker-compose.adapter.mongo-mqtt.yml` and
 `docker-compose.ordering.mqtt.yml` in, and `--profile mqtt` for
 `--profile kafka`.
 
+**Dataset scale.** The command above boots on the small seed in
+`deploy/compose/aasx/` — which the Java stack currently cannot start with
+(#135, duplicate submodel id), and which is not the run's scale anyway. For a
+measurement run, append `docker-compose.writepath.dataset.yml` with
+`WRITEPATH_DATASET_DIR` pointing at an **empty** directory, bring the stack up
+*without* `adapter-submodel`, restore the backend snapshot
+(`seed-snapshot.sh restore mongo synthetic`), and only then start
+`adapter-submodel` — the same sequence `run-arm.sh` uses for the write-path
+arms, and for the same reason: a restore through the live write path would
+flood the change stream before the measurement starts. `ORDERING_SUBMODEL_ID`
+is then mandatory (discovery is unusable at that scale).
+
 Then drive the harness from the host:
 
 ```bash

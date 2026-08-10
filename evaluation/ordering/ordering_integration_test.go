@@ -73,6 +73,28 @@ func TestOrderingRun(t *testing.T) {
 	writer := NewWriter(api, cfg.SubmodelID, cfg.ElementPath)
 	cursor := newCursor(truth, arms)
 
+	// Drain stragglers from the probe preparation: the probe element was
+	// created and reset before the ground truth and the recorders started,
+	// but the adapter publishes out of band — any non-trivial per-event
+	// latency lets its events for those pre-measurement commits land after
+	// the recorders' end-offset seek, where they would score as "unexpected"
+	// in the gate although they belong to the setup. Wait for the streams to
+	// go quiet and discard whatever arrived, so the gate scores only its own
+	// writes. The quiet window also separates this run from a killed previous
+	// one: a straggler from an earlier run that arrives inside the window is
+	// discarded here rather than scored, so a dirty broker must be ruled out
+	// by the between-run teardown, not by this drain.
+	waitQuiet(t, cfg, cursor)
+	strayTruth, strayArms := cursor.take()
+	strayEvents := 0
+	for _, delta := range strayArms {
+		strayEvents += len(delta)
+	}
+	if len(strayTruth) > 0 || strayEvents > 0 {
+		t.Logf("drained %d pre-measurement truth commits and %d arm events before the gate",
+			len(strayTruth), strayEvents)
+	}
+
 	// The sanity gate. With a single session there is no race to lose, so
 	// every counter in every arm must be zero. If it is not, the harness is
 	// measuring itself and no number from the sweep would mean anything —
@@ -85,15 +107,19 @@ func TestOrderingRun(t *testing.T) {
 			// Two readings, and they are not equally likely for the two arms.
 			// For the in-request publisher there is genuinely no race at one
 			// session, so anything non-zero is a harness fault. For the CDC
-			// arm the UpdateLookup post-image is resolved when the adapter
-			// gets to the event, which even with sequential writes can be
-			// after the next commit — a real property of that arm rather than
-			// a harness fault. Either way the sweep is not interpretable
-			// until it is settled, so the run stops here and says which arm
-			// it was.
+			// arm the per-commit fidelity rests on the recorded post-image
+			// (fullDocument=whenAvailable over enabled pre/post-images). Two
+			// ways that can still fail at one session: pre/post-images are not
+			// enabled on the collection — the adapter then keeps the
+			// fetch-time UpdateLookup, which resolves when it gets to the
+			// event, after the next commit even under sequential writes — or a
+			// recorded image is missing, which drops the event and scores as
+			// loss. Either way the sweep is not interpretable until it is
+			// settled, so the run stops here and says which arm it was.
 			t.Fatalf("sanity gate failed: arm %q reported %+v at concurrency 1. "+
-				"For %q this is a harness fault; for %q it may instead be the UpdateLookup "+
-				"post-image resolving past the commit it belongs to (see doc.go). "+
+				"For %q this is a harness fault; for %q it may instead be the fetch-time "+
+				"UpdateLookup fallback (pre/post-images not enabled) resolving past the commit, "+
+				"or a missing recorded image dropping events (see doc.go). "+
 				"Settle which before reading any sweep number",
 				arm.Arm, arm.Defects, ArmBasyx, ArmAdapter)
 		}
