@@ -94,34 +94,38 @@ against, which is itself a finding rather than a gap in this run.
 
 ### Latency and throughput
 
-| Config | N | p50 (ms) | p95 (ms) | p99 (ms) | Throughput (ops/s) | Errors |
-|---|---:|---:|---:|---:|---:|---:|
-| mongo-c0 | 1 | 5.06 | 8.55 | 11.24 | 187.4 | 0 |
-| mongo-c0 | 2 | 5.25 | 7.86 | 9.75 | 375.2 | 0 |
-| mongo-c0 | 5 | 6.44 | 8.36 | 12.01 | 770.5 | 0 |
-| mongo-c0 | 10 | 7.78 | 21.09 | 26.25 | 1104.8 | 0 |
-| mongo-c0 | 20 | 8.43 | 10.78 | 12.63 | 2355.3 | 0 |
-| mongo-c0 | 50 | 10.70 | 23.15 | 25.61 | 3869.6 | 0 |
-| mongo-c1 | 1 | 6.35 | 10.19 | 12.70 | 149.6 | 0 |
-| mongo-c1 | 2 | 6.33 | 9.53 | 12.30 | 304.4 | 0 |
-| mongo-c1 | 5 | 8.05 | 10.59 | 14.59 | 613.4 | 0 |
-| mongo-c1 | 10 | 8.49 | 10.70 | 13.01 | 1158.3 | 0 |
-| mongo-c1 | 20 | 10.65 | 14.21 | 15.60 | 1837.6 | 0 |
-| mongo-c1 | 50 | 16.76 | 34.77 | 40.38 | 2497.4 | 0 |
-| mongo-c2a | 1 | 5.10 | 8.72 | 10.63 | 186.2 | 0 |
-| mongo-c2a | 2 | 5.33 | 7.98 | 10.57 | 365.4 | 0 |
-| mongo-c2a | 5 | 6.54 | 8.36 | 9.96 | 752.4 | 0 |
-| mongo-c2a | 10 | 7.79 | 9.83 | 12.40 | 1288.8 | 0 |
-| mongo-c2a | 20 | 8.59 | 10.11 | 15.68 | 2267.4 | 0 |
-| mongo-c2a | 50 | 10.99 | 20.85 | 24.26 | 3857.9 | 0 |
-| mongo-c2b | 1 | 5.05 | 7.95 | 10.21 | 189.4 | 0 |
-| mongo-c2b | 2 | 5.31 | 7.62 | 9.17 | 368.6 | 0 |
-| mongo-c2b | 5 | 6.58 | 8.44 | 11.54 | 750.2 | 0 |
-| mongo-c2b | 10 | 7.44 | 10.27 | 13.68 | 1333.5 | 0 |
-| mongo-c2b | 20 | 8.26 | 10.44 | 11.54 | 2342.3 | 0 |
-| mongo-c2b | 50 | 10.16 | 29.65 | 33.87 | 4004.8 | 0 |
+Each arm was measured once (k = 1), so these cells carry no dispersion: single-run tails are not separable from run-to-run noise.
+
+| Config | N | k | p50 (ms) | p95 (ms) | p99 (ms) | Throughput (ops/s) | Errors |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| mongo-c0 | 1 | 1 | 5.06 | 8.55 | 11.24 | 187.4 | 0 |
+| mongo-c0 | 2 | 1 | 5.25 | 7.86 | 9.75 | 375.2 | 0 |
+| mongo-c0 | 5 | 1 | 6.44 | 8.36 | 12.01 | 770.5 | 0 |
+| mongo-c0 | 10 | 1 | 7.78 | 21.09 | 26.25 | 1104.8 | 0 |
+| mongo-c0 | 20 | 1 | 8.43 | 10.78 | 12.63 | 2355.3 | 0 |
+| mongo-c0 | 50 | 1 | 10.70 | 23.15 | 25.61 | 3869.6 | 0 |
+| mongo-c1 | 1 | 1 | 6.35 | 10.19 | 12.70 | 149.6 | 0 |
+| mongo-c1 | 2 | 1 | 6.33 | 9.53 | 12.30 | 304.4 | 0 |
+| mongo-c1 | 5 | 1 | 8.05 | 10.59 | 14.59 | 613.4 | 0 |
+| mongo-c1 | 10 | 1 | 8.49 | 10.70 | 13.01 | 1158.3 | 0 |
+| mongo-c1 | 20 | 1 | 10.65 | 14.21 | 15.60 | 1837.6 | 0 |
+| mongo-c1 | 50 | 1 | 16.76 | 34.77 | 40.38 | 2497.4 | 0 |
+| mongo-c2a | 1 | 1 | 5.10 | 8.72 | 10.63 | 186.2 | 0 |
+| mongo-c2a | 2 | 1 | 5.33 | 7.98 | 10.57 | 365.4 | 0 |
+| mongo-c2a | 5 | 1 | 6.54 | 8.36 | 9.96 | 752.4 | 0 |
+| mongo-c2a | 10 | 1 | 7.79 | 9.83 | 12.40 | 1288.8 | 0 |
+| mongo-c2a | 20 | 1 | 8.59 | 10.11 | 15.68 | 2267.4 | 0 |
+| mongo-c2a | 50 | 1 | 10.99 | 20.85 | 24.26 | 3857.9 | 0 |
+| mongo-c2b | 1 | 1 | 5.05 | 7.95 | 10.21 | 189.4 | 0 |
+| mongo-c2b | 2 | 1 | 5.31 | 7.62 | 9.17 | 368.6 | 0 |
+| mongo-c2b | 5 | 1 | 6.58 | 8.44 | 11.54 | 750.2 | 0 |
+| mongo-c2b | 10 | 1 | 7.44 | 10.27 | 13.68 | 1333.5 | 0 |
+| mongo-c2b | 20 | 1 | 8.26 | 10.44 | 11.54 | 2342.3 | 0 |
+| mongo-c2b | 50 | 1 | 10.16 | 29.65 | 33.87 | 4004.8 | 0 |
 
 ### DB-side amplification
+
+These counters are a whole-run delta, taken from the **first repeat of each arm that collected them** rather than aggregated across repeats — unlike the latency cells above, they carry no dispersion.
 
 | Config | Write ops | Counter | Value |
 |---|---:|---|---:|
@@ -143,6 +147,8 @@ against, which is itself a finding rather than a gap in this run.
 | mongo-c2b | 7200 | size measurable | true |
 
 ### Deltas
+
+Every delta is a difference of the **per-cell medians** above, not of single runs. Read it against the min–max ranges in the latency table: a delta smaller than the overlap of the two arms' ranges is not an effect.
 
 **C1-C0** — cost of the legacy in-band eventing approach (`mongo-c1` minus `mongo-c0`; negative means faster)
 
@@ -192,22 +198,26 @@ against, which is itself a finding rather than a gap in this run.
 
 ### Latency and throughput
 
-| Config | N | p50 (ms) | p95 (ms) | p99 (ms) | Throughput (ops/s) | Errors |
-|---|---:|---:|---:|---:|---:|---:|
-| postgres-c0 | 1 | 3.38 | 4.73 | 5.90 | 283.0 | 0 |
-| postgres-c0 | 2 | 3.80 | 5.17 | 5.76 | 530.3 | 0 |
-| postgres-c0 | 5 | 4.25 | 5.75 | 6.26 | 1169.6 | 0 |
-| postgres-c0 | 10 | 4.81 | 7.02 | 8.52 | 2025.4 | 0 |
-| postgres-c0 | 20 | 5.69 | 7.88 | 9.64 | 3471.7 | 0 |
-| postgres-c0 | 50 | 8.56 | 51.48 | 55.34 | 3636.9 | 0 |
-| postgres-c2 | 1 | 3.35 | 4.96 | 6.70 | 280.1 | 0 |
-| postgres-c2 | 2 | 3.87 | 5.13 | 6.19 | 520.6 | 0 |
-| postgres-c2 | 5 | 4.28 | 5.85 | 6.89 | 1126.7 | 0 |
-| postgres-c2 | 10 | 4.80 | 6.63 | 7.37 | 2028.2 | 0 |
-| postgres-c2 | 20 | 5.72 | 7.94 | 10.56 | 3386.4 | 0 |
-| postgres-c2 | 50 | 8.67 | 49.62 | 55.00 | 3397.9 | 0 |
+Each arm was measured once (k = 1), so these cells carry no dispersion: single-run tails are not separable from run-to-run noise.
+
+| Config | N | k | p50 (ms) | p95 (ms) | p99 (ms) | Throughput (ops/s) | Errors |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| postgres-c0 | 1 | 1 | 3.38 | 4.73 | 5.90 | 283.0 | 0 |
+| postgres-c0 | 2 | 1 | 3.80 | 5.17 | 5.76 | 530.3 | 0 |
+| postgres-c0 | 5 | 1 | 4.25 | 5.75 | 6.26 | 1169.6 | 0 |
+| postgres-c0 | 10 | 1 | 4.81 | 7.02 | 8.52 | 2025.4 | 0 |
+| postgres-c0 | 20 | 1 | 5.69 | 7.88 | 9.64 | 3471.7 | 0 |
+| postgres-c0 | 50 | 1 | 8.56 | 51.48 | 55.34 | 3636.9 | 0 |
+| postgres-c2 | 1 | 1 | 3.35 | 4.96 | 6.70 | 280.1 | 0 |
+| postgres-c2 | 2 | 1 | 3.87 | 5.13 | 6.19 | 520.6 | 0 |
+| postgres-c2 | 5 | 1 | 4.28 | 5.85 | 6.89 | 1126.7 | 0 |
+| postgres-c2 | 10 | 1 | 4.80 | 6.63 | 7.37 | 2028.2 | 0 |
+| postgres-c2 | 20 | 1 | 5.72 | 7.94 | 10.56 | 3386.4 | 0 |
+| postgres-c2 | 50 | 1 | 8.67 | 49.62 | 55.00 | 3397.9 | 0 |
 
 ### DB-side amplification
+
+These counters are a whole-run delta, taken from the **first repeat of each arm that collected them** rather than aggregated across repeats — unlike the latency cells above, they carry no dispersion.
 
 | Config | Write ops | Counter | Value |
 |---|---:|---|---:|
@@ -221,6 +231,8 @@ against, which is itself a finding rather than a gap in this run.
 | postgres-c2 | 7200 | slot lag bytes (after) | 8810928 |
 
 ### Deltas
+
+Every delta is a difference of the **per-cell medians** above, not of single runs. Read it against the min–max ranges in the latency table: a delta smaller than the overlap of the two arms' ranges is not an effect.
 
 **C2-C0** — cost of logical decoding plus the adapter (`postgres-c2` minus `postgres-c0`; negative means faster)
 

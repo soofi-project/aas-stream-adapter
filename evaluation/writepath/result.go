@@ -51,12 +51,23 @@ func (c CellResult) MarshalJSON() ([]byte, error) {
 
 // WriteResult writes r as <config>_<timestamp>.json under dir, creating the
 // directory if needed, and returns the file path.
+//
+// When an arm is measured k times into one directory the timestamp alone is
+// not unique — it has second resolution — so a taken name gets a -2, -3, …
+// suffix rather than being overwritten. Silently replacing a sibling repeat
+// would lower k without saying so.
 func WriteResult(dir string, r Result) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("writepath: create results dir: %w", err)
 	}
-	name := fmt.Sprintf("%s_%s.json", r.Config, r.Timestamp.UTC().Format("20060102T150405Z"))
-	path := filepath.Join(dir, name)
+	stamp := r.Timestamp.UTC().Format("20060102T150405Z")
+	path := filepath.Join(dir, fmt.Sprintf("%s_%s.json", r.Config, stamp))
+	for n := 2; ; n++ {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			break
+		}
+		path = filepath.Join(dir, fmt.Sprintf("%s_%s-%d.json", r.Config, stamp, n))
+	}
 	data, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return "", fmt.Errorf("writepath: marshal result: %w", err)

@@ -9,7 +9,12 @@
 #     the change stream / WAL before the measurement begins;
 #   * a full sweep must be DISCARDED before the measured one, or the numbers
 #     carry JVM warm-up instead of the effect (factor 2.3 in throughput between
-#     run 1 and run 2 of the same configuration, then stable within 1.3%).
+#     run 1 and run 2 of the same configuration, then stable within 1.3%);
+#   * the measured sweep must be REPEATED, or the tails are unusable — a single
+#     sweep per arm cannot separate a real tail effect from run-to-run noise,
+#     and single-run p95/p99 deltas turned out to be noise in places. The
+#     repeats come after the discarded sweep, on the same warm process, so what
+#     they capture is run-to-run variance rather than warm-up.
 #
 # Usage:
 #   run-arm.sh <arm> <targets-file>
@@ -20,9 +25,14 @@
 #                   is not usable at evaluation scale on MongoDB.
 #
 # Sequence: down -v, bring the arm up without the adapter, restore the seed
-# snapshot, start the adapter, discard one sweep, measure one sweep.
+# snapshot, start the adapter, discard one sweep, then measure REPEATS sweeps.
 #
 # Environment:
+#   REPEATS         measured sweeps per arm (default 5). The aggregator reports
+#                   the median across them with the min-max range. A sweep is
+#                   ~25 s, so the repeats are cheap next to dataset preparation;
+#                   set REPEATS=1 only for a smoke run, which yields a report
+#                   with no dispersion.
 #   SNAPSHOT_NAME   snapshot to restore (default "synthetic")
 #   SEED_DIR        host folder mounted as the AASX seed. Default: an empty
 #                   directory, so the repository boots empty and is filled from
@@ -64,6 +74,9 @@ mkdir -p "$SEED_DIR"
 
 SNAPSHOT_NAME="${SNAPSHOT_NAME:-synthetic}"
 WARMUP_OUT="${WARMUP_OUT:-${TMPDIR:-/tmp}/writepath-warmup-results}"
+
+REPEATS="${REPEATS:-5}"
+[[ "$REPEATS" =~ ^[1-9][0-9]*$ ]] || die "REPEATS must be a positive integer, got '$REPEATS'"
 
 case "$arm" in
   mongo-*)
@@ -159,7 +172,12 @@ step "discarded warmup sweep (NOT a measurement — see the JVM warm-up finding)
 env "${common[@]}" WRITEPATH_CONFIG="${arm}-warmup" WRITEPATH_OUT="$WARMUP_OUT" \
   go test ./writepath/ -tags=integration -run TestWritePathSweep -timeout 0 >/dev/null
 
-step "measured sweep"
-env "${common[@]}" WRITEPATH_CONFIG="$arm" \
-  go test ./writepath/ -tags=integration -run TestWritePathSweep -v -timeout 0 \
-  | grep -E "N=|result written|FAIL|^ok"
+# Each repeat writes its own result file under the same arm label; the
+# aggregator groups them by that label. Nothing is restarted or restored
+# between repeats — that is the point, the stack stays warm and identical.
+for i in $(seq 1 "$REPEATS"); do
+  step "measured sweep ${i}/${REPEATS}"
+  env "${common[@]}" WRITEPATH_CONFIG="$arm" \
+    go test ./writepath/ -tags=integration -run TestWritePathSweep -v -timeout 0 \
+    | grep -E "N=|result written|FAIL|^ok"
+done
