@@ -246,8 +246,9 @@ func renderSweepTable(aggs []ArmAggregate) string {
 		for _, c := range a.Cells {
 			fmt.Fprintf(&sb, "| %s | %d | %d | %s | %s | %s | %s | %d |\n",
 				a.Config, c.Concurrency, c.Repeats,
-				formatDurationSpread(c.P50), formatDurationSpread(c.P95), formatDurationSpread(c.P99),
-				formatFloatSpread(c.Throughput), c.Errors)
+				formatDurationSpread(c.P50, c.Repeats), formatDurationSpread(c.P95, c.Repeats),
+				formatDurationSpread(c.P99, c.Repeats),
+				formatFloatSpread(c.Throughput, c.Repeats), c.Errors)
 		}
 	}
 	sb.WriteString("\n")
@@ -255,15 +256,19 @@ func renderSweepTable(aggs []ArmAggregate) string {
 }
 
 // repeatNote states the repeat count in prose above the table, so a reader does
-// not have to infer the protocol from the k column.
+// not have to infer the protocol from the k column. The range is taken over the
+// per-cell counts the k column actually prints, not over the per-arm file
+// counts, so the prose cannot claim a k the rows contradict.
 func repeatNote(aggs []ArmAggregate) string {
 	lo, hi := 0, 0
 	for _, a := range aggs {
-		if lo == 0 || a.Repeats < lo {
-			lo = a.Repeats
-		}
-		if a.Repeats > hi {
-			hi = a.Repeats
+		for _, c := range a.Cells {
+			if lo == 0 || c.Repeats < lo {
+				lo = c.Repeats
+			}
+			if c.Repeats > hi {
+				hi = c.Repeats
+			}
 		}
 	}
 	switch {
@@ -283,15 +288,19 @@ func repeatNote(aggs []ArmAggregate) string {
 	}
 }
 
-func formatDurationSpread(s DurationSpread) string {
-	if s.Min == s.Max {
+// formatDurationSpread and formatFloatSpread branch on the repeat count, not on
+// Min == Max. Equal bounds over several repeats are a signal in their own right
+// — most often the same result file counted twice — and printing those as a
+// bare number would read as "one measurement" instead of "these agreed".
+func formatDurationSpread(s DurationSpread, repeats int) string {
+	if repeats <= 1 {
 		return fmt.Sprintf("%.2f", millis(s.Median))
 	}
 	return fmt.Sprintf("%.2f [%.2f–%.2f]", millis(s.Median), millis(s.Min), millis(s.Max))
 }
 
-func formatFloatSpread(s FloatSpread) string {
-	if s.Min == s.Max {
+func formatFloatSpread(s FloatSpread, repeats int) string {
+	if repeats <= 1 {
 		return fmt.Sprintf("%.1f", s.Median)
 	}
 	return fmt.Sprintf("%.1f [%.1f–%.1f]", s.Median, s.Min, s.Max)
@@ -303,9 +312,10 @@ func formatFloatSpread(s FloatSpread) string {
 func renderAmplificationTable(aggs []ArmAggregate) string {
 	var sb strings.Builder
 	sb.WriteString("### DB-side amplification\n\n")
-	sb.WriteString("These counters are a whole-run delta, taken from the **first repeat of each " +
-		"arm that collected them** rather than aggregated across repeats — unlike the latency " +
-		"cells above, they carry no dispersion.\n\n")
+	sb.WriteString("These counters are a whole-run delta carried over from **one repeat per arm**, " +
+		"not aggregated across repeats: summing deltas from separate sweeps would state a total " +
+		"no single run measured. Unlike the latency cells above they therefore carry no " +
+		"dispersion, and which repeat they come from is unspecified.\n\n")
 	sb.WriteString("| Config | Write ops | Counter | Value |\n|---|---:|---|---:|\n")
 	for _, r := range aggs {
 		if len(r.Amplification) == 0 {

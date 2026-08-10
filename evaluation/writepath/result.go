@@ -2,7 +2,9 @@ package writepath
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -55,25 +57,42 @@ func (c CellResult) MarshalJSON() ([]byte, error) {
 // When an arm is measured k times into one directory the timestamp alone is
 // not unique — it has second resolution — so a taken name gets a -2, -3, …
 // suffix rather than being overwritten. Silently replacing a sibling repeat
-// would lower k without saying so.
+// would lower k without saying so. The name is claimed with O_EXCL rather than
+// stat-then-write, so two harness processes writing the same directory cannot
+// both decide a name is free.
 func WriteResult(dir string, r Result) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("writepath: create results dir: %w", err)
-	}
-	stamp := r.Timestamp.UTC().Format("20060102T150405Z")
-	path := filepath.Join(dir, fmt.Sprintf("%s_%s.json", r.Config, stamp))
-	for n := 2; ; n++ {
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			break
-		}
-		path = filepath.Join(dir, fmt.Sprintf("%s_%s-%d.json", r.Config, stamp, n))
 	}
 	data, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return "", fmt.Errorf("writepath: marshal result: %w", err)
 	}
-	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
-		return "", fmt.Errorf("writepath: write result: %w", err)
+	data = append(data, '\n')
+
+	stamp := r.Timestamp.UTC().Format("20060102T150405Z")
+	// Bounded: a caller that cannot claim any of these is not racing, it is
+	// failing, and an unbounded search would spin on a permission error.
+	for n := 1; n <= 100; n++ {
+		path := filepath.Join(dir, fmt.Sprintf("%s_%s.json", r.Config, stamp))
+		if n > 1 {
+			path = filepath.Join(dir, fmt.Sprintf("%s_%s-%d.json", r.Config, stamp, n))
+		}
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("writepath: create result file: %w", err)
+		}
+		if _, err := f.Write(data); err != nil {
+			f.Close()
+			return "", fmt.Errorf("writepath: write result: %w", err)
+		}
+		if err := f.Close(); err != nil {
+			return "", fmt.Errorf("writepath: close result: %w", err)
+		}
+		return path, nil
 	}
-	return path, nil
+	return "", fmt.Errorf("writepath: no free result name for %s at %s after 100 tries", r.Config, stamp)
 }

@@ -1,6 +1,7 @@
 package writepath
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -68,13 +69,20 @@ func TestAggregateMedianOfEvenCountAveragesTheMiddlePair(t *testing.T) {
 	}
 }
 
-func TestAggregateSingleRunHasZeroWidthSpread(t *testing.T) {
-	c := Aggregate(repeats("mongo-c0", []time.Duration{7 * time.Millisecond}, []float64{50}))[0].Cells[0]
-	if c.Repeats != 1 {
-		t.Errorf("Repeats = %d, want 1", c.Repeats)
+// TestAggregateDropsNaNThroughput guards the sort: NaN orders ahead of every
+// real value, so an unfiltered NaN would become Min and then propagate through
+// the median, erasing a cell because one repeat degenerated.
+func TestAggregateDropsNaNThroughput(t *testing.T) {
+	results := repeats("mongo-c0",
+		[]time.Duration{10 * time.Millisecond, 10 * time.Millisecond},
+		[]float64{math.NaN(), 100})
+
+	got := Aggregate(results)[0].Cells[0].Throughput
+	if math.IsNaN(got.Median) || math.IsNaN(got.Min) || math.IsNaN(got.Max) {
+		t.Fatalf("NaN reached the spread: %+v", got)
 	}
-	if c.P50.Median != c.P50.Min || c.P50.Min != c.P50.Max {
-		t.Errorf("single run must collapse to a point, got %v/%v/%v", c.P50.Median, c.P50.Min, c.P50.Max)
+	if got.Median != 100 || got.Min != 100 || got.Max != 100 {
+		t.Errorf("throughput = %+v, want the single real value 100", got)
 	}
 }
 
@@ -90,8 +98,9 @@ func TestAggregateSumsErrorsAcrossRepeats(t *testing.T) {
 	}
 }
 
-// TestAggregateKeepsCellsThatOnlySomeRepeatsHave covers a partially aborted
-// repeat: the level it did reach still aggregates, over fewer samples.
+// TestAggregateTracksPerCellRepeatCount covers a result directory whose files
+// do not all cover the same concurrency levels: each level aggregates over the
+// files that actually reached it, and the k column reflects that per row.
 func TestAggregateTracksPerCellRepeatCount(t *testing.T) {
 	results := []Result{
 		{Config: "mongo-c0", Cells: []CellResult{
@@ -188,8 +197,10 @@ func TestRenderReportShowsRepeatCountAndSpread(t *testing.T) {
 	if !strings.Contains(out, "11.00 [10.00–12.00]") {
 		t.Errorf("sweep table does not show median with min–max spread\n---\n%s", out)
 	}
-	if !strings.Contains(out, "median of 3 repeats") && !strings.Contains(out, "k = 3") {
-		t.Errorf("report does not state the repeat count in prose\n---\n%s", out)
+	for _, want := range []string{"median of 3 repeats", "k = 3"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("prose note is missing %q\n---\n%s", want, out)
+		}
 	}
 }
 
@@ -206,9 +217,9 @@ func TestRenderReportOmitsSpreadForSingleRuns(t *testing.T) {
 	}
 }
 
-// TestRenderReportCountsRepeatsPerArmInTheSweepTable is the regression guard
-// for the bug this task exists to fix: a second result file for an arm used to
-// be dropped on the floor by findResult.
+// TestRenderReportDoesNotDropExtraResultsForOneArm is the regression guard for
+// the bug this task exists to fix: a second result file for an arm used to be
+// dropped on the floor by the first-match lookup.
 func TestRenderReportDoesNotDropExtraResultsForOneArm(t *testing.T) {
 	results := append(fixture(), Result{Config: "mongo-c0", Cells: []CellResult{
 		cell(1, 30*time.Millisecond, 30*time.Millisecond, 30*time.Millisecond, 50),

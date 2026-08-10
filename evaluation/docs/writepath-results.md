@@ -125,7 +125,7 @@ Each arm was measured once (k = 1), so these cells carry no dispersion: single-r
 
 ### DB-side amplification
 
-These counters are a whole-run delta, taken from the **first repeat of each arm that collected them** rather than aggregated across repeats — unlike the latency cells above, they carry no dispersion.
+These counters are a whole-run delta carried over from **one repeat per arm**, not aggregated across repeats: summing deltas from separate sweeps would state a total no single run measured. Unlike the latency cells above they therefore carry no dispersion, and which repeat they come from is unspecified.
 
 | Config | Write ops | Counter | Value |
 |---|---:|---|---:|
@@ -217,7 +217,7 @@ Each arm was measured once (k = 1), so these cells carry no dispersion: single-r
 
 ### DB-side amplification
 
-These counters are a whole-run delta, taken from the **first repeat of each arm that collected them** rather than aggregated across repeats — unlike the latency cells above, they carry no dispersion.
+These counters are a whole-run delta carried over from **one repeat per arm**, not aggregated across repeats: summing deltas from separate sweeps would state a total no single run measured. Unlike the latency cells above they therefore carry no dispersion, and which repeat they come from is unspecified.
 
 | Config | Write ops | Counter | Value |
 |---|---:|---|---:|

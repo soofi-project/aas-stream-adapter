@@ -87,6 +87,14 @@ median per cell with the min–max range, and computes every delta from medians.
 A sweep is ~25 s, so k = 5 across six arms costs ~10 minutes against a run
 whose dominant cost is dataset preparation.
 
+One caveat before publishing that range as "run-to-run noise": nothing is
+restored between repeats and pre-image retention is 3600 s, so on `mongo-c2b`
+repeat *k* runs against a pre-image collection holding *k−1* sweeps' worth of
+accumulated pre-images. Look at the per-repeat series first — if it trends
+monotonically rather than scattering, the min–max is a drift range and the
+median is biased toward the middle of the drift. Lowering
+`WRITEPATH_PREIMAGE_RETENTION_SEC` toward the sweep duration is the lever.
+
 **Supply the targets, do not discover them.** BaSyx Java cannot serve
 `GET /submodels` at 240k submodels. `CrudSubmodelRepository.getAllSubmodels(PaginationInfo)`
 calls `findAll()` and materialises the result twice — into a `List` and again

@@ -1,6 +1,8 @@
 package writepath
 
 import (
+	"maps"
+	"math"
 	"slices"
 	"time"
 )
@@ -23,16 +25,17 @@ type FloatSpread struct {
 }
 
 // CellAggregate is one (arm, concurrency) cell over all repeats of that arm.
-//
-// Errors is the sum across repeats, not a median: a failed write in any single
-// repeat has to stay visible in the report. Ops is likewise the total, so
-// Errors can be read against the work that produced it.
 type CellAggregate struct {
 	Concurrency int
-	// Repeats is how many repeats reached this concurrency level, which can be
-	// below the arm's repeat count if a sweep aborted part way.
-	Repeats    int
-	Ops        int
+	// Repeats is how many result files contributed to this cell. It is the k
+	// the report prints per row. It is per cell rather than per arm so that a
+	// hand-assembled result directory covering different concurrency sets
+	// cannot report a k that its rows do not support.
+	Repeats int
+	// Errors is the sum across repeats, not a median: a failed write in any
+	// single repeat has to stay visible. In practice the harness aborts a
+	// sweep on the first error and writes no file at all, so a non-zero value
+	// here means a hand-edited or externally produced result.
 	Errors     int
 	P50        DurationSpread
 	P95        DurationSpread
@@ -45,12 +48,12 @@ type ArmAggregate struct {
 	Config  string
 	Repeats int
 	Cells   []CellAggregate
-	// Amplification is taken from the first repeat that collected it rather
-	// than aggregated: the DB-side counters are a whole-run delta over a
-	// generic map, and a median over heterogeneous keys would invent numbers.
-	// The report says which it is.
+	// Amplification is carried over from one repeat rather than aggregated
+	// across them: the DB-side counters are a whole-run delta, and combining
+	// deltas from separate sweeps would state a total no single run measured.
+	// Which repeat is unspecified — it is the first in load order that
+	// collected a block. The report says the counters come from one repeat.
 	Amplification map[string]any
-	ShellCount    int
 }
 
 // Aggregate groups results by arm label and folds each label's repeats into one
@@ -60,18 +63,14 @@ type ArmAggregate struct {
 // ignored: the reporting path used to take the first match per label and drop
 // the rest.
 func Aggregate(results []Result) []ArmAggregate {
-	order := make([]string, 0, len(results))
 	byLabel := map[string][]Result{}
 	for _, r := range results {
-		if _, seen := byLabel[r.Config]; !seen {
-			order = append(order, r.Config)
-		}
 		byLabel[r.Config] = append(byLabel[r.Config], r)
 	}
-	slices.Sort(order)
+	labels := slices.Sorted(maps.Keys(byLabel))
 
-	aggs := make([]ArmAggregate, 0, len(order))
-	for _, label := range order {
+	aggs := make([]ArmAggregate, 0, len(labels))
+	for _, label := range labels {
 		aggs = append(aggs, aggregateArm(label, byLabel[label]))
 	}
 	return aggs
@@ -87,9 +86,6 @@ func aggregateArm(label string, runs []Result) ArmAggregate {
 	for _, r := range runs {
 		if agg.Amplification == nil && len(r.Amplification) > 0 {
 			agg.Amplification = r.Amplification
-		}
-		if agg.ShellCount == 0 {
-			agg.ShellCount = r.ShellCount
 		}
 		for _, c := range r.Cells {
 			if _, seen := byLevel[c.Concurrency]; !seen {
@@ -113,7 +109,6 @@ func aggregateCell(concurrency int, cells []CellResult) CellAggregate {
 	p99s := make([]time.Duration, 0, len(cells))
 	tputs := make([]float64, 0, len(cells))
 	for _, c := range cells {
-		out.Ops += c.Ops
 		out.Errors += c.Errors
 		p50s = append(p50s, c.P50)
 		p95s = append(p95s, c.P95)
@@ -141,10 +136,18 @@ func durationSpread(values []time.Duration) DurationSpread {
 }
 
 func floatSpread(values []float64) FloatSpread {
-	if len(values) == 0 {
+	// A NaN throughput (a cell whose wall clock rounded to zero) sorts to the
+	// front and would become Min, and NaN propagates through the median, so one
+	// degenerate repeat would erase the whole cell. Drop them instead.
+	sorted := make([]float64, 0, len(values))
+	for _, v := range values {
+		if !math.IsNaN(v) {
+			sorted = append(sorted, v)
+		}
+	}
+	if len(sorted) == 0 {
 		return FloatSpread{}
 	}
-	sorted := slices.Clone(values)
 	slices.Sort(sorted)
 	return FloatSpread{
 		Median: medianFloat(sorted),
