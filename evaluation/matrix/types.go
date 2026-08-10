@@ -43,8 +43,8 @@ const (
 	GranularityContainer Granularity = "container"
 )
 
-// ScenarioIDs are the concrete identifiers a scenario run uses. Callers in
-// The matrix cells generate fresh values per attempt; uniqueness and warmup are
+// ScenarioIDs are the concrete identifiers a scenario run uses. Callers
+// generate fresh values per attempt; uniqueness and warmup are
 // their concern, not the scenario table's.
 type ScenarioIDs struct {
 	ShellID     string

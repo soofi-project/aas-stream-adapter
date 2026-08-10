@@ -5,9 +5,7 @@
 //
 // This file is a foundation placeholder created by the WAL spike. It pins the
 // replication dependencies (pgx, pglogrepl) so they survive `go mod tidy`
-// before any listener code lands; there is no production logic here yet. The
-// empirical schema and WAL-decoding findings that this package will build on
-// are summarised in the package comments of the sub-packages.
+// before any listener code lands; there is no production logic here yet.
 //
 // Two findings from the spike are load-bearing for the listener design:
 //   - Scope the PUBLICATION to the repository tables, NOT `FOR ALL TABLES`:

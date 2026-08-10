@@ -86,7 +86,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	// docker-compose.bridge.postgres-nats.yml). All three would collide on
 	// PostgreSQL's default replication slot if left unset, so the pipeline
 	// source gets its own distinct suffix here, parallel to the maintainer's
-	// "_maintainer" suffix (Task 4) — internal wiring, no new env var.
+	// "_maintainer" suffix — internal wiring, no new env var.
 	var source mirror.SourceAdapter
 	var err error
 	switch cfg.Source.Type {

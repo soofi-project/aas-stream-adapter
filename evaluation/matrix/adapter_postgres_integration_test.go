@@ -11,9 +11,9 @@ import (
 )
 
 // TestAdapterPostgresAASSmoke proves the aas leg of the three-process
-// PostgreSQL adapter topology (mirroring docker-compose.adapter.postgres-kafka.yml,
-// works end-to-end: one AAS shell created via the real BaSyx Go REST
-// API produces exactly one Kafka event.
+// PostgreSQL adapter topology (mirroring
+// docker-compose.adapter.postgres-kafka.yml) works end-to-end: one AAS shell
+// created via the real BaSyx Go REST API produces exactly one Kafka event.
 func TestAdapterPostgresAASSmoke(t *testing.T) {
 	ctx := context.Background()
 	in := startPostgresInfra(ctx, t)
@@ -89,14 +89,14 @@ func TestAdapterPostgresConceptDescriptionSmoke(t *testing.T) {
 }
 
 // TestAdapterPostgresMatrix drives the S1-S9 catalogue end-to-end against
-// the passthrough adapter wired to PostgreSQL (BaSyx Go) -> Kafka. Task
+// the passthrough adapter wired to PostgreSQL (BaSyx Go) -> Kafka.
 // Mirrors TestAdapterMongoMatrix.
 //
 // Granularity for S1-S9 matches MongoDB (S8's changeType classification is the
 // one exception, documented below); traced against
 // internal/source/postgres/submodel/adapter.go's resolveTouchedRoots /
-// root_sme_id collapsing:
-// PostgreSQL collapses a commit's element changes to their top-level
+// root_sme_id collapsing: PostgreSQL collapses a commit's element changes
+// to their top-level
 // ancestor the same way MongoDB's document-shape diff does, just via a
 // different mechanism (WAL row resolution vs. pre-image diffing).
 //
@@ -104,11 +104,11 @@ func TestAdapterPostgresConceptDescriptionSmoke(t *testing.T) {
 // PostgreSQLPropertyHandler.UpdateValueOnly issues an unconditional UPDATE
 // with no value-equality guard, so PostgreSQL emits SmeUpdated(Prop1) even
 // for a byte-identical write, unlike MongoDB (no oplog entry for an
-// identical document write). This hypothesis was CONFIRMED empirically in
-// Task 5 (S7 passes as written below).
+// identical document write). This hypothesis was CONFIRMED empirically
+// (S7 passes as written below).
 //
 // S8 (NonElementChange) is a second, UNANTICIPATED divergence discovered
-// empirically in Task 5: CreateSubmodel's upsert-via-PUT triggers a
+// empirically: CreateSubmodel's upsert-via-PUT triggers a
 // DELETE+INSERT of the submodel row/children in one WAL transaction (BaSyx
 // Go replaces rather than updates in place against the normalized schema).
 // The adapter's "first change on the root table wins" rule then classifies
@@ -180,7 +180,7 @@ var adapterPostgresExpectations = map[string]adapterExpectation{
 	// adapter classifies a commit by the FIRST change observed on the root
 	// table, which is the DELETE — so the mutate emits SmDeleted with a nil
 	// payload (deletes never re-query), not SmUpdated. Confirmed empirically
-	// in Task 5 by draining well past the mutate: exactly two events ever
+	// by draining well past the mutate: exactly two events ever
 	// arrive for the bare submodelID key (seed SmCreated, mutate SmDeleted),
 	// no trailing SmCreated.
 	"S8": {changeType: "Deleted", keySuffix: ""},
@@ -191,8 +191,8 @@ var adapterPostgresExpectations = map[string]adapterExpectation{
 // but has no noEvent branch: unlike MongoDB, every PostgreSQL scenario in
 // adapterPostgresExpectations (including S7, per the hypothesis above) is
 // expected to produce an event, so the barrier-drain no-op path from the
-// Mongo cell doesn't apply here. If Task 5 Step 2 shows S7 does NOT emit an
-// event, restore that branch (copy it from runAdapterMongoScenario) instead
+// Mongo cell doesn't apply here. Should S7 ever stop emitting an event,
+// restore that branch (copy it from runAdapterMongoScenario) instead
 // of deleting this comment.
 func runAdapterPostgresScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p *adapterProc, in pgInfra, eventTopic string, sc MatrixScenario) {
 	t.Helper()

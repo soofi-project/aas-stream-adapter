@@ -53,8 +53,7 @@ func TestBridgeMongoMatrix(t *testing.T) {
 }
 
 // bridgeMongoExpectations defines per-scenario which registration levels
-// should receive an event, derived from the expected-outcome matrix of the
-// design notes and adjusted for the MongoDB top-level-idShort diff
+// should receive an event, adjusted for the MongoDB top-level-idShort diff
 // granularity.
 //
 // S7 (NoOpWrite) fires nothing here: a byte-identical document write produces

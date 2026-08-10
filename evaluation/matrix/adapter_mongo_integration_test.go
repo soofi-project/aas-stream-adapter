@@ -24,9 +24,9 @@ import (
 // adapterMongoExpectations, derived from the MongoDB submodel diff semantics
 // (internal/source/mongo/submodel/diff.go: top-level idShort granularity).
 //
-// S4/S7 are the cells this matrix settles empirically, flagged as
-// "backend-dependent" in the matrix design notes. The PostgreSQL cell
-// mirrors this expectation to keep the two backends uniform.
+// S4/S7 are the two cells whose granularity is backend-dependent; this
+// matrix settles them empirically. The PostgreSQL cell mirrors the
+// expectation to keep the two backends uniform.
 func TestAdapterMongoMatrix(t *testing.T) {
 	ctx := context.Background()
 	in := startInfra(ctx, t)

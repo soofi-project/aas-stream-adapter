@@ -126,7 +126,7 @@ var Scenarios = []MatrixScenario{
 	{
 		ID:          "S4",
 		Name:        "ElementCreate",
-		Description: "POST new child under container/submodel. Diff granularity (leaf vs parent container) is backend-dependent — see the design notes' open questions; the matrix cells settle this empirically per backend.",
+		Description: "POST new child under container/submodel. Diff granularity (leaf vs parent container) is backend-dependent; the matrix cells settle this empirically per backend.",
 		Seed: func(api *BasyxAPI, ids ScenarioIDs) error {
 			return api.CreateSubmodel(map[string]any{
 				"modelType": "Submodel",
