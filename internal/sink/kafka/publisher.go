@@ -137,6 +137,13 @@ func New(cfg Config) (*Publisher, error) {
 		Balancer:     &kafkago.Hash{},
 		RequiredAcks: acks,
 		MaxAttempts:  maxAttempts,
+		// The pipeline publishes synchronously, one event per WriteMessages,
+		// and must not advance the checkpoint before the broker has
+		// acknowledged — batching can never accumulate more than one message
+		// here. With the kafka-go defaults (BatchSize=100, BatchTimeout=1s)
+		// every single message would wait out the full batch timeout, costing
+		// ~1s of latency per event (#147). BatchSize=1 sends immediately.
+		BatchSize: 1,
 		// kafka-go defaults this to false, which leaves the event topic
 		// permanently unwritable if it wasn't pre-created (the checkpoint
 		// topic, by contrast, is created explicitly via CreateTopics).
