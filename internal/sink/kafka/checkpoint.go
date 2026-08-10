@@ -122,7 +122,7 @@ func NewCheckpointStore(cfg CheckpointConfig) (*CheckpointStore, error) {
 		// Store is called synchronously once per published event; with the
 		// kafka-go defaults (BatchSize=100, BatchTimeout=1s) every checkpoint
 		// would wait out the full batch timeout, adding ~1s per event on top
-		// of the publisher's own write (#147). BatchSize=1 sends immediately.
+		// of the publisher's own write. BatchSize=1 sends immediately.
 		BatchSize: 1,
 		// Local/dev brokers (auto.create.topics.enable=true) get a default,
 		// non-compacted topic on first write; production should pre-create it
@@ -203,8 +203,8 @@ func (s *CheckpointStore) Close() error {
 
 // partitionReader reads partition 0 of a topic from the first offset to the high
 // watermark in one snapshot, used by Load. It is the real broker counterpart of
-// recordReader; the snapshot logic here is exercised by the integration tests
-// (#49), while Load's per-key selection is covered by the unit tests.
+// recordReader; the snapshot logic here is exercised by the integration
+// tests, while Load's per-key selection is covered by the unit tests.
 type partitionReader struct {
 	brokers []string
 	topic   string

@@ -16,7 +16,7 @@ import (
 // operations that do not map to a ConceptDescription lifecycle event (drop,
 // invalidate, dropDatabase, rename).
 //
-// Mapping (see task #13):
+// Mapping:
 //
 //   - insert  → CdCreated
 //   - delete  → CdDeleted

@@ -1,4 +1,4 @@
-// Command importer is the IN-mirror entry point (#78): it consumes IDTA
+// Command importer is the IN-mirror entry point: it consumes IDTA
 // change events from a message broker (the topic an OUT adapter publishes to)
 // and applies each one to a target BaSyx AAS environment via its REST API,
 // persisting its consumer offset in the broker so the pod stays stateless

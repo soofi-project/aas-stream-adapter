@@ -90,7 +90,7 @@ func New(ctx context.Context, cfg Config) (*mongoScanner, error) {
 // tree to collect BasicEventElements — including those nested inside
 // SubmodelElementCollections/-Lists. The walk mirrors route.DiscoverFromSubmodel's
 // sm.Descend traversal, so the startup scan and the live change stream agree on
-// what counts as a discovered BEE (see #101).
+// what counts as a discovered BEE.
 //
 // The token is the raw resume-token document ([]byte of {_data: ...}) as
 // emitted by ChangeStream.ResumeToken — the same wire format the submodel
@@ -175,7 +175,7 @@ func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEleme
 // calls visit for every BasicEventElement found anywhere in the tree —
 // including elements nested in SubmodelElementCollections and -Lists (whose
 // children live under a `value` array). It mirrors route.DiscoverFromSubmodel's
-// walkElements traversal so the startup scan (#101) and the live change stream
+// walkElements traversal so the startup scan and the live change stream
 // agree on which BEEs exist — including the visited element's own idShort path
 // (AASd-128 brackets for SML children), passed to visit alongside the element.
 //

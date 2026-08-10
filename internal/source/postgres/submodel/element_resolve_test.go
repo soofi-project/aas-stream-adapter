@@ -340,8 +340,7 @@ func TestResolveTouchedRoots_PayloadTableResolvesViaFKColumn(t *testing.T) {
 }
 
 // submodel_element_semantic_id_reference_key keys on reference_id, which points
-// at submodel_element_semantic_id_reference.id — transitively the SME id (see
-// docs/knowledge/findings/postgresql/element-aenderungen-root-row.md). A
+// at submodel_element_semantic_id_reference.id — transitively the SME id. A
 // change resolves via that column through one live query.
 func TestResolveTouchedRoots_SemanticIDKeyTableResolvesViaReferenceID(t *testing.T) {
 	a := newTestAdapter(t)
@@ -427,7 +426,7 @@ func TestHandleTransaction_SubmodelTableChange_SkipsElementResolution(t *testing
 	// finds nothing and returns nil) rather than falling through to element
 	// resolution, and must not resolve anything (the query seams would fail
 	// the test). A checkpoint-only item is emitted to advance the durable
-	// checkpoint (#129).
+	// checkpoint.
 	tg := cdc.TxGroup{
 		CommitLSN: pglogrepl.LSN(600),
 		Tables:    map[string]bool{"submodel": true, "submodel_element": true},
@@ -595,7 +594,7 @@ func TestHandleElementChange_UpdateBuildsSmeUpdated(t *testing.T) {
 // SubmodelEvent.ElementIDShortPath directly as the change path, and an empty
 // one makes an element change indistinguishable from a submodel-level event:
 // it is then fanned out to EVERY BasicEventElement registration of the
-// submodel instead of the matching ones (#111).
+// submodel instead of the matching ones.
 //
 // The resolved root is always a top-level element (resolveTouchedRoots
 // collapses over root_sme_id), so its idShort path is its idShort.
@@ -662,7 +661,7 @@ func TestHandleElementChange_PrefersWALIDShortPath(t *testing.T) {
 }
 
 // Both path sources can be empty: submodel_element.id_short is nullable
-// (#136) and a detail-table-only commit carries no submodel_element tuple.
+// and a detail-table-only commit carries no submodel_element tuple.
 // The event is still emitted (dropping it would lose a change), but the empty
 // path must not pass silently — it is the exact degradation this code
 // prevents, so it is logged as a warning.
@@ -794,8 +793,7 @@ func TestHandleElementChanges_ReadFailureAbortsAndReplays(t *testing.T) {
 }
 
 // A commit whose changes resolve to no root element (e.g. only unmonitored
-// tables) emits a checkpoint-only item so the durable checkpoint advances
-// (#129).
+// tables) emits a checkpoint-only item so the durable checkpoint advances.
 func TestHandleElementChanges_NoResolvableRootsEmitsCheckpointOnly(t *testing.T) {
 	a := newTestAdapter(t)
 	tg := cdc.TxGroup{

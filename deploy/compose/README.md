@@ -62,8 +62,7 @@ Aliases are accepted by `--source` for convenience.
   "schema migration done". On a fresh `up`, the adapter can occasionally win
   the race against `basyxconfigurationservice-go`'s schema migration and
   crash on startup; `restart: unless-stopped` recovers it automatically once
-  the schema exists. See
-  `docs/knowledge/findings/postgresql/adapter-overlay-schema-race.md`.
+  the schema exists.
 
 ## Sinks
 
@@ -160,7 +159,7 @@ Unlike the repository services, `submodel-service` (`aas-java-mongo` profile)
 hosts exactly **one** fixed submodel, loaded on startup from
 [`submodels/submodel.json`](submodels/submodel.json) and persisted to the
 `submodel-service` MongoDB collection. There is no equivalent `aas-service`
-profile — BaSyx ships no off-the-shelf Docker image for it (see story #53).
+profile — BaSyx ships no off-the-shelf Docker image for it.
 
 ## Adapter
 

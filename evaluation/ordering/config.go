@@ -47,8 +47,7 @@ const DefaultElementPath = "OrderingProbe"
 // topic is ours to set through SINK_TOPIC while BaSyx' is a property of the
 // runtime. On Kafka that default is `submodel-events`, verified live during the
 // write-path bring-up. On MQTT the feature publishes one topic *per element*,
-// verified live during this run's bring-up — see
-// docs/knowledge/findings/mongodb/basyx-java-mqtt-feature.md — so the default is
+// verified live during this run's bring-up — so the default is
 // derived from the probe rather than fixed.
 const (
 	DefaultBasyxKafkaTopic = "submodel-events"

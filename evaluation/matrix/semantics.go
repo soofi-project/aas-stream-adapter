@@ -247,10 +247,9 @@ func dedupeSorted(in []string) []string {
 	return out
 }
 
-// RenderDivergenceReport renders the measured comparison as Markdown, for the
-// finding under docs/knowledge/findings/idta/. Predictions are shown next to
-// observations so a refuted case is visible as such instead of quietly
-// reshaping the claim.
+// RenderDivergenceReport renders the measured comparison as Markdown.
+// Predictions are shown next to observations so a refuted case is visible as
+// such instead of quietly reshaping the claim.
 func RenderDivergenceReport(results []CaseResult) string {
 	var sb strings.Builder
 

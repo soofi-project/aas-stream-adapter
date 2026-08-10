@@ -12,7 +12,7 @@ import (
 // makeUpdateEventWithPreImage builds a synthetic "update" change event that
 // carries both fullDocument (post) and fullDocumentBeforeChange (pre), as a
 // change stream opened with fullDocumentBeforeChange delivers when
-// changeStreamPreAndPostImages is enabled on the collection (#86).
+// changeStreamPreAndPostImages is enabled on the collection.
 func makeUpdateEventWithPreImage(preJSON, postJSON string, wallTime time.Time) bson.D {
 	return bson.D{
 		{Key: "_id", Value: bson.D{{Key: "_data", Value: "resume-token-update-preimage"}}},

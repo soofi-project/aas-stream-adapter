@@ -26,16 +26,16 @@ import (
 // submodels (or elements within them), so AAS and ConceptDescription events
 // are always dropped.
 //
-// Matching uses the event's element path when available (element-granular,
-// #100): an SME-level event carrying ElementIDShortPath is matched via
-// Index.Lookup with ancestor- and descendant-path expansion (#104) — an event
+// Matching uses the event's element path when available
+// (element-granular): an SME-level event carrying ElementIDShortPath is matched via
+// Index.Lookup with ancestor- and descendant-path expansion — an event
 // at container granularity also reaches registrations observing deeper paths
 // below it, delivered at the event's native granularity. A submodel-level
 // event (empty path) falls back to Index.LookupSubmodel so registrations with
 // a non-empty observed path are not silently dropped.
 //
 // For SmUpdated events carrying a full submodel, the router attempts
-// cache-based SME expansion (#100): it diffs the current submodel elements
+// cache-based SME expansion: it diffs the current submodel elements
 // against the last-known version for that submodel ID and emits per-element
 // SmeUpdated events instead of a single SmUpdated. The cache is populated on
 // SmCreated / SmUpdated and evicted on SmDeleted.
@@ -45,7 +45,7 @@ type BasicEventElementRouter struct {
 	// Log receives drop/diagnostic messages. Defaults to slog.Default().
 	Log *slog.Logger
 
-	// Perspective selects what is delivered per matched registration (#115):
+	// Perspective selects what is delivered per matched registration:
 	// PerspectiveChange (zero value "" behaves the same) delivers the event at
 	// its native granularity, PerspectiveObservable translates it into the
 	// registered observable's lifecycle. See perspective.go.
@@ -56,9 +56,9 @@ type BasicEventElementRouter struct {
 	warnedBrokers sync.Map
 
 	// submodelCache stores the last-known JSON-serialised submodel elements
-	// per submodel ID for change detection (SME expansion, #100). Only
-	// submodels with at least one registration in the Index are cached
-	// (#117); wire Index.SetOnSubmodelEmptied to EvictSubmodelSnapshot so a
+	// per submodel ID for change detection (SME expansion). Only
+	// submodels with at least one registration in the Index are cached;
+	// wire Index.SetOnSubmodelEmptied to EvictSubmodelSnapshot so a
 	// submodel losing its last registration is evicted. The cache is lost on
 	// restart, which causes the first updated event after restart to emit an
 	// SmUpdated (no previous state to diff against) — harmless under
@@ -71,13 +71,13 @@ type BasicEventElementRouter struct {
 // Route implements mirror.Router. Registrations with an identical destination
 // (messageTopic, messageBroker) are deduplicated into a single outgoing event,
 // and the fan-out of one DB event is emitted in hierarchical lifecycle order
-// (#116, see ordering.go). A non-empty messageBroker
+// (see ordering.go). A non-empty messageBroker
 // reference cannot be mapped to a sink yet (there is exactly one configured
 // sink); it is surfaced as a warning and the event is published to the default
 // sink rather than dropped.
 //
 // For SmUpdated events carrying a full submodel, Route tries cache-based SME
-// expansion (#100): it diffs the current submodel elements against the
+// expansion: it diffs the current submodel elements against the
 // last-known state and emits per-element SmeUpdated instead of the collapsed
 // SmUpdated. On cache miss (first event after restart or SmCreated before
 // SmUpdated) it falls back to the original submodel-granular routing.
@@ -126,7 +126,7 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 // dispatches to the configured perspective's emit stage. changePath is the
 // event's path within the submodel ("" for submodel-level events). The
 // returned events carry their ordering keys and are still unordered — the
-// caller sorts the complete fan-out of one DB event via finishRouted (#116).
+// caller sorts the complete fan-out of one DB event via finishRouted.
 func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *event.SubmodelEvent, submodelID, changePath string, log *slog.Logger) []routedEvent {
 	var regs []scanner.DiscoveredEventElement
 	if changePath == "" {
@@ -151,7 +151,7 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 
 // sortRegistrations orders registrations deterministically by destination and
 // registration identity, so deduplication picks a stable winner across runs
-// (final emission order is applied later by sortRoutedEvents, #116).
+// (final emission order is applied later by sortRoutedEvents).
 func sortRegistrations(regs []scanner.DiscoveredEventElement) {
 	sort.Slice(regs, func(i, j int) bool {
 		a, b := regs[i], regs[j]
@@ -255,7 +255,7 @@ type submodelSnapshot struct {
 // changedIDs returns the idShort values whose element differs between the
 // cached snapshot and other, including elements removed in other (an observed
 // element's removal must surface as a delete — dropping it would break the
-// observable perspective's "a real deletion is never lost" contract, #115).
+// observable perspective's "a real deletion is never lost" contract).
 // Comparison is by raw JSON bytes.
 func (s *submodelSnapshot) changedIDs(other *submodelSnapshot) []string {
 	var changed []string
@@ -312,8 +312,7 @@ func snapshotFromSubmodel(sm aastypes.ISubmodel) (*submodelSnapshot, error) {
 
 // EvictSubmodelSnapshot drops the cached snapshot of submodelID, if any. It
 // is the target of Index.SetOnSubmodelEmptied: once a submodel's last
-// BasicEventElement registration disappears, its snapshot must not linger
-// (#117).
+// BasicEventElement registration disappears, its snapshot must not linger.
 func (r *BasicEventElementRouter) EvictSubmodelSnapshot(submodelID string) {
 	r.submodelCacheMu.Lock()
 	delete(r.submodelCache, submodelID)
@@ -324,12 +323,12 @@ func (r *BasicEventElementRouter) EvictSubmodelSnapshot(submodelID string) {
 //   - SmCreated / SmUpdated with a full submodel → store snapshot
 //   - SmDeleted → evict
 //   - SME-level events → patch the cached element (sources may emit them
-//     natively, e.g. the MongoDB pre-image expansion #86 and the PostgreSQL
+//     natively, e.g. the MongoDB pre-image expansion and the PostgreSQL
 //     WAL adapter; without patching, a later SmUpdated would be diffed
 //     against a stale snapshot and re-report those element changes)
 //
-// Only submodels with at least one registration in the Index are cached
-// (#117): unsubscribed submodels never route anything, so caching them would
+// Only submodels with at least one registration in the Index are cached:
+// unsubscribed submodels never route anything, so caching them would
 // only grow the cache with the whole active stream. A snapshot found for a
 // meanwhile-unsubscribed submodel is evicted (safety net alongside the
 // Index's OnSubmodelEmptied hook).

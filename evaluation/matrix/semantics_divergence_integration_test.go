@@ -30,8 +30,7 @@ import (
 // every case is the *same* mutation seen by both. Comparing across two separate
 // runs would leave any difference confounded with run-to-run variation.
 //
-// The run writes its evidence to SEMANTICS_REPORT_OUT if set, which is how the
-// finding under docs/knowledge/findings/idta/ is produced.
+// The run writes its evidence to SEMANTICS_REPORT_OUT if set.
 func TestSemanticsDivergence(t *testing.T) {
 	ctx := context.Background()
 	in := startInfra(ctx, t, withBasyxKafkaEventing())

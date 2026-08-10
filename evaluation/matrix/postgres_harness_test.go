@@ -24,13 +24,11 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-// Testcontainers-based PostgreSQL + BaSyx Go harness for the matrix cells
-// (#109). Mirrors docker-compose.database.postgres.yml (#137) and the
-// bringup gotchas in docs/knowledge/findings/postgresql/stack-bringup-blocker.md,
-// but boots in strict sequence instead of compose's depends_on: this is what
-// closes the CreatePublication-vs-migration race documented in
-// docs/knowledge/findings/postgresql/adapter-overlay-schema-race.md — the
-// adapter binary is only built/started after GET /shells confirms the
+// Testcontainers-based PostgreSQL + BaSyx Go harness for the matrix cells.
+// Mirrors docker-compose.database.postgres.yml and its bringup gotchas,
+// but boots in strict sequence instead of compose's
+// depends_on: this is what closes the CreatePublication-vs-migration race —
+// the adapter binary is only built/started after GET /shells confirms the
 // schema migration has already run.
 //
 // Deviates from the compose stack in one deliberate way: the RSA signing
@@ -114,12 +112,12 @@ func startPostgresInfra(ctx context.Context, t *testing.T) pgInfra {
 // stack (schema migration, then the AAS environment) on a shared Docker
 // network — everything startPostgresInfra provides except Kafka.
 //
-// The bridge cells (#111) publish to NATS and never touch Kafka, and on this
+// The bridge cells publish to NATS and never touch Kafka, and on this
 // machine container pressure is a documented stability problem (the
 // StartNetwork panic under Rancher/WSL, see the development notes "Known environment
 // quirks"), so an unused broker container is a cost worth avoiding. Kafka
 // therefore lives in startPostgresInfra, which keeps its original signature
-// so the #109 adapter cells are unaffected.
+// so the adapter cells are unaffected.
 func startPostgresStack(ctx context.Context, t *testing.T) pgStack {
 	t.Helper()
 
@@ -153,7 +151,7 @@ func startPostgresStack(ctx context.Context, t *testing.T) pgStack {
 		// on it hands back a container whose next connection is refused.
 		// startPostgresInfra never saw this because tckafka.Run happened to sit
 		// between postgres and basyx-config-go and absorbed the gap; the
-		// Kafka-free startPostgresStack (#111) fails on it immediately, with
+		// Kafka-free startPostgresStack fails on it immediately, with
 		// basyx-config-go exiting 1 on "connection refused".
 		testcontainers.WithWaitStrategy(
 			wait.ForAll(
@@ -435,7 +433,7 @@ type logMarkerWaiter interface {
 // slot's consistent point, and logical replication does not stream changes
 // from before a slot's creation — the change is not delayed, it is
 // unrecoverably lost, and no test assertion can tell the difference from the
-// process simply doing nothing. Observed empirically in #109: the AAS smoke
+// process simply doing nothing. Observed empirically: the AAS smoke
 // test failed 3/3 runs with zero Kafka messages produced (not even a
 // checkpoint-only item) until this wait was added.
 func waitForLogMarker(t *testing.T, p logMarkerWaiter, marker string, timeout time.Duration, what string) {

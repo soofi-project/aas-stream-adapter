@@ -1,6 +1,6 @@
 // Package file implements mirror.CheckpointStore on the local filesystem,
 // for components that have no broker to persist their stream position in —
-// e.g. the BasicEventElement index maintainer (#39), which must remember the
+// e.g. the BasicEventElement index maintainer, which must remember the
 // change-stream resume token across restarts.
 //
 // Unlike the broker-backed stores (kafka/nats/mqtt), a file store makes the

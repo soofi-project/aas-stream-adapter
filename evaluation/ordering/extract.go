@@ -19,8 +19,7 @@ const (
 	// SchemaBasyxMQTT is what the MQTT repository feature emits instead: the
 	// bare serialised SubmodelElement, with the element's identity carried by
 	// the topic rather than by an envelope around the body. The two features
-	// do not share a format — observed live, see
-	// docs/knowledge/findings/mongodb/basyx-java-mqtt-feature.md.
+	// do not share a format — observed live.
 	SchemaBasyxMQTT Schema = "basyx-mqtt"
 	// SchemaIDTA is the adapter's IDTAEventPayload, emitted out-of-band from
 	// the change stream.

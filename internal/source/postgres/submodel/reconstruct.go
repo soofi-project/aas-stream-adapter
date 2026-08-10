@@ -39,7 +39,7 @@ func assembleSubmodelMap(ctx context.Context, pool *pgxpool.Pool, smID string) (
 type submodelRow struct {
 	ID int64
 	// Pointers: submodel.id_short, .category and .kind are all nullable in
-	// base.sql, exactly like their submodel_element counterparts (#136). This
+	// base.sql, exactly like their submodel_element counterparts. This
 	// path fails more quietly than the element one — handleInsert/handleUpdate
 	// catch a readFullSubmodel error and emit an id-only stub — so a plain
 	// string here strips the content out of every event instead of crashing.
@@ -164,7 +164,7 @@ func querySubmodelElements(ctx context.Context, pool *pgxpool.Pool, smID string,
 	var elements []any
 	for rows.Next() {
 		var id int64
-		// Pointers: id_short and category are nullable (#136).
+		// Pointers: id_short and category are nullable.
 		var idShort, category *string
 		var modelType int
 		if err := rows.Scan(&id, &idShort, &category, &modelType); err != nil {
@@ -373,7 +373,7 @@ func fillFileElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map
 
 func fillBlobElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
 	row := pool.QueryRow(ctx, `SELECT content_type, value FROM blob_element WHERE id = $1`, id)
-	var contentType *string // nullable (#136)
+	var contentType *string // nullable
 	var value []byte
 	if err := row.Scan(&contentType, &value); err != nil {
 		return err
@@ -569,7 +569,7 @@ func queryChildElements(ctx context.Context, pool *pgxpool.Pool, parentID int64)
 	var children []any
 	for rows.Next() {
 		var id int64
-		// Pointers: id_short and category are nullable (#136).
+		// Pointers: id_short and category are nullable.
 		var idShort, category *string
 		var modelType int
 		if err := rows.Scan(&id, &idShort, &category, &modelType); err != nil {
@@ -611,7 +611,7 @@ func assembleSubmodelElementMap(ctx context.Context, pool *pgxpool.Pool, id stri
 		SELECT id_short, category, model_type FROM submodel_element WHERE id = $1
 	`, numericID)
 
-	// Pointers: id_short and category are nullable (#136). This is the query
+	// Pointers: id_short and category are nullable. This is the query
 	// the adapter runs for every WAL change, so a NULL here used to terminate
 	// the stream and take the process down.
 	var idShort, category *string

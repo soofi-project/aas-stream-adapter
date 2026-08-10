@@ -92,7 +92,7 @@ func TestNewPublisherKafka(t *testing.T) {
 	}
 }
 
-// The MQTT sink is wired (#21): NewPublisher must attempt a real connection
+// The MQTT sink is wired: NewPublisher must attempt a real connection
 // rather than returning "not yet implemented". Paho connects eagerly, so with
 // no broker running this yields a connect error — that is expected; the
 // "not yet implemented" placeholder must be gone. SINK_MQTT_QOS is read by

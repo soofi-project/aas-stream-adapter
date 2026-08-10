@@ -12,7 +12,7 @@ import (
 )
 
 // TestNewMinimalAASSerializes guards against a regression of the panic fixed
-// alongside the PostgreSQL AAS smoke test (#109): newMinimalAAS is the
+// alongside the PostgreSQL AAS smoke test: newMinimalAAS is the
 // fallback event.AasEvent.AAS emitted whenever a post-write read-back fails
 // (handleInsert/handleUpdate/handleDelete), and jsonization.ToJsonable panics
 // with a nil pointer dereference if it is ever built with a nil

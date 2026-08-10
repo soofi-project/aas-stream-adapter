@@ -32,8 +32,7 @@
 # WAL — the adapter, the bridge pipeline, and the bridge's index
 # maintainer — hold distinct slots.
 #
-# Schema-migration race (carried forward from
-# docs/knowledge/findings/postgresql/adapter-overlay-schema-race.md):
+# Schema-migration race:
 # depends_on aas-environment-go is service_started only — aas-environment-go
 # is distroless with no probe binary, so no service_healthy condition is
 # available. This narrows but does not eliminate the race against

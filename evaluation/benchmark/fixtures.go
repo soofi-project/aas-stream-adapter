@@ -1,6 +1,6 @@
 // Representative AAS object fixtures for the encoding benchmark.
 //
-// Three sizes are exposed, matching the task brief (#73): a small Property,
+// Three sizes are exposed, matching the task brief: a small Property,
 // a medium Submodel with a handful of SubmodelElements, and a large Submodel
 // with many SubmodelElements. Sizes are parameterisable so the paper can also
 // show a curve across element counts.

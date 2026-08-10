@@ -7,9 +7,7 @@ dimensions are implemented.
 
 The write-path evaluation asks whether the adapter slows the AAS service
 *itself*: it measures **client-observed AAS REST write latency**, not
-event-pipeline latency. See
-`../../docs/superpowers/specs/2026-07-14-writepath-evaluation-design.md` for the
-design, the hypothesis and the threats to validity.
+event-pipeline latency.
 
 The harness that drives these, the amplification counters and the
 run itself sit on top of these overlays.
@@ -382,7 +380,7 @@ For MQTT, swap `docker-compose.adapter.mongo-mqtt.yml` and
 
 **Dataset scale.** The command above boots on the small seed in
 `deploy/compose/aasx/` — which the Java stack currently cannot start with
-(#135, duplicate submodel id), and which is not the run's scale anyway. For a
+(duplicate submodel id), and which is not the run's scale anyway. For a
 measurement run, append `docker-compose.writepath.dataset.yml` with
 `WRITEPATH_DATASET_DIR` pointing at an **empty** directory, bring the stack up
 *without* `adapter-submodel`, restore the backend snapshot

@@ -14,7 +14,7 @@ import (
 )
 
 // diffEvents compares the pre-image and post-image of an AAS shell and
-// expands the change into differential events (#86):
+// expands the change into differential events:
 //
 //   - submodel reference only in post → SmRefAdded
 //   - submodel reference only in pre  → SmRefDeleted

@@ -8,7 +8,7 @@ import "time"
 //
 // The internal event types (AasEvent, SubmodelEvent, ConceptDescriptionEvent)
 // are the adapter-internal representation. The IDTAEventPayload is produced
-// from them by the EventPayload mapper (story #40) using the change-type IRI
+// from them by the EventPayload mapper using the change-type IRI
 // constants defined in semantic_ids.go.
 //
 // Reference (behind login):
@@ -30,13 +30,13 @@ type IDTAEventPayload struct {
 	// element ("the actual new fact"). Serialised as a typed AAS Reference
 	// (type + keys array) so downstream consumers can disambiguate the
 	// entity type (AAS, Submodel, SubmodelElement, ConceptDescription)
-	// without relying on URL path heuristics (#94).
+	// without relying on URL path heuristics.
 	ObservableReference map[string]any `json:"observableReference"`
 
 	// ObservableSemanticID carries the semantic ID of the element
 	// ObservableReference points at (not the change type). Set by
 	// the observable-perspective translation stage from the registration's
-	// observed reference (#120); empty in change mode and passthrough, where
+	// observed reference; empty in change mode and passthrough, where
 	// the changed element's own semanticId lives in Payload.
 	ObservableSemanticID string `json:"observableSemanticId,omitempty"`
 
@@ -59,7 +59,6 @@ type IDTAEventPayload struct {
 	// embeds it natively in a single pass — avoiding both a redundant
 	// marshal/unmarshal round-trip and the Base64 wrapping encoding/json
 	// applies to []byte fields. The json+blob encoder marshals and base64-
-	// encodes it separately. See
-	// docs/knowledge/findings/mongodb/payload-wire-encoding.md.
+	// encodes it separately.
 	Payload any `json:"payload,omitempty"`
 }

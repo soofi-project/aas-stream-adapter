@@ -157,10 +157,10 @@ func awaitNonCheckpointItem(t *testing.T, ch <-chan mirror.StreamItem, timeout t
 
 // TestPostgresSubmodel_WholeEntityMode_SmUpdated proves that with
 // Config.WholeEntityEvents true, mutating a detail-table row (property_element)
-// via a real WAL stream (not a fixture cdc.TxGroup, as Task 3's unit tests
-// used) produces a whole-submodel SmUpdated event carrying the full
+// via a real WAL stream (not a fixture cdc.TxGroup, as the unit tests
+// use) produces a whole-submodel SmUpdated event carrying the full
 // reconstructed submodel — not a per-element SmeUpdated. This closes the loop
-// Task 3 left open: the unit tests proved buildWholeEntityEvents in isolation,
+// the unit tests leave open: they prove buildWholeEntityEvents in isolation,
 // this proves the adapter's actual Start/streamLoop path wires it correctly
 // against Postgres logical replication.
 func TestPostgresSubmodel_WholeEntityMode_SmUpdated(t *testing.T) {
@@ -199,8 +199,7 @@ func TestPostgresSubmodel_WholeEntityMode_SmUpdated(t *testing.T) {
 	}
 
 	// A detail-table-only write: BaSyx Go never bumps the submodel row for an
-	// element-only write (see docs/knowledge/findings/postgresql/
-	// element-aenderungen-root-row.md), so this exercises handleElementChanges
+	// element-only write, so this exercises handleElementChanges
 	// -> buildWholeEntityEvents, not handleTransaction's submodel-row branch.
 	if _, err := pool.Exec(ctx, `UPDATE property_element SET value_num = 99 WHERE id = 5`); err != nil {
 		t.Fatalf("update property_element: %v", err)
@@ -230,7 +229,7 @@ func TestPostgresSubmodel_WholeEntityMode_SmUpdated(t *testing.T) {
 // guard: the SAME detail-table mutation, against a real WAL stream, with
 // WholeEntityEvents left at its default (false), must still produce the
 // default per-element SmeUpdated — proving whole-entity mode is opt-in and
-// does not change default behavior. Task 3's unit tests already proved this
+// does not change default behavior. The unit tests already prove this
 // with fixture TxGroups; this closes the loop with a real stream.
 func TestPostgresSubmodel_WholeEntityMode_OffProducesSmeUpdated(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)

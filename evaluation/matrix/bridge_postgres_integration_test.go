@@ -10,7 +10,7 @@ import (
 // TestBridgePostgresMatrix drives the S1-S9 catalogue end-to-end against the
 // BasicEventElement-driven bridge (cmd/bridge) wired to PostgreSQL (BaSyx Go)
 // → NATS, asserting per-scenario which registration levels (R1-R5) receive
-// routed events. Task #111; the fourth and last cell of #105.
+// routed events. The fourth and last cell of the matrix.
 //
 // Structure is shared with TestBridgeMongoMatrix through runBridgeScenario and
 // bridgeScenarioFixture — the registration topology per scenario is
@@ -50,11 +50,11 @@ func TestBridgePostgresMatrix(t *testing.T) {
 //
 // The headline result is GRANULARITY EQUIVALENCE with MongoDB: every row
 // except S7 matches bridgeMongoExpectations. This CONTRADICTS the premise in
-// #111's original description ("the WAL source emits natively deep element
-// paths, so exact-match cases fire more often than on MongoDB"). #109 already
-// showed why on the adapter side: the PostgreSQL source collapses a commit's
+// this cell's original premise ("the WAL source emits natively deep element
+// paths, so exact-match cases fire more often than on MongoDB"). The adapter
+// cell already showed why: the PostgreSQL source collapses a commit's
 // SubmodelElement-family row changes onto their top-level ancestor via
-// root_sme_id (docs/knowledge/findings/postgresql/element-aenderungen-root-row.md),
+// root_sme_id,
 // which lands on the same top-level-idShort granularity MongoDB's pre-image
 // diff produces — a different mechanism, the same observable granularity.
 // This cell confirms the equivalence one layer higher, through the routing
@@ -65,15 +65,14 @@ func TestBridgePostgresMatrix(t *testing.T) {
 // actual subscriber rather than merely being emitted:
 // PostgreSQLPropertyHandler.UpdateValueOnly issues an UPDATE with no
 // value-equality guard, so a byte-identical PATCH still produces a WAL record
-// and hence SmeUpdated(Prop1)
-// (docs/knowledge/findings/postgresql/noop-write-emits-event.md, #109). On
+// and hence SmeUpdated(Prop1). On
 // MongoDB the identical write produces no oplog entry at all, so nothing is
 // routed and bridgeMongoExpectations["S7"] is empty.
 //
 // S8 (NonElementChange) expects no routed events, matching MongoDB, but for a
 // different reason: the mutate's PUT upsert is a DELETE+INSERT of the submodel
 // row and its children — including the BasicEventElement rows — in one WAL
-// transaction (docs/knowledge/findings/postgresql/submodel-put-replace-emits-delete.md).
+// transaction.
 // The scenario registers no BEEs to begin with, so nothing can fire; what the
 // row exercises here is that the maintainer survives seeing registrations
 // disappear and reappear underneath it. The barrier submodel that follows the

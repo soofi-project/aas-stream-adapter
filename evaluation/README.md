@@ -6,9 +6,6 @@ matrix, the dual-write comparison, and payload-encoding benchmarks. This is a
 adapter's release surface and is not built or tested by the root
 `go test ./...` / `go build ./...`.
 
-See `docs/superpowers/specs/2026-07-13-evaluation-subfolder-design.md` in
-the repo root for the design rationale.
-
 ## Principle: black box only
 
 Code under this module drives the adapter/bridge as external processes or
@@ -19,12 +16,12 @@ imports `internal/*` packages from the root module.
 ## Layout
 
 - `matrix/` — shared test-matrix harness, per-cell scenarios, and the
-  sink smoke tests (#107–#112)
+  sink smoke tests
 - `ordering/` — dual-write vs. CDC event ordering and fidelity, measured
   against BaSyx Java's own repository eventing, over Kafka and over MQTT
 - `writepath/` — client-observed AAS REST write latency across the compose arms
-- `benchmark/` — payload encoding size/throughput benchmark (#73)
-- `docs/` — paper-input writeups, e.g. the edge-case catalogue (#113)
+- `benchmark/` — payload encoding size/throughput benchmark
+- `docs/` — paper-input writeups, e.g. the edge-case catalogue
 - `compose/` — docker-compose overlays for evaluation runs, layered on top
   of `../deploy/compose/`
 
@@ -36,7 +33,7 @@ go build ./...
 go test ./...
 ```
 
-## Integration test matrix (#107–#112)
+## Integration test matrix
 
 `matrix/` drives the adapter and bridge binaries end-to-end against real
 infrastructure — MongoDB/PostgreSQL, BaSyx Java/Go, and the Kafka, NATS,
@@ -69,37 +66,37 @@ root's development notes.
 
 ```bash
 # adapter × MongoDB (BaSyx Java) → Kafka — S1–S9 change-type, key,
-# ObservableReference shape and payload granularity (#108)
+# ObservableReference shape and payload granularity
 cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
   go test ./matrix/ -tags=integration -run=TestAdapterMongoMatrix -v -timeout=30m
 
-# adapter × PostgreSQL (BaSyx Go) → Kafka — same catalogue, WAL source (#109)
+# adapter × PostgreSQL (BaSyx Go) → Kafka — same catalogue, WAL source
 cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
   go test ./matrix/ -tags=integration -run=TestAdapterPostgresMatrix -v -timeout=30m
 
 # bridge × MongoDB → NATS — which BasicEventElement registration levels
-# (R1–R5) receive a routed event per scenario (#110)
+# (R1–R5) receive a routed event per scenario
 cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
   go test ./matrix/ -tags=integration -run=TestBridgeMongoMatrix -v -timeout=30m
 
 # bridge × PostgreSQL (BaSyx Go) → NATS — same registration-level question
-# over a WAL source, change perspective (#111)
+# over a WAL source, change perspective
 cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
   go test ./matrix/ -tags=integration -run=TestBridgePostgresMatrix -v -timeout=30m
 
 # bridge × PostgreSQL → NATS, EVENT_PERSPECTIVE=observable — the only
 # end-to-end coverage of the observable-perspective translation stage;
-# asserts payloads (observableReference, source, dedup), not just counts (#111)
+# asserts payloads (observableReference, source, dedup), not just counts
 cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
   go test ./matrix/ -tags=integration -run=TestBridgePostgresObservable -v -timeout=30m
 
-# sink dimension: adapter × MongoDB → NATS / MQTT / HTTP, scenario S1 (#112)
+# sink dimension: adapter × MongoDB → NATS / MQTT / HTTP, scenario S1
 cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
   go test ./matrix/ -tags=integration -run=TestSinkSmokes -v -timeout=30m
 
 # event-semantics divergence: BaSyx's own Kafka eventing AND the adapter live
 # at once on one stack, separate topics — the same mutation seen by both.
-# Characterizes operation-driven vs. state-driven eventing (#132)
+# Characterizes operation-driven vs. state-driven eventing
 cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
   SEMANTICS_REPORT_OUT=../docs/semantics-divergence-generated.md \
   go test ./matrix/ -tags=integration -run=TestSemanticsDivergence -v -timeout=30m
@@ -114,9 +111,8 @@ application-layer decorator by construction. `SEMANTICS_REPORT_OUT` is
 optional; without it the report only goes to the test log. The path is
 resolved from the **package** directory (`evaluation/matrix/`), which is
 where `go test` runs the binary — hence the `../`. The measured output is
-committed at `docs/semantics-divergence-generated.md`, wrapped with its
-provenance in `docs/semantics-divergence-measured.md`, and interpreted in
-`docs/knowledge/findings/idta/operation-vs-zustand-semantik.md`.
+committed at `docs/semantics-divergence-generated.md` and wrapped with its
+provenance in `docs/semantics-divergence-measured.md`.
 
 `TestSinkSmokes` is the sink dimension the other three cells leave out —
 they all observe Kafka. It is also the only coverage of the HTTP sink and
@@ -133,7 +129,7 @@ repo at `/workspace` and runs with `-w /workspace`, i.e. inside the **root**
 module, so it cannot run these cells. Race-detecting the evaluation module
 would need the wrapper to switch to `-w /workspace/evaluation`.
 
-## Payload-encoding benchmark (#73)
+## Payload-encoding benchmark
 
 `benchmark/` measures the wire-size, encode/decode throughput, and
 producer-side publish latency of the adapter's two payload encoding modes

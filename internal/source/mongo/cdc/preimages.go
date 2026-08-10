@@ -18,7 +18,7 @@ const (
 // EnablePreImages enables changeStreamPreAndPostImages on the given
 // collection via collMod, so change streams opened with
 // fullDocumentBeforeChange receive the document pre-image for
-// update/replace/delete operations (#86).
+// update/replace/delete operations.
 //
 // The command is idempotent — enabling an already-enabled collection is a
 // no-op. It requires the collMod (and possibly createCollection) privilege
@@ -28,7 +28,7 @@ const (
 //
 // BaSyx creates its collections lazily on first write, so at adapter startup
 // the collection usually does not exist yet and collMod fails with
-// NamespaceNotFound (#103). In that case the collection is created directly
+// NamespaceNotFound. In that case the collection is created directly
 // with changeStreamPreAndPostImages enabled — BaSyx (Spring Data) uses a
 // pre-existing collection as-is, so this removes the startup-order dependency.
 // A concurrent creation losing the race (NamespaceExists) falls back to
@@ -70,14 +70,14 @@ func EnablePreImages(ctx context.Context, db *mongo.Database, collection string)
 
 // DisablePreImages turns changeStreamPreAndPostImages off on the given
 // collection, so the storage engine stops writing pre-images into
-// config.system.preimages on every update (#134).
+// config.system.preimages on every update.
 //
 // It is the inverse of EnablePreImages and exists because
 // changeStreamPreAndPostImages is a persistent *collection option*: not calling
 // EnablePreImages is not the same as pre-images being off. On a collection a
 // previous run left enabled, the write cost is still paid — whether or not any
 // change stream is open — so a caller that wants pre-images off has to say so.
-// The write-path evaluation depends on this to attribute that cost (#124).
+// The write-path evaluation depends on this to attribute that cost.
 //
 // A missing collection is success: there is no option set to clear, and
 // creating one just to disable a flag would be a surprising side effect of

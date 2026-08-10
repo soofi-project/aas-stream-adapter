@@ -20,13 +20,13 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/submodel"
 )
 
-// TestBasyxSubmodelElementUpdate proves the #103 pre-image scenario end to
+// TestBasyxSubmodelElementUpdate proves the pre-image scenario end to
 // end against a real BaSyx server: the adapter starts BEFORE the submodel
 // collection exists (BaSyx creates it lazily), so pre-image activation must
 // create the collection itself. A subsequent single-property update through
 // the BaSyx REST API must then arrive at the sink as a differential
 // SmeUpdated event — the payload carries only the changed element and the
-// ObservableReference points at the element, not the whole submodel (#86).
+// ObservableReference points at the element, not the whole submodel.
 func TestBasyxSubmodelElementUpdate(t *testing.T) {
 	ctx := context.Background()
 	nw := itest.StartNetwork(ctx, t)
@@ -43,7 +43,7 @@ func TestBasyxSubmodelElementUpdate(t *testing.T) {
 
 	// The source is built while the submodel-repo collection does not exist
 	// yet (BaSyx has not written anything): EnablePreImages must take the
-	// create-collection path and still activate pre-images (#103).
+	// create-collection path and still activate pre-images.
 	source, err := submodel.New(ctx, submodel.Config{
 		URI:            mongoURI,
 		DatabaseName:   itest.BasyxDatabase,
@@ -96,7 +96,7 @@ func TestBasyxSubmodelElementUpdate(t *testing.T) {
 
 	// The update must arrive as exactly one differential SmeUpdated: element
 	// payload only, element-level ObservableReference — not a whole-entity
-	// SmUpdated (#103). The drain reads the topic from the beginning, so the
+	// SmUpdated. The drain reads the topic from the beginning, so the
 	// assertions count by key: the element-path key must appear exactly once
 	// (the differential update) and the bare submodel-id key exactly once
 	// (the create) — a second bare-id message would be a whole-entity

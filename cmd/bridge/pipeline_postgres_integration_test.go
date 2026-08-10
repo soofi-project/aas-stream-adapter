@@ -29,9 +29,8 @@ import (
 // internal/source/postgres/submodel/whole_entity_integration_test.go for the
 // same requirement), then seeds one submodel with two top-level Properties
 // (PropA, PropB) and two BasicEventElements (EventA observing PropA, EventB
-// observing PropB), both addressed at the SAME messageTopic — the #115-follow-
-// up scenario: two distinct BEEs sharing a destination must not collapse into
-// one routed event.
+// observing PropB), both addressed at the SAME messageTopic: two distinct
+// BEEs sharing a destination must not collapse into one routed event.
 func setupBridgeSchema(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 
@@ -304,8 +303,8 @@ func tryCollectNATSMessages(url, subject string, want int, perFetchTimeout time.
 }
 
 // TestBridgePostgresTwoBEEsSharedTopicProduceDistinctEvents is the direct
-// regression test for the #115-follow-up gap Task 2 fixed (postgres/scanner's
-// EventElementIDShortPath): two distinct BasicEventElements that share one
+// regression test for the shared-topic gap in postgres/scanner's
+// EventElementIDShortPath: two distinct BasicEventElements that share one
 // destination messageTopic but observe different targets must produce two
 // distinct routed events, not collapse into one.
 //
@@ -424,7 +423,7 @@ func TestBridgePostgresTwoBEEsSharedTopicProduceDistinctEvents(t *testing.T) {
 }
 
 // TestBridgePostgresPipelineSourceDoesNotCollideWithAdapterSlot is the direct
-// regression test for the final-whole-branch-review finding (#106): the
+// regression test for the final-whole-branch-review finding: the
 // documented deployment topology (`up.sh --source postgresql --sink nats
 // --bridge`) runs the postgres adapter overlay (aas-adapter-submodel) AND the
 // bridge overlay against the SAME database. Before this fix, both processes'

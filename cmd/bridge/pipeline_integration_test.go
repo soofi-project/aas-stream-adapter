@@ -171,8 +171,8 @@ func TestBridgeRoutesSubscribedChanges(t *testing.T) {
 
 	// Warm up: the pipeline live-tails, so keep touching the subscribed
 	// submodel until its change shows up on the BasicEventElement's
-	// messageTopic with an SME-level ObservableReference (element path,
-	// #100). The first touch after startup hits a cold cache (no previous
+	// messageTopic with an SME-level ObservableReference (element
+	// path). The first touch after startup hits a cold cache (no previous
 	// snapshot to diff against) and falls back to SmUpdated with a bare
 	// submodel reference; subsequent touches warm the cache and produce
 	// per-element SmeUpdated events with the element's idShort in the
@@ -205,8 +205,8 @@ func TestBridgeRoutesSubscribedChanges(t *testing.T) {
 		return nil
 	})
 
-	// Verify the ObservableReference includes the element path (SME expansion,
-	// #100). The empty-path observer (whole-submodel) also matches, so the
+	// Verify the ObservableReference includes the element path (SME
+	// expansion). The empty-path observer (whole-submodel) also matches, so the
 	// reference may be either submodel-only (first touch, cache miss) or
 	// submodel + element path (subsequent touches, cache hit).
 	obsRefID := event.ObservableReferenceID(routedPayload.ObservableReference)

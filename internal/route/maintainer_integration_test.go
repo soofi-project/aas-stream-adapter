@@ -51,7 +51,7 @@ func startMaintainer(ctx context.Context, t *testing.T, uri, checkpointPath stri
 		URI:            uri,
 		DatabaseName:   itestDatabase,
 		CollectionName: itestCollection,
-		// The maintainer needs the full submodel on every change (#86); see
+		// The maintainer needs the full submodel on every change; see
 		// wiring.NewWholeEntitySubmodelSource.
 		WholeEntityEvents: true,
 	})
@@ -126,7 +126,7 @@ func TestMaintainer_MongoEndToEnd(t *testing.T) {
 	if _, err := coll.InsertOne(ctx, itest.SubmodelWithBEEDoc(t, smA, "Temperature", "events/a")); err != nil {
 		t.Fatalf("InsertOne %s: %v", smA, err)
 	}
-	// Pre-#101 the scanner's aggregation unwound only top-level
+	// An earlier scanner aggregation unwound only top-level
 	// submodelElements, so this nested BEE was invisible to the startup scan
 	// (its registration only appeared once the submodel was next updated).
 	// Seeding it pre-scan proves the scan now descends the full SME tree.
@@ -137,7 +137,7 @@ func TestMaintainer_MongoEndToEnd(t *testing.T) {
 	h := startMaintainer(ctx, t, uri, filepath.Join(t.TempDir(), "checkpoint"))
 
 	// Startup: the scanned BEEs are in the index once Ready fires — the
-	// top-level one (regression) and the nested one (#101).
+	// top-level one (regression) and the nested one.
 	assertTopics(t, h.index.Lookup(smA, "Temperature"), "events/a")
 	// Ancestor matching applies to scanned registrations, too.
 	assertTopics(t, h.index.Lookup(smA, "Temperature.SubPath"), "events/a")

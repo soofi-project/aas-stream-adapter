@@ -21,7 +21,7 @@ const (
 	itestCollection = "submodel-service"
 )
 
-// TestScan_TokenSeedsChangeStream proves the scan-then-stream contract (#39):
+// TestScan_TokenSeedsChangeStream proves the scan-then-stream contract:
 // the resume token returned by Scan is a []byte in the submodel adapter's
 // checkpoint format and marks the pre-scan position, so a change arriving
 // AFTER the scan is replayed when the change stream is opened from the token.
@@ -117,9 +117,9 @@ func TestScan_TokenSeedsChangeStream(t *testing.T) {
 	}
 }
 
-// TestScan_DiscoversNestedBEE proves the #101 fix: a BasicEventElement nested
+// TestScan_DiscoversNestedBEE covers nested discovery: a BasicEventElement nested
 // inside a SubmodelElementCollection's `value` array is found by the startup
-// scan, where the pre-#101 aggregation (which unwound only top-level
+// scan, where an earlier aggregation (which unwound only top-level
 // submodelElements) missed it. The stream side has always found nested BEEs via
 // route.DiscoverFromSubmodel/sm.Descend; this test pins the scanner's
 // agreement so the two paths never diverge again.

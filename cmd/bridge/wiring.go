@@ -86,7 +86,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	// docker-compose.bridge.postgres-nats.yml). All three would collide on
 	// PostgreSQL's default replication slot if left unset, so the pipeline
 	// source gets its own distinct suffix here, parallel to the maintainer's
-	// "_maintainer" suffix (Task 4) — internal wiring, no new env var.
+	// "_maintainer" suffix — internal wiring, no new env var.
 	var source mirror.SourceAdapter
 	var err error
 	switch cfg.Source.Type {
@@ -112,7 +112,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	// (file-based) and its own stream position, so it must not share the
 	// pipeline's adapter instance (Start is one-shot per adapter). It runs in
 	// whole-entity mode: Index.Apply re-extracts registrations from the full
-	// submodel, so differential SME events (#86) would leave the index stale.
+	// submodel, so differential SME events would leave the index stale.
 	maintSource, err := wiring.NewWholeEntitySubmodelSource(ctx, cfg.Source, logger)
 	if err != nil {
 		return fmt.Errorf("build maintainer source: %w", err)
@@ -196,7 +196,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		Perspective: route.Perspective(cfg.Perspective),
 	}
 	// Evict a submodel's SME-expansion snapshot once its last
-	// BasicEventElement registration disappears (#117). Wired before the
+	// BasicEventElement registration disappears. Wired before the
 	// maintainer starts mutating the index.
 	index.SetOnSubmodelEmptied(router.EvictSubmodelSnapshot)
 

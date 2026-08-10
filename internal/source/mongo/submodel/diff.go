@@ -14,7 +14,7 @@ import (
 )
 
 // diffEvents compares the pre-image and post-image of a submodel and expands
-// the change into differential events (#86):
+// the change into differential events:
 //
 //   - element only in post          → SmeCreated
 //   - element only in pre           → SmeDeleted
@@ -22,7 +22,7 @@ import (
 //   - non-element parts differ      → one trailing SmUpdated
 //
 // Elements are keyed by their top-level idShort (the same granularity as the
-// bridge router's cache-based expansion, #100). Within each category events
+// bridge router's cache-based expansion). Within each category events
 // are ordered by idShort so the expansion is deterministic; deletions come
 // first, then creations, then updates, so a rename (delete+create) never
 // leaves a consumer observing two elements under the old and new idShort in
@@ -32,7 +32,7 @@ import (
 // an idShort, or an element the SDK cannot serialise); the caller falls back
 // to a whole-entity SmUpdated. A nil slice with nil error means the write was
 // a true no-op (pre == post at the SDK-visible level); the caller emits
-// nothing — see tryDiff in mapping.go (#108).
+// nothing — see tryDiff in mapping.go.
 func diffEvents(pre, post aastypes.ISubmodel, ts time.Time) ([]event.Event, error) {
 	preElems, err := elementSnapshot(pre)
 	if err != nil {

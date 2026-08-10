@@ -13,7 +13,7 @@ import (
 var ErrSkip = errors.New("basyx: event not mappable to an apply operation")
 
 // Sentinels matched by StatusError via errors.Is. Apply hooks these for its
-// idempotent replay handling (#81): a conflicting POST becomes a PUT upsert,
+// idempotent replay handling: a conflicting POST becomes a PUT upsert,
 // deletes of already-absent resources succeed, and updates of gone targets
 // are dropped. Ops without a ChangeKind surface them as permanent errors.
 var (

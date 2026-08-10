@@ -10,11 +10,11 @@ import (
 )
 
 // Shared fixtures for the BasicEventElement-driven bridge matrix cells
-// (#110 bridge x MongoDB, #111 bridge x PostgreSQL). The registration
+// (bridge x MongoDB and bridge x PostgreSQL). The registration
 // topology of a scenario — which elements exist and which BasicEventElements
 // observe them at which registration level — is a property of the scenario,
-// not of the backend, so it is encoded exactly once here (AC of #105:
-// "expected semantics encoded once"). What differs per backend is only the
+// not of the backend, so it is encoded exactly once here — the matrix's
+// "expected semantics encoded once" rule. What differs per backend is only the
 // expectation table (which levels actually fire), which lives with its cell.
 
 // beeDef describes one BasicEventElement to embed in a bridge matrix submodel.
@@ -42,7 +42,7 @@ func beeToJSON(submodelID string, b beeDef) map[string]any {
 	}
 	// direction/state carry the SPEC-conformant lowercase enum values
 	// ("output"/"on", AAS Part 1 V3). BaSyx Java tolerates the uppercase Java
-	// constant names the #110 fixture originally used; BaSyx Go does not —
+	// constant names the MongoDB fixture originally used; BaSyx Go does not —
 	// it rejects the POST with
 	// "Expected a string representation of Direction, but got OUTPUT",
 	// matching aas-go-sdk's stringification tables. Lowercase is accepted by
@@ -115,8 +115,7 @@ func bridgeScenarioFixture(sc MatrixScenario, scoped func(RegistrationLevel) str
 	// fan-out: a submodel-LEVEL event reaches every registration of the
 	// submodel, so R1+R4 (S1's expectation) fire either way. That is not
 	// hypothetical — a source bug that emptied ElementIDShortPath degraded
-	// exactly this way and the cell stayed green through it (#111, see
-	// docs/knowledge/findings/postgresql/element-idshortpath-fehlte.md).
+	// exactly this way and the cell stayed green through it.
 	untouched := map[string]any{modelType: "Property", idShort: "Untouched", valueType: "xs:string", value: "quiet"}
 	negBEE := beeDef{idShort: "BEE_NEG", observedPath: "Untouched", subject: negSubject}
 
@@ -222,7 +221,7 @@ func (c bridgeCell) scopedSubject(sc MatrixScenario, level RegistrationLevel) st
 
 // runBridgeScenario runs one matrix scenario against a live bridge in change
 // perspective and asserts, per registration level, whether an event arrived.
-// Shared by the MongoDB (#110) and PostgreSQL (#111) cells — the flow is
+// Shared by the MongoDB and PostgreSQL cells — the flow is
 // backend-independent; only cell.expectations differ.
 //
 // It asserts event PRESENCE per level via before/after subject counts, not
@@ -256,8 +255,7 @@ func runBridgeScenario(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL strin
 	// do NOT wait for the submodel creation event itself — the pipeline may
 	// process the creation before the maintainer's index entry exists, and
 	// an event lost to that race cannot be recovered with a forward-only
-	// change-stream cursor (see
-	// docs/knowledge/findings/idta/bridge-maintainer-pipeline-race.md).
+	// change-stream cursor.
 	//
 	// The Trigger element is present in every scenario's submodel; patching
 	// it produces a change event that the pipeline WILL route once the BEE

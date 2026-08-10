@@ -202,7 +202,7 @@ func TestDecodeDocument_SynthesizesIDFromMongoID(t *testing.T) {
 }
 
 func TestDecodeDocument_PreservesExistingID(t *testing.T) {
-	// When both _id and id are present (e.g. the #86 controlled-insert
+	// When both _id and id are present (e.g. the controlled-insert
 	// fixtures), the real "id" wins and is not overwritten.
 	doc := jsonToBSONDoc(`{
 		"_id": "mongo-key",
@@ -392,7 +392,7 @@ func TestDecodeDocument_DoesNotSynthesizeModelTypeForNonModelTypeClass(t *testin
 }
 
 func TestDecodeDocument_PreservesExistingModelType(t *testing.T) {
-	// An already-present modelType (e.g. #86 controlled-insert fixtures, or a
+	// An already-present modelType (e.g. controlled-insert fixtures, or a
 	// document where both _class and modelType exist) must not be overwritten.
 	doc := jsonToBSONDoc(`{
 		"_id": "sm-1",

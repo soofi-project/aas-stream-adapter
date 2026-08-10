@@ -12,7 +12,7 @@ import (
 // makeUpdateEventWithPreImage builds a synthetic "update" change event that
 // carries both fullDocument (post) and fullDocumentBeforeChange (pre), as a
 // change stream opened with fullDocumentBeforeChange delivers when
-// changeStreamPreAndPostImages is enabled on the collection (#86).
+// changeStreamPreAndPostImages is enabled on the collection.
 func makeUpdateEventWithPreImage(preJSON, postJSON string, wallTime time.Time) bson.D {
 	return bson.D{
 		{Key: "_id", Value: bson.D{{Key: "_data", Value: "resume-token-update-preimage"}}},
@@ -147,7 +147,7 @@ func TestDiff_NoOpWriteEmitsNoEvent(t *testing.T) {
 
 // A no-op still emits the whole-entity SmUpdated when differential expansion
 // is switched off: suppression is a property of the diff, not of the write, so
-// mirror mode must keep reporting every observed change (#108).
+// mirror mode must keep reporting every observed change.
 func TestDiff_NoOpWriteInWholeEntityModeStillEmitsSmUpdated(t *testing.T) {
 	wallTime := time.Date(2026, 7, 10, 9, 0, 0, 0, time.UTC)
 	doc := submodelWithElements(propJSON("Temperature", "20"))

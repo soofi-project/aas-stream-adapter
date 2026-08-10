@@ -18,8 +18,8 @@ import (
 	paho "github.com/eclipse/paho.mqtt.golang"
 )
 
-// TestSinkSmokes covers the sink dimension of the test matrix (task #112),
-// which the three existing cells (#108-#110) deliberately left out: they all
+// TestSinkSmokes covers the sink dimension of the test matrix,
+// which the three existing cells deliberately left out: they all
 // observe Kafka. One representative scenario — S1 ElementValueChange, whose
 // expected outcome is a differential SmeUpdated(Prop1) — is driven through the
 // passthrough adapter into NATS, MQTT and HTTP.
@@ -32,7 +32,7 @@ import (
 //
 // The HTTP subtest carries extra weight beyond the transport: the http sink is
 // the only one wired to internal/eventing.Run (fire-and-forget, no checkpoint)
-// instead of mirror.Run — see cmd/adapter/wiring.go. Before #112 that whole
+// instead of mirror.Run — see cmd/adapter/wiring.go. Before these smokes that whole
 // pipeline had no integration coverage at all.
 //
 // All three subtests share one startInfra (Mongo + BaSyx + an unused Kafka)

@@ -9,9 +9,6 @@ The measured tables live in **[`semantics-divergence-generated.md`](semantics-di
 which is written by the harness and **overwritten on every run** — this file
 holds the provenance, which is not, so a regeneration cannot destroy it.
 
-The mechanism, the interpretation and the spec-feedback angle are in
-`docs/knowledge/findings/idta/operation-vs-zustand-semantik.md`.
-
 ## Provenance
 
 | | |

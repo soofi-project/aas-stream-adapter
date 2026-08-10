@@ -136,7 +136,7 @@ type RoutedEvent struct {
 // The mirror (cmd/adapter) uses a PassthroughRouter that emits every event
 // unchanged to the default destination; a BasicEventElement-driven router
 // (cmd/bridge) filters events based on the AAS model and resolves each match's
-// destination from the subscribing BasicEventElement (#98, #100). Both
+// destination from the subscribing BasicEventElement. Both
 // flavours share the identical source/publisher plumbing — only the Router
 // policy differs (see the development notes "Architecture & Project Split").
 type Router interface {

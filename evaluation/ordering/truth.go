@@ -78,8 +78,7 @@ func NewTruth(ctx context.Context, cfg Config) (*Truth, error) {
 // evaluation module treats the adapter as a black box and must not link its
 // internals. The lazy-collection dance is not optional — Spring Data creates
 // its collections on first write, so collMod fails with NamespaceNotFound
-// against a repository that has not been written to yet (see
-// docs/knowledge/findings/mongodb/preimage-collmod-lazy.md).
+// against a repository that has not been written to yet.
 func enablePostImages(ctx context.Context, db *mongo.Database, collection string) error {
 	enabled := bson.D{{Key: "enabled", Value: true}}
 	collMod := bson.D{

@@ -16,7 +16,7 @@ import (
 // TestAdapterMongoMatrix drives the S1-S9 catalogue end-to-end against the
 // passthrough (mirror) adapter wired to MongoDB (BaSyx Java) → Kafka, asserting
 // per-scenario change-type, Kafka key, ObservableReference shape, and payload
-// granularity. Task #108; the first matrix cell.
+// granularity. The first matrix cell.
 //
 // Adapter-flavour collapse: R1-R5 (BasicEventElement registration levels)
 // don't apply to the passthrough adapter — it has no registrations and emits
@@ -24,10 +24,9 @@ import (
 // adapterMongoExpectations, derived from the MongoDB submodel diff semantics
 // (internal/source/mongo/submodel/diff.go: top-level idShort granularity).
 //
-// S4/S7 are the empirically-settled-in-#108 cells flagged as
-// "backend-dependent" in matrix-integration-tests-design.md §9. #109 will
-// mirror this expectation for PostgreSQL to keep the two backends uniform
-// (see docs/knowledge/findings/mongodb/noop-suppression.md).
+// S4/S7 are the two cells whose granularity is backend-dependent; this
+// matrix settles them empirically. The PostgreSQL cell mirrors the
+// expectation to keep the two backends uniform.
 func TestAdapterMongoMatrix(t *testing.T) {
 	ctx := context.Background()
 	in := startInfra(ctx, t)
@@ -114,7 +113,7 @@ type adapterExpectation struct {
 //
 // S4 (ElementCreate) settles empirically here: MongoDB diff is top-level
 // only, so adding a child inside Container emits SmeUpdated(Container), not
-// SmeCreated(NewProp). #109 must mirror the equivalent behaviour for
+// SmeCreated(NewProp). The PostgreSQL cell must mirror the equivalent behaviour for
 // PostgreSQL to keep the two cells uniform.
 //
 // S7 (NoOpWrite) settles empirically here: a no-op emits no event. Note what
@@ -122,10 +121,9 @@ type adapterExpectation struct {
 // makes BaSyx rewrite the document byte-identically, so MongoDB logs no oplog
 // entry and no change event ever reaches the adapter. S7 is therefore green at
 // the MongoDB layer and never exercises the adapter-side suppression in
-// internal/source/mongo/submodel/mapping.go (verified in #108 by reverting
+// internal/source/mongo/submodel/mapping.go (verified by reverting
 // tryDiff and watching S7 stay green). That suppression is pinned by the unit
 // test TestDiff_NoOpWriteEmitsNoEvent; this cell pins the observable promise.
-// See docs/knowledge/findings/mongodb/noop-suppression.md.
 var adapterMongoExpectations = map[string]adapterExpectation{
 	"S1": {changeType: "Updated", keySuffix: "/Prop1", elementIDShort: "Prop1"},
 	"S2": {changeType: "Updated", keySuffix: "/Container", elementIDShort: "Container"},
@@ -171,7 +169,7 @@ func runAdapterMongoScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p
 		// the change stream has advanced past the no-op. The seed create
 		// emitted exactly one event keyed on the bare submodelID; the no-op
 		// must not have added anything about this submodel — neither another
-		// whole-entity SmUpdated (the regression #108 fixes) nor an
+		// whole-entity SmUpdated (the regression this cell guards) nor an
 		// element-granular SmeUpdated(Prop1), hence the key-space-wide count
 		// rather than an exact match on the bare id.
 		barrier := ScenarioIDs{

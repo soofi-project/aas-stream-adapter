@@ -1,6 +1,6 @@
 # MongoDB backend — BaSyx Java V2. Gated on the `aas-java-mongo` profile.
-# Operational gotchas (RS, healthcheck, keyFile, init ordering) are documented
-# in docs/knowledge/findings/mongodb/betrieb-dev-compose.md.
+# Operational gotchas (RS, healthcheck, keyFile, init ordering) are called out
+# at the settings they explain.
 
 services:
 
@@ -31,7 +31,7 @@ services:
     hostname: mongo
     container_name: aas-mongo
     restart: unless-stopped
-    # Change Streams need a replica set — single-node RS. See betrieb-dev-compose.md.
+    # Change Streams need a replica set — single-node RS.
     command: ["--replSet", "rs0", "--keyFile", "/keyfile/mongodb-keyfile"]
     profiles:
       - aas-java-mongo
@@ -47,7 +47,7 @@ services:
       - mongo-keyfile:/keyfile:ro
     healthcheck:
       # isWritablePrimary (not ping): ping is true before rs.initiate → adapter
-      # would open the change stream too early and crash. See betrieb-dev-compose.md.
+      # would open the change stream too early and crash.
       test:
         [
           "CMD",
@@ -64,7 +64,7 @@ services:
       - aas-network
 
   # service_started (not healthy): mongo only becomes healthy after rs.initiate
-  # runs — chicken-and-egg broken by service_started + self-poll loop. See betrieb-dev-compose.md.
+  # runs — chicken-and-egg broken by service_started + self-poll loop.
   mongo-init-replicaset:
     image: mongo:${MONGODB_VERSION}
     container_name: aas-mongo-init-replicaset

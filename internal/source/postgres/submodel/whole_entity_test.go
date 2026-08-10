@@ -31,7 +31,7 @@ func newWholeEntityTestAdapter(t *testing.T) *Adapter {
 // read back and emit the whole submodel as SmUpdated, not a per-element
 // SmeUpdated — this is the behavior the bridge's route index depends on to
 // react to element-only writes (BaSyx Go never bumps the submodel row for
-// those; see docs/knowledge/findings/postgresql/element-aenderungen-root-row.md).
+// those).
 func TestHandleElementChanges_WholeEntityMode_DetailChangeEmitsSmUpdated(t *testing.T) {
 	a := newWholeEntityTestAdapter(t)
 	a.queryOwner = func(_ context.Context, smeID string) (string, string, error) {

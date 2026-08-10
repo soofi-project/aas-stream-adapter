@@ -11,7 +11,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 )
 
-// Tests for the hierarchical lifecycle ordering of fan-out events (#116):
+// Tests for the hierarchical lifecycle ordering of fan-out events:
 // created/updated parent before child (path depth ascending), deleted child
 // before parent (descending), across types deleted → created → updated,
 // tie-break lexicographic by path.

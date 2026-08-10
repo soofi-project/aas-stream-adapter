@@ -106,7 +106,7 @@ func TestRouteMultipleDestinationsDeterministicOrder(t *testing.T) {
 		mkElem("urn:sm:1", "Prop_B", "topic/a"),
 	)}
 	// LookupSubmodel iterates a map, so run repeatedly to catch order flaps.
-	// Ordering follows the hierarchical fan-out contract (#116): equal type,
+	// Ordering follows the hierarchical fan-out contract: equal type,
 	// path, and depth tie-break lexicographically on the observed path —
 	// Prop_A (topic/b) before Prop_B (topic/a).
 	for i := 0; i < 10; i++ {
@@ -235,7 +235,7 @@ func TestRoute_PathAware_SmeDescendantMatch(t *testing.T) {
 		mkElem("urn:sm:1", "SMC_2.Property_1", "sibling-deep-observer"),
 	)}
 	// SME event at container granularity "SMC_1" (the granularity the sources
-	// emit for differential events, #104) matches the deep observer below it
+	// emit for differential events) matches the deep observer below it
 	// via descendant expansion, but not deep observers under other containers.
 	out := routeDests(t, r, smeEventWithPath("urn:sm:1", "SMC_1"))
 	if len(out) != 1 || out[0].Topic != "deep-observer" {
@@ -470,7 +470,7 @@ func TestRoute_SMEExpansion_DeleteEvictsCache(t *testing.T) {
 
 // TestRoute_SMEExpansion_NativeSmeEventPatchesCache proves that a native
 // SME-level event (emitted directly by a source, e.g. the MongoDB pre-image
-// expansion #86) keeps the element-diff cache in sync: a later SmUpdated
+// expansion) keeps the element-diff cache in sync: a later SmUpdated
 // carrying the same element state must not re-report the element as changed.
 func TestRoute_SMEExpansion_NativeSmeEventPatchesCache(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(
@@ -561,7 +561,7 @@ func TestRoute_SMEExpansion_NativeSmeDeleteEvictsElement(t *testing.T) {
 }
 
 // TestRoute_Cache_UnsubscribedNotPopulated proves that submodel events without
-// any registration do not populate the SME-expansion cache (#117), and that a
+// any registration do not populate the SME-expansion cache, and that a
 // later subscription starts caching from the next full-submodel event on.
 func TestRoute_Cache_UnsubscribedNotPopulated(t *testing.T) {
 	ix := NewIndex()
@@ -602,7 +602,7 @@ func TestRoute_Cache_UnsubscribedNotPopulated(t *testing.T) {
 
 // TestRoute_Cache_LastRegistrationRemovedEvicts proves that removing the last
 // registration of a submodel evicts its cached snapshot via the
-// OnSubmodelEmptied hook (#117), for both SetSubmodel-with-empty-elems and
+// OnSubmodelEmptied hook, for both SetSubmodel-with-empty-elems and
 // RemoveSubmodel.
 func TestRoute_Cache_LastRegistrationRemovedEvicts(t *testing.T) {
 	unregister := map[string]func(ix *Index){

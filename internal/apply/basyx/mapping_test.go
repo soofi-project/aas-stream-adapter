@@ -153,13 +153,12 @@ func TestMapOperation_SMEListNotation(t *testing.T) {
 }
 
 // TestMapOperation_DegenerateReferenceHazard pins a known, latent wire-format
-// ambiguity (see docs/knowledge/findings/idta/in-pfad-apply-mehrdeutig.md):
-// an SME event whose observableReference degenerated to a bare Submodel key
+// ambiguity: an SME event whose observableReference degenerated to a bare Submodel key
 // (the OUT mapper's fallback when no idShort/path is available) is
 // indistinguishable from a whole-Submodel operation and IS applied as one —
 // including DELETE of the entire Submodel. Today's sources always carry the
-// path, so this cannot fire; if this test breaks while touching #81/#86,
-// re-read that finding before "fixing" it.
+// path, so this cannot fire; if this test breaks while touching the apply
+// path, re-read the hazard above before "fixing" it.
 func TestMapOperation_DegenerateReferenceHazard(t *testing.T) {
 	op, err := MapOperation(payload(testSem.Deleted, ref("Submodel", "urn:sm:1"), nil), testSem)
 	if err != nil {

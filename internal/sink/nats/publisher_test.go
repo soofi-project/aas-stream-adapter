@@ -139,7 +139,7 @@ func TestPublishEncodesIDTAPayloadAsJSONBlob(t *testing.T) {
 	}
 }
 
-// The blob envelope must carry the typed source Reference (#115) unchanged.
+// The blob envelope must carry the typed source Reference unchanged.
 func TestJSONBlobEncoderRoundTripsSourceReference(t *testing.T) {
 	src := event.ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt")
 	data, err := jsonBlobEncoder(event.IDTAEventPayload{

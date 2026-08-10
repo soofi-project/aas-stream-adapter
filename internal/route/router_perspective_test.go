@@ -166,7 +166,7 @@ func TestRoute_ObservableMode_DedupesPerObservableAndDestination(t *testing.T) {
 }
 
 // Observable mode enriches the translated event with the registered
-// observable's semantic ID; change mode leaves the field empty (#120).
+// observable's semantic ID; change mode leaves the field empty.
 func TestRoute_ObservableMode_CarriesObservableSemanticID(t *testing.T) {
 	reg := beeElem("urn:sm:1", "Prop_A", "Evt", "t")
 	semID := "urn:sem:observable"
@@ -277,7 +277,7 @@ func TestRoute_ObservableMode_DeepChangePathExactMatch(t *testing.T) {
 // TestRoute_SMEExpansion_RemovedElementEmitsSmeDeleted proves that a full-
 // document update removing a top-level element surfaces the removal as an
 // SmeDeleted alongside the other changes — a removed element must not be
-// silently dropped by the expansion diff (observable-mode contract, #115).
+// silently dropped by the expansion diff (observable-mode contract).
 func TestRoute_SMEExpansion_RemovedElementEmitsSmeDeleted(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(
 		mkElem("urn:sm:1", "Prop_A", "observer-a"),

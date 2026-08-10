@@ -4,8 +4,8 @@ Deploys `aas-stream-adapter` / `aas-stream-bridge` into Kubernetes.
 
 > **Status:** structure only. `Chart.yaml` and `values.yaml` are in place, but
 > `templates/` is still empty — the Deployment/ConfigMap templates that
-> actually render a workload land in #30, Secret handling and `NOTES.txt` in
-> #31. Until then `helm install`/`helm template` render nothing beyond the
+> actually render a workload, Secret handling and `NOTES.txt` are still
+> missing. Until then `helm install`/`helm template` render nothing beyond the
 > optional subcharts below.
 
 ## Prerequisites
@@ -35,11 +35,11 @@ helm install aas-stream-adapter deploy/chart -f values.yaml
 `values.yaml`'s `config:` block mirrors the adapter's actual environment-variable
 surface (`internal/config/config.go`) 1:1 — see the comments in
 [`values.yaml`](values.yaml) for the full list (`SOURCE_*`, `SINK_*`,
-`CHECKPOINT_*`, `PAYLOAD_ENCODING`, `EVENT_PERSPECTIVE`, `LOG_LEVEL`). Once #30
-lands, these values populate the Deployment's env vars / a ConfigMap.
+`CHECKPOINT_*`, `PAYLOAD_ENCODING`, `EVENT_PERSPECTIVE`, `LOG_LEVEL`). Once the
+templates land, these values populate the Deployment's env vars / a ConfigMap.
 
 `config.source.uri` is sensitive (a database connection string) and will move
-into a Kubernetes Secret in #31 — until then, avoid committing real credentials
+into a Kubernetes Secret — until then, avoid committing real credentials
 into a values file that gets checked in.
 
 ## Optional in-cluster brokers (quick-start / dev)
@@ -67,9 +67,7 @@ names are fixed by the upstream chart (`strimzi-cluster-operator`, …) rather
 than parameterized by release name, so only **one** `kafka.enabled=true`
 install can exist per cluster — a second install (different namespace or
 release name) collides with the first's cluster-scoped RBAC objects. `nats`
-has no such restriction; it stays fully namespaced. See
-[`docs/knowledge/areas/deploy-chart.md`](../../docs/knowledge/areas/deploy-chart.md)
-for the verification.
+has no such restriction; it stays fully namespaced.
 
 **MQTT has no bundled subchart** — there is no canonical, actively maintained
 community Helm chart for a standalone MQTT broker (Eclipse Mosquitto or

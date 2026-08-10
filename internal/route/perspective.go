@@ -72,12 +72,12 @@ func changeKindOf(t event.SubmodelEventType) changeKind {
 }
 
 // translateObservable derives the registered observable's lifecycle event from
-// a change event, per the SPEC's 12-case matrix (observable perspective,
-// #115). changePath is the event's path within the submodel ("" for
+// a change event, per the SPEC's 12-case matrix (observable
+// perspective). changePath is the event's path within the submodel ("" for
 // submodel-level events). It returns nil when the observable emits no event
 // (cases 8 and 12).
 //
-// Payload of the synthesized event (design point, #115): on an exact match the
+// Payload of the synthesized event (design point): on an exact match the
 // event's own post-image; for a change below the observed path the changed
 // element (fallback — the observable's full state is not in the event); for a
 // parent change with the observable present, the observable extracted from the
@@ -141,7 +141,7 @@ func translateObservable(sme *event.SubmodelEvent, submodelID, changePath string
 		ObservableOverride: observableReference(reg),
 	}
 	// The registered observable's semantic ID (observed.referredSemanticId)
-	// survives deletes, so even deleted lifecycles carry it (#120).
+	// survives deletes, so even deleted lifecycles carry it.
 	if reg.ObservedSemanticID != nil {
 		out.ObservableSemanticID = *reg.ObservedSemanticID
 	}

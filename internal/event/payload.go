@@ -15,7 +15,7 @@ import (
 // change, so Source (the reference to the EventElement) is left empty while
 // SourceSemanticID still carries the change-type IRI. The selective,
 // BasicEventElement-driven enrichment (Source, ObservableSemanticID, Topic)
-// is layered on top later (see #34/#39); this core never drops an event.
+// is layered on top later; this core never drops an event.
 //
 // sem supplies the change-type IRIs (see LoadChangeTypeSemantics).
 func ToIDTAPayload(ev Event, sem ChangeTypeSemantics) (IDTAEventPayload, error) {
@@ -85,7 +85,7 @@ func submodelPayload(e *SubmodelEvent, sem ChangeTypeSemantics) (IDTAEventPayloa
 	// payload is `any` rather than map[string]interface{}; see the comment in
 	// aasPayload on why a nil map wrapped in `any` would break nil-checks.
 	//
-	// Synthesized events (observable-perspective translation, #115) may carry
+	// Synthesized events (observable-perspective translation) may carry
 	// an SmCreated/SmUpdated type with a nil Submodel — the observable's state
 	// then lives in Element (extracted from the post-image), or the payload
 	// stays empty.
@@ -121,7 +121,7 @@ func submodelPayload(e *SubmodelEvent, sem ChangeTypeSemantics) (IDTAEventPayloa
 }
 
 func submodelObservableRef(e *SubmodelEvent) map[string]any {
-	// The observable-perspective translation stage (#115) pins the reference
+	// The observable-perspective translation stage pins the reference
 	// to the registered observable; it always wins over derivation.
 	if e.ObservableOverride != nil {
 		return e.ObservableOverride
@@ -140,9 +140,8 @@ func submodelObservableRef(e *SubmodelEvent) map[string]any {
 		// change into a submodel-level event that fans out to every
 		// BasicEventElement registration. A source that leaves the field unset
 		// therefore looks perfectly healthy on the wire while breaking routing
-		// — exactly how the PostgreSQL bug in
-		// docs/knowledge/findings/postgresql/element-idshortpath-fehlte.md
-		// survived. Sources must set the path; this stays because the
+		// — exactly how an earlier PostgreSQL bug that left the path empty
+		// survived undetected. Sources must set the path; this stays because the
 		// observable-perspective translation stage (internal/route/perspective.go)
 		// synthesizes events that legitimately rely on it.
 		if e.Element != nil {
@@ -157,7 +156,7 @@ func submodelObservableRef(e *SubmodelEvent) map[string]any {
 		}
 		return ModelReference("Submodel", e.SubmodelID)
 	default:
-		// SmCreated, SmUpdated, SmDeleted. Synthesized events (#115) may carry
+		// SmCreated, SmUpdated, SmDeleted. Synthesized events may carry
 		// only the submodel ID, not the full submodel.
 		if e.Submodel != nil {
 			return ModelReference("Submodel", e.Submodel.ID())
@@ -198,7 +197,7 @@ func ModelReference(keyTypesAndValues ...string) map[string]any {
 
 // ObservableReferenceID extracts a string identifier from an observable
 // Reference map for use as a Kafka message key or logging. It joins all key
-// values with "/" (matching the pre-#94 plain-string format so Kafka partition
+// values with "/" (matching the earlier plain-string format so Kafka partition
 // assignment and downstream consumers stay compatible).
 func ObservableReferenceID(ref map[string]any) string {
 	rawKeys, ok := ref["keys"].([]any)

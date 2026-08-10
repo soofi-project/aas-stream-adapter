@@ -30,7 +30,7 @@ func TestKeyTypeName(t *testing.T) {
 // scan target for them must tolerate SQL NULL. A nil *string must not panic
 // or scan-error — it must read back as "" like an absent value, which is what
 // let a NULL id_short/category tear down the WAL stream on the first PATCH
-// before this was fixed (#109).
+// before this was fixed.
 func TestDeref(t *testing.T) {
 	if got := deref(nil); got != "" {
 		t.Errorf("deref(nil) = %q, want empty string", got)
