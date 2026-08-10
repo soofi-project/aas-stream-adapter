@@ -45,7 +45,39 @@ const (
 	basyxSMColl    = "submodel-repo"
 	mongoNetworkAL = "mongo"
 	mongoInternal  = "mongodb://" + mongoNetworkAL + ":27017/?directConnection=true"
+	kafkaNetworkAL = "kafka"
+	// kafkaInternal is the broker address from inside the shared network. The
+	// testcontainers Kafka module advertises a second listener, BROKER, on
+	// 9092 alongside the host-facing one, so an in-network client reaches the
+	// same broker the host tests drain.
+	kafkaInternal = "PLAINTEXT://" + kafkaNetworkAL + ":9092"
+	// basyxEventTopic is where BaSyx's own Kafka feature publishes. The
+	// feature defaults to this topic and the default is deliberately not
+	// overridden, matching the compose overlays.
+	basyxEventTopic = "submodel-events"
 )
+
+// infraConfig collects the optional shaping startInfra accepts.
+type infraConfig struct {
+	basyxKafkaEventing bool
+}
+
+type infraOption func(*infraConfig)
+
+// withBasyxKafkaEventing turns on BaSyx Java's own Kafka eventing feature, so
+// the stack carries BOTH event mechanisms at once: BaSyx publishing to
+// basyxEventTopic from inside the request path, and the CDC adapter publishing
+// to its own topic from the oplog. That is what lets one mutation be observed
+// by both and the two compared directly, rather than across separate runs.
+//
+// It also attaches Kafka to the shared network, which is otherwise unnecessary
+// — the other cells reach the broker from the host only. The attachment is
+// conditional for exactly that reason: giving the Kafka container a network
+// alias changes how the module derives KAFKA_CONTROLLER_QUORUM_VOTERS, and
+// there is no reason to put the passing cells through that change.
+func withBasyxKafkaEventing() infraOption {
+	return func(c *infraConfig) { c.basyxKafkaEventing = true }
+}
 
 // infra bundles the live host-reachable endpoints a matrix cell drives.
 type infra struct {
@@ -57,8 +89,13 @@ type infra struct {
 // startInfra boots the canonical MongoDB + Kafka + BaSyx-Java triple on a
 // shared Docker network and returns the host-reachable endpoints. All
 // containers are torn down via t.Cleanup.
-func startInfra(ctx context.Context, t *testing.T) infra {
+func startInfra(ctx context.Context, t *testing.T, opts ...infraOption) infra {
 	t.Helper()
+
+	var cfg infraConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
 
 	nw, err := network.New(ctx)
 	if err != nil {
@@ -87,7 +124,11 @@ func startInfra(ctx context.Context, t *testing.T) infra {
 		t.Fatalf("matrix: mongo connection string: %v", err)
 	}
 
-	kafkaC, err := tckafka.Run(ctx, "confluentinc/confluent-local:7.5.0")
+	kafkaOpts := []testcontainers.ContainerCustomizer{}
+	if cfg.basyxKafkaEventing {
+		kafkaOpts = append(kafkaOpts, network.WithNetwork([]string{kafkaNetworkAL}, nw))
+	}
+	kafkaC, err := tckafka.Run(ctx, "confluentinc/confluent-local:7.5.0", kafkaOpts...)
 	if err != nil {
 		t.Fatalf("matrix: start kafka: %v", err)
 	}
@@ -102,14 +143,20 @@ func startInfra(ctx context.Context, t *testing.T) infra {
 	}
 	brokersJoined := strings.Join(brokers, ",")
 
+	basyxEnv := map[string]string{
+		"BASYX_BACKEND":                "MongoDB",
+		"SPRING_DATA_MONGODB_URI":      mongoInternal,
+		"SPRING_DATA_MONGODB_DATABASE": basyxDB,
+	}
+	if cfg.basyxKafkaEventing {
+		basyxEnv["BASYX_SUBMODELREPOSITORY_FEATURE_KAFKA_ENABLED"] = "true"
+		basyxEnv["SPRING_KAFKA_BOOTSTRAP_SERVERS"] = kafkaInternal
+	}
+
 	basyxC, err := testcontainers.Run(ctx, basyxImage,
 		testcontainers.WithExposedPorts(basyxPort),
 		network.WithNetwork([]string{"basyx"}, nw),
-		testcontainers.WithEnv(map[string]string{
-			"BASYX_BACKEND":                "MongoDB",
-			"SPRING_DATA_MONGODB_URI":      mongoInternal,
-			"SPRING_DATA_MONGODB_DATABASE": basyxDB,
-		}),
+		testcontainers.WithEnv(basyxEnv),
 		testcontainers.WithWaitStrategy(
 			wait.ForHTTP("/shells").
 				WithPort(basyxPort).
