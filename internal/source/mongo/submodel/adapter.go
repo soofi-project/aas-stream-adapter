@@ -99,6 +99,11 @@ type Adapter struct {
 	coll        *mongo.Collection
 	log         *slog.Logger
 	wholeEntity bool
+	// preImages records whether this source actually enabled
+	// changeStreamPreAndPostImages on the collection: only then do update
+	// events carry a post-image recorded for the commit, which is what
+	// fullDocument=whenAvailable returns (#146).
+	preImages bool
 }
 
 // Compile-time assertion that Adapter satisfies mirror.SourceAdapter.
@@ -135,6 +140,15 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	db := client.Database(cfg.DatabaseName)
 	// Three-way, and the middle case is the subtle one. Best-effort either way:
 	// pre-images only decide differential vs whole-entity events (#86).
+	//
+	// preImages records whether this source left the collection with
+	// changeStreamPreAndPostImages enabled, which is exactly the condition
+	// under which update events carry a recorded post-image and
+	// fullDocument=whenAvailable may be used (#146). When this source does not
+	// enable pre-images, whenAvailable would deliver an empty fullDocument and
+	// the mapping would drop the event, so those configurations keep the
+	// fetch-time UpdateLookup.
+	preImages := false
 	switch {
 	case cfg.DisablePreImages:
 		// Actively clear the persistent option, so a previous run cannot leave
@@ -150,6 +164,8 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	default:
 		if err := cdc.EnablePreImages(ctx, db, cfg.CollectionName); err != nil {
 			logger.Warn("mongo/submodel: could not enable change-stream pre-images; differential SME events disabled", "error", err)
+		} else {
+			preImages = true
 		}
 	}
 
@@ -158,6 +174,7 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 		coll:        db.Collection(cfg.CollectionName),
 		log:         logger,
 		wholeEntity: cfg.WholeEntityEvents,
+		preImages:   preImages,
 	}, nil
 }
 
@@ -177,8 +194,20 @@ func (a *Adapter) Name() string { return SourceName }
 // The returned channel is closed when ctx is cancelled or the underlying
 // change stream terminates irrecoverably.
 func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
+	// WhenAvailable delivers the post-image recorded for the commit — exact
+	// per-commit fidelity no matter when the adapter fetches the event, unlike
+	// UpdateLookup, which resolves the document at fetch time and so trails
+	// the write flow (#146). But a recorded image only exists where this
+	// source enabled changeStreamPreAndPostImages: without one, whenAvailable
+	// returns an empty fullDocument (there is no lookup fallback), and the
+	// mapping would drop the event outright. Configurations without pre-images
+	// therefore keep the fetch-time UpdateLookup.
+	fullDocument := options.UpdateLookup
+	if a.preImages {
+		fullDocument = options.WhenAvailable
+	}
 	opts := options.ChangeStream().
-		SetFullDocument(options.UpdateLookup).
+		SetFullDocument(fullDocument).
 		// WhenAvailable (not Required): events without a pre-image degrade to
 		// whole-entity SmUpdated instead of erroring the stream (#86).
 		SetFullDocumentBeforeChange(options.WhenAvailable)

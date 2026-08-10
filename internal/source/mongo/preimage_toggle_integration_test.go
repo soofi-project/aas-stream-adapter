@@ -24,7 +24,9 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/itest"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/aas"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/submodel"
@@ -62,6 +64,29 @@ func preImagesEnabled(ctx context.Context, t *testing.T, db *mongo.Database, col
 // discardLogger keeps the adapters' best-effort warnings out of test output.
 func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+// nextEvent receives the next real event from an adapter channel, skipping
+// checkpoint-only items, and fails the test if none arrives in time. A timeout
+// here means the event was dropped (or never produced) rather than late — the
+// regression this file guards against is silent drops (#146).
+func nextEvent(t *testing.T, ch <-chan mirror.StreamItem) event.Event {
+	t.Helper()
+	timeout := time.After(30 * time.Second)
+	for {
+		select {
+		case it, ok := <-ch:
+			if !ok {
+				t.Fatal("adapter channel closed before the expected event arrived")
+			}
+			if it.CheckpointOnly || it.Event == nil {
+				continue
+			}
+			return it.Event
+		case <-timeout:
+			t.Fatal("timed out waiting for the event — it was dropped instead of published")
+		}
+	}
 }
 
 func TestMongoPreImageToggle(t *testing.T) {
@@ -133,8 +158,77 @@ func TestMongoPreImageToggle(t *testing.T) {
 				}
 				t.Cleanup(func() { _ = a.Close() })
 
-				if got := preImagesEnabled(ctx, t, client.Database(db), "submodel-repo"); got != tc.want {
-					t.Errorf("changeStreamPreAndPostImages enabled = %v, want %v", got, tc.want)
+			if got := preImagesEnabled(ctx, t, client.Database(db), "submodel-repo"); got != tc.want {
+				t.Errorf("changeStreamPreAndPostImages enabled = %v, want %v", got, tc.want)
+			}
+		})
+	}
+})
+
+	// fullDocument mode regression (#146): an update must still produce an event
+	// in every pre-image configuration. whenAvailable returns an empty
+	// fullDocument on a collection without recorded pre/post-images, and the
+	// mapping drops such events — so the pre-images-off configurations keep the
+	// fetch-time UpdateLookup. Whichever mode is chosen, the update event must
+	// reach the channel; a silent drop is exactly the regression this guards
+	// against.
+	t.Run("UpdateEventsFlow", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			disable bool
+		}{
+			{"pre-images on", false},
+			{"pre-images off", true},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				db := dbFor(t)
+				a, err := submodel.New(ctx, submodel.Config{
+					URI: uri, DatabaseName: db, CollectionName: "submodel-repo",
+					Logger: discardLogger(), DisablePreImages: tc.disable,
+				})
+				if err != nil {
+					t.Fatalf("submodel.New: %v", err)
+				}
+				t.Cleanup(func() { _ = a.Close() })
+
+				ch, err := a.Start(ctx, nil)
+				if err != nil {
+					t.Fatalf("Start: %v", err)
+				}
+
+				coll := client.Database(db).Collection("submodel-repo")
+				smID := "https://example.com/sm/flow-" + t.Name()
+				doc := bson.M{
+					"_id":       smID,
+					"id":        smID,
+					"idShort":   "FlowProbe",
+					"modelType": "Submodel",
+					"submodelElements": bson.A{
+						bson.M{"modelType": "Property", "idShort": "P", "valueType": "xs:int", "value": "1"},
+					},
+				}
+				if _, err := coll.InsertOne(ctx, doc); err != nil {
+					t.Fatalf("insert probe submodel: %v", err)
+				}
+				created := nextEvent(t, ch)
+				if se, ok := created.(*event.SubmodelEvent); !ok || se.Type != event.SmCreated {
+					t.Fatalf("first event = %#v, want a SubmodelEvent SmCreated", created)
+				}
+
+				if _, err := coll.UpdateByID(ctx, smID, bson.M{"$set": bson.M{"submodelElements.0.value": "2"}}); err != nil {
+					t.Fatalf("update probe value: %v", err)
+				}
+				updated := nextEvent(t, ch)
+				se, ok := updated.(*event.SubmodelEvent)
+				if !ok {
+					t.Fatalf("update event = %#v, want a SubmodelEvent", updated)
+				}
+				// Pre-images on: differential SmeUpdated. Pre-images off: the
+				// whole-entity SmUpdated fallback. Either proves the event flowed.
+				if se.Type != event.SmeUpdated && se.Type != event.SmUpdated {
+					t.Fatalf("update event type = %v, want SmeUpdated or SmUpdated", se.Type)
 				}
 			})
 		}
