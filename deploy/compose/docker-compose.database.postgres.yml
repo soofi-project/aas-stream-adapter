@@ -13,6 +13,18 @@ services:
       - aas-go-postgres
     # wal_level=logical is required for the PostgreSQL WAL listener; the
     # adapter decodes the stream with the built-in pgoutput plugin.
+    #
+    # max_slot_wal_keep_size caps how much WAL an unconsumed slot may pin.
+    # PostgreSQL's default is -1 (unlimited), which means a stopped or wedged
+    # adapter grows pg_wal until the volume is full — at which point the
+    # database stops accepting writes and takes the observed AAS service down
+    # with it. The observer must never be able to kill the observed, so the
+    # bound is on by default and the failure lands where it belongs: past the
+    # bound the slot is invalidated (wal_status=lost), the database keeps
+    # serving, and the adapter refuses to start against it. That mirrors
+    # MongoDB's capped oplog, where a lagging reader falls off the end without
+    # affecting the server. Size it against the write rate and the longest
+    # adapter outage that should still be recoverable.
     command:
       - "postgres"
       - "-c"
@@ -21,6 +33,8 @@ services:
       - "max_replication_slots=10"
       - "-c"
       - "max_wal_senders=10"
+      - "-c"
+      - "max_slot_wal_keep_size=${POSTGRES_MAX_SLOT_WAL_KEEP_SIZE:-2GB}"
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}

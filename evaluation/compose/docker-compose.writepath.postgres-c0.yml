@@ -33,3 +33,8 @@ services:
       - "max_replication_slots=10"
       - "-c"
       - "max_wal_senders=10"
+      # Carried over for the same reason as the two settings above: it is
+      # inert at replica level (no logical slot to bound), and leaving it out
+      # would make the arms differ in two settings instead of one.
+      - "-c"
+      - "max_slot_wal_keep_size=${POSTGRES_MAX_SLOT_WAL_KEEP_SIZE:-2GB}"

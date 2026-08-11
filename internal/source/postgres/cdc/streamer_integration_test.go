@@ -6,6 +6,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -211,6 +212,95 @@ func TestWalStreamer_ReusesExistingSlot(t *testing.T) {
 	}
 	if !exists {
 		t.Fatal("slot must still exist after s1.Close() + s2 re-create")
+	}
+}
+
+// TestWalStreamer_RefusesInvalidatedSlot covers the case max_slot_wal_keep_size
+// exists to produce: the server dropped the WAL an idle slot still needed and
+// invalidated it. The slot row survives, so an existence check alone reports it
+// as reusable. StartReplication would reject it a few steps later anyway, so
+// what is asserted here is that the refusal happens at the seam that can name
+// the cause — and, more importantly, that CreateSlot never quietly re-creates
+// the slot, which is the one recovery move that would skip the gap in silence.
+func TestWalStreamer_RefusesInvalidatedSlot(t *testing.T) {
+	ctx := context.Background()
+	// Retention of zero, so the first checkpoint after the slot goes idle
+	// invalidates it. This has to be a startup setting: a command-line setting
+	// outranks postgresql.auto.conf, so ALTER SYSTEM + pg_reload_conf would
+	// report success and leave the shipped default in force.
+	conns := itest.StartPostgresWith(ctx, t, map[string]string{
+		"max_slot_wal_keep_size": "0",
+	})
+
+	pool, err := pgxpool.New(ctx, conns.QueryURI)
+	if err != nil {
+		t.Fatalf("connect query pool: %v", err)
+	}
+	defer pool.Close()
+
+	setupTestTable(ctx, t, pool)
+	defer dropTestTable(ctx, pool)
+
+	// Create the slot, then leave it idle — nothing consumes it from here on.
+	newTestStreamer(ctx, t, conns).Close()
+
+	// Produce WAL and checkpoint until the server gives up on the slot.
+	// Invalidation happens at checkpoint time, not at write time.
+	var walStatus string
+	for i := 0; i < 30; i++ {
+		if _, err := pool.Exec(ctx, `INSERT INTO test_wal (id, label, value) VALUES ($1, 'x', $1)`, i); err != nil {
+			t.Fatalf("generate WAL: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `SELECT pg_switch_wal()`); err != nil {
+			t.Fatalf("switch WAL: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `CHECKPOINT`); err != nil {
+			t.Fatalf("checkpoint: %v", err)
+		}
+		if err := pool.QueryRow(ctx,
+			`SELECT coalesce(wal_status, '') FROM pg_replication_slots WHERE slot_name = $1`,
+			testSlotName,
+		).Scan(&walStatus); err != nil {
+			t.Fatalf("read wal_status: %v", err)
+		}
+		if walStatus == walStatusLost {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	// Not a Skip: with max_slot_wal_keep_size=0 and a checkpoint per cycle,
+	// invalidation is deterministic and arrives within the first few. Skipping
+	// instead would let a future breakage of the setup — an image bump where
+	// the reload no longer takes, say — turn a real regression into a green
+	// run, silently and forever.
+	if walStatus != walStatusLost {
+		t.Fatalf("slot was not invalidated after 30 switch/checkpoint cycles "+
+			"(wal_status=%q); the setup no longer produces the state under test", walStatus)
+	}
+
+	// A fresh streamer must not adopt the invalidated slot. newTestStreamer is
+	// not usable here — it fails the test on a CreateSlot error, which is the
+	// outcome under test.
+	s, err := NewWalStreamer(ctx, WalStreamerConfig{
+		ReplURI:     conns.ReplURI,
+		QueryURI:    conns.QueryURI,
+		SlotName:    testSlotName,
+		Publication: testPubName,
+		Tables:      []string{"public.test_wal"},
+		Logger:      slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelWarn})),
+	})
+	if err != nil {
+		t.Fatalf("NewWalStreamer: %v", err)
+	}
+	defer s.Close()
+
+	err = s.CreateSlot(ctx)
+	if err == nil {
+		t.Fatal("CreateSlot adopted an invalidated slot; it must refuse so the " +
+			"gap is not published as an uninterrupted stream")
+	}
+	if !strings.Contains(err.Error(), walStatusLost) {
+		t.Errorf("error must name the slot's wal_status so an operator can act on it, got: %v", err)
 	}
 }
 

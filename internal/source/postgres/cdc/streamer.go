@@ -2,12 +2,15 @@ package cdc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/jackc/pglogrepl"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -134,12 +137,42 @@ func (s *WalStreamer) CreateSlot(ctx context.Context) error {
 	// A persistent slot is meant to outlive process restarts. After an unclean
 	// shutdown the slot still exists, so creation must be idempotent — otherwise
 	// startup fails with "slot already exists" and the process crash-loops.
-	exists, err := s.slotExists(ctx)
+	exists, walStatus, err := s.slotStatus(ctx)
 	if err != nil {
 		return fmt.Errorf("cdc: check slot %q: %w", s.slotName, err)
 	}
 	if exists {
-		s.log.Info("cdc: reusing existing replication slot", "slot", s.slotName)
+		// An invalidated slot still appears in pg_replication_slots, so
+		// "it exists" is not enough to decide it can be resumed from: the WAL
+		// it needed is gone, and with it every change committed since the last
+		// confirmed position.
+		//
+		// This is not the difference between silent loss and detection —
+		// StartReplication would refuse a lost slot too ("can no longer get
+		// changes from replication slot"). It is the difference between failing
+		// at the seam that can explain the failure and failing several steps
+		// later with a message about replication internals. Checking here also
+		// keeps the recovery decision with an operator: dropping and
+		// re-creating the slot is the one move that *would* skip the gap in
+		// silence, because replication then resumes from the new slot's
+		// restart_lsn while the checkpoint still claims continuity.
+		if walStatus == walStatusLost {
+			return fmt.Errorf(
+				"cdc: replication slot %q was invalidated by the server (wal_status=%s): "+
+					"the WAL it required has been recycled, so changes committed since the last "+
+					"confirmed position cannot be recovered from the log. Resuming would report a "+
+					"gap as an uninterrupted stream. Re-seed consumers from the current repository "+
+					"state, then drop and re-create the slot",
+				s.slotName, walStatus)
+		}
+		// Past max_slot_wal_keep_size the segments are no longer reserved and
+		// the next checkpoint may remove them. Still readable, but one
+		// checkpoint away from the case above.
+		if walStatus == walStatusUnreserved {
+			s.log.Warn("cdc: replication slot is no longer reserved and may be invalidated by the next checkpoint",
+				"slot", s.slotName, "wal_status", walStatus)
+		}
+		s.log.Info("cdc: reusing existing replication slot", "slot", s.slotName, "wal_status", walStatus)
 		return nil
 	}
 
@@ -155,13 +188,36 @@ func (s *WalStreamer) CreateSlot(ctx context.Context) error {
 	return nil
 }
 
-func (s *WalStreamer) slotExists(ctx context.Context) (bool, error) {
-	var exists bool
+// wal_status values of pg_replication_slots that the adapter reacts to.
+// "reserved" and "extended" are healthy; the two below are not.
+const (
+	// walStatusUnreserved: the slot's WAL exceeds max_slot_wal_keep_size and is
+	// no longer reserved — still present, but removable at the next checkpoint.
+	walStatusUnreserved = "unreserved"
+	// walStatusLost: the WAL is gone and the slot is invalidated.
+	walStatusLost = "lost"
+)
+
+// slotStatus reports whether the slot exists and, if it does, the server's
+// view of its WAL retention. wal_status is NULL for a slot that has not
+// reserved any WAL yet (no restart_lsn and not invalidated); that scans into
+// the empty string and is treated as "nothing to complain about".
+func (s *WalStreamer) slotStatus(ctx context.Context) (bool, string, error) {
+	var walStatus *string
 	err := s.queryPool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = $1)`,
+		`SELECT wal_status FROM pg_replication_slots WHERE slot_name = $1`,
 		s.slotName,
-	).Scan(&exists)
-	return exists, err
+	).Scan(&walStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, "", nil
+	}
+	if err != nil {
+		return false, "", err
+	}
+	if walStatus == nil {
+		return true, "", nil
+	}
+	return true, *walStatus, nil
 }
 
 func (s *WalStreamer) DropSlot(ctx context.Context) error {
