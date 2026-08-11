@@ -206,36 +206,50 @@ docker compose \
   up -d --build postgresql aas-environment-go kafka adapter-submodel
 ```
 
-### Seeding the real dataset
+### Seeding a folder of AAS files
 
 Without further overlays every arm boots with the small MiR100 seed from
 `deploy/compose/aasx/` — that is the cheap smoke path for developing against
-an arm. The real write-path runs use a ~39.5k-shell AASX folder that is
-machine-local and never committed. `docker-compose.writepath.dataset.yml`
-bind-mounts it over the seed path of both runtimes, so their own
-preconfiguration loaders do the ingest (the path the ingest-bench proved at
-this scale on BaSyx Java: 39,510 files → 39,508 shells):
+an arm. `docker-compose.writepath.dataset.yml` bind-mounts a host folder over
+the seed path of both runtimes instead, so their own preconfiguration loaders
+do the ingest:
 
 ```bash
-export WRITEPATH_DATASET_DIR=/path/to/aasx   # host folder with the .aasx files
+export WRITEPATH_DATASET_DIR=/path/to/aasx   # host folder with the AAS files
 # then append to the arm's -f list:
 #   -f evaluation/compose/docker-compose.writepath.dataset.yml
 ```
 
-Duplicate ConceptDescriptions across the dataset's files are known; BaSyx
-Java's auto-ingest tolerated them in the ingest-bench run. Measured over a
-2,000-file random sample: **135,015 CD occurrences resolving to 842 distinct
-ids** — a ~160× duplication factor, extrapolating to ~2.7M CD ingests across
-the full 39,508 files. 15 of those ids carry *differing* content between
-files, so the duplicates are not all byte-identical and last-write-wins is not
-a no-op. BaSyx Go's preconfig loader has **not** been fed this dataset yet —
-whether it copes with 40k files at that CD volume is verified by the benchmark run, and if
-it chokes the postgres arms need a fallback (subset, or merged CDs). A finding
-either way.
+`run-arm.sh` uses this overlay with an **empty** folder by default: the arms
+are seeded from a snapshot, not from files, and pointing the mount at an empty
+directory keeps `deploy/compose/aasx/` out of the measurement.
+
+**The measured runs use the synthetic dataset, not a real one.** A run against
+a ~39.5k-shell industrial dataset was attempted and abandoned. Two reasons,
+both worth knowing before trying again:
+
+- **The numbers did not move.** All four MongoDB arms reproduced the synthetic
+  deltas in sign and order of magnitude, and the C0 baseline was identical
+  within noise (5.04 vs 5.06 ms at N=1). The write path addresses a submodel
+  by id, so it is insensitive to dataset size and document content — which is
+  what makes the synthetic dataset a fair stand-in in the first place.
+- **BaSyx Go could not load it.** Its preconfiguration loader rejected 60% of
+  the files: the data carries German date formats in `xs:date` properties,
+  which the fully normalised schema writes into a real PostgreSQL `date`
+  column. The database rejects the value, it surfaces as HTTP 500, and the
+  file's import aborts part-way — leaving the submodels written before the
+  failure behind as orphans without their shell. BaSyx Java's document store
+  stores the same property as a string and never notices.
+
+Real AAS data also makes a *worse* working set than generated data, which is
+counter-intuitive enough to record: only one top-level Property per file was
+writable (the rest being collections and multi-language properties), and those
+submodels were the smallest documents in the set by a factor of ten. A
+benchmark on that working set measures the thin end of the dataset.
 
 **Ordering for the C2 arms (adapter arms):** bring up database + BaSyx
-*without* the adapter service first and let the ingest finish, **then** start
-the adapter. Otherwise the seed floods the change stream/WAL with ~8.5M
+*without* the adapter service first and let the seeding finish, **then** start
+the adapter. Otherwise the seed floods the change stream/WAL with millions of
 element events before the measurement starts. Concretely: run the arm's `up`
 command *without* `adapter-submodel`, wait until the shell count is stable
 (the harness's readiness gate does this — or poll `GET /shells` yourself),
@@ -243,12 +257,12 @@ then re-run the same `up` command including `adapter-submodel`.
 
 ### Seeding the synthetic dataset
 
-The ~39.5k AASX folder is machine-local, so a reviewer cannot reproduce a run
-from this repository. `../dataset/` generates an equivalent dataset over the
-REST API instead — the measurement depends on data volume and document size,
-not on realistic content. Its defaults are calibrated against a 200-file
-sample of the real dataset (6 submodels per shell, 3 top-level Property
-elements, p50 8.8 kB per submodel); see the package doc for the figures.
+`../dataset/` generates the dataset over the REST API — the measurement
+depends on data volume and document size, not on realistic content, and unlike
+a machine-local folder a reviewer can reproduce it from this repository. Its
+defaults are calibrated against a 200-file sample of an industrial dataset
+(6 submodels per shell, 3 top-level Property elements, p50 8.8 kB per
+submodel); see the package doc for the figures.
 
 Seed a **running** arm — brought up *without* `adapter-submodel`, see the
 ordering note above:
@@ -258,8 +272,9 @@ cd evaluation
 DATASET_SHELLS=40000 go test ./dataset/ -tags=integration -v -timeout 0
 ```
 
-The synthetic path needs no compose overlay; `docker-compose.writepath.dataset.yml`
-stays as it is for the 40k AASX confirmation run.
+The synthetic path needs no compose overlay of its own —
+`docker-compose.writepath.dataset.yml` is still in every arm's `-f` list, but
+pointed at an empty directory so no file seed competes with the snapshot.
 
 ### Seed once per backend, not once per arm
 
@@ -538,6 +553,6 @@ overlays and neither caused by them:
 - **Port conflicts.** Other projects on this host (e.g. `soofi-agent`) bind
   8081 / 27017 / 9093. Check `docker ps` before bringing an arm up.
 - **Seeding cost.** Neither database has a data volume, so the ~40k-shell
-  dataset is discarded on every `down -v` (see "Seeding the real dataset"
-  above). Use `seed-snapshot.sh` to seed once per backend and replay the dump
-  into each arm rather than re-seeding six times.
+  dataset is discarded on every `down -v` (see "Seed once per backend, not
+  once per arm" above). Use `seed-snapshot.sh` to seed once per backend and
+  replay the dump into each arm rather than re-seeding six times.

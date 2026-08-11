@@ -169,7 +169,7 @@ func TestComputeDeltasUsesMediansAcrossRepeats(t *testing.T) {
 		[]time.Duration{15 * time.Millisecond, 15 * time.Millisecond, 15 * time.Millisecond},
 		[]float64{80, 80, 80})...)
 
-	deltas := ComputeDeltas(results, DeltaSpecs[0])
+	deltas := ComputeDeltas(results, mustDeltaSpec(t, "C1-C0"))
 	if len(deltas) != 1 {
 		t.Fatalf("deltas = %d, want 1", len(deltas))
 	}

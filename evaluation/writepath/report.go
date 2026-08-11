@@ -86,7 +86,7 @@ type Delta struct {
 	ThroughputPct float64
 }
 
-// deltaSpec names one of the four comparisons the benchmark run asks for.
+// deltaSpec names one comparison between two arms.
 type deltaSpec struct {
 	Name     string
 	Arm      string
@@ -94,13 +94,33 @@ type deltaSpec struct {
 	Meaning  string
 }
 
-// DeltaSpecs are the four comparisons the benchmark run requires, in reporting order. The
-// arm labels are the ones the harness records in WRITEPATH_CONFIG.
+// DeltaSpecs are the comparisons the benchmark run requires, in reporting
+// order. The arm labels are the ones the harness records in WRITEPATH_CONFIG.
+//
+// C2a-C1 and C2b-C1 are both here on purpose. C2a-C1 isolates the mechanism
+// the evaluation is about — publishing out of band rather than inside the
+// request — while C2b-C1 adds the pre-image feature on top of it. They were
+// one comparison until the repeated run showed pre-images cost throughput at
+// every concurrency level, at which point the combined delta started changing
+// sign between levels and stopped being quotable on its own.
 var DeltaSpecs = []deltaSpec{
 	{"C1-C0", "mongo-c1", "mongo-c0", "cost of the legacy in-band eventing approach"},
 	{"C2a-C0", "mongo-c2a", "mongo-c0", "cost of merely having a change-stream reader attached"},
 	{"C2b-C2a", "mongo-c2b", "mongo-c2a", "price of element granularity, i.e. pre-image amplification"},
-	{"C2b-C1", "mongo-c2b", "mongo-c1", "the headline comparison"},
+	{"C2a-C1", "mongo-c2a", "mongo-c1", "out-of-band vs. in-band publishing, isolated from the pre-image feature"},
+	{"C2b-C1", "mongo-c2b", "mongo-c1", "the same comparison with element granularity switched on — carries both effects at once"},
+}
+
+// findDeltaSpec returns the spec named name. Callers address specs by name
+// rather than by position, so the slice can gain a comparison without
+// silently repointing every existing reference to a different one.
+func findDeltaSpec(specs []deltaSpec, name string) (deltaSpec, bool) {
+	for _, s := range specs {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	return deltaSpec{}, false
 }
 
 // PostgresDeltaSpecs is the PostgreSQL counterpart. There is no C1 — BaSyx Go
