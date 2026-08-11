@@ -85,8 +85,9 @@ func TestWireFormatMatchesEvaluationCopy(t *testing.T) {
 			"  evaluation/benchmark copy:   %d bytes, sha256 %s\n"+
 			"Re-sync evaluation/benchmark/encoders.go with publisher.go, then regenerate the\n"+
 			"record: cd evaluation && go test ./benchmark/ -run TestWriteWireGolden -regen-golden.\n"+
-			"Note that the paper's published wire-size table quotes these byte counts, so a\n"+
-			"deliberate format change also invalidates evaluation/docs/encoding-results.md.",
+			"Do it in that order: regenerating first launders the drift into the contract.\n"+
+			"These exact byte counts are published as measured results, so a deliberate\n"+
+			"format change invalidates them and they must be re-measured, not edited.",
 			c.Fixture, c.Mode, len(wire), got, c.Bytes, c.SHA256)
 	}
 }
