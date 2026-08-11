@@ -5,6 +5,84 @@ FINDINGS.md-style edge-case catalogue on element granularity and
 registration semantics.
 
 
+## Payload-encoding benchmark
+
+`encoding-results.md` is the report; `encoding-results/` holds the result JSONs
+it is rendered from. Both are regenerated, not hand-edited — `encoding-results.md`
+is overwritten on every render.
+
+It covers three metrics: wire size, encode/decode cost, and producer-to-broker
+publish latency. They come from two entry points, so the directory holds two
+kinds of file — size + throughput, and size + latency — and the aggregator
+joins them.
+
+### Reproducing a run
+
+Prerequisites for the latency half: Docker. The size/throughput half needs
+nothing.
+
+`BENCH_OUT` and `BENCH_REPORT_IN`/`OUT` are resolved relative to the **package**
+directory, where `go test` runs — hence the `../` in every path below.
+
+```bash
+cd evaluation
+
+# micro-benchmarks (no Docker), 5 repeats
+for i in 1 2 3 4 5; do
+  BENCH_OUT=../docs/encoding-results go test ./benchmark/ -run=TestEncodingComparison -count=1
+done
+
+# publish latency against Kafka (Docker), 5 repeats, ~65 s each
+for i in 1 2 3 4 5; do
+  BENCH_RUN=1 TESTCONTAINERS_RYUK_DISABLED=true BENCH_OUT=../docs/encoding-results \
+    go test ./benchmark/ -tags=integration -run=TestPublishLatency -count=1 -v
+done
+
+# render
+BENCH_REPORT_IN=../docs/encoding-results BENCH_REPORT_OUT=../docs/encoding-results.md \
+  BENCH_REPORT_COMMIT="$(git rev-parse --short HEAD)" \
+  go test ./benchmark/ -run=TestRenderCuratedReport -count=1 -v
+```
+
+`BENCH_WARMUP` (default 50) and `BENCH_OPS` (default 500) set the discarded and
+measured publish counts per cell. `TESTCONTAINERS_RYUK_DISABLED=true` is
+mandatory on this machine (the repository's development notes' ryuk note).
+
+### Four things that are not optional
+
+**`BENCH_RUN=1`.** `TestPublishLatency` skips without it, and a skip reports
+`PASS`. Copying a run command that omits it is exactly how this benchmark went
+unrun long enough for the paper to promise a metric no result file carried.
+
+**k = 5.** The size figures are deterministic to the byte, but the `ns_per_op`
+timings scatter 10–49 % between runs of the same benchmark, and publish latency
+carries network and broker ack on top. One sweep per arm is not reportable —
+that lesson already cost the write-path evaluation two published conclusions.
+
+**Interleave the modes; do not measure them arm after arm.** The loop used to
+be `for fixture { for mode }`, which puts `json` first every time, so any drift
+over the run — broker warm-up, host load — lands systematically on `json+blob`.
+The expected finding here is *no* difference between the modes, which is
+precisely the case where a systematic order effect manufactures a signal. Both
+modes now publish inside the same iteration, with the order alternating on odd
+iterations. Check it worked by reading the publish-latency ratio table: the
+per-run ratios should scatter around 1.0 with the sign flipping.
+
+**Sanity-check the absolute latencies before reading the ratio.** A null result
+is the expected outcome, and an expected result does not get questioned — which
+is how a missing `BatchSize: 1` on the benchmark's Kafka writer nearly shipped:
+under the kafka-go defaults every publish waits out a 1 s client-side batch
+timer, identically in both modes, producing the right conclusion for a reason
+that has nothing to do with the wire format. If the p50s are near a round
+number, suspect a timer.
+
+Known artifact: `large-submodel` sits at p50 ≈ 44 ms against 0.6 ms for
+`medium`, stable to ±0.1 % across runs. That is a client/loopback stack effect
+(most likely Nagle against the 40 ms delayed ACK — unverified), not a broker or
+encoding cost. Do not quote it as an absolute; the mode comparison is unaffected
+because both modes are hit identically. Explaining it would mean measuring a
+fixture series around the TCP MSS boundary.
+
 ## Write-path benchmark
 
 `writepath-results.md` is the report; `writepath-results/` holds the curated
