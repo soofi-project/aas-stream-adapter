@@ -143,6 +143,9 @@ func startPostgresStack(ctx context.Context, t *testing.T) pgStack {
 			"-c", "wal_level=logical",
 			"-c", "max_replication_slots=10",
 			"-c", "max_wal_senders=10",
+			// Mirrors the shipped stack's bound on slot retention. Generous
+			// enough that a matrix cell never reaches it.
+			"-c", "max_slot_wal_keep_size=2GB",
 		),
 		// The occurrence count is load-bearing. The postgres entrypoint boots a
 		// temporary server to run the initdb scripts, logs "ready to accept
