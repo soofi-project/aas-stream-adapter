@@ -9,7 +9,12 @@
 // and throughput numbers paper-relevant.
 //
 // Keep this file in sync with internal/sink/kafka/publisher.go and
-// internal/event/idta_payload.go if the wire format ever changes.
+// internal/event/idta_payload.go if the wire format ever changes. That is no
+// longer only a request: testdata/wire-golden.json records the bytes produced
+// here, and internal/sink/kafka/wire_golden_test.go re-encodes the same inputs
+// through the real encoders and compares digests. Editing one copy and not the
+// other fails a test. See golden_record_test.go for how the two modules meet
+// without an import.
 
 package benchmark
 
