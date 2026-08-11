@@ -4,10 +4,13 @@
 //
 //	cd evaluation && go test ./benchmark/ -run=TestEncodingComparison -v
 //
-// The latency table is only populated when run with -tags=integration (then
-// publish_integration_test.go's latency helper is wired in via a build-tag-
-// gated file). Under the default (non-integration) build, Latencies stays
-// empty and the result file records only size + encode/decode throughput.
+// TestEncodingComparison never populates the result's Latencies field, under
+// any build tag. Publish latency is measured by a separate entry point that
+// writes its own result file — TestPublishLatency in
+// publish_integration_test.go, which needs -tags=integration, BENCH_RUN=1 and
+// a Docker daemon for the Kafka testcontainer. So a curated results directory
+// holds two kinds of file: size + encode/decode throughput from this test, and
+// size + latency from that one. The aggregator in aggregate.go joins them.
 
 package benchmark
 
