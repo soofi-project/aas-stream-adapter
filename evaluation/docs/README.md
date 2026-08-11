@@ -77,23 +77,41 @@ factor of 2.3 in throughput before converging to ±1.3%. Skipping this measures
 JVM warmth instead of the effect.
 
 **Repeat the measured sweep (k ≥ 3, preferably 5).** p50 and sustained
-throughput are stable enough to read from one sweep, but the tails are not: in
-the single-run benchmark several Δp95/Δp99 cells were run-to-run noise rather
-than effects, most visibly at N=10 where one baseline cell happened to carry a
-tail spike and inverted the sign of two deltas. The repeats run back to back
-after the discarded sweep, on the same warm process and without restoring in
-between, so what they capture is run-to-run variance. The report then shows the
-median per cell with the min–max range, and computes every delta from medians.
-A sweep is ~25 s, so k = 5 across six arms costs ~10 minutes against a run
-whose dominant cost is dataset preparation.
+throughput are stable enough to read from one sweep, but the tails are not.
+This is not a theoretical concern: the published results were once a single
+sweep per arm, and re-running them with k = 5 changed two conclusions. The
+pre-image feature went from "free in latency" to a consistent throughput cost
+at every concurrency level, and PostgreSQL's `C2-C0` went from "within ±2%,
+negligible" to a monotonically growing penalty. Both were invisible at k = 1
+because the effect was smaller than the run-to-run spread.
 
-One caveat before publishing that range as "run-to-run noise": nothing is
+The repeats run back to back after the discarded sweep, on the same warm
+process and without restoring in between, so what they capture is run-to-run
+variance. The report then shows the median per cell with the min–max range,
+and computes every delta from medians. A sweep is ~25 s, so k = 5 across six
+arms costs ~25 minutes when the snapshots already exist.
+
+Read the resulting deltas against the ranges: dispersion is not uniform, and
+`mongo-c2b` in particular spans ~30% of its median at N=10 and N=20. A
+few-percent delta against a spread that wide is only believable if its sign
+holds across all six concurrency levels.
+
+One caveat before publishing a range as "run-to-run noise": nothing is
 restored between repeats and pre-image retention is 3600 s, so on `mongo-c2b`
 repeat *k* runs against a pre-image collection holding *k−1* sweeps' worth of
 accumulated pre-images. Look at the per-repeat series first — if it trends
 monotonically rather than scattering, the min–max is a drift range and the
 median is biased toward the middle of the drift. Lowering
 `WRITEPATH_PREIMAGE_RETENTION_SEC` toward the sweep duration is the lever.
+Checked for the current run: the series scatters as the collection grows from
+7,200 to 36,000 documents, so the range is genuine dispersion.
+
+**Quote `C2a-C1`, not `C2b-C1`, for the mechanism.** The evaluation's question
+is what publishing out of band rather than inside the request costs the
+client. `C2a-C1` answers exactly that and is a win at every level. `C2b-C1`
+adds the pre-image write on top, and since that write costs throughput, the
+combined delta changes sign between concurrency levels — it is reported, but
+it is two effects at once, not a headline.
 
 **Supply the targets, do not discover them.** BaSyx Java cannot serve
 `GET /submodels` at 240k submodels. `CrudSubmodelRepository.getAllSubmodels(PaginationInfo)`

@@ -553,6 +553,6 @@ overlays and neither caused by them:
 - **Port conflicts.** Other projects on this host (e.g. `soofi-agent`) bind
   8081 / 27017 / 9093. Check `docker ps` before bringing an arm up.
 - **Seeding cost.** Neither database has a data volume, so the ~40k-shell
-  dataset is discarded on every `down -v` (see "Seeding the real dataset"
-  above). Use `seed-snapshot.sh` to seed once per backend and replay the dump
-  into each arm rather than re-seeding six times.
+  dataset is discarded on every `down -v` (see "Seed once per backend, not
+  once per arm" above). Use `seed-snapshot.sh` to seed once per backend and
+  replay the dump into each arm rather than re-seeding six times.

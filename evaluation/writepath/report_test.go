@@ -104,6 +104,30 @@ func TestLoadResultsRejectsEmptyDir(t *testing.T) {
 	}
 }
 
+// mustDeltaSpec looks a spec up by name across both spec lists. Tests address
+// specs by name rather than by index so that adding a comparison cannot
+// silently repoint an existing test at a different one — and it fails on a
+// name present in both lists rather than picking one, since that would
+// reintroduce exactly the silent repointing it exists to prevent.
+func mustDeltaSpec(t *testing.T, name string) deltaSpec {
+	t.Helper()
+	var found []deltaSpec
+	for _, specs := range [][]deltaSpec{DeltaSpecs, PostgresDeltaSpecs} {
+		if spec, ok := findDeltaSpec(specs, name); ok {
+			found = append(found, spec)
+		}
+	}
+	switch len(found) {
+	case 1:
+		return found[0]
+	case 0:
+		t.Fatalf("no delta spec named %q", name)
+	default:
+		t.Fatalf("delta spec %q is defined in both DeltaSpecs and PostgresDeltaSpecs; a name must identify one comparison", name)
+	}
+	return deltaSpec{}
+}
+
 // fixture builds the four Mongo arms with latencies chosen so every delta has
 // an exactly checkable value.
 func fixture() []Result {
@@ -122,7 +146,7 @@ func fixture() []Result {
 }
 
 func TestComputeDeltasC1MinusC0(t *testing.T) {
-	deltas := ComputeDeltas(fixture(), DeltaSpecs[0])
+	deltas := ComputeDeltas(fixture(), mustDeltaSpec(t, "C1-C0"))
 	if len(deltas) != 2 {
 		t.Fatalf("deltas = %d, want 2 (one per shared concurrency level)", len(deltas))
 	}
@@ -146,7 +170,7 @@ func TestComputeDeltasC1MinusC0(t *testing.T) {
 }
 
 func TestComputeDeltasPreImageCostIsC2bMinusC2a(t *testing.T) {
-	deltas := ComputeDeltas(fixture(), DeltaSpecs[2])
+	deltas := ComputeDeltas(fixture(), mustDeltaSpec(t, "C2b-C2a"))
 	if len(deltas) == 0 {
 		t.Fatal("C2b-C2a not computed")
 	}
@@ -159,9 +183,13 @@ func TestComputeDeltasPreImageCostIsC2bMinusC2a(t *testing.T) {
 }
 
 func TestComputeDeltasHeadlineIsNegativeWhenTheAdapterIsFaster(t *testing.T) {
-	// C2b at 12ms against C1 at 15ms: the adapter is faster, so the headline
-	// delta must be negative.
-	deltas := ComputeDeltas(fixture(), DeltaSpecs[3])
+	// C2b at 12ms against C1 at 15ms: the adapter is faster, so the delta
+	// must be negative.
+	spec, ok := findDeltaSpec(DeltaSpecs, "C2b-C1")
+	if !ok {
+		t.Fatal("DeltaSpecs has no C2b-C1")
+	}
+	deltas := ComputeDeltas(fixture(), spec)
 	if len(deltas) == 0 {
 		t.Fatal("C2b-C1 not computed")
 	}
@@ -173,9 +201,41 @@ func TestComputeDeltasHeadlineIsNegativeWhenTheAdapterIsFaster(t *testing.T) {
 	}
 }
 
+// The mechanism under test is out-of-band vs. in-band publishing. C2b-C1
+// mixes that with the pre-image feature, and once pre-images turned out to
+// cost throughput the mixed delta changes sign between concurrency levels.
+// C2a-C1 isolates the mechanism, so the report has to carry it.
+func TestDeltaSpecsIsolateTheMechanismFromThePreImageFeature(t *testing.T) {
+	spec := mustDeltaSpec(t, "C2a-C1")
+	if spec.Arm != "mongo-c2a" || spec.Baseline != "mongo-c1" {
+		t.Fatalf("C2a-C1 compares %s to %s, want mongo-c2a to mongo-c1", spec.Arm, spec.Baseline)
+	}
+	deltas := ComputeDeltas(fixture(), spec)
+	if len(deltas) == 0 {
+		t.Fatal("C2a-C1 not computed over the fixture")
+	}
+	// C2a at 11ms against C1 at 15ms is -26.67%, where the C2b-C1 fixture
+	// gives -20%. Pinning the value is what proves this delta reads the
+	// pre-images-off arm rather than the pre-images-on one.
+	if got := deltas[0].P50Delta; got != -4*time.Millisecond {
+		t.Errorf("Δp50 = %v, want -4ms (11ms - 15ms)", got)
+	}
+	if got := deltas[0].ThroughputPct; got <= 0 {
+		t.Errorf("Δthroughput = %v%%, want positive — C2a sustains 95 ops/s against C1's 80", got)
+	}
+}
+
+// The report has to carry the C2a-C1 table, not merely be able to compute it.
+func TestRenderReportShowsTheMechanismDelta(t *testing.T) {
+	md := RenderReport(fixture(), RunConstants{})
+	if !strings.Contains(md, "**C2a-C1**") {
+		t.Error("report has no C2a-C1 delta table")
+	}
+}
+
 func TestComputeDeltasReturnsNothingWhenAnArmIsMissing(t *testing.T) {
 	only := []Result{{Config: "mongo-c0", Cells: []CellResult{cell(1, time.Millisecond, time.Millisecond, time.Millisecond, 1)}}}
-	if got := ComputeDeltas(only, DeltaSpecs[0]); got != nil {
+	if got := ComputeDeltas(only, mustDeltaSpec(t, "C1-C0")); got != nil {
 		t.Errorf("deltas = %v, want nil when the arm under test is absent", got)
 	}
 }
@@ -188,7 +248,7 @@ func TestComputeDeltasSkipsConcurrencyLevelsNotInBothArms(t *testing.T) {
 			cell(50, 90*time.Millisecond, 90*time.Millisecond, 90*time.Millisecond, 1),
 		}},
 	}
-	deltas := ComputeDeltas(results, DeltaSpecs[0])
+	deltas := ComputeDeltas(results, mustDeltaSpec(t, "C1-C0"))
 	if len(deltas) != 1 || deltas[0].Concurrency != 1 {
 		t.Errorf("deltas = %+v, want only N=1", deltas)
 	}
@@ -199,7 +259,7 @@ func TestComputeDeltasDoesNotMatchSmokeLabels(t *testing.T) {
 		{Config: "mongo-c0-smoke", Cells: []CellResult{cell(1, time.Millisecond, time.Millisecond, time.Millisecond, 1)}},
 		{Config: "mongo-c1", Cells: []CellResult{cell(1, time.Millisecond, time.Millisecond, time.Millisecond, 1)}},
 	}
-	if got := ComputeDeltas(results, DeltaSpecs[0]); got != nil {
+	if got := ComputeDeltas(results, mustDeltaSpec(t, "C1-C0")); got != nil {
 		t.Errorf("deltas = %v, want nil — mongo-c0-smoke is not mongo-c0", got)
 	}
 }
@@ -215,7 +275,7 @@ func TestComputePostgresDelta(t *testing.T) {
 		{Config: "postgres-c0", Cells: []CellResult{cell(1, 4*time.Millisecond, 6*time.Millisecond, 8*time.Millisecond, 200)}},
 		{Config: "postgres-c2", Cells: []CellResult{cell(1, 5*time.Millisecond, 7*time.Millisecond, 9*time.Millisecond, 190)}},
 	}
-	deltas := ComputeDeltas(results, PostgresDeltaSpecs[0])
+	deltas := ComputeDeltas(results, mustDeltaSpec(t, "C2-C0"))
 	if len(deltas) != 1 {
 		t.Fatalf("deltas = %d, want 1", len(deltas))
 	}

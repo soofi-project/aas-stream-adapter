@@ -1,0 +1,83 @@
+{
+  "config": "postgres-c0",
+  "timestamp": "2026-08-11T12:01:56.4462631+02:00",
+  "ops": 1000,
+  "warmup_ops": 200,
+  "working_set": 100,
+  "shell_count": 40000,
+  "cells": [
+    {
+      "concurrency": 1,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 3.3555,
+      "p95_ms": 4.6118,
+      "p99_ms": 6.6478,
+      "throughput_ops_per_sec": 282.7842050542926,
+      "duration_sec": 3.5362654
+    },
+    {
+      "concurrency": 2,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 3.8059,
+      "p95_ms": 4.9224,
+      "p99_ms": 6.7101,
+      "throughput_ops_per_sec": 530.806355365725,
+      "duration_sec": 1.8839261999999999
+    },
+    {
+      "concurrency": 5,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 4.2002,
+      "p95_ms": 5.7655,
+      "p99_ms": 6.746,
+      "throughput_ops_per_sec": 1192.4859551985412,
+      "duration_sec": 0.8385843
+    },
+    {
+      "concurrency": 10,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 4.7687,
+      "p95_ms": 7.2536,
+      "p99_ms": 9.5894,
+      "throughput_ops_per_sec": 2096.1978743715076,
+      "duration_sec": 0.4770542
+    },
+    {
+      "concurrency": 20,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 5.5791,
+      "p95_ms": 7.3633,
+      "p99_ms": 7.8227,
+      "throughput_ops_per_sec": 3580.4538726547135,
+      "duration_sec": 0.2792942
+    },
+    {
+      "concurrency": 50,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 8.0558,
+      "p95_ms": 54.1263,
+      "p99_ms": 56.5502,
+      "throughput_ops_per_sec": 3642.4644331560426,
+      "duration_sec": 0.2745394
+    }
+  ],
+  "amplification": {
+    "arm": "postgres-c0",
+    "backend": "postgresql",
+    "postgres": {
+      "slot_present": false,
+      "wal_bytes_after": 10236343912,
+      "wal_bytes_before": 10234150912,
+      "wal_bytes_delta": 2193000,
+      "wal_bytes_per_write": 304.5833333333333
+    },
+    "sweep_sec": 7.2896637,
+    "write_ops": 7200
+  }
+}
