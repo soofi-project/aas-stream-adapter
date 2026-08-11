@@ -7,7 +7,8 @@ Wire size, encode/decode cost, and producer-to-broker publish latency of the ada
 - **Runs loaded:** 10 carrying sizes, 5 carrying encode/decode throughput, 5 carrying publish latency.
   Size+throughput and size+latency come from two different entry points (`TestEncodingComparison` and `TestPublishLatency`), so the counts differ by design.
 - **Sizes are exact**, not medians. They are deterministic to the byte; the aggregator fails rather than reporting a median if repeats disagree.
-- **Every timing cell is the median over its k repeats**, with the min–max range in brackets. A k = 1 cell prints the bare value: a zero-width range would suggest a dispersion that was never measured.
+- **Every timing cell is the median over its k repeats**, with the min–max range in brackets. A cell resting on a single value prints that value bare: a zero-width range would suggest a dispersion that was never measured. A cell with nothing behind it prints `—` rather than a zero, which would read as a measurement.
+  The k column counts the runs that contributed to the row. A statistic whose value was unusable in some run (a degenerate zero or NaN) is reduced from fewer values than k, and its bracket shows the range of those that survived.
 - **Ratios are per-run first**, then reduced across runs. See the ratio tables.
 - **The two publish-latency modes are measured interleaved**, one publish per mode per iteration, with the order alternating on odd iterations. Measuring the modes one arm after the other puts any drift over the run systematically on the second arm — and the expected finding here is *no* difference, which is exactly the case a systematic order effect would fake.
 - **Publish latency per run and cell:** 50 warm-up publishes discarded, 500 measured.
@@ -92,7 +93,31 @@ The same per-run construction applied to the publish path. This is the table tha
 |---|---|
 | Host | Windows 11, Rancher Desktop / WSL2 Docker; benchmark process on the host |
 | Broker | confluentinc/confluent-local:7.5.0, single broker, testcontainers, acks=all |
-| Repo commit | cd14bd7 |
+| Repo commit | 222a3e0 |
 | Warm-up publishes per cell | 50 |
 | Measured publishes per cell | 500 |
+
+## How to read this
+
+**`large-submodel` is not quotable as an absolute.** Its p50 sits at ~44 ms
+against ~0.6 ms for `medium` — a factor of 70 for 7x the message size, and
+stable to ±0.1 % across runs. A distribution that tight around a round number
+is the profile of a timer, not of a bandwidth limit; the leading (unverified)
+hypothesis is Nagle against the 40 ms delayed ACK, the large message being the
+only one that spans several TCP segments. That is a property of the
+client/loopback stack, not a broker or encoding cost. Its ratio row is
+correspondingly the *least* informative in the table, not the most: a constant
+floor common to both arms forces the ratio to 1.0 by construction, so
+`1.000 [0.999–1.000]` is saturation, not agreement.
+
+**`medium-submodel` is a candidate, not a result.** Its p50 and mean ratios lie
+entirely above 1.0 (+0.9 to +2.9 % and +2.6 to +13.1 %), which by the rule
+stated above is an effect. But it holds on one of three fixtures: `small` shows
+no effect, and `large` could not show one if it existed. Do not quote it before
+a second set of runs reproduces it.
+
+**What the table does support** is the null on the producer path, and it is the
+point: the ~0.7 µs encode difference is invisible behind a ~600 µs broker round
+trip. The base64 cost is real but sits at the consumer, where the decode ratio
+above is a consistent 1.52–1.64x.
 

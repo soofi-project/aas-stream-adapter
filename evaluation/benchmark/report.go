@@ -98,8 +98,12 @@ func renderProtocol(a Aggregates, c ReportConstants) string {
 	sb.WriteString("- **Sizes are exact**, not medians. They are deterministic to the byte; " +
 		"the aggregator fails rather than reporting a median if repeats disagree.\n")
 	sb.WriteString("- **Every timing cell is the median over its k repeats**, with the min–max " +
-		"range in brackets. A k = 1 cell prints the bare value: a zero-width range would " +
-		"suggest a dispersion that was never measured.\n")
+		"range in brackets. A cell resting on a single value prints that value bare: a " +
+		"zero-width range would suggest a dispersion that was never measured. A cell with " +
+		"nothing behind it prints `—` rather than a zero, which would read as a measurement.\n")
+	sb.WriteString("  The k column counts the runs that contributed to the row. A statistic " +
+		"whose value was unusable in some run (a degenerate zero or NaN) is reduced from " +
+		"fewer values than k, and its bracket shows the range of those that survived.\n")
 	sb.WriteString("- **Ratios are per-run first**, then reduced across runs. See the ratio tables.\n")
 	sb.WriteString("- **The two publish-latency modes are measured interleaved**, one publish per " +
 		"mode per iteration, with the order alternating on odd iterations. Measuring the modes " +
@@ -150,9 +154,9 @@ func renderThroughputTable(rows []ThroughputAggregate) string {
 	for _, r := range rows {
 		fmt.Fprintf(&sb, "| %s | %s | %s | %d | %s | %s | %s |\n",
 			r.Fixture, r.Mode, r.Stage, r.Repeats,
-			formatSpread(r.NsPerOp, r.Repeats, 0),
-			formatSpread(r.MBs, r.Repeats, 1),
-			formatSpread(r.AllocsPerOp, r.Repeats, 0))
+			formatSpread(r.NsPerOp, 0),
+			formatSpread(r.MBs, 1),
+			formatSpread(r.AllocsPerOp, 0))
 	}
 	sb.WriteString("\n")
 	return sb.String()
@@ -174,10 +178,10 @@ func renderLatencyTable(rows []LatencyAggregate) string {
 	for _, r := range rows {
 		fmt.Fprintf(&sb, "| %s | %s | %d | %d | %s | %s | %s | %s |\n",
 			r.Fixture, r.Mode, r.Repeats, r.Ops,
-			formatSpread(r.P50Us, r.Repeats, 0),
-			formatSpread(r.P95Us, r.Repeats, 0),
-			formatSpread(r.P99Us, r.Repeats, 0),
-			formatSpread(r.MeanUs, r.Repeats, 0))
+			formatSpread(r.P50Us, 0),
+			formatSpread(r.P95Us, 0),
+			formatSpread(r.P99Us, 0),
+			formatSpread(r.MeanUs, 0))
 	}
 	sb.WriteString("\n")
 	return sb.String()
@@ -195,7 +199,7 @@ func renderRatioTable(title string, rows []RatioAggregate, note string) string {
 	sb.WriteString("|---|---|---:|---:|\n")
 	for _, r := range rows {
 		fmt.Fprintf(&sb, "| %s | %s | %d | %s |\n", r.Fixture, r.Stage, r.Repeats,
-			formatSpread(r.Ratio, r.Repeats, 3))
+			formatSpread(r.Ratio, 3))
 	}
 	sb.WriteString("\n")
 	return sb.String()
@@ -222,16 +226,24 @@ func renderConstants(c ReportConstants) string {
 	return sb.String()
 }
 
-// formatSpread branches on the repeat count, not on Min == Max. Equal bounds
-// over several repeats are a signal in their own right — most often the same
-// result file counted twice — and printing them bare would read as "one
-// measurement" instead of "these agreed".
-func formatSpread(s FloatSpread, repeats, decimals int) string {
+// formatSpread branches on how many repeats actually fed the statistic, not on
+// Min == Max. Equal bounds over several repeats are a signal in their own right
+// — most often the same result file counted twice — and printing them bare
+// would read as "one measurement" instead of "these agreed".
+//
+// A statistic with nothing behind it prints as "—" rather than as its zero
+// value: an uncomputable ratio rendered as 0.000 reads as a measured ratio of
+// zero, which is a far stronger claim than "not computable".
+func formatSpread(s FloatSpread, decimals int) string {
 	one := fmt.Sprintf("%%.%df", decimals)
-	if repeats <= 1 {
+	switch {
+	case s.Count == 0:
+		return "—"
+	case s.Count == 1:
 		return fmt.Sprintf(one, s.Median)
+	default:
+		return fmt.Sprintf(one+" ["+one+"–"+one+"]", s.Median, s.Min, s.Max)
 	}
-	return fmt.Sprintf(one+" ["+one+"–"+one+"]", s.Median, s.Min, s.Max)
 }
 
 func orDash(s string) string {

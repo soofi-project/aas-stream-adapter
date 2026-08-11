@@ -126,10 +126,16 @@ func createTopic(ctx context.Context, t testing.TB, brokers, topic string) {
 		t.Fatalf("benchmark: create topic %s: %v", topic, err)
 	}
 
+	// Wait for an actual leader, not merely for the topic to appear in
+	// metadata. kafka-go resolves Partition.Leader through its broker map, and
+	// a partition still awaiting election carries Leader = -1, which misses the
+	// map and yields the zero Broker{ID: 0, Host: ""}. Testing Leader.ID >= 0
+	// is therefore always true and waits for nothing; the empty Host is the
+	// unambiguous signal.
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		parts, err := conn.ReadPartitions(topic)
-		if err == nil && len(parts) > 0 && parts[0].Leader.ID >= 0 {
+		if err == nil && len(parts) > 0 && parts[0].Leader.Host != "" {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -184,7 +190,10 @@ func measurePublishLatencyPair(ctx context.Context, t testing.TB, brokers string
 	key := "urn:submodel:bench:1"
 
 	// order returns the mode indices to publish in for iteration i: the plain
-	// order on even iterations, reversed on odd ones.
+	// order on even iterations, reversed on odd ones. Reversal balances
+	// positions exactly for the two modes Modes currently holds; a third mode
+	// would sit in the middle slot on every iteration and would need a rotation
+	// instead.
 	order := func(i int) []int {
 		idx := make([]int, len(Modes))
 		for j := range idx {

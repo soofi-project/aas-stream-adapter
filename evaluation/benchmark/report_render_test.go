@@ -11,13 +11,15 @@ import (
 // in the normal suite and skips unless asked:
 //
 //	cd evaluation && \
-//	  BENCH_REPORT_IN=docs/encoding-results \
-//	  BENCH_REPORT_OUT=docs/encoding-results.md \
+//	  BENCH_REPORT_IN=../docs/encoding-results \
+//	  BENCH_REPORT_OUT=../docs/encoding-results.md \
 //	  go test ./benchmark/ -run TestRenderCuratedReport -v
 //
-// Paths are relative to the benchmark package directory, where `go test` runs,
-// so the values above resolve to evaluation/docs/. The run constants come from
-// the environment because they are not derivable from the result JSONs.
+// Paths are relative to the benchmark **package** directory, where `go test`
+// runs — not to the directory the command is typed in. Hence the `../`: it is
+// what makes the values above resolve to evaluation/docs/. The run constants
+// come from the environment because they are not derivable from the result
+// JSONs.
 func TestRenderCuratedReport(t *testing.T) {
 	inDir := os.Getenv("BENCH_REPORT_IN")
 	if inDir == "" {

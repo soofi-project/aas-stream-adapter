@@ -28,14 +28,20 @@ import (
 	"sort"
 )
 
-// FloatSpread is one statistic of one cell over the k repeats behind it.
+// FloatSpread is one statistic of one cell over the repeats behind it.
 // Median is the reported value; Min and Max bound the run-to-run dispersion.
-// For k = 1 all three are the single measurement and the renderer prints the
-// bare value rather than a zero-width range.
+//
+// Count is how many repeats actually fed the median, which is not always the
+// cell's repeat count: NaN and infinite values are dropped (see floatSpread),
+// and a ratio against a zero baseline yields none at all. The renderer branches
+// on Count rather than on the cell's k, so a statistic reduced from fewer
+// repeats than its row claims cannot be printed as if it were not, and a
+// statistic with no values behind it prints as "no data" instead of 0.
 type FloatSpread struct {
 	Median float64
 	Min    float64
 	Max    float64
+	Count  int
 }
 
 // SizeAggregate is one (fixture, mode) wire size. Bytes is exact, not a
@@ -337,12 +343,13 @@ func latencyRatios(results []Result) []RatioAggregate {
 func buildRatios(order []cellKey, byCell map[cellKey][]float64, sizeOf map[string]string) []RatioAggregate {
 	out := make([]RatioAggregate, 0, len(order))
 	for _, k := range order {
+		spread := floatSpread(byCell[k])
 		out = append(out, RatioAggregate{
 			Fixture: k.fixture,
 			Size:    sizeOf[k.fixture],
 			Stage:   k.stage,
-			Repeats: countFinite(byCell[k]),
-			Ratio:   floatSpread(byCell[k]),
+			Repeats: spread.Count,
+			Ratio:   spread,
 		})
 	}
 	sortCells(out, func(a RatioAggregate) cellKey { return cellKey{fixture: a.Fixture, stage: a.Stage} })
@@ -398,17 +405,8 @@ func floatSpread(values []float64) FloatSpread {
 		Median: medianFloat(sorted),
 		Min:    sorted[0],
 		Max:    sorted[len(sorted)-1],
+		Count:  len(sorted),
 	}
-}
-
-func countFinite(values []float64) int {
-	n := 0
-	for _, v := range values {
-		if !math.IsNaN(v) && !math.IsInf(v, 0) {
-			n++
-		}
-	}
-	return n
 }
 
 // medianFloat takes the mean of the middle pair for an even count. Repeats are

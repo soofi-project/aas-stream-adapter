@@ -1,6 +1,7 @@
 package benchmark
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,6 +124,28 @@ func TestRenderReport_MissingLatencyTableSaysSoInsteadOfRenderingNothing(t *test
 	out := renderFixture(t, []Result{throughputRun(100, 200)})
 	if !strings.Contains(out, "BENCH_RUN=1") {
 		t.Errorf("empty latency section does not name the cause:\n%s", out)
+	}
+}
+
+func TestRenderReport_UncomputableRatioRendersAsNoDataNotAsZero(t *testing.T) {
+	// A zero baseline yields no per-run ratio at all. Rendering the resulting
+	// zero value would read as "json+blob is infinitely faster".
+	out := renderFixture(t, []Result{throughputRun(0, 200)})
+	if strings.Contains(out, "| 0.000 |") {
+		t.Errorf("uncomputable ratio rendered as a measured 0.000:\n%s", out)
+	}
+	if !strings.Contains(out, "| small-property | decode | 0 | — |") {
+		t.Errorf("uncomputable ratio row missing its em-dash placeholder:\n%s", out)
+	}
+}
+
+func TestRenderReport_StatisticReducedFromFewerRepeatsStillShowsItsOwnRange(t *testing.T) {
+	// Three runs contribute to the cell but one is degenerate, so the median
+	// rests on two values. The row's k says 3; the cell must still print the
+	// range of the two that existed rather than pretending to three.
+	out := renderFixture(t, []Result{throughputRun(100, 200), throughputRun(math.NaN(), math.NaN()), throughputRun(300, 400)})
+	if !strings.Contains(out, "200 [100–300]") {
+		t.Errorf("cell with a dropped repeat did not render its surviving range:\n%s", out)
 	}
 }
 

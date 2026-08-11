@@ -26,13 +26,21 @@ func throughputRun(jsonNs, blobNs float64) Result {
 	}
 }
 
+// latencyRun builds one run. The statistics are deliberately *not* fixed
+// multiples of p50: if p95 and mean were proportional to p50 in both modes,
+// every per-statistic ratio would come out the same and a test asserting them
+// would pass even if the aggregator read the wrong field. Here json is
+// (p50, p95, p99, mean) = (x, 3x, 4x, 1.2x) and json+blob is
+// (y, 3.6y/1.1, ...) chosen so the three ratios differ from each other.
 func latencyRun(jsonP50, blobP50 float64) Result {
 	return Result{
 		Timestamp: time.Unix(1700000000, 0).UTC(),
 		Sizes:     sizeRows(),
 		Latencies: []LatencyPoint{
-			{Fixture: "small-property", Size: "small", Mode: "json", N: 500, P50Us: jsonP50, P95Us: jsonP50 * 2, P99Us: jsonP50 * 3, MeanUs: jsonP50},
-			{Fixture: "small-property", Size: "small", Mode: "json+blob", N: 500, P50Us: blobP50, P95Us: blobP50 * 2, P99Us: blobP50 * 3, MeanUs: blobP50},
+			{Fixture: "small-property", Size: "small", Mode: "json", N: 500,
+				P50Us: jsonP50, P95Us: jsonP50 * 3, P99Us: jsonP50 * 4, MeanUs: jsonP50 * 1.2},
+			{Fixture: "small-property", Size: "small", Mode: "json+blob", N: 500,
+				P50Us: blobP50, P95Us: blobP50 * 2, P99Us: blobP50 * 5, MeanUs: blobP50 * 1.5},
 		},
 	}
 }
@@ -120,11 +128,17 @@ func TestAggregate_LatencyRatiosCoverP50P95AndMean(t *testing.T) {
 	for _, r := range aggs.LatencyRatios {
 		got[r.Stage] = r.Ratio.Median
 	}
-	for _, stage := range []string{"p50", "p95", "mean"} {
+	// json is (1000, 3000, 1200), json+blob is (1100, 2200, 1650), so each
+	// statistic has its own expected ratio and reading the wrong field fails.
+	for stage, want := range map[string]float64{
+		"p50":  1100.0 / 1000.0,
+		"p95":  2200.0 / 3000.0,
+		"mean": 1650.0 / 1200.0,
+	} {
 		if v, ok := got[stage]; !ok {
 			t.Errorf("no latency ratio for %s", stage)
-		} else if math.Abs(v-1.1) > 1e-9 {
-			t.Errorf("%s ratio = %v, want 1.1", stage, v)
+		} else if math.Abs(v-want) > 1e-9 {
+			t.Errorf("%s ratio = %v, want %v", stage, v, want)
 		}
 	}
 }
@@ -152,6 +166,9 @@ func TestAggregate_ZeroBaselineYieldsNoRatioRatherThanInfinity(t *testing.T) {
 	if r.Repeats != 0 {
 		t.Errorf("Repeats = %d, want 0 — a zero baseline is not a ratio", r.Repeats)
 	}
+	if r.Ratio.Count != 0 {
+		t.Errorf("Ratio.Count = %d, want 0", r.Ratio.Count)
+	}
 	if math.IsInf(r.Ratio.Median, 0) || math.IsNaN(r.Ratio.Median) {
 		t.Errorf("ratio median = %v, want a finite placeholder", r.Ratio.Median)
 	}
@@ -169,6 +186,11 @@ func TestAggregate_NaNRepeatIsDroppedInsteadOfErasingTheCell(t *testing.T) {
 	}
 	if cell.NsPerOp.Median != 200 || cell.NsPerOp.Min != 100 || cell.NsPerOp.Max != 300 {
 		t.Errorf("ns/op spread = %+v, want median 200 over 100–300 with the NaN dropped", cell.NsPerOp)
+	}
+	// Count, not Repeats, is what the renderer must believe: the median came
+	// from two runs even though three runs contributed to the cell.
+	if cell.NsPerOp.Count != 2 {
+		t.Errorf("NsPerOp.Count = %d, want 2 — only two finite values fed the median", cell.NsPerOp.Count)
 	}
 }
 

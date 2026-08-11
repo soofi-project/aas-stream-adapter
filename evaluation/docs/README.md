@@ -41,8 +41,14 @@ done
 # render
 BENCH_REPORT_IN=../docs/encoding-results BENCH_REPORT_OUT=../docs/encoding-results.md \
   BENCH_REPORT_COMMIT="$(git rev-parse --short HEAD)" \
+  BENCH_REPORT_NOTES="$(cat ../docs/encoding-results-notes.md)" \
   go test ./benchmark/ -run=TestRenderCuratedReport -count=1 -v
 ```
+
+`encoding-results-notes.md` is the interpretation the report carries at the
+end. It is kept as a file because the report is overwritten on every render:
+regenerating without it silently drops the caveats from the artifact the paper
+cites, leaving the tables looking more conclusive than they are.
 
 `BENCH_WARMUP` (default 50) and `BENCH_OPS` (default 500) set the discarded and
 measured publish counts per cell. `TESTCONTAINERS_RYUK_DISABLED=true` is
