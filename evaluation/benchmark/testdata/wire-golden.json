@@ -1,0 +1,3841 @@
+{
+  "note": "Wire bytes produced by evaluation/benchmark/encoders.go. internal/sink/kafka's TestWireFormatMatchesEvaluationCopy checks the real adapter encoders against this file. Regenerate with: cd evaluation \u0026\u0026 go test ./benchmark/ -run TestWriteWireGolden -regen-golden",
+  "cases": [
+    {
+      "fixture": "small-property",
+      "mode": "json",
+      "payload": {
+        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "observableReference": {
+          "keys": [
+            {
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            }
+          ],
+          "type": "ModelReference"
+        },
+        "topic": "aas.events.submodel",
+        "timestamp": "2023-11-14T22:13:20Z",
+        "payload": {
+          "idShort": "Prop1",
+          "modelType": "Property",
+          "semanticId": {
+            "keys": [
+              {
+                "type": "GlobalReference",
+                "value": "https://example.com/props/Prop1"
+              }
+            ],
+            "type": "ExternalReference"
+          },
+          "value": "initial-value",
+          "valueType": "xs:string"
+        }
+      },
+      "bytes": 464,
+      "sha256": "6a89fb74930478141603a49c5524f25a09f8053df4cad64b86627605a2dc7c49"
+    },
+    {
+      "fixture": "small-property",
+      "mode": "json+blob",
+      "payload": {
+        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "observableReference": {
+          "keys": [
+            {
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            }
+          ],
+          "type": "ModelReference"
+        },
+        "topic": "aas.events.submodel",
+        "timestamp": "2023-11-14T22:13:20Z",
+        "payload": {
+          "idShort": "Prop1",
+          "modelType": "Property",
+          "semanticId": {
+            "keys": [
+              {
+                "type": "GlobalReference",
+                "value": "https://example.com/props/Prop1"
+              }
+            ],
+            "type": "ExternalReference"
+          },
+          "value": "initial-value",
+          "valueType": "xs:string"
+        }
+      },
+      "bytes": 579,
+      "sha256": "1b55d9e0fae4c7b32b7f30a111b959ae73297d86a23884e4f5dbe975c4f65f55"
+    },
+    {
+      "fixture": "medium-submodel",
+      "mode": "json",
+      "payload": {
+        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "observableReference": {
+          "keys": [
+            {
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            }
+          ],
+          "type": "ModelReference"
+        },
+        "topic": "aas.events.submodel",
+        "timestamp": "2023-11-14T22:13:20Z",
+        "payload": {
+          "administration": {
+            "revision": "0",
+            "templateId": "https://admin-shell.io/idta-02006-3-0",
+            "version": "1"
+          },
+          "description": [
+            {
+              "language": "en",
+              "text": "Benchmark fixture submodel"
+            }
+          ],
+          "id": "urn:submodel:bench:1",
+          "idShort": "BenchSubmodel",
+          "kind": "Instance",
+          "modelType": "Submodel",
+          "semanticId": {
+            "keys": [
+              {
+                "type": "GlobalReference",
+                "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+              }
+            ],
+            "type": "ExternalReference"
+          },
+          "submodelElements": [
+            {
+              "idShort": "Manufacturer",
+              "modelType": "SubmodelElementCollection",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "0173-1#02-AAW678#001"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": [
+                {
+                  "idShort": "Name",
+                  "modelType": "Property",
+                  "semanticId": {
+                    "keys": [
+                      {
+                        "type": "GlobalReference",
+                        "value": "0173-1#02-AAO677#001"
+                      }
+                    ],
+                    "type": "ExternalReference"
+                  },
+                  "value": "Acme Robotics",
+                  "valueType": "xs:string"
+                },
+                {
+                  "idShort": "Website",
+                  "modelType": "Property",
+                  "semanticId": {
+                    "keys": [
+                      {
+                        "type": "GlobalReference",
+                        "value": "0173-1#02-AAO677#002"
+                      }
+                    ],
+                    "type": "ExternalReference"
+                  },
+                  "value": "https://example.com",
+                  "valueType": "xs:string"
+                }
+              ]
+            },
+            {
+              "idShort": "Property_001",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p001"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 1.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_002",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p002"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 3,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_003",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p003"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 4.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_004",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p004"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 6,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_005",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p005"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 7.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_006",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p006"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 9,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_007",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p007"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 10.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_008",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p008"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 12,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_009",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p009"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 13.5,
+              "valueType": "xs:double"
+            }
+          ]
+        }
+      },
+      "bytes": 3115,
+      "sha256": "b51c89df4951d31929915c5f122745e73f393b0cce248fc7ce3951c90e469381"
+    },
+    {
+      "fixture": "medium-submodel",
+      "mode": "json+blob",
+      "payload": {
+        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "observableReference": {
+          "keys": [
+            {
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            }
+          ],
+          "type": "ModelReference"
+        },
+        "topic": "aas.events.submodel",
+        "timestamp": "2023-11-14T22:13:20Z",
+        "payload": {
+          "administration": {
+            "revision": "0",
+            "templateId": "https://admin-shell.io/idta-02006-3-0",
+            "version": "1"
+          },
+          "description": [
+            {
+              "language": "en",
+              "text": "Benchmark fixture submodel"
+            }
+          ],
+          "id": "urn:submodel:bench:1",
+          "idShort": "BenchSubmodel",
+          "kind": "Instance",
+          "modelType": "Submodel",
+          "semanticId": {
+            "keys": [
+              {
+                "type": "GlobalReference",
+                "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+              }
+            ],
+            "type": "ExternalReference"
+          },
+          "submodelElements": [
+            {
+              "idShort": "Manufacturer",
+              "modelType": "SubmodelElementCollection",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "0173-1#02-AAW678#001"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": [
+                {
+                  "idShort": "Name",
+                  "modelType": "Property",
+                  "semanticId": {
+                    "keys": [
+                      {
+                        "type": "GlobalReference",
+                        "value": "0173-1#02-AAO677#001"
+                      }
+                    ],
+                    "type": "ExternalReference"
+                  },
+                  "value": "Acme Robotics",
+                  "valueType": "xs:string"
+                },
+                {
+                  "idShort": "Website",
+                  "modelType": "Property",
+                  "semanticId": {
+                    "keys": [
+                      {
+                        "type": "GlobalReference",
+                        "value": "0173-1#02-AAO677#002"
+                      }
+                    ],
+                    "type": "ExternalReference"
+                  },
+                  "value": "https://example.com",
+                  "valueType": "xs:string"
+                }
+              ]
+            },
+            {
+              "idShort": "Property_001",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p001"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 1.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_002",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p002"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 3,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_003",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p003"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 4.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_004",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p004"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 6,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_005",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p005"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 7.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_006",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p006"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 9,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_007",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p007"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 10.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_008",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p008"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 12,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_009",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p009"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 13.5,
+              "valueType": "xs:double"
+            }
+          ]
+        }
+      },
+      "bytes": 4115,
+      "sha256": "b95fa3b52f75d5e5d15ac22f93b0e73e488d8f45f7c1e1a4bf7c3de13f86264c"
+    },
+    {
+      "fixture": "large-submodel",
+      "mode": "json",
+      "payload": {
+        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "observableReference": {
+          "keys": [
+            {
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            }
+          ],
+          "type": "ModelReference"
+        },
+        "topic": "aas.events.submodel",
+        "timestamp": "2023-11-14T22:13:20Z",
+        "payload": {
+          "administration": {
+            "revision": "0",
+            "templateId": "https://admin-shell.io/idta-02006-3-0",
+            "version": "1"
+          },
+          "description": [
+            {
+              "language": "en",
+              "text": "Benchmark fixture submodel"
+            }
+          ],
+          "id": "urn:submodel:bench:1",
+          "idShort": "BenchSubmodel",
+          "kind": "Instance",
+          "modelType": "Submodel",
+          "semanticId": {
+            "keys": [
+              {
+                "type": "GlobalReference",
+                "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+              }
+            ],
+            "type": "ExternalReference"
+          },
+          "submodelElements": [
+            {
+              "idShort": "Manufacturer",
+              "modelType": "SubmodelElementCollection",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "0173-1#02-AAW678#001"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": [
+                {
+                  "idShort": "Name",
+                  "modelType": "Property",
+                  "semanticId": {
+                    "keys": [
+                      {
+                        "type": "GlobalReference",
+                        "value": "0173-1#02-AAO677#001"
+                      }
+                    ],
+                    "type": "ExternalReference"
+                  },
+                  "value": "Acme Robotics",
+                  "valueType": "xs:string"
+                },
+                {
+                  "idShort": "Website",
+                  "modelType": "Property",
+                  "semanticId": {
+                    "keys": [
+                      {
+                        "type": "GlobalReference",
+                        "value": "0173-1#02-AAO677#002"
+                      }
+                    ],
+                    "type": "ExternalReference"
+                  },
+                  "value": "https://example.com",
+                  "valueType": "xs:string"
+                }
+              ]
+            },
+            {
+              "idShort": "Property_001",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p001"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 1.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_002",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p002"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 3,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_003",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p003"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 4.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_004",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p004"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 6,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_005",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p005"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 7.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_006",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p006"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 9,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_007",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p007"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 10.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_008",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p008"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 12,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_009",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p009"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 13.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_010",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p010"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 15,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_011",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p011"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 16.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_012",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p012"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 18,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_013",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p013"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 19.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_014",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p014"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 21,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_015",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p015"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 22.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_016",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p016"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 24,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_017",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p017"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 25.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_018",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p018"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 27,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_019",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p019"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 28.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_020",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p020"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 30,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_021",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p021"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 31.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_022",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p022"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 33,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_023",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p023"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 34.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_024",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p024"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 36,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_025",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p025"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 37.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_026",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p026"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 39,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_027",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p027"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 40.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_028",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p028"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 42,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_029",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p029"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 43.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_030",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p030"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 45,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_031",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p031"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 46.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_032",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p032"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 48,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_033",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p033"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 49.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_034",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p034"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 51,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_035",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p035"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 52.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_036",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p036"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 54,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_037",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p037"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 55.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_038",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p038"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 57,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_039",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p039"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 58.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_040",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p040"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 60,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_041",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p041"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 61.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_042",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p042"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 63,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_043",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p043"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 64.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_044",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p044"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 66,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_045",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p045"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 67.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_046",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p046"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 69,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_047",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p047"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 70.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_048",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p048"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 72,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_049",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p049"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 73.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_050",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p050"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 75,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_051",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p051"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 76.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_052",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p052"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 78,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_053",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p053"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 79.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_054",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p054"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 81,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_055",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p055"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 82.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_056",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p056"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 84,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_057",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p057"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 85.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_058",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p058"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 87,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_059",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p059"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 88.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_060",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p060"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 90,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_061",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p061"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 91.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_062",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p062"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 93,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_063",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p063"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 94.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_064",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p064"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 96,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_065",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p065"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 97.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_066",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p066"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 99,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_067",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p067"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 100.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_068",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p068"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 102,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_069",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p069"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 103.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_070",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p070"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 105,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_071",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p071"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 106.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_072",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p072"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 108,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_073",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p073"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 109.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_074",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p074"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 111,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_075",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p075"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 112.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_076",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p076"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 114,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_077",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p077"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 115.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_078",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p078"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 117,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_079",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p079"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 118.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_080",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p080"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 120,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_081",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p081"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 121.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_082",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p082"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 123,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_083",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p083"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 124.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_084",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p084"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 126,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_085",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p085"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 127.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_086",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p086"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 129,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_087",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p087"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 130.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_088",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p088"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 132,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_089",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p089"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 133.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_090",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p090"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 135,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_091",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p091"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 136.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_092",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p092"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 138,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_093",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p093"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 139.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_094",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p094"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 141,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_095",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p095"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 142.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_096",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p096"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 144,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_097",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p097"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 145.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_098",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p098"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 147,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_099",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p099"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 148.5,
+              "valueType": "xs:double"
+            }
+          ]
+        }
+      },
+      "bytes": 21598,
+      "sha256": "a291d648edb5f6ee26be9e7dd24014c3dc3800b24d73905e55684e2eedcb0b9a"
+    },
+    {
+      "fixture": "large-submodel",
+      "mode": "json+blob",
+      "payload": {
+        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "observableReference": {
+          "keys": [
+            {
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            }
+          ],
+          "type": "ModelReference"
+        },
+        "topic": "aas.events.submodel",
+        "timestamp": "2023-11-14T22:13:20Z",
+        "payload": {
+          "administration": {
+            "revision": "0",
+            "templateId": "https://admin-shell.io/idta-02006-3-0",
+            "version": "1"
+          },
+          "description": [
+            {
+              "language": "en",
+              "text": "Benchmark fixture submodel"
+            }
+          ],
+          "id": "urn:submodel:bench:1",
+          "idShort": "BenchSubmodel",
+          "kind": "Instance",
+          "modelType": "Submodel",
+          "semanticId": {
+            "keys": [
+              {
+                "type": "GlobalReference",
+                "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+              }
+            ],
+            "type": "ExternalReference"
+          },
+          "submodelElements": [
+            {
+              "idShort": "Manufacturer",
+              "modelType": "SubmodelElementCollection",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "0173-1#02-AAW678#001"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": [
+                {
+                  "idShort": "Name",
+                  "modelType": "Property",
+                  "semanticId": {
+                    "keys": [
+                      {
+                        "type": "GlobalReference",
+                        "value": "0173-1#02-AAO677#001"
+                      }
+                    ],
+                    "type": "ExternalReference"
+                  },
+                  "value": "Acme Robotics",
+                  "valueType": "xs:string"
+                },
+                {
+                  "idShort": "Website",
+                  "modelType": "Property",
+                  "semanticId": {
+                    "keys": [
+                      {
+                        "type": "GlobalReference",
+                        "value": "0173-1#02-AAO677#002"
+                      }
+                    ],
+                    "type": "ExternalReference"
+                  },
+                  "value": "https://example.com",
+                  "valueType": "xs:string"
+                }
+              ]
+            },
+            {
+              "idShort": "Property_001",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p001"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 1.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_002",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p002"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 3,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_003",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p003"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 4.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_004",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p004"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 6,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_005",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p005"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 7.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_006",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p006"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 9,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_007",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p007"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 10.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_008",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p008"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 12,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_009",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p009"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 13.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_010",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p010"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 15,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_011",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p011"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 16.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_012",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p012"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 18,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_013",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p013"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 19.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_014",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p014"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 21,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_015",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p015"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 22.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_016",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p016"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 24,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_017",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p017"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 25.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_018",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p018"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 27,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_019",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p019"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 28.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_020",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p020"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 30,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_021",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p021"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 31.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_022",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p022"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 33,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_023",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p023"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 34.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_024",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p024"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 36,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_025",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p025"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 37.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_026",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p026"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 39,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_027",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p027"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 40.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_028",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p028"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 42,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_029",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p029"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 43.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_030",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p030"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 45,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_031",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p031"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 46.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_032",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p032"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 48,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_033",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p033"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 49.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_034",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p034"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 51,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_035",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p035"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 52.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_036",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p036"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 54,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_037",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p037"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 55.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_038",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p038"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 57,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_039",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p039"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 58.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_040",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p040"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 60,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_041",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p041"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 61.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_042",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p042"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 63,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_043",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p043"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 64.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_044",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p044"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 66,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_045",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p045"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 67.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_046",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p046"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 69,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_047",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p047"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 70.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_048",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p048"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 72,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_049",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p049"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 73.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_050",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p050"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 75,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_051",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p051"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 76.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_052",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p052"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 78,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_053",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p053"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 79.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_054",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p054"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 81,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_055",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p055"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 82.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_056",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p056"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 84,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_057",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p057"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 85.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_058",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p058"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 87,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_059",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p059"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 88.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_060",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p060"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 90,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_061",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p061"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 91.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_062",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p062"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 93,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_063",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p063"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 94.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_064",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p064"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 96,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_065",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p065"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 97.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_066",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p066"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 99,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_067",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p067"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 100.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_068",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p068"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 102,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_069",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p069"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 103.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_070",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p070"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 105,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_071",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p071"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 106.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_072",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p072"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 108,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_073",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p073"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 109.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_074",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p074"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 111,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_075",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p075"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 112.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_076",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p076"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 114,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_077",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p077"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 115.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_078",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p078"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 117,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_079",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p079"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 118.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_080",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p080"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 120,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_081",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p081"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 121.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_082",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p082"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 123,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_083",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p083"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 124.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_084",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p084"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 126,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_085",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p085"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 127.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_086",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p086"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 129,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_087",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p087"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 130.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_088",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p088"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 132,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_089",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p089"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 133.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_090",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p090"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 135,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_091",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p091"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 136.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_092",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p092"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 138,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_093",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p093"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 139.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_094",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p094"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 141,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_095",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p095"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 142.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_096",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p096"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 144,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_097",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p097"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 145.5,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_098",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p098"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 147,
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "Property_099",
+              "modelType": "Property",
+              "semanticId": {
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "https://example.com/props/p099"
+                  }
+                ],
+                "type": "ExternalReference"
+              },
+              "value": 148.5,
+              "valueType": "xs:double"
+            }
+          ]
+        }
+      },
+      "bytes": 28759,
+      "sha256": "9759c11799d7e93d3f64f6de9f8d68a413634c7c9dc690d4495e4e9ce9ec3433"
+    },
+    {
+      "fixture": "full-envelope",
+      "mode": "json",
+      "payload": {
+        "source": {
+          "keys": [
+            {
+              "type": "SubmodelElement",
+              "value": "urn:bee:bench:1"
+            }
+          ],
+          "type": "ModelReference"
+        },
+        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "observableReference": {
+          "keys": [
+            {
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            }
+          ],
+          "type": "ModelReference"
+        },
+        "observableSemanticId": "https://admin-shell.io/idta/nameplate/3/0/Nameplate",
+        "topic": "aas.events.submodel",
+        "subjectId": "urn:subject:bench:1",
+        "timestamp": "2023-11-14T22:13:20Z",
+        "payload": {
+          "idShort": "Prop1",
+          "modelType": "Property",
+          "semanticId": {
+            "keys": [
+              {
+                "type": "GlobalReference",
+                "value": "https://example.com/props/Prop1"
+              }
+            ],
+            "type": "ExternalReference"
+          },
+          "value": "initial-value",
+          "valueType": "xs:string"
+        }
+      },
+      "bytes": 672,
+      "sha256": "d6cb42085fcec979274f3d8baba67ae2b102e222d263d03d422079a0c346e95c"
+    },
+    {
+      "fixture": "full-envelope",
+      "mode": "json+blob",
+      "payload": {
+        "source": {
+          "keys": [
+            {
+              "type": "SubmodelElement",
+              "value": "urn:bee:bench:1"
+            }
+          ],
+          "type": "ModelReference"
+        },
+        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "observableReference": {
+          "keys": [
+            {
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            }
+          ],
+          "type": "ModelReference"
+        },
+        "observableSemanticId": "https://admin-shell.io/idta/nameplate/3/0/Nameplate",
+        "topic": "aas.events.submodel",
+        "subjectId": "urn:subject:bench:1",
+        "timestamp": "2023-11-14T22:13:20Z",
+        "payload": {
+          "idShort": "Prop1",
+          "modelType": "Property",
+          "semanticId": {
+            "keys": [
+              {
+                "type": "GlobalReference",
+                "value": "https://example.com/props/Prop1"
+              }
+            ],
+            "type": "ExternalReference"
+          },
+          "value": "initial-value",
+          "valueType": "xs:string"
+        }
+      },
+      "bytes": 787,
+      "sha256": "379691adb0b4dce9ed3033afb7334c45891db0b2bba9766a56b8c7320f4310fa"
+    },
+    {
+      "fixture": "delete-no-payload",
+      "mode": "json",
+      "payload": {
+        "source": {
+          "keys": [
+            {
+              "type": "SubmodelElement",
+              "value": "urn:bee:bench:1"
+            }
+          ],
+          "type": "ModelReference"
+        },
+        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "observableReference": {
+          "keys": [
+            {
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            }
+          ],
+          "type": "ModelReference"
+        },
+        "observableSemanticId": "https://admin-shell.io/idta/nameplate/3/0/Nameplate",
+        "topic": "aas.events.submodel",
+        "subjectId": "urn:subject:bench:1",
+        "timestamp": "2023-11-14T22:13:20Z"
+      },
+      "bytes": 451,
+      "sha256": "c59f44d9f9657010a1695d1ccc1b37790c0c51fac78b45ef957c9e8c468a7c79"
+    },
+    {
+      "fixture": "delete-no-payload",
+      "mode": "json+blob",
+      "payload": {
+        "source": {
+          "keys": [
+            {
+              "type": "SubmodelElement",
+              "value": "urn:bee:bench:1"
+            }
+          ],
+          "type": "ModelReference"
+        },
+        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "observableReference": {
+          "keys": [
+            {
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            }
+          ],
+          "type": "ModelReference"
+        },
+        "observableSemanticId": "https://admin-shell.io/idta/nameplate/3/0/Nameplate",
+        "topic": "aas.events.submodel",
+        "subjectId": "urn:subject:bench:1",
+        "timestamp": "2023-11-14T22:13:20Z"
+      },
+      "bytes": 451,
+      "sha256": "c59f44d9f9657010a1695d1ccc1b37790c0c51fac78b45ef957c9e8c468a7c79"
+    }
+  ]
+}
