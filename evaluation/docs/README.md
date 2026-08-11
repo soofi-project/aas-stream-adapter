@@ -5,6 +5,108 @@ FINDINGS.md-style edge-case catalogue on element granularity and
 registration semantics.
 
 
+## Payload-encoding benchmark
+
+`encoding-results.md` is the report; `encoding-results/` holds the result JSONs
+it is rendered from. Both are regenerated, not hand-edited — `encoding-results.md`
+is overwritten on every render.
+
+It covers three metrics: wire size, encode/decode cost, and producer-to-broker
+publish latency. They come from two entry points, so the directory holds two
+kinds of file — size + throughput, and size + latency — and the aggregator
+joins them.
+
+### Reproducing a run
+
+Prerequisites for the latency half: Docker. The size/throughput half needs
+nothing.
+
+`BENCH_OUT` and `BENCH_REPORT_IN`/`OUT` are resolved relative to the **package**
+directory, where `go test` runs — hence the `../` in every path below.
+
+```bash
+cd evaluation
+
+# micro-benchmarks (no Docker), 5 repeats
+for i in 1 2 3 4 5; do
+  BENCH_OUT=../docs/encoding-results go test ./benchmark/ -run=TestEncodingComparison -count=1
+done
+
+# publish latency against Kafka (Docker), 5 repeats, ~65 s each.
+# The committed set is ten runs: this loop was run twice, as two independent
+# sets — see "k = 5 per set" below.
+for i in 1 2 3 4 5; do
+  BENCH_RUN=1 TESTCONTAINERS_RYUK_DISABLED=true BENCH_OUT=../docs/encoding-results \
+    go test ./benchmark/ -tags=integration -run=TestPublishLatency -count=1 -v
+done
+
+# render
+BENCH_REPORT_IN=../docs/encoding-results BENCH_REPORT_OUT=../docs/encoding-results.md \
+  BENCH_REPORT_COMMIT="$(git rev-parse --short HEAD)" \
+  BENCH_REPORT_NOTES="$(cat docs/encoding-results-notes.md)" \
+  go test ./benchmark/ -run=TestRenderCuratedReport -count=1 -v
+```
+
+Note the two different prefixes on the same line: `BENCH_REPORT_*` paths are
+read by the test and resolve against the **package** directory (`../docs/...`),
+while the `cat` runs in the shell and resolves against `evaluation/`
+(`docs/...`). Getting the `cat` wrong is quiet — the shell substitutes an empty
+string and the report renders without its caveats.
+
+`encoding-results-notes.md` is the interpretation the report carries at the
+end. It is kept as a file because the report is overwritten on every render:
+regenerating without it silently drops the caveats from the artifact the paper
+cites, leaving the tables looking more conclusive than they are.
+
+`BENCH_WARMUP` (default 50) and `BENCH_OPS` (default 500) set the discarded and
+measured publish counts per cell. `TESTCONTAINERS_RYUK_DISABLED=true` is
+mandatory on this machine (the repository's development notes' ryuk note).
+
+### Four things that are not optional
+
+**`BENCH_RUN=1`.** `TestPublishLatency` skips without it, and a skip reports
+`PASS`. Copying a run command that omits it is exactly how this benchmark went
+unrun long enough for the paper to promise a metric no result file carried.
+
+**k = 5 per set, and a second set to confirm.** The size figures are
+deterministic to the byte, but the `ns_per_op` timings scatter 10–49 % between
+runs of the same benchmark, and publish latency carries network and broker ack
+on top. One sweep per arm is not reportable — that lesson already cost the
+write-path evaluation two published conclusions. Here five runs were not enough
+either: the effect on `medium-submodel` was present in all five, but an effect
+on one of three fixtures is not separable from a chance finding, so a second
+independent set of five was run to test it. A confirmation set is not the same
+as a larger k — it tests a hypothesis it did not itself generate.
+
+**Interleave the modes; do not measure them arm after arm.** The loop used to
+be `for fixture { for mode }`, which puts `json` first every time, so any drift
+over the run — broker warm-up, host load — lands systematically on `json+blob`.
+The measured effect is a few percent, which is exactly the size a systematic
+order effect can manufacture; the interleaving is what makes the difference
+readable at all. Both modes now publish inside the same iteration, with the
+order alternating on odd iterations. Check it worked by reading the
+publish-latency ratio table for `small-property`, where no effect is expected:
+its per-run ratios should scatter around 1.0 with the sign flipping.
+
+**Sanity-check the absolute latencies before reading the ratio.** A null result
+was the expected outcome here, and an expected result does not get questioned —
+which is how a missing `BatchSize: 1` on the benchmark's Kafka writer nearly
+shipped: under the kafka-go defaults every publish waits out a 1 s client-side
+batch timer, identically in both modes, producing the expected conclusion for a
+reason that has nothing to do with the wire format. If the p50s are near a round
+number, suspect a timer. The same trap caught the interpretation as well — see
+`encoding-results-notes.md`.
+
+Known artifact: `large-submodel` sits at p50 ≈ 44 ms against 0.6 ms for
+`medium`, stable to ±0.1 % across runs. That is a client/loopback stack effect
+(most likely Nagle against the 40 ms delayed ACK — unverified), not a broker or
+encoding cost. Do not quote it as an absolute. Nor read its ratio of
+`1.000 [0.999–1.003]` as agreement between the modes: `large` is the fixture
+where the producer-side effect should be *largest* (+54 µs encode difference),
+and the 40 ms constant buries it in both arms alike. That row is saturation, and
+it looks like the most convincing null in the table. Explaining it would mean
+measuring a fixture series around the TCP MSS boundary.
+
 ## Write-path benchmark
 
 `writepath-results.md` is the report; `writepath-results/` holds the curated

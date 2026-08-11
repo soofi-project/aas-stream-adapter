@@ -167,7 +167,18 @@ cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
 # also available as a testing.B:
 cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
   go test ./benchmark/ -tags=integration -bench=BenchmarkPublishLatency -benchtime=200x
+
+# Render a curated results directory as Markdown (no Docker)
+cd evaluation && BENCH_REPORT_IN=../docs/encoding-results \
+  BENCH_REPORT_OUT=../docs/encoding-results.md \
+  go test ./benchmark/ -run=TestRenderCuratedReport -v
 ```
 
 `BENCH_WARMUP` (default 50) and `BENCH_OPS` (default 500) control the
-latency test's warmup and measured op count per cell.
+latency test's warmup and measured op count per cell. `BENCH_RUN=1` is
+mandatory for `TestPublishLatency` — without it the test skips and still
+reports `PASS`.
+
+The reportable protocol — k = 5, both modes measured interleaved, and why
+neither is optional — is in `docs/README.md` alongside the write-path one.
+The published numbers live in `docs/encoding-results.md`.
