@@ -52,12 +52,6 @@ func NewLoadGen(api patcher, targets []Target) *LoadGen {
 // valueType. Discovery must skip Properties of any other type (xs:dateTime,
 // xs:hexBinary, ...): a backend that validates $value lexically would abort
 // the cell mid-run of an expensive arm.
-// Renderable exposes renderable to dataset scanners that pick PATCH targets
-// off disk instead of discovering them over the API. They must apply this
-// package's rule rather than keep a second copy of the list, which would drift
-// from renderValue and fail an expensive arm mid-run.
-func Renderable(valueType string) bool { return renderable(valueType) }
-
 func renderable(valueType string) bool {
 	switch valueType {
 	case "xs:int", "xs:integer", "xs:long", "xs:short", "xs:byte",
