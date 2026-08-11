@@ -240,3 +240,14 @@ func TestRenderable(t *testing.T) {
 		}
 	}
 }
+
+// The exported wrapper exists so a dataset scanner picking PATCH targets
+// applies this package's rule instead of keeping a second copy of the list
+// that could drift from renderValue.
+func TestRenderableExportedAgreesWithInternal(t *testing.T) {
+	for _, vt := range []string{"xs:int", "xs:double", "xs:boolean", "xs:string", "", "xs:dateTime", "xs:hexBinary"} {
+		if Renderable(vt) != renderable(vt) {
+			t.Errorf("Renderable(%q) = %v, want %v", vt, Renderable(vt), renderable(vt))
+		}
+	}
+}
