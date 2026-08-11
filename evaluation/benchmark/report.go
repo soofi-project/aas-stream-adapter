@@ -78,10 +78,12 @@ func RenderReport(results []Result, c ReportConstants) (string, error) {
 			"costs more.\n\n"))
 	sb.WriteString(renderLatencyTable(aggs.Latencies))
 	sb.WriteString(renderRatioTable("Publish-latency ratio", aggs.LatencyRatios,
-		"The same per-run construction applied to the publish path. This is the table that decides "+
-			"whether the modes are distinguishable at the producer: read the sign, not the "+
-			"magnitude. A ratio whose min–max range straddles 1.0, or whose sign flips between "+
-			"runs, is no effect.\n\n"))
+		"The same per-run construction applied to the publish path. Read the sign before the "+
+			"magnitude: a ratio whose min–max range straddles 1.0, or whose sign flips between "+
+			"runs, is no effect. But a range sitting tight against 1.0 is not automatically "+
+			"agreement either — if the absolute latencies of that fixture are dominated by "+
+			"something common to both arms, the ratio is forced to 1.0 by construction. Check "+
+			"the absolutes in the table above before reading a 1.000 as a null.\n\n"))
 	sb.WriteString(renderConstants(c))
 	return sb.String(), nil
 }
@@ -107,9 +109,9 @@ func renderProtocol(a Aggregates, c ReportConstants) string {
 	sb.WriteString("- **Ratios are per-run first**, then reduced across runs. See the ratio tables.\n")
 	sb.WriteString("- **The two publish-latency modes are measured interleaved**, one publish per " +
 		"mode per iteration, with the order alternating on odd iterations. Measuring the modes " +
-		"one arm after the other puts any drift over the run systematically on the second arm — " +
-		"and the expected finding here is *no* difference, which is exactly the case a systematic " +
-		"order effect would fake.\n")
+		"one arm after the other puts any drift over the run systematically on the second arm, " +
+		"which at this effect size would be indistinguishable from the effect itself. The " +
+		"interleaving is what makes a single-digit-percent difference here worth reading at all.\n")
 	if c.Warmup != "" || c.Ops != "" {
 		fmt.Fprintf(&sb, "- **Publish latency per run and cell:** %s warm-up publishes discarded, %s measured.\n",
 			orDash(c.Warmup), orDash(c.Ops))
