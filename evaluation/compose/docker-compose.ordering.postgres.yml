@@ -35,24 +35,24 @@
 # aas-go-postgres) and leaves the replication slot, publication and REPLICA
 # IDENTITY to the adapter's own idempotent startup.
 #
-# Bring-up, from the repository root:
+# Bring-up goes through the wrapper, never raw `docker compose` — the wrapper
+# owns the image-version SHA, the file list and the profiles, and skipping it
+# fails silently rather than loudly (docker house rules):
 #
-#   export ADAPTER_IMAGE_VERSION=$(git rev-parse --short HEAD)
-#   docker compose \
-#     -f deploy/compose/docker-compose.yml \
-#     -f evaluation/compose/docker-compose.writepath.limits.yml \
-#     -f evaluation/compose/docker-compose.writepath.postgres-c2.yml \
-#     -f evaluation/compose/docker-compose.ordering.postgres.yml \
-#     --env-file deploy/compose/.env \
-#     --profile aas-go-postgres --profile kafka \
-#     up -d --build postgresql aas-go-components kafka adapter-submodel
+#   deploy/compose/up.sh --source postgres --sink kafka
 #
-# Then, from evaluation/, with the DSNs pointing at the published port:
+# The ground-truth test below needs neither the adapter nor a broker: it
+# measures the yardstick, not an arm. `--source postgres` alone is enough for
+# it, and the full sweep is what needs this overlay's topic move.
 #
-#   ORDERING_CONFIG=postgres-kafka \
-#   ORDERING_BACKEND=postgres \
-#   ORDERING_PG_QUERY_URI='postgres://user:pass@localhost:5432/db?sslmode=disable' \
-#   ORDERING_PG_REPL_URI='postgres://user:pass@localhost:5432/db?sslmode=disable&replication=database' \
+# Then, from evaluation/, with the DSNs pointing at the published port
+# (credentials from deploy/compose/.env):
+#
+#   ORDERING_CONFIG=postgres-truth \
+#   ORDERING_BASYX_URL=http://localhost:8091 \
+#   ORDERING_SUBMODEL_ID='<a submodel in the repository>' \
+#   ORDERING_PG_QUERY_URI='postgres://…@localhost:5432/…?sslmode=disable' \
+#   ORDERING_PG_REPL_URI='postgres://…@localhost:5432/…?sslmode=disable&replication=database' \
 #     go test ./ordering/ -tags=integration -run TestPostgresTruthRecordsCommitSequence -v -timeout 0
 
 name: aas-stream-adapter
