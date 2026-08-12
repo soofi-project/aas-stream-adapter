@@ -1,0 +1,64 @@
+# Ordering evaluation — PostgreSQL. One arm, not two.
+#
+# The MongoDB ordering overlays put two publishers under one load because BaSyx
+# Java ships an in-request one to compare against. BaSyx Go ships none, which is
+# also why the write-path evaluation has no C1 on this backend. There is
+# therefore nothing to compare here, and this run does not try to: it measures
+# the adapter against the ground truth alone.
+#
+# That is still worth measuring. The paper claims delivery of every committed
+# value in commit order, exactly once, without naming a backend, and on
+# MongoDB that claim rests on a sweep while on PostgreSQL it rests only on the
+# scenario matrix — functional correctness, not behaviour under concurrency.
+# The reconstruction is also harder here: a value-only PATCH writes nothing but
+# the property_element row, so the adapter resolves the owning submodel and
+# idShort path through a live query rather than from the WAL tuple.
+#
+# The ground truth is an independent replication slot on property_element, not
+# the adapter's stream — see ordering/truth_postgres.go on why it must not be a
+# tap on the component under test, and why it gets its own publication rather
+# than joining the adapter's.
+#
+# The adapter moves off `submodel-events` for the same reason as on MongoDB:
+# the harness consumes its topic here, and a topic shared with anything else
+# would merge two sequences into the one being scored.
+#
+# Layer on top of (first file first — Compose resolves relative bind mounts and
+# build contexts against it):
+#
+#   -f deploy/compose/docker-compose.yml
+#   -f evaluation/compose/docker-compose.writepath.limits.yml
+#   -f evaluation/compose/docker-compose.writepath.postgres-c2.yml
+#   -f evaluation/compose/docker-compose.ordering.postgres.yml
+#
+# postgres-c2.yml introduces adapter-submodel for this backend (profile
+# aas-go-postgres) and leaves the replication slot, publication and REPLICA
+# IDENTITY to the adapter's own idempotent startup.
+#
+# Bring-up, from the repository root:
+#
+#   export ADAPTER_IMAGE_VERSION=$(git rev-parse --short HEAD)
+#   docker compose \
+#     -f deploy/compose/docker-compose.yml \
+#     -f evaluation/compose/docker-compose.writepath.limits.yml \
+#     -f evaluation/compose/docker-compose.writepath.postgres-c2.yml \
+#     -f evaluation/compose/docker-compose.ordering.postgres.yml \
+#     --env-file deploy/compose/.env \
+#     --profile aas-go-postgres --profile kafka \
+#     up -d --build postgresql aas-go-components kafka adapter-submodel
+#
+# Then, from evaluation/, with the DSNs pointing at the published port:
+#
+#   ORDERING_CONFIG=postgres-kafka \
+#   ORDERING_BACKEND=postgres \
+#   ORDERING_PG_QUERY_URI='postgres://user:pass@localhost:5432/db?sslmode=disable' \
+#   ORDERING_PG_REPL_URI='postgres://user:pass@localhost:5432/db?sslmode=disable&replication=database' \
+#     go test ./ordering/ -tags=integration -run TestPostgresTruthRecordsCommitSequence -v -timeout 0
+
+name: aas-stream-adapter
+
+services:
+
+  adapter-submodel:
+    environment:
+      SINK_TOPIC: ordering-adapter
