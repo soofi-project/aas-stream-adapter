@@ -464,8 +464,8 @@ Render the report from the curated results:
 
 ```bash
 cd evaluation
-ORDERING_REPORT_IN=docs/latency-results \
-ORDERING_REPORT_OUT=docs/latency-results.md \
+ORDERING_REPORT_IN=../docs/latency-results \
+ORDERING_REPORT_OUT=../docs/latency-results.md \
 ORDERING_REPORT_DATASET="synthetic, 40000 shells (dataset seed 1)" \
   go test ./ordering/ -run TestRenderLatencyReport -v
 ```

@@ -1,0 +1,139 @@
+{
+  "config": "postgres-kafka",
+  "timestamp": "2026-08-13T10:10:45.6107181+02:00",
+  "transport": "kafka",
+  "backend": "postgresql",
+  "submodel_id": "urn:synthetic:writepath:submodel:000009:00",
+  "element_path": "OrderingProbe",
+  "gate": {
+    "concurrency": 1,
+    "ops": 100,
+    "truth_events": 100,
+    "foreign_commits": 0,
+    "duration_sec": 0.4115734,
+    "reader_lag": {
+      "samples": 100,
+      "p50_ms": 1.8481,
+      "p95_ms": 3.362
+    },
+    "arms": [
+      {
+        "arm": "adapter",
+        "topic": "ordering-adapter",
+        "schema": "idta",
+        "skipped": 0,
+        "defects": {
+          "TruthEvents": 100,
+          "ObservedEvents": 100,
+          "Matched": 100,
+          "ComparablePairs": 4950,
+          "InvertedPairs": 0,
+          "InversionRate": 0,
+          "Lost": 0,
+          "Stale": 0,
+          "Unexpected": 0
+        },
+        "latency": {
+          "samples": 100,
+          "p50_ms": 2.1274,
+          "p95_ms": 3.9118,
+          "p99_ms": 8.271,
+          "min_ms": 0.5058,
+          "max_ms": 10.1788,
+          "negative": 0,
+          "unmatched": 0,
+          "duplicates": 0,
+          "foreign": 0
+        }
+      }
+    ]
+  },
+  "cells": [
+    {
+      "concurrency": 1,
+      "ops": 500,
+      "truth_events": 500,
+      "foreign_commits": 0,
+      "duration_sec": 2.0591781,
+      "reader_lag": {
+        "samples": 500,
+        "p50_ms": 1.8381,
+        "p95_ms": 3.1367
+      },
+      "arms": [
+        {
+          "arm": "adapter",
+          "topic": "ordering-adapter",
+          "schema": "idta",
+          "skipped": 0,
+          "defects": {
+            "TruthEvents": 500,
+            "ObservedEvents": 500,
+            "Matched": 497,
+            "ComparablePairs": 123256,
+            "InvertedPairs": 0,
+            "InversionRate": 0,
+            "Lost": 3,
+            "Stale": 3,
+            "Unexpected": 0
+          },
+          "latency": {
+            "samples": 497,
+            "p50_ms": 1.7191,
+            "p95_ms": 3.1714,
+            "p99_ms": 4.4566,
+            "min_ms": 0,
+            "max_ms": 6.3325,
+            "negative": 0,
+            "unmatched": 3,
+            "duplicates": 3,
+            "foreign": 0
+          }
+        }
+      ]
+    },
+    {
+      "concurrency": 10,
+      "ops": 500,
+      "truth_events": 500,
+      "foreign_commits": 0,
+      "duration_sec": 1.2427084,
+      "reader_lag": {
+        "samples": 500,
+        "p50_ms": 1.9131,
+        "p95_ms": 3.6305
+      },
+      "arms": [
+        {
+          "arm": "adapter",
+          "topic": "ordering-adapter",
+          "schema": "idta",
+          "skipped": 0,
+          "defects": {
+            "TruthEvents": 500,
+            "ObservedEvents": 500,
+            "Matched": 497,
+            "ComparablePairs": 123256,
+            "InvertedPairs": 0,
+            "InversionRate": 0,
+            "Lost": 3,
+            "Stale": 3,
+            "Unexpected": 0
+          },
+          "latency": {
+            "samples": 497,
+            "p50_ms": 2.0389,
+            "p95_ms": 3.6667,
+            "p99_ms": 5.0477,
+            "min_ms": -0.507,
+            "max_ms": 6.7926,
+            "negative": 1,
+            "unmatched": 3,
+            "duplicates": 3,
+            "foreign": 0
+          }
+        }
+      ]
+    }
+  ]
+}

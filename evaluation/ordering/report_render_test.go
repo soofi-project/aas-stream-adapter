@@ -11,13 +11,14 @@ import (
 // so it runs in the normal suite and skips unless asked:
 //
 //	cd evaluation && \
-//	  ORDERING_REPORT_IN=docs/latency-results \
-//	  ORDERING_REPORT_OUT=docs/latency-results.md \
+//	  ORDERING_REPORT_IN=../docs/latency-results \
+//	  ORDERING_REPORT_OUT=../docs/latency-results.md \
 //	  ORDERING_REPORT_DATASET="synthetic, 40000 shells (dataset seed 1)" \
 //	  go test ./ordering/ -run TestRenderLatencyReport -v
 //
-// Paths are relative to the ordering package directory, where `go test` runs,
-// so the values above resolve to evaluation/docs/. The run constants come from
+// Paths are relative to the ordering package directory, where `go test` runs —
+// hence the `../`, which is what makes them resolve to evaluation/docs/ rather
+// than to evaluation/ordering/docs/. The run constants come from
 // the environment because they are not derivable from the result JSONs, and a
 // latency figure without the stack that produced it is not reproducible.
 //
