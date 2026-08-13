@@ -168,6 +168,11 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
+// Sync flushes writes a NoSync store deferred. The seed must call it before the
+// index is used, or a crash after seeding loses batches the seed reported as
+// written — Close does not flush them.
+func (s *Store) Sync() error { return s.db.Sync() }
+
 // Path returns the file the index is stored in, for logging.
 func (s *Store) Path() string { return s.db.Path() }
 
@@ -310,6 +315,14 @@ func (w *Writer) SetPosition(pos uint64) error {
 	var buf [8]byte
 	binary.BigEndian.PutUint64(buf[:], pos)
 	return w.tx.Bucket(bucketMeta).Put(keyPosition, buf[:])
+}
+
+// ClearPosition removes the recorded position, leaving the index in the state a
+// fresh one is in: entries may be present, but nothing vouches for them being
+// complete. The seed clears it before rewriting, so that a crash during a
+// re-seed is as recoverable as one during a first seed.
+func (w *Writer) ClearPosition() error {
+	return w.tx.Bucket(bucketMeta).Delete(keyPosition)
 }
 
 // FillPercent biases page splits for an append-heavy load. The cold-start seed
