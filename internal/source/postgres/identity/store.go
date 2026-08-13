@@ -15,8 +15,11 @@
 // event, and that query is the defect this package exists to remove: a read
 // issued after the commit returns the state of *now*, so an element renamed or
 // deleted in between yields an event addressed wrongly or dropped in silence.
-// Measured, with all three failure modes, in
-// docs/knowledge/findings/idta/event-inhalt-aus-dem-log.md.
+// All three failure modes were measured: a rename rewrites idshort_path in
+// place, so the query answers with the new path for an event about the old one;
+// a delete leaves no row at all, so the event is dropped; and any later
+// structural change moves the element, leaving every event still in the backlog
+// addressed as of now rather than as of its own commit.
 //
 // The copy is not a cache of query results. It is seeded once from a scan
 // anchored at a log position and maintained from the log thereafter, so it
