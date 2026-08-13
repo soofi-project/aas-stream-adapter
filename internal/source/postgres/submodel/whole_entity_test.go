@@ -20,7 +20,7 @@ func newWholeEntityTestAdapter(t *testing.T) *Adapter {
 	t.Helper()
 	a := newTestAdapter(t)
 	a.wholeEntity = true
-	a.readFullSubmodel = func(context.Context, string) (aastypes.ISubmodel, error) {
+	a.readFullSubmodel = func(context.Context, string, walOverlay) (aastypes.ISubmodel, error) {
 		t.Error("unexpected readFullSubmodel call")
 		return nil, errors.New("unexpected readFullSubmodel call")
 	}
@@ -39,7 +39,7 @@ func TestHandleElementChanges_WholeEntityMode_DetailChangeEmitsSmUpdated(t *test
 	}
 	wantSM := aastypes.NewSubmodel("https://example.com/sm/1")
 	var gotSmID string
-	a.readFullSubmodel = func(_ context.Context, smID string) (aastypes.ISubmodel, error) {
+	a.readFullSubmodel = func(_ context.Context, smID string, _ walOverlay) (aastypes.ISubmodel, error) {
 		gotSmID = smID
 		return wantSM, nil
 	}
@@ -54,7 +54,7 @@ func TestHandleElementChanges_WholeEntityMode_DetailChangeEmitsSmUpdated(t *test
 	ch := make(chan mirror.StreamItem, 1)
 	lastSent := pglogrepl.LSN(500)
 
-	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent); err != nil {
+	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent, newWalOverlay(tg.Changes)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	close(ch)
@@ -90,7 +90,7 @@ func TestHandleElementChanges_DefaultMode_DetailChangeEmitsSmeUpdated(t *testing
 		return "https://example.com/sm/1", "42", nil
 	}
 	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
-	a.readElement = func(context.Context, string) (aastypes.ISubmodelElement, error) {
+	a.readElement = func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
 		return prop, nil
 	}
 
@@ -104,7 +104,7 @@ func TestHandleElementChanges_DefaultMode_DetailChangeEmitsSmeUpdated(t *testing
 	ch := make(chan mirror.StreamItem, 1)
 	lastSent := pglogrepl.LSN(500)
 
-	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent); err != nil {
+	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent, newWalOverlay(tg.Changes)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	close(ch)
@@ -133,7 +133,7 @@ func TestHandleElementChanges_WholeEntityMode_MultipleRootsSameSubmodel_OneEvent
 	a.surrogate.Set("100", "https://example.com/sm/1")
 	callCount := 0
 	sm := aastypes.NewSubmodel("https://example.com/sm/1")
-	a.readFullSubmodel = func(_ context.Context, smID string) (aastypes.ISubmodel, error) {
+	a.readFullSubmodel = func(_ context.Context, smID string, _ walOverlay) (aastypes.ISubmodel, error) {
 		callCount++
 		return sm, nil
 	}
@@ -155,7 +155,7 @@ func TestHandleElementChanges_WholeEntityMode_MultipleRootsSameSubmodel_OneEvent
 	ch := make(chan mirror.StreamItem, 2)
 	lastSent := pglogrepl.LSN(500)
 
-	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent); err != nil {
+	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent, newWalOverlay(tg.Changes)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	close(ch)
@@ -189,7 +189,7 @@ func TestHandleElementChanges_WholeEntityMode_DeleteRootEmitsSmUpdated(t *testin
 	a := newWholeEntityTestAdapter(t)
 	a.surrogate.Set("100", "https://example.com/sm/1")
 	sm := aastypes.NewSubmodel("https://example.com/sm/1")
-	a.readFullSubmodel = func(_ context.Context, smID string) (aastypes.ISubmodel, error) {
+	a.readFullSubmodel = func(_ context.Context, smID string, _ walOverlay) (aastypes.ISubmodel, error) {
 		return sm, nil
 	}
 
@@ -205,7 +205,7 @@ func TestHandleElementChanges_WholeEntityMode_DeleteRootEmitsSmUpdated(t *testin
 	ch := make(chan mirror.StreamItem, 1)
 	lastSent := pglogrepl.LSN(500)
 
-	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent); err != nil {
+	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent, newWalOverlay(tg.Changes)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	close(ch)
@@ -238,7 +238,7 @@ func TestHandleElementChanges_WholeEntityMode_MultipleSubmodels_OnePerSubmodel(t
 	sm1 := aastypes.NewSubmodel("https://example.com/sm/1")
 	sm2 := aastypes.NewSubmodel("https://example.com/sm/2")
 	var gotSmIDs []string
-	a.readFullSubmodel = func(_ context.Context, smID string) (aastypes.ISubmodel, error) {
+	a.readFullSubmodel = func(_ context.Context, smID string, _ walOverlay) (aastypes.ISubmodel, error) {
 		gotSmIDs = append(gotSmIDs, smID)
 		switch smID {
 		case "https://example.com/sm/1":
@@ -267,7 +267,7 @@ func TestHandleElementChanges_WholeEntityMode_MultipleSubmodels_OnePerSubmodel(t
 	ch := make(chan mirror.StreamItem, 2)
 	lastSent := pglogrepl.LSN(500)
 
-	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent); err != nil {
+	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent, newWalOverlay(tg.Changes)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	close(ch)
@@ -309,7 +309,7 @@ func TestHandleElementChanges_WholeEntityMode_MultipleSubmodels_OnePerSubmodel(t
 func TestHandleElementChanges_WholeEntityMode_ReadFailureReturnsError(t *testing.T) {
 	a := newWholeEntityTestAdapter(t)
 	a.surrogate.Set("100", "https://example.com/sm/1")
-	a.readFullSubmodel = func(context.Context, string) (aastypes.ISubmodel, error) {
+	a.readFullSubmodel = func(context.Context, string, walOverlay) (aastypes.ISubmodel, error) {
 		return nil, errors.New("db unavailable")
 	}
 
@@ -325,7 +325,7 @@ func TestHandleElementChanges_WholeEntityMode_ReadFailureReturnsError(t *testing
 	ch := make(chan mirror.StreamItem, 1)
 	lastSent := pglogrepl.LSN(500)
 
-	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent); err == nil {
+	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent, newWalOverlay(tg.Changes)); err == nil {
 		t.Fatal("want error (read failure must abort the stream for replay), got nil")
 	}
 	select {
