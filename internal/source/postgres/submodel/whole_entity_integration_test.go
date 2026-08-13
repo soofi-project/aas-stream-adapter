@@ -186,6 +186,7 @@ func TestPostgresSubmodel_WholeEntityMode_SmUpdated(t *testing.T) {
 		QueryURI:          conns.QueryURI,
 		SlotName:          "whole_entity_itest_slot",
 		PublicationName:   "whole_entity_itest_pub",
+		IndexDir:          t.TempDir(),
 		WholeEntityEvents: true,
 	})
 	if err != nil {
@@ -249,6 +250,7 @@ func TestPostgresSubmodel_WholeEntityMode_OffProducesSmeUpdated(t *testing.T) {
 		QueryURI:        conns.QueryURI,
 		SlotName:        "whole_entity_off_itest_slot",
 		PublicationName: "whole_entity_off_itest_pub",
+		IndexDir:        t.TempDir(),
 		// WholeEntityEvents intentionally left unset (false, the default).
 	})
 	if err != nil {

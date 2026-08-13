@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pglogrepl"
@@ -14,6 +14,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/identity"
 )
 
 const DefaultSlotName = "aas_stream_adapter_submodel"
@@ -71,8 +72,25 @@ type Adapter struct {
 	streamer    *cdc.WalStreamer
 	slotName    string
 	publication string
-	surrogate   *surrogateCache
 	log         *slog.Logger
+
+	// index is the adapter's own surrogate→identity mapping, seeded from a
+	// scan and maintained from the WAL (see applyIndex). It answers as of the
+	// transaction being processed, which is the whole reason it exists: a live
+	// query answers as of now, and now is a different database than the one the
+	// event was committed against.
+	//
+	// Nil only in unit tests that construct an Adapter directly; every path
+	// that reads it degrades to the live query rather than panicking.
+	index *identity.Store
+
+	// indexMisses counts identity lookups the index could not answer and that
+	// fell back to a live query. A miss is a symptom, not an operating mode —
+	// falling back silently would hide exactly the defect the index removes —
+	// so each one warns and Close reports the total. There is no metrics
+	// infrastructure in this repo; a counter with an accessor is the whole
+	// mechanism.
+	indexMisses atomic.Int64
 
 	// queryOwner, queryIdent, readElement and readFullSubmodel are the live DB
 	// lookups element resolution and event construction need; New wires them
@@ -89,28 +107,6 @@ type Adapter struct {
 	wholeEntity bool
 }
 
-type surrogateCache struct {
-	mu sync.RWMutex
-	m  map[string]string
-}
-
-func newSurrogateCache() *surrogateCache {
-	return &surrogateCache{m: make(map[string]string)}
-}
-
-func (c *surrogateCache) Set(surrogateID, submodelID string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.m[surrogateID] = submodelID
-}
-
-func (c *surrogateCache) Get(surrogateID string) (string, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	v, ok := c.m[surrogateID]
-	return v, ok
-}
-
 type Config struct {
 	URI             string
 	ReplURI         string
@@ -118,6 +114,14 @@ type Config struct {
 	SlotName        string
 	PublicationName string
 	Logger          *slog.Logger
+	// IndexDir is the directory the identity index file is created in.
+	// Required — the default belongs to configuration loading
+	// (config.DefaultIdentityIndexDir), not here, so a composition root that
+	// forgets it fails at startup instead of writing the index somewhere
+	// nobody mounted. The file itself is named after the replication slot, so
+	// several instances sharing a directory do not contend for bbolt's
+	// exclusive file lock.
+	IndexDir string
 	// WholeEntityEvents makes handleElementChanges emit whole-submodel
 	// SmUpdated events (one per distinct submodel touched by a transaction)
 	// instead of the default element-granular SmeCreated/SmeUpdated/
@@ -197,11 +201,22 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 		return nil, fmt.Errorf("postgres/submodel: %w", err)
 	}
 
+	// After CreateSlot, because the seed decision compares the index against
+	// the slot's restart position and a slot that does not exist yet has none.
+	index, err := openIndex(ctx, streamer, cfg.IndexDir, slotName, logger)
+	if err != nil {
+		// Slot and publication are left standing, exactly as Close leaves them:
+		// the slot is what retains WAL, and dropping it here would discard every
+		// change made while a restart fixes whatever went wrong with the index.
+		streamer.Close()
+		return nil, fmt.Errorf("postgres/submodel: %w", err)
+	}
+
 	a := &Adapter{
 		streamer:    streamer,
 		slotName:    slotName,
 		publication: pubName,
-		surrogate:   newSurrogateCache(),
+		index:       index,
 		log:         logger,
 		wholeEntity: cfg.WholeEntityEvents,
 	}
@@ -224,6 +239,9 @@ func (a *Adapter) Name() string { return SourceName }
 
 func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
 	startLSN := cdc.LSNFromCheckpoint(from)
+	if err := a.reconcileIndex(ctx, startLSN); err != nil {
+		return nil, err
+	}
 	ch := make(chan mirror.StreamItem)
 	go a.streamLoop(ctx, startLSN, ch)
 	return ch, nil
@@ -248,7 +266,28 @@ func (a *Adapter) streamLoop(ctx context.Context, startLSN pglogrepl.LSN, ch cha
 	}
 }
 
+// handleTransaction emits one source transaction's events and then advances the
+// identity index by that same transaction.
+//
+// The two steps are in this order and at this level on purpose. Emitting first
+// keeps the index answering as of the transaction being resolved, which is the
+// property the whole index exists for (see applyIndex). Doing it here rather
+// than inside the resolution rules them both out of being missed: the branch
+// below hands element-only transactions to handleElementChanges, so a hook
+// placed there would skip every transaction that writes the submodel row —
+// exactly the inserts and deletes that fill the submodel bucket.
+//
+// A failed index write aborts the stream, like a failed read-back does. The
+// commit then replays from the last durable checkpoint (at-least-once), which
+// is cheap; an index quietly drifting away from the log is not.
 func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
+	if err := a.emitTransaction(ctx, tg, ch, lastSent); err != nil {
+		return err
+	}
+	return a.applyIndex(tg)
+}
+
+func (a *Adapter) emitTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
 	// The values this commit wrote, taken from its own WAL tuples. The
 	// reconstruction below re-reads the changed rows to recover their
 	// structure, and that read happens when the adapter gets to the event —
@@ -315,7 +354,6 @@ func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan
 
 func (a *Adapter) handleInsert(ctx context.Context, c cdc.Change, ts time.Time, overlay walOverlay) event.Event {
 	smID := string(c.Columns["submodel_identifier"])
-	a.surrogate.Set(string(c.Columns["id"]), smID)
 
 	sm, err := readFullSubmodel(ctx, a.streamer.QueryPool(), smID, overlay)
 	if err != nil {
@@ -327,7 +365,6 @@ func (a *Adapter) handleInsert(ctx context.Context, c cdc.Change, ts time.Time, 
 
 func (a *Adapter) handleUpdate(ctx context.Context, c cdc.Change, ts time.Time, overlay walOverlay) event.Event {
 	smID := string(c.Columns["submodel_identifier"])
-	a.surrogate.Set(string(c.Columns["id"]), smID)
 
 	sm, err := readFullSubmodel(ctx, a.streamer.QueryPool(), smID, overlay)
 	if err != nil {
@@ -340,12 +377,15 @@ func (a *Adapter) handleUpdate(ctx context.Context, c cdc.Change, ts time.Time, 
 func (a *Adapter) handleDelete(c cdc.Change, ts time.Time) event.Event {
 	smID := string(c.Columns["submodel_identifier"])
 	if smID == "" {
-		// Fall back to the surrogate cache for backlog DELETEs generated
-		// under REPLICA IDENTITY default — the business id is not in the
-		// tuple and the row is gone, so no live query can help.
+		// A backlog DELETE generated under REPLICA IDENTITY default: the
+		// business id is not in the tuple and the row is gone, so no live query
+		// can help. The index still holds the mapping — it is advanced only
+		// after this transaction's events are emitted — and, unlike the
+		// process-local cache this used to consult, it survives a restart, so a
+		// delete from the backlog resolves on a cold process too.
 		surrogateID := string(c.Columns["id"])
 		var ok bool
-		smID, ok = a.surrogate.Get(surrogateID)
+		smID, ok = a.indexSubmodelIdentifier(surrogateID)
 		if !ok {
 			a.log.Warn("postgres/submodel: delete with unresolvable surrogate, emitting empty id",
 				"surrogate_id", surrogateID)
@@ -491,15 +531,9 @@ func (a *Adapter) resolveTouchedRoots(ctx context.Context, tg cdc.TxGroup) []res
 			directRootType[id] = c.Type
 		}
 		if surrogate := string(c.Columns["submodel_id"]); surrogate != "" {
-			rootID := string(c.Columns["root_sme_id"])
-			if rootID == "" {
-				// NULL root_sme_id: the element is its own root. BaSyx Go
-				// reads it the same way (COALESCE(root_sme_id, id)).
-				rootID = id
-			}
 			rowInfo[id] = smeRowInfo{
 				submodelSurrogate: surrogate,
-				rootID:            rootID,
+				rootID:            rootOfSMETuple(id, c.Columns["root_sme_id"]),
 				idShortPath:       string(c.Columns["idshort_path"]),
 			}
 		}
@@ -535,24 +569,38 @@ func (a *Adapter) resolveTouchedRoots(ctx context.Context, tg cdc.TxGroup) []res
 		// The commit carries the root's own submodel_element tuple whenever the
 		// root row itself was written (always for a delete — that is what
 		// classified it as Delete — and usually for an insert). Its
-		// idshort_path column is then authoritative. For a detail-table-only
-		// change the tuple is absent and the path stays empty here;
-		// handleElementChange falls back to the read-back element's idShort.
+		// idshort_path column is then authoritative: it is what the log itself
+		// recorded for this transaction.
+		//
+		// For a detail-table-only change — the value-only PATCH, and so the
+		// common case — the tuple is absent and the index supplies the path as
+		// of this commit. Only if the index cannot answer does the path stay
+		// empty and handleElementChange fall back to the read-back element's
+		// idShort, which is a live read and therefore wrong after a rename.
+		path := rowInfo[rootID].idShortPath
+		if path == "" {
+			path = a.indexElementPath(rootID)
+		}
 		result = append(result, resolvedElement{
 			rootID: rootID, smID: smID, typ: typ,
-			idShortPath: rowInfo[rootID].idShortPath,
+			idShortPath: path,
 		})
 	}
 	return result
 }
 
 // resolveSMEOwner resolves a changed submodel_element.id to its owning
-// submodel's business identifier and its root element's id. If the commit
-// itself carries the element's submodel_element tuple (rowInfo), only the
-// surrogate→identifier lookup remains; otherwise one live query resolves the
-// element — its row still exists in every such case (a detail-table-only
-// change never deletes the submodel_element row; if it did, the row's own
-// delete tuple would be in rowInfo).
+// submodel's business identifier and its root element's id.
+//
+// Three sources, in decreasing order of authority. If the commit itself carries
+// the element's submodel_element tuple (rowInfo), that is the log speaking about
+// its own transaction and nothing can be more current. Otherwise — the
+// detail-table-only change, so the value-only PATCH and thus the common case —
+// the identity index answers as of this commit, because it has not yet been
+// advanced past it. Only a miss reaches the live query, which answers as of now
+// and is the defect the index exists to remove; it is kept because dropping the
+// change would be worse, and it is counted and logged so it cannot pass as
+// normal.
 func (a *Adapter) resolveSMEOwner(ctx context.Context, rowInfo map[string]smeRowInfo, c cdc.Change, smeID string) (smID, rootID string, ok bool) {
 	if info, has := rowInfo[smeID]; has {
 		smID, ok := a.submodelIdentifier(ctx, info.submodelSurrogate)
@@ -570,6 +618,11 @@ func (a *Adapter) resolveSMEOwner(ctx context.Context, rowInfo map[string]smeRow
 		return "", "", false
 	}
 
+	if smID, rootID, ok := a.indexSMEOwner(smeID); ok {
+		return smID, rootID, true
+	}
+	a.noteIndexMiss("element owner", "sme_id", smeID, "table", c.Table, "change_type", string(c.Type))
+
 	smID, rootID, err := a.queryOwner(ctx, smeID)
 	if err != nil {
 		a.log.Warn("postgres/submodel: failed to resolve element owner", "sme_id", smeID, "error", err)
@@ -579,20 +632,21 @@ func (a *Adapter) resolveSMEOwner(ctx context.Context, rowInfo map[string]smeRow
 }
 
 // submodelIdentifier resolves a submodel surrogate id to the business
-// identifier, via the surrogate cache with a live-query fallback. The
-// submodel row always still exists here: a commit that deletes it touches the
+// identifier from the index, with a live query as the last resort. The submodel
+// row always still exists on this path: a commit that deletes it touches the
 // submodel table and takes the root branch, never element resolution.
 func (a *Adapter) submodelIdentifier(ctx context.Context, surrogateID string) (string, bool) {
-	if smID, ok := a.surrogate.Get(surrogateID); ok {
+	if smID, ok := a.indexSubmodelIdentifier(surrogateID); ok {
 		return smID, true
 	}
+	a.noteIndexMiss("submodel identifier", "surrogate_id", surrogateID)
+
 	smID, err := a.queryIdent(ctx, surrogateID)
 	if err != nil {
 		a.log.Warn("postgres/submodel: failed to resolve submodel surrogate",
 			"surrogate_id", surrogateID, "error", err)
 		return "", false
 	}
-	a.surrogate.Set(surrogateID, smID)
 	return smID, true
 }
 
@@ -709,5 +763,12 @@ func (a *Adapter) Close() error {
 	// would release that WAL and lose any changes made while the adapter was
 	// down. Both are reused on the next start (see CreateSlot/CreatePublication).
 	a.streamer.Close()
-	return nil
+	if a.index == nil {
+		return nil
+	}
+	// Reported once at shutdown rather than only per occurrence: a run that
+	// never missed says so, and one that did says how often without the
+	// operator having to count warnings.
+	a.log.Info("postgres/submodel: identity index closing", "index_misses", a.indexMisses.Load())
+	return a.index.Close()
 }

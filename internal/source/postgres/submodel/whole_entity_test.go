@@ -130,7 +130,7 @@ func TestHandleElementChanges_DefaultMode_DetailChangeEmitsSmeUpdated(t *testing
 // which is the core behavior this task exists to fix.
 func TestHandleElementChanges_WholeEntityMode_MultipleRootsSameSubmodel_OneEvent(t *testing.T) {
 	a := newWholeEntityTestAdapter(t)
-	a.surrogate.Set("100", "https://example.com/sm/1")
+	putSubmodel(t, a, 100, "https://example.com/sm/1")
 	callCount := 0
 	sm := aastypes.NewSubmodel("https://example.com/sm/1")
 	a.readFullSubmodel = func(_ context.Context, smID string, _ walOverlay) (aastypes.ISubmodel, error) {
@@ -187,7 +187,7 @@ func TestHandleElementChanges_WholeEntityMode_MultipleRootsSameSubmodel_OneEvent
 // the submodel present, so the post-change tree is the correct event.
 func TestHandleElementChanges_WholeEntityMode_DeleteRootEmitsSmUpdated(t *testing.T) {
 	a := newWholeEntityTestAdapter(t)
-	a.surrogate.Set("100", "https://example.com/sm/1")
+	putSubmodel(t, a, 100, "https://example.com/sm/1")
 	sm := aastypes.NewSubmodel("https://example.com/sm/1")
 	a.readFullSubmodel = func(_ context.Context, smID string, _ walOverlay) (aastypes.ISubmodel, error) {
 		return sm, nil
@@ -233,8 +233,8 @@ func TestHandleElementChanges_WholeEntityMode_DeleteRootEmitsSmUpdated(t *testin
 // checkpoint.
 func TestHandleElementChanges_WholeEntityMode_MultipleSubmodels_OnePerSubmodel(t *testing.T) {
 	a := newWholeEntityTestAdapter(t)
-	a.surrogate.Set("100", "https://example.com/sm/1")
-	a.surrogate.Set("200", "https://example.com/sm/2")
+	putSubmodel(t, a, 100, "https://example.com/sm/1")
+	putSubmodel(t, a, 200, "https://example.com/sm/2")
 	sm1 := aastypes.NewSubmodel("https://example.com/sm/1")
 	sm2 := aastypes.NewSubmodel("https://example.com/sm/2")
 	var gotSmIDs []string
@@ -308,7 +308,7 @@ func TestHandleElementChanges_WholeEntityMode_MultipleSubmodels_OnePerSubmodel(t
 // the commit replays on restart (at-least-once).
 func TestHandleElementChanges_WholeEntityMode_ReadFailureReturnsError(t *testing.T) {
 	a := newWholeEntityTestAdapter(t)
-	a.surrogate.Set("100", "https://example.com/sm/1")
+	putSubmodel(t, a, 100, "https://example.com/sm/1")
 	a.readFullSubmodel = func(context.Context, string, walOverlay) (aastypes.ISubmodel, error) {
 		return nil, errors.New("db unavailable")
 	}

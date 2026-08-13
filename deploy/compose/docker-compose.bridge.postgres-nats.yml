@@ -19,7 +19,12 @@
 # mongo bridge overlay's bucket (aas-stream-bridge-checkpoints) or the
 # postgres adapter overlay's shared bucket (aas-stream-adapter-checkpoints).
 # The index maintainer checkpoint is file-based and persisted in the
-# bridge-data-postgres volume.
+# bridge-data-postgres volume, as is the identity index each of the two
+# PostgreSQL submodel sources keeps (IDENTITY_INDEX_DIR=/data in the image).
+# Both files fit in that one volume because each is named after its own
+# replication slot — see the slot section below; bbolt locks its file
+# exclusively, so a shared name would leave the second source unable to start.
+# Losing the volume costs a full repository scan per source on the next start.
 #
 # Replication slots: this overlay is deployable alongside the postgres
 # adapter overlay (see above), so the bridge's pipeline source cannot use

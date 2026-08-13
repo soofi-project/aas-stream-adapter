@@ -87,6 +87,12 @@ const (
 	PreImagesOff PreImages = "off"
 )
 
+// DefaultIdentityIndexDir is where the PostgreSQL submodel source keeps its
+// identity index when IDENTITY_INDEX_DIR is unset. Relative on purpose: a local
+// run writes beside the binary, while the container image sets the variable to
+// the writable /data volume.
+const DefaultIdentityIndexDir = "data"
+
 // Config is the fully resolved adapter configuration. It is produced by Load
 // and consumed by the composition root.
 type Config struct {
@@ -131,6 +137,21 @@ type SourceConfig struct {
 	// asserts on its collection (SOURCE_MONGO_PRE_IMAGES). Defaults to PreImagesOn.
 	// Ignored by the PostgreSQL source, which has no equivalent mechanism.
 	PreImages PreImages
+	// IdentityIndexDir is the directory holding the PostgreSQL submodel
+	// source's identity index (IDENTITY_INDEX_DIR). Defaults to "data"; the
+	// container image pins it to /data, the same writable location the
+	// bridge's index checkpoint uses.
+	//
+	// A directory, not a file: the file name is derived from the replication
+	// slot, because bbolt locks its file exclusively and the adapter, the
+	// bridge pipeline and the bridge's index maintainer are separate instances
+	// with distinct slots. Sharing one file across them would make all but the
+	// first fail to start after the lock timeout.
+	//
+	// Ignored by the MongoDB source, whose pre-images carry the element's path
+	// in the change event itself, and by the PostgreSQL AAS and
+	// ConceptDescription sources, which have no surrogate keys to resolve.
+	IdentityIndexDir string
 }
 
 // SinkConfig configures the message-broker sink.
@@ -167,6 +188,8 @@ func Load() (*Config, error) {
 			Database:   trimmed("SOURCE_DATABASE"),
 			Collection: trimmed("SOURCE_COLLECTION"),
 			PreImages:  PreImages(enumDefault("SOURCE_MONGO_PRE_IMAGES", string(PreImagesOn))),
+
+			IdentityIndexDir: trimmedDefault("IDENTITY_INDEX_DIR", DefaultIdentityIndexDir),
 		},
 		Sink: SinkConfig{
 			Type:  SinkType(enum("SINK_TYPE")),
@@ -303,6 +326,17 @@ func parseLogLevel(s string) (slog.Level, error) {
 // collection names, broker topics).
 func trimmed(key string) string {
 	return strings.TrimSpace(os.Getenv(key))
+}
+
+// trimmedDefault is trimmed but falls back to def when the env var is unset or
+// blank. Used for path-like settings whose in-binary default is relative (so a
+// local run writes beside the binary) and whose container default is absolute
+// (so it lands on the mounted volume) — see the Dockerfile.
+func trimmedDefault(key, def string) string {
+	if v := trimmed(key); v != "" {
+		return v
+	}
+	return def
 }
 
 // enum returns the env var normalized for case-insensitive enum matching:

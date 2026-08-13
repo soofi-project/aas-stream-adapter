@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,17 +17,26 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/identity"
 )
 
-// newTestAdapter builds an Adapter whose live-query seams fail the test when
-// hit — tests that expect a lookup override them explicitly, everything else
-// is thereby proven to resolve from the WAL tuples alone.
+// newTestAdapter builds an Adapter with a real, empty identity index and with
+// live-query seams that fail the test when hit — tests that expect a query
+// override them explicitly, everything else is thereby proven to resolve from
+// the WAL tuples and the index alone.
 func newTestAdapter(t *testing.T) *Adapter {
 	t.Helper()
+	return newTestAdapterWithIndex(t, newTestIndex(t))
+}
+
+// newTestAdapterWithIndex is newTestAdapter over a caller-supplied index, so a
+// test can hand the same store to two adapters and simulate a restart.
+func newTestAdapterWithIndex(t *testing.T, index *identity.Store) *Adapter {
+	t.Helper()
 	return &Adapter{
-		streamer:  &cdc.WalStreamer{},
-		surrogate: newSurrogateCache(),
-		log:       slog.Default(),
+		streamer: &cdc.WalStreamer{},
+		index:    index,
+		log:      slog.Default(),
 		queryOwner: func(context.Context, string) (string, string, error) {
 			t.Error("unexpected queryOwner call")
 			return "", "", errors.New("unexpected queryOwner call")
@@ -46,6 +56,45 @@ func newTestAdapter(t *testing.T) *Adapter {
 	}
 }
 
+// newTestIndex opens an empty identity index in a temp directory.
+func newTestIndex(t *testing.T) *identity.Store {
+	t.Helper()
+	store, err := identity.Open(filepath.Join(t.TempDir(), "identity.db"), identity.Options{})
+	if err != nil {
+		t.Fatalf("open identity index: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	return store
+}
+
+// putSubmodel records a surrogate→identifier mapping in the index, standing in
+// for the applyIndex call an earlier transaction would have made.
+func putSubmodel(t *testing.T, a *Adapter, surrogate int64, identifier string) {
+	t.Helper()
+	if err := a.index.Apply(func(w *identity.Writer) error {
+		return w.PutSubmodel(surrogate, identifier)
+	}); err != nil {
+		t.Fatalf("seed submodel %d in index: %v", surrogate, err)
+	}
+}
+
+// putElement records an element's owner and, for a root, its path — again as an
+// earlier transaction's applyIndex would have.
+func putElement(t *testing.T, a *Adapter, id, submodelSurrogate, rootID int64, path string) {
+	t.Helper()
+	if err := a.index.Apply(func(w *identity.Writer) error {
+		if err := w.PutElement(id, identity.Element{SubmodelSurrogate: submodelSurrogate, RootID: rootID}); err != nil {
+			return err
+		}
+		if id != rootID {
+			return nil
+		}
+		return w.PutElementPath(id, path)
+	}); err != nil {
+		t.Fatalf("seed element %d in index: %v", id, err)
+	}
+}
+
 func change(table string, typ cdc.ChangeType, cols map[string]string) cdc.Change {
 	c := cdc.Change{Table: table, Type: typ, Columns: make(map[string][]byte)}
 	for k, v := range cols {
@@ -54,10 +103,66 @@ func change(table string, typ cdc.ChangeType, cols map[string]string) cdc.Change
 	return c
 }
 
-// A value-only PATCH on a Property touches only property_element; the owning
-// element must be resolved with one live query (the row still exists).
-func TestResolveTouchedRoots_PropertyUpdateResolvesLive(t *testing.T) {
+// A value-only PATCH on a Property touches only property_element, so the commit
+// carries no address at all: no idShort path, no submodel identifier. This is
+// the case the identity index exists for, and it must resolve owner AND path
+// from the index without touching the database — newTestAdapter's query seams
+// fail the test if it does.
+func TestResolveTouchedRoots_ValueOnlyPatchResolvesFromIndex(t *testing.T) {
 	a := newTestAdapter(t)
+	putSubmodel(t, a, 100, "https://example.com/sm/1")
+	putElement(t, a, 42, 100, 42, "temperature")
+
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("property_element", cdc.Update, map[string]string{"id": "42", "value_num": "23"}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 1 {
+		t.Fatalf("got %d resolved elements, want 1", len(got))
+	}
+	if got[0].rootID != "42" || got[0].smID != "https://example.com/sm/1" || got[0].typ != cdc.Update {
+		t.Errorf("got %+v", got[0])
+	}
+	if got[0].idShortPath != "temperature" {
+		t.Errorf("idShortPath = %q, want %q from the index", got[0].idShortPath, "temperature")
+	}
+	if n := a.IndexMisses(); n != 0 {
+		t.Errorf("IndexMisses = %d, want 0 — the index answered both lookups", n)
+	}
+}
+
+// A nested element resolves to its root, and the path the event carries is the
+// root's — the index stores paths for roots only for exactly that reason.
+func TestResolveTouchedRoots_ValueOnlyPatchOnChildResolvesRootPath(t *testing.T) {
+	a := newTestAdapter(t)
+	putSubmodel(t, a, 100, "https://example.com/sm/1")
+	putElement(t, a, 1, 100, 1, "coll")   // the root
+	putElement(t, a, 2, 100, 1, "coll.a") // a child; its path is not stored
+
+	tg := cdc.TxGroup{Changes: []cdc.Change{
+		change("property_element", cdc.Update, map[string]string{"id": "2"}),
+	}}
+
+	got := a.resolveTouchedRoots(context.Background(), tg)
+	if len(got) != 1 {
+		t.Fatalf("got %d resolved elements, want 1", len(got))
+	}
+	if got[0].rootID != "1" {
+		t.Errorf("rootID = %q, want 1 (the collection root)", got[0].rootID)
+	}
+	if got[0].idShortPath != "coll" {
+		t.Errorf("idShortPath = %q, want the root's path %q", got[0].idShortPath, "coll")
+	}
+}
+
+// An index miss must not pass as normal: the live query still resolves the
+// element (dropping the change would be worse), but it answers as of now rather
+// than as of the commit, so the fallback warns and is counted.
+func TestResolveTouchedRoots_IndexMissFallsBackToQueryLoudly(t *testing.T) {
+	var logged bytes.Buffer
+	a := newTestAdapter(t)
+	a.log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	a.queryOwner = func(_ context.Context, smeID string) (string, string, error) {
 		if smeID != "42" {
 			t.Errorf("queryOwner called with smeID %q, want 42", smeID)
@@ -73,8 +178,18 @@ func TestResolveTouchedRoots_PropertyUpdateResolvesLive(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("got %d resolved elements, want 1", len(got))
 	}
-	if got[0].rootID != "42" || got[0].smID != "https://example.com/sm/1" || got[0].typ != cdc.Update {
+	if got[0].rootID != "42" || got[0].smID != "https://example.com/sm/1" {
 		t.Errorf("got %+v", got[0])
+	}
+	// The index is empty here, so BOTH lookups miss: the element owner (which
+	// falls back to queryOwner) and the idShort path (which falls back to the
+	// read-back idShort). Each miss is counted — that is the point of the
+	// counter, and it is how a path miss stops passing as normal.
+	if n := a.IndexMisses(); n != 2 {
+		t.Errorf("IndexMisses = %d, want 2 (owner + path)", n)
+	}
+	if !strings.Contains(logged.String(), "identity index miss") {
+		t.Errorf("no warning logged for the index miss; got: %s", logged.String())
 	}
 }
 
@@ -82,7 +197,7 @@ func TestResolveTouchedRoots_PropertyUpdateResolvesLive(t *testing.T) {
 // submodel surrogate→identifier lookup remains (served from the cache here).
 func TestResolveTouchedRoots_NewRootElementInsert(t *testing.T) {
 	a := newTestAdapter(t)
-	a.surrogate.Set("100", "https://example.com/sm/1")
+	putSubmodel(t, a, 100, "https://example.com/sm/1")
 
 	tg := cdc.TxGroup{Changes: []cdc.Change{
 		change("submodel_element", cdc.Insert, map[string]string{
@@ -102,9 +217,12 @@ func TestResolveTouchedRoots_NewRootElementInsert(t *testing.T) {
 	}
 }
 
-// A cold surrogate cache is served by one identifier query — the submodel row
-// still exists for every element-only change.
-func TestResolveTouchedRoots_ColdSurrogateCacheQueriesIdentifier(t *testing.T) {
+// A submodel surrogate the index cannot resolve falls back to one identifier
+// query — the submodel row still exists for every element-only change. The
+// query result is deliberately NOT written back into the index: the index is
+// maintained from the log, and caching a live answer in it would reintroduce
+// "as of now" into the very structure built to avoid it.
+func TestResolveTouchedRoots_UnknownSurrogateQueriesIdentifier(t *testing.T) {
 	a := newTestAdapter(t)
 	a.queryIdent = func(_ context.Context, surrogateID string) (string, error) {
 		if surrogateID != "100" {
@@ -126,8 +244,11 @@ func TestResolveTouchedRoots_ColdSurrogateCacheQueriesIdentifier(t *testing.T) {
 	if got[0].smID != "https://example.com/sm/1" {
 		t.Errorf("smID = %q, want queried identifier", got[0].smID)
 	}
-	if _, ok := a.surrogate.Get("100"); !ok {
-		t.Error("identifier not cached after live lookup")
+	if n := a.IndexMisses(); n != 1 {
+		t.Errorf("IndexMisses = %d, want 1 (the identifier lookup fell back to a query)", n)
+	}
+	if _, found, _ := a.index.SubmodelIdentifier(100); found {
+		t.Error("the query result was written back into the index; it must only be maintained from the log")
 	}
 }
 
@@ -135,7 +256,7 @@ func TestResolveTouchedRoots_ColdSurrogateCacheQueriesIdentifier(t *testing.T) {
 // idshort_path come from the tuple, no cache warmed by earlier events needed.
 func TestResolveTouchedRoots_RootElementDeleteFromFullTuple(t *testing.T) {
 	a := newTestAdapter(t)
-	a.surrogate.Set("100", "https://example.com/sm/1")
+	putSubmodel(t, a, 100, "https://example.com/sm/1")
 
 	tg := cdc.TxGroup{Changes: []cdc.Change{
 		change("submodel_element", cdc.Delete, map[string]string{
@@ -161,7 +282,7 @@ func TestResolveTouchedRoots_RootElementDeleteFromFullTuple(t *testing.T) {
 // mirroring BaSyx Go's COALESCE(root_sme_id, id).
 func TestResolveTouchedRoots_NullRootSmeIDIsOwnRoot(t *testing.T) {
 	a := newTestAdapter(t)
-	a.surrogate.Set("100", "https://example.com/sm/1")
+	putSubmodel(t, a, 100, "https://example.com/sm/1")
 
 	tg := cdc.TxGroup{Changes: []cdc.Change{
 		change("submodel_element", cdc.Insert, map[string]string{
@@ -195,7 +316,7 @@ func TestResolveTouchedRoots_DeleteWithoutOwnerColumnsUnresolvable(t *testing.T)
 
 func TestResolveTouchedRoots_CollectionCreateDedupesToOneEvent(t *testing.T) {
 	a := newTestAdapter(t)
-	a.surrogate.Set("100", "https://example.com/sm/1")
+	putSubmodel(t, a, 100, "https://example.com/sm/1")
 
 	// Collection (id=1, root of itself) with two children (id=2, id=3), all
 	// sharing root_sme_id=1, as BaSyx Go would write them in one transaction.
@@ -252,7 +373,7 @@ func TestResolveTouchedRoots_ChildUpdateResolvesToRootNotChild(t *testing.T) {
 // Insert, no live query.
 func TestResolveTouchedRoots_SubmodelElementUpdateUsesTupleOwner(t *testing.T) {
 	a := newTestAdapter(t)
-	a.surrogate.Set("100", "https://example.com/sm/1")
+	putSubmodel(t, a, 100, "https://example.com/sm/1")
 
 	tg := cdc.TxGroup{Changes: []cdc.Change{
 		change("submodel_element", cdc.Update, map[string]string{
@@ -471,7 +592,7 @@ func TestHandleTransaction_SubmodelTableChange_SkipsElementResolution(t *testing
 // (at-least-once).
 func TestHandleElementChanges_OnlyLastItemCarriesCommitLSN(t *testing.T) {
 	a := newTestAdapter(t)
-	a.surrogate.Set("100", "https://example.com/sm/1")
+	putSubmodel(t, a, 100, "https://example.com/sm/1")
 
 	// Two distinct roots deleted in one commit (delete events need no DB
 	// read-back). Reachable via e.g. PATCH /submodels/{id}/$value touching
@@ -692,12 +813,12 @@ func TestHandleElementChange_EmptyPathIsWarnedNotDropped(t *testing.T) {
 // authoritative to prefer.
 func TestResolveTouchedRoots_CarriesIDShortPathForUpdates(t *testing.T) {
 	a := newTestAdapter(t)
-	a.surrogate.Set("s1", "https://example.com/sm/1")
+	putSubmodel(t, a, 1, "https://example.com/sm/1")
 
 	roots := a.resolveTouchedRoots(context.Background(), cdc.TxGroup{
 		Changes: []cdc.Change{
 			change("submodel_element", cdc.Update, map[string]string{
-				"id": "10", "submodel_id": "s1", "idshort_path": "Container",
+				"id": "10", "submodel_id": "1", "idshort_path": "Container",
 			}),
 		},
 	})
@@ -762,7 +883,7 @@ func TestHandleElementChange_DeleteBuildsSmeDeletedWithPath(t *testing.T) {
 // the event permanently.
 func TestHandleElementChanges_ReadFailureAbortsAndReplays(t *testing.T) {
 	a := newTestAdapter(t)
-	a.surrogate.Set("100", "https://example.com/sm/1")
+	putSubmodel(t, a, 100, "https://example.com/sm/1")
 	a.readElement = func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
 		return nil, errors.New("db unavailable")
 	}
