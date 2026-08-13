@@ -103,9 +103,22 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 		return nil, fmt.Errorf("mongo/conceptdescription: ping: %w", err)
 	}
 
+	coll := client.Database(cfg.DatabaseName).Collection(cfg.CollectionName)
+	// A bounded mitigation, not a version check: MongoDB carries no BaSyx
+	// schema marker at all, so the most that can be asserted is that a real
+	// stored document still decodes through the mapping. See
+	// cdc.VerifyDocumentShape.
+	if err := cdc.VerifyDocumentShape(ctx, coll, logger, func(doc bson.Raw) error {
+		_, err := decodeConceptDescription(doc)
+		return err
+	}); err != nil {
+		_ = client.Disconnect(ctx)
+		return nil, fmt.Errorf("mongo/conceptdescription: %w", err)
+	}
+
 	return &Adapter{
 		client: client,
-		coll:   client.Database(cfg.DatabaseName).Collection(cfg.CollectionName),
+		coll:   coll,
 		log:    logger,
 	}, nil
 }

@@ -77,6 +77,14 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 		return nil, fmt.Errorf("postgres/conceptdescription: %w", err)
 	}
 
+	// Before anything is created in the database: the mapping below decodes
+	// BaSyx Go's normalised tables directly, and a schema it was not verified
+	// against fails silently rather than loudly. See cdc.VerifySchemaVersion.
+	if err := streamer.VerifySchemaVersion(ctx); err != nil {
+		streamer.Close()
+		return nil, fmt.Errorf("postgres/conceptdescription: %w", err)
+	}
+
 	if err := streamer.CreatePublication(ctx); err != nil {
 		streamer.Close()
 		return nil, fmt.Errorf("postgres/conceptdescription: %w", err)
