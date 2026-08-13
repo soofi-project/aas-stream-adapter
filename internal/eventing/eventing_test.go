@@ -3,6 +3,8 @@ package eventing_test
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -157,5 +159,37 @@ func TestRunReturnsNilWhenStreamEnds(t *testing.T) {
 	src := &scriptedSource{items: []mirror.StreamItem{item("AAS_CREATED")}}
 	if err := eventing.Run(context.Background(), src, &fakePublisher{}, nil); err != nil {
 		t.Errorf("Run returned %v, want nil on clean stream end", err)
+	}
+}
+
+// confirmingSource is a scriptedSource that also implements
+// mirror.CheckpointConfirmer.
+type confirmingSource struct {
+	scriptedSource
+	confirmed []string
+}
+
+func (s *confirmingSource) ConfirmCheckpoint(cp mirror.Checkpoint) {
+	s.confirmed = append(s.confirmed, string(cp))
+}
+
+var _ mirror.CheckpointConfirmer = (*confirmingSource)(nil)
+
+// Fire-and-forget has no durable position, but a source that gates state on the
+// confirmation still has to hear it — including for an event this loop dropped,
+// since a drop is as final here as a publish. Staying silent would leave such a
+// source holding that state, and its log, indefinitely.
+func TestRunConfirmsEveryItemIncludingDroppedOnes(t *testing.T) {
+	src := &confirmingSource{scriptedSource: scriptedSource{items: []mirror.StreamItem{
+		{Event: stubEvent{changeType: "SM_CREATED"}, Checkpoint: mirror.Checkpoint("cp-1")},
+		{Event: stubEvent{changeType: "SM_UPDATED"}, Checkpoint: mirror.Checkpoint("cp-2")},
+	}}}
+	pub := &fakePublisher{failOn: map[string]bool{"SM_UPDATED": true}}
+
+	if err := eventing.Run(context.Background(), src, pub, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(src.confirmed) != 2 || src.confirmed[0] != "cp-1" || src.confirmed[1] != "cp-2" {
+		t.Errorf("confirmed = %v, want [cp-1 cp-2]", src.confirmed)
 	}
 }

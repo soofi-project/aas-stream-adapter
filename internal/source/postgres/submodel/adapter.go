@@ -91,10 +91,17 @@ type Adapter struct {
 	pending pendingIndex
 
 	// flushErr latches the first failure to write staged transactions to the
-	// index. ConfirmCheckpoint cannot report an error to the pipeline, so the
-	// stream is terminated from the next transaction instead — a replay is
-	// cheap, an index quietly drifting away from the log is not.
-	flushErr atomic.Pointer[error]
+	// index, and stopStream ends the WAL stream when that happens.
+	//
+	// ConfirmCheckpoint cannot report an error to the pipeline, and letting the
+	// next transaction carry it out is not enough: the realistic failures (a
+	// full disk, a bbolt error) are persistent, and on an idle stream there is
+	// no next transaction. The process would look healthy while flushing
+	// nothing, acknowledging nothing to Postgres and accumulating WAL, so the
+	// stream is cancelled outright — a replay is cheap, an index quietly
+	// drifting away from the log is not.
+	flushErr   atomic.Pointer[error]
+	stopStream atomic.Pointer[context.CancelFunc]
 
 	// indexMisses counts identity lookups the index could not answer and that
 	// fell back to a live query. A miss is a symptom, not an operating mode —
@@ -259,8 +266,15 @@ func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mir
 	if err := a.reconcileIndex(ctx, startLSN); err != nil {
 		return nil, err
 	}
+	// The derived context is what a failed index write cancels; the caller's own
+	// cancellation still propagates through it.
+	streamCtx, cancel := context.WithCancel(ctx)
+	a.stopStream.Store(&cancel)
 	ch := make(chan mirror.StreamItem)
-	go a.streamLoop(ctx, startLSN, ch)
+	go func() {
+		defer cancel()
+		a.streamLoop(streamCtx, startLSN, ch)
+	}()
 	return ch, nil
 }
 
@@ -298,7 +312,8 @@ func (a *Adapter) streamLoop(ctx context.Context, startLSN pglogrepl.LSN, ch cha
 // commit then replays from the last durable checkpoint (at-least-once), which
 // is cheap; an index quietly drifting away from the log is not. The write now
 // happens on the confirmation path, which cannot return an error, so a failure
-// there is latched and surfaced here at the next transaction.
+// there cancels the stream context and is latched — checked here so a
+// transaction already in flight when that happened does not slip through.
 func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
 	if err := a.flushFailure(); err != nil {
 		return err
@@ -326,6 +341,9 @@ func (a *Adapter) ConfirmCheckpoint(cp mirror.Checkpoint) {
 		a.log.Error("postgres/submodel: identity index write failed, terminating the stream",
 			"lsn", lsn, "error", err)
 		a.flushErr.CompareAndSwap(nil, &err)
+		if cancel := a.stopStream.Load(); cancel != nil {
+			(*cancel)()
+		}
 		return
 	}
 	a.streamer.ConfirmLSN(lsn)
