@@ -1,0 +1,173 @@
+package ordering
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+// LatencyConstants are the run parameters the result JSONs do not carry but
+// that no figure below is interpretable without. They come from the caller
+// because they are properties of the stack, not of the measurement.
+type LatencyConstants struct {
+	// Dataset describes the seeded repository, e.g. "synthetic, 40000 shells,
+	// p50 8.8 kB per submodel".
+	Dataset string
+	// SubmodelBytes is the target document size the dataset was generated at.
+	// It is the axis Stage 2 varies and must be stated even when there is only
+	// one value, or a later size sweep cannot be compared against this run.
+	SubmodelBytes string
+	// ContainerLimits, BasyxJava, BasyxGo and AdapterCommit pin the software
+	// and the resources the numbers were produced under.
+	ContainerLimits string
+	BasyxJava       string
+	BasyxGo         string
+	AdapterCommit   string
+	// Notes is free text appended verbatim.
+	Notes string
+}
+
+// RenderLatencyReport renders the commit-to-broker latency report from the
+// curated result JSONs.
+//
+// It is deliberately blunt about what the number is not. The measured quantity
+// is broker arrival minus arrival at an independent log reader, which
+// under-reports the true commit-to-broker interval by that reader's own delay;
+// and the two arms do not have the same ack semantics on MQTT. A report that
+// printed the percentiles without both caveats would be quoted without them.
+func RenderLatencyReport(results []Result, c LatencyConstants) string {
+	var sb strings.Builder
+
+	sb.WriteString("# Commit-to-broker event latency\n\n")
+	sb.WriteString("**Generated — do not hand-edit.** Rendered by ")
+	sb.WriteString("`ordering.RenderLatencyReport` via `TestRenderLatencyReport`.\n\n")
+
+	sb.WriteString("## What is measured\n\n")
+	sb.WriteString("The write-path evaluation measures what the adapter *costs BaSyx*. This measures ")
+	sb.WriteString("what the adapter itself *takes*: the interval between a commit landing in the ")
+	sb.WriteString("database log and the corresponding event reaching the broker. Taking publication ")
+	sb.WriteString("off the request path is only worth having if what replaces it arrives in time, ")
+	sb.WriteString("and that is the question the defect counters do not answer.\n\n")
+
+	sb.WriteString("Concretely: **broker arrival minus arrival at a minimal independent reader of the ")
+	sb.WriteString("database log**, both stamped with `time.Now()` in the harness process. Both readers ")
+	sb.WriteString("live in that one process, so the difference is free of clock skew by construction. ")
+	sb.WriteString("The database's own commit timestamp is *not* subtracted from a broker-side one: ")
+	sb.WriteString("those are two foreign clocks and nothing reconciles them.\n\n")
+
+	sb.WriteString("### Three limits, stated up front\n\n")
+	sb.WriteString("1. **It under-reports.** The ground-truth reader has its own delay between the ")
+	sb.WriteString("commit and its receipt of the log record, and that delay is subtracted out of every ")
+	sb.WriteString("sample. `Reader lag` bounds it — the gap between host receipt and the database's own ")
+	sb.WriteString("commit instant — but that gap also contains the host-to-database clock offset and ")
+	sb.WriteString("cannot be separated from it, so it is a bound and not a correction.\n")
+	sb.WriteString("2. **Negative samples are real, not noise.** BaSyx' repository features publish ")
+	sb.WriteString("inside the request, so an event can reach the broker before the commit is readable ")
+	sb.WriteString("from the log at all. Samples are kept signed; clamping at zero would erase exactly ")
+	sb.WriteString("the in-request publisher's head start, which is a finding and not an artefact.\n")
+	sb.WriteString("3. **Ack semantics differ by transport.** MQTT runs are pinned to QoS 0 to match ")
+	sb.WriteString("what BaSyx Java publishes at, and QoS 0 returns on handoff rather than on ack. ")
+	sb.WriteString("A Kafka figure and an MQTT figure are therefore not the same quantity, and the ")
+	sb.WriteString("comparison to draw is between arms within a transport, never across transports.\n\n")
+
+	sb.WriteString("### What is not measured\n\n")
+	sb.WriteString("The adapter's internal spans — log read, event built, publish acked — are not ")
+	sb.WriteString("decomposed. The adapter carries no metrics, tracing or timing facility, so there is ")
+	sb.WriteString("no in-flight timestamp to read. The figure here is end to end.\n\n")
+
+	sb.WriteString(renderLatencyConstants(c))
+
+	aggs := AggregateLatency(results)
+	if len(aggs) == 0 {
+		sb.WriteString("_No runs recorded yet._\n")
+		return sb.String()
+	}
+	for _, agg := range aggs {
+		sb.WriteString(renderLatencyAggregate(agg))
+	}
+	if c.Notes != "" {
+		sb.WriteString("## Notes\n\n")
+		sb.WriteString(c.Notes)
+		sb.WriteString("\n")
+	}
+	return sb.String()
+}
+
+func renderLatencyConstants(c LatencyConstants) string {
+	var sb strings.Builder
+	sb.WriteString("## Run constants\n\n")
+	sb.WriteString("| Constant | Value |\n|---|---|\n")
+	for _, row := range [][2]string{
+		{"Dataset", c.Dataset},
+		{"Submodel size", c.SubmodelBytes},
+		{"Container limits", c.ContainerLimits},
+		{"BaSyx Java", c.BasyxJava},
+		{"BaSyx Go", c.BasyxGo},
+		{"Adapter commit", c.AdapterCommit},
+	} {
+		value := row[1]
+		if value == "" {
+			// Named rather than dropped: a missing constant is a gap in the
+			// record, and a table that simply omitted the row would read as if
+			// the constant did not apply.
+			value = "_not recorded_"
+		}
+		fmt.Fprintf(&sb, "| %s | %s |\n", row[0], value)
+	}
+	sb.WriteString("\n")
+	return sb.String()
+}
+
+func renderLatencyAggregate(agg LatencyAggregate) string {
+	var sb strings.Builder
+	backend := agg.Backend
+	if backend == "" {
+		backend = BackendMongo
+	}
+	fmt.Fprintf(&sb, "## %s (%s, %s)\n\n", agg.Config, backend, agg.Transport)
+	fmt.Fprintf(&sb, "%d repeat(s); median with min–max range across them.\n\n", agg.Repeats)
+
+	if !agg.GateClean {
+		sb.WriteString("> **The sanity gate failed in at least one repeat.** With a single session ")
+		sb.WriteString("there is no race to lose, so a non-zero defect counter there means the harness ")
+		sb.WriteString("is measuring itself. Every latency below is void until that is settled.\n\n")
+	}
+	if backend == BackendPostgres {
+		sb.WriteString("One arm only: BaSyx Go ships no in-request publisher to compare against. ")
+		sb.WriteString("The adapter is measured against the ground truth alone.\n\n")
+	}
+
+	sb.WriteString("| N | Arm | k | Samples | p50 | p95 | p99 | Negative | Unmatched | Reader lag p50 |\n")
+	sb.WriteString("|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|\n")
+	for _, cell := range agg.Cells {
+		fmt.Fprintf(&sb, "| %d | %s | %d | %d | %s | %s | %s | %d | %d | %s |\n",
+			cell.Concurrency, cell.Arm, cell.Repeats, cell.Samples,
+			renderSpread(cell.P50), renderSpread(cell.P95), renderSpread(cell.P99),
+			cell.Negative, cell.Unmatched, renderLagSpread(cell))
+	}
+	sb.WriteString("\n")
+	return sb.String()
+}
+
+// renderSpread prints the median, with the range only when there is more than
+// one repeat. A zero-width range printed beside a single measurement would
+// suggest a dispersion nobody measured.
+func renderSpread(s Spread) string {
+	if s.Min == s.Max {
+		return ms(s.Median)
+	}
+	return fmt.Sprintf("%s (%s–%s)", ms(s.Median), msBare(s.Min), msBare(s.Max))
+}
+
+func renderLagSpread(cell LatencyCell) string {
+	if cell.ReaderLagSamples == 0 {
+		return "n/a"
+	}
+	return renderSpread(cell.ReaderLagP50)
+}
+
+// msBare renders a duration in milliseconds without the unit, for the inside of
+// a range where the unit is already on the median.
+func msBare(d time.Duration) string {
+	return fmt.Sprintf("%.1f", float64(d)/float64(time.Millisecond))
+}

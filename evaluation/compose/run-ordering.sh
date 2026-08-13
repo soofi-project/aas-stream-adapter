@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+# Run one ordering/latency arm end to end.
+#
+# The sibling of run-arm.sh, for the second evaluation on the same overlays.
+# Same protocol, same reasons — the two steps that are not optional and easy to
+# get wrong by hand are identical:
+#
+#   * the adapter must start AFTER the data is in place, or the restore floods
+#     the change stream / WAL before the measurement begins;
+#   * the measured run must be REPEATED, or a single sweep cannot separate a
+#     real effect from run-to-run noise. The write-path evaluation found
+#     single-run p95/p99 deltas that turned out to be noise; there is no reason
+#     the latency tails would behave better.
+#
+# One difference from run-arm.sh, and it is deliberate: there is no discarded
+# warm-up run. The write-path arms need one because they measure the JVM's
+# client-observed latency, which is a factor 2.3 off on a cold process. What is
+# measured here is the publish path of a warm stack, and the harness runs a
+# single-session sanity gate before every sweep anyway — that gate is the first
+# load the stack sees and is not scored into the sweep. Set WARMUP=1 to run a
+# full discarded sweep first if an arm turns out to need it.
+#
+# Usage:
+#   run-ordering.sh <arm> [submodel-id]
+#
+#   <arm>          mongo-kafka-c2a | mongo-kafka-c2b | mongo-mqtt-c2b
+#                  postgres-kafka
+#   [submodel-id]  the probe submodel. Mandatory at dataset scale: discovery
+#                  pages GET /submodels, which BaSyx Java cannot serve over a
+#                  large repository. May also be given as ORDERING_SUBMODEL_ID.
+#
+# Sequence: down -v, bring the arm up without the adapter, restore the seed
+# snapshot, start the adapter, then measure REPEATS runs.
+#
+# Environment:
+#   REPEATS         measured runs per arm (default 5)
+#   SNAPSHOT_NAME   snapshot to restore (default "synthetic")
+#   SEED_DIR        host folder mounted as the AASX seed (default: an empty dir)
+#   WARMUP          set to 1 to run one discarded sweep first
+#   ORDERING_OUT    where the measured repeats go. Default is a fresh
+#                   ordering/results/<arm>_<UTC timestamp>/ per invocation: the
+#                   aggregator groups on the run label alone, so a leftover file
+#                   from an earlier run of the same arm would otherwise join
+#                   this run's median and turn two unrelated stacks into a
+#                   "dispersion".
+#   Everything else is passed through to the harness — see README.md.
+
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+compose_dir="${repo_root}/evaluation/compose"
+
+die() { echo "run-ordering: $*" >&2; exit 1; }
+step() { echo "### $arm: $*" >&2; }
+
+# env_value reads KEY from deploy/compose/.env, stripping the inline comments
+# that file uses.
+env_value() {
+  local line
+  line="$(grep -E "^$1=" "${repo_root}/deploy/compose/.env" | head -n1)" || true
+  [[ -n "$line" ]] || die "$1 not set in deploy/compose/.env"
+  line="${line#*=}"; line="${line%%#*}"
+  line="${line#"${line%%[![:space:]]*}"}"
+  printf '%s' "${line%"${line##*[![:space:]]}"}"
+}
+
+arm="${1:-}"
+submodel_id="${2:-${ORDERING_SUBMODEL_ID:-}}"
+[[ -n "$arm" ]] || die "usage: run-ordering.sh <arm> [submodel-id]"
+
+SEED_DIR="${SEED_DIR:-${TMPDIR:-/tmp}/ordering-empty-seed}"
+mkdir -p "$SEED_DIR"
+SNAPSHOT_NAME="${SNAPSHOT_NAME:-synthetic}"
+
+REPEATS="${REPEATS:-5}"
+[[ "$REPEATS" =~ ^0*[1-9][0-9]*$ ]] || die "REPEATS must be a positive integer, got '$REPEATS'"
+
+run_id="$(date -u +%Y%m%dT%H%M%SZ)"
+
+base=(-f deploy/compose/docker-compose.yml)
+limits=(-f evaluation/compose/docker-compose.writepath.limits.yml)
+preimg=(-f evaluation/compose/docker-compose.writepath.preimage-retention.yml)
+dataset=(-f evaluation/compose/docker-compose.writepath.dataset.yml)
+mongo_adapter=(-f evaluation/compose/docker-compose.writepath.mongo-adapter.yml)
+
+case "$arm" in
+  mongo-kafka-c2a|mongo-kafka-c2b|mongo-mqtt-c2b)
+    backend=mongo
+    url="${ORDERING_BASYX_URL:-http://localhost:8081}"
+    services=(mongo aas-environment kafka mongo-preimage-retention)
+    # Pre-images on (c2b) or off (c2a). The toggle is on the adapter's MongoDB
+    # source, so it changes what the CDC arm has to do per event and is exactly
+    # the knob a latency figure should be split on.
+    case "$arm" in
+      *-c2a) preimage_file=-f\ evaluation/compose/docker-compose.writepath.mongo-c2a.yml ;;
+      *-c2b) preimage_file=-f\ evaluation/compose/docker-compose.writepath.mongo-c2b.yml ;;
+    esac
+    case "$arm" in
+      mongo-kafka-*)
+        transport=kafka
+        profiles=(--profile aas-java-mongo --profile kafka)
+        adapter_base=(-f deploy/compose/docker-compose.adapter.mongo-kafka.yml)
+        ordering_file=(-f evaluation/compose/docker-compose.ordering.kafka.yml)
+        ;;
+      mongo-mqtt-*)
+        transport=mqtt
+        profiles=(--profile aas-java-mongo --profile mqtt)
+        adapter_base=(-f deploy/compose/docker-compose.adapter.mongo-mqtt.yml)
+        ordering_file=(-f evaluation/compose/docker-compose.ordering.mqtt.yml)
+        services=(mongo aas-environment mqtt mongo-preimage-retention)
+        ;;
+    esac
+    # shellcheck disable=SC2206  # word splitting on preimage_file is intended
+    files=("${base[@]}" "${adapter_base[@]}" "${limits[@]}" "${preimg[@]}"
+           "${mongo_adapter[@]}" ${preimage_file} "${ordering_file[@]}" "${dataset[@]}")
+    ;;
+  postgres-kafka)
+    backend=postgres
+    transport=kafka
+    # BaSyx Go publishes 8082 on host port 8091, not 8081.
+    url="${ORDERING_BASYX_URL:-http://localhost:8091}"
+    profiles=(--profile aas-go-postgres --profile kafka)
+    services=(postgresql aas-environment-go kafka)
+    files=("${base[@]}" "${limits[@]}"
+           -f evaluation/compose/docker-compose.writepath.postgres-c2.yml
+           -f evaluation/compose/docker-compose.ordering.postgres.yml "${dataset[@]}")
+    ;;
+  *) die "unknown arm '$arm'" ;;
+esac
+
+cd "$repo_root"
+export ADAPTER_IMAGE_VERSION="${ADAPTER_IMAGE_VERSION:-$(git rev-parse --short HEAD)}"
+export WRITEPATH_DATASET_DIR="$SEED_DIR"
+
+compose() { MSYS_NO_PATHCONV=1 docker compose "${files[@]}" --env-file deploy/compose/.env "${profiles[@]}" "$@"; }
+
+step "down -v (mandatory between arms: stale broker topics, leftover pre-image flags, retained checkpoints)"
+compose down -v --remove-orphans >/dev/null 2>&1 || true
+
+step "up without the adapter"
+compose up -d "${services[@]}" >/dev/null
+
+step "waiting for the API at $url"
+until curl -sf -o /dev/null "${url}/shells?limit=1" 2>/dev/null; do sleep 5; done
+
+step "restoring the '$SNAPSHOT_NAME' snapshot"
+"${compose_dir}/seed-snapshot.sh" restore "$backend" "$SNAPSHOT_NAME"
+
+step "starting the adapter (only now — after the data is in place)"
+compose up -d --build "${services[@]}" adapter-submodel >/dev/null
+sleep 15
+
+cd "${repo_root}/evaluation"
+common=(
+  ORDERING_BASYX_URL="$url"
+  ORDERING_TRANSPORT="$transport"
+  ORDERING_CONCURRENCY="${ORDERING_CONCURRENCY:-1,10}"
+  ORDERING_OPS="${ORDERING_OPS:-500}"
+  ORDERING_GATE_OPS="${ORDERING_GATE_OPS:-100}"
+  ORDERING_SETTLE="${ORDERING_SETTLE:-15s}"
+)
+[[ -n "$submodel_id" ]] && common+=(ORDERING_SUBMODEL_ID="$submodel_id")
+
+case "$backend" in
+  mongo)
+    common+=(ORDERING_MONGODB_URI="${ORDERING_MONGODB_URI:-mongodb://$(env_value MONGODB_ROOT_USER):$(env_value MONGODB_ROOT_PASSWORD)@localhost:27017/$(env_value MONGODB_DATABASE)?authSource=admin&directConnection=true}")
+    ;;
+  postgres)
+    # Both DSNs or neither: the harness derives the backend from them, and one
+    # alone is rejected rather than silently falling back to a MongoDB change
+    # stream against a database nothing writes to.
+    pg="postgres://$(env_value POSTGRES_USER):$(env_value POSTGRES_PASSWORD)@localhost:5432/$(env_value POSTGRES_DB)?sslmode=disable"
+    common+=(
+      ORDERING_PG_QUERY_URI="${ORDERING_PG_QUERY_URI:-$pg}"
+      ORDERING_PG_REPL_URI="${ORDERING_PG_REPL_URI:-${pg}&replication=database}"
+    )
+    ;;
+esac
+
+if [[ "${WARMUP:-0}" == "1" ]]; then
+  step "discarded warmup run (NOT a measurement)"
+  env "${common[@]}" ORDERING_CONFIG="${arm}-warmup" \
+    ORDERING_OUT="${TMPDIR:-/tmp}/ordering-warmup-results" \
+    go test ./ordering/ -tags=integration -run TestOrderingRun -timeout 0 >/dev/null
+fi
+
+run_out="${ORDERING_OUT:-${repo_root}/evaluation/ordering/results/${arm}_${run_id}}"
+mkdir -p "$run_out"
+
+for ((i = 1; i <= REPEATS; i++)); do
+  step "measured run ${i}/${REPEATS}"
+  # As in run-arm.sh: `|| true` covers the grep so a non-matching repeat does
+  # not trip pipefail, and running the pipeline as an `if` condition lets a
+  # failed repeat reach the die below with a usable message instead of aborting
+  # silently — while still stopping the arm rather than quietly lowering k.
+  if ! env "${common[@]}" ORDERING_CONFIG="$arm" ORDERING_OUT="$run_out" \
+    go test ./ordering/ -tags=integration -run TestOrderingRun -v -timeout 0 \
+    | { grep -E "N=|gate|latency|result written|FAIL|^ok" || true; }; then
+    die "repeat ${i}/${REPEATS} of ${arm} failed; the ${arm} results so far are in ${run_out} and are NOT a complete set"
+  fi
+done
+
+step "done — ${REPEATS} measured run(s) in ${run_out}"

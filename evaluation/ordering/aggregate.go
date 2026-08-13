@@ -1,0 +1,180 @@
+package ordering
+
+import (
+	"maps"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Spread is one statistic over the k repeats of a configuration: the median is
+// the reported value, Min and Max bound the run-to-run dispersion.
+//
+// A single sweep cannot separate a real effect from run-to-run noise — the
+// write-path evaluation found single-run p95/p99 deltas that turned out to be
+// noise — so the latency figures are reported the same way: median of k with the
+// range beside it, never a lone number. For k = 1 all three are the one
+// measurement and the renderer omits the range rather than printing a
+// zero-width one.
+type Spread struct {
+	Median time.Duration
+	Min    time.Duration
+	Max    time.Duration
+}
+
+// spread folds a set of per-repeat values into a median and a range.
+func spread(values []time.Duration) Spread {
+	if len(values) == 0 {
+		return Spread{}
+	}
+	sorted := slices.Clone(values)
+	slices.Sort(sorted)
+	mid := len(sorted) / 2
+	median := sorted[mid]
+	if len(sorted)%2 == 0 {
+		// Repeats are meant to be odd (k = 3 or 5), so this only applies when a
+		// repeat was lost.
+		median = (sorted[mid-1] + sorted[mid]) / 2
+	}
+	return Spread{Median: median, Min: sorted[0], Max: sorted[len(sorted)-1]}
+}
+
+// LatencyCell is one (concurrency, arm) cell over every repeat of one
+// configuration.
+type LatencyCell struct {
+	Concurrency int
+	Arm         Arm
+	// Repeats is how many result files contributed. It is per cell rather than
+	// per configuration so that a hand-assembled results directory covering
+	// different concurrency sets cannot report a k its rows do not support.
+	Repeats int
+	// Samples, Negative and Unmatched are summed across repeats, not
+	// medianed: they are counts of events, and a median would hide a single
+	// repeat in which half the arm's events went missing.
+	Samples   int
+	Negative  int
+	Unmatched int
+	P50       Spread
+	P95       Spread
+	P99       Spread
+	// ReaderLagP50 is the bound on the under-report, spread over the repeats.
+	// It belongs to the ground truth rather than the arm, so both arms of a
+	// cell carry the same one.
+	ReaderLagP50 Spread
+	// ReaderLagSamples is summed across repeats. Zero means no log record
+	// carried a database-side instant and the bound is unavailable — not that
+	// the lag is zero.
+	ReaderLagSamples int
+}
+
+// LatencyAggregate is every repeat of one configuration label, folded together.
+type LatencyAggregate struct {
+	Config    string
+	Backend   Backend
+	Transport Transport
+	Repeats   int
+	// GateClean is false if the single-session sanity gate of *any* repeat
+	// reported a defect. It is carried here because it decides whether the
+	// latency figures may be read at all: a harness that cannot get concurrency
+	// 1 right is timing its own faults.
+	GateClean bool
+	Cells     []LatencyCell
+}
+
+// AggregateLatency groups results by configuration label and folds each label's
+// repeats into one aggregate, sorted by label, then concurrency, then arm.
+//
+// Only the sweep cells are aggregated. The sanity gate is not a measurement —
+// it is the precondition for reading one — so it contributes its verdict and
+// not its numbers.
+func AggregateLatency(results []Result) []LatencyAggregate {
+	byLabel := map[string][]Result{}
+	for _, r := range results {
+		byLabel[r.Config] = append(byLabel[r.Config], r)
+	}
+	labels := slices.Sorted(maps.Keys(byLabel))
+
+	aggs := make([]LatencyAggregate, 0, len(labels))
+	for _, label := range labels {
+		aggs = append(aggs, aggregateLatencyLabel(label, byLabel[label]))
+	}
+	return aggs
+}
+
+// cellKey identifies a cell across repeats. Concurrency alone would merge the
+// two arms of a MongoDB run into one distribution.
+type cellKey struct {
+	concurrency int
+	arm         Arm
+}
+
+func aggregateLatencyLabel(label string, runs []Result) LatencyAggregate {
+	agg := LatencyAggregate{Config: label, Repeats: len(runs), GateClean: true}
+
+	var order []cellKey
+	byCell := map[cellKey][]ArmResult{}
+	lagByCell := map[cellKey][]ReaderLag{}
+	for _, r := range runs {
+		if agg.Backend == "" {
+			agg.Backend = r.Backend
+		}
+		if agg.Transport == "" {
+			agg.Transport = r.Transport
+		}
+		for _, arm := range r.Gate.Arms {
+			if !arm.Defects.Clean() {
+				agg.GateClean = false
+			}
+		}
+		for _, c := range r.Cells {
+			for _, arm := range c.Arms {
+				key := cellKey{concurrency: c.Concurrency, arm: arm.Arm}
+				if _, seen := byCell[key]; !seen {
+					order = append(order, key)
+				}
+				byCell[key] = append(byCell[key], arm)
+				lagByCell[key] = append(lagByCell[key], c.ReaderLag)
+			}
+		}
+	}
+	slices.SortFunc(order, func(a, b cellKey) int {
+		if a.concurrency != b.concurrency {
+			return a.concurrency - b.concurrency
+		}
+		return strings.Compare(string(a.arm), string(b.arm))
+	})
+
+	for _, key := range order {
+		agg.Cells = append(agg.Cells, aggregateLatencyCell(key, byCell[key], lagByCell[key]))
+	}
+	return agg
+}
+
+func aggregateLatencyCell(key cellKey, arms []ArmResult, lags []ReaderLag) LatencyCell {
+	out := LatencyCell{Concurrency: key.concurrency, Arm: key.arm, Repeats: len(arms)}
+	p50s := make([]time.Duration, 0, len(arms))
+	p95s := make([]time.Duration, 0, len(arms))
+	p99s := make([]time.Duration, 0, len(arms))
+	for _, a := range arms {
+		out.Samples += a.Latency.Samples
+		out.Negative += a.Latency.Negative
+		out.Unmatched += a.Latency.Unmatched
+		p50s = append(p50s, a.Latency.P50)
+		p95s = append(p95s, a.Latency.P95)
+		p99s = append(p99s, a.Latency.P99)
+	}
+	out.P50, out.P95, out.P99 = spread(p50s), spread(p95s), spread(p99s)
+
+	// A repeat whose log records carried no database instant contributes no
+	// lag sample. Folding its zero in would report a tighter bound than the
+	// data supports, so it is left out of the spread entirely.
+	lagP50s := make([]time.Duration, 0, len(lags))
+	for _, l := range lags {
+		out.ReaderLagSamples += l.Samples
+		if l.Samples > 0 {
+			lagP50s = append(lagP50s, l.P50)
+		}
+	}
+	out.ReaderLagP50 = spread(lagP50s)
+	return out
+}

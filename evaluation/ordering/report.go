@@ -111,8 +111,10 @@ func WriteResult(dir string, r Result) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("ordering: create results dir: %w", err)
 	}
-	name := fmt.Sprintf("%s_%s.json", r.Config, r.Timestamp.UTC().Format("20060102T150405Z"))
-	path := filepath.Join(dir, name)
+	path, err := freeResultPath(dir, r.Config, r.Timestamp)
+	if err != nil {
+		return "", err
+	}
 	data, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return "", fmt.Errorf("ordering: marshal result: %w", err)
@@ -121,6 +123,29 @@ func WriteResult(dir string, r Result) (string, error) {
 		return "", fmt.Errorf("ordering: write result: %w", err)
 	}
 	return path, nil
+}
+
+// freeResultPath returns a path under dir that no result file occupies yet.
+//
+// The name is second-resolution, and repeats of one configuration run back to
+// back: two that land in the same second would otherwise silently overwrite
+// each other, leaving a "5 repeats" run reporting a median over 4. The suffix
+// only appears on an actual collision, so the common name stays readable.
+func freeResultPath(dir, config string, ts time.Time) (string, error) {
+	stamp := ts.UTC().Format("20060102T150405Z")
+	for n := 0; n < 1000; n++ {
+		name := fmt.Sprintf("%s_%s.json", config, stamp)
+		if n > 0 {
+			name = fmt.Sprintf("%s_%s_%d.json", config, stamp, n)
+		}
+		path := filepath.Join(dir, name)
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return path, nil
+		} else if err != nil {
+			return "", fmt.Errorf("ordering: check result path %s: %w", path, err)
+		}
+	}
+	return "", fmt.Errorf("ordering: no free result name for %s at %s after 1000 tries", config, stamp)
 }
 
 // LoadResults reads every *.json in dir as a Result. A file that does not
