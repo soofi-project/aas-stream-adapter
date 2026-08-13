@@ -66,16 +66,20 @@ type SeedResult struct {
 //
 // # Why the position is written last
 //
-// SetPosition runs in the final transaction only. A crash mid-seed then leaves
-// entries behind but no position, so NeedsSeed reports "no index" and the next
-// start scans over them — correct, because last-writer-wins makes the leftovers
-// harmless. A position written early would claim a completeness the index does
-// not have, and every element the scan had not yet reached would answer
-// "unknown" while the index insisted it was current.
+// Any position a previous run left is cleared before the first entry is
+// touched, and the new one is written in the final transaction only. A crash at
+// any point in between therefore leaves entries behind but no position, so
+// NeedsSeed reports "no index" and the next start scans over them — correct,
+// because last-writer-wins makes the leftovers harmless. A position standing
+// over a half-finished index would claim a completeness it does not have, and
+// every element the scan had not yet reached would answer "unknown" while the
+// index insisted it was current.
 //
 // The store should be opened with Options{NoSync: true} for the seed: a crash
 // mid-seed means re-seeding regardless, so an fsync per batch buys nothing.
-// Seed ends with Store.Sync, which flushes what NoSync deferred.
+// Seed calls Store.Sync twice — once after the entries and once after the
+// position — because NoSync writes the pages but does not flush them, and the
+// position must not be able to reach the disk ahead of what it vouches for.
 func Seed(ctx context.Context, pool *pgxpool.Pool, store *Store, cfg SeedConfig) (SeedResult, error) {
 	if pool == nil {
 		return SeedResult{}, errors.New("identity: seed needs a connection pool")
@@ -92,10 +96,10 @@ func Seed(ctx context.Context, pool *pgxpool.Pool, store *Store, cfg SeedConfig)
 	if cfg.BatchSize <= 0 {
 		cfg.BatchSize = DefaultSeedBatchSize
 	}
-	log := cfg.Logger
-	if log == nil {
-		log = slog.Default()
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
 	}
+	log := cfg.Logger
 
 	started := time.Now()
 
@@ -104,6 +108,15 @@ func Seed(ctx context.Context, pool *pgxpool.Pool, store *Store, cfg SeedConfig)
 		return SeedResult{}, fmt.Errorf("identity: anchor seed at current WAL position: %w", err)
 	}
 	log.Info("identity: seeding index from a full scan", "anchor_lsn", result.LSN, "index", store.Path())
+
+	// Drop any position a previous run left, before the first entry is
+	// overwritten. Without this the "crash mid-seed leaves no position" rule
+	// would hold on a first seed only: a re-seed that died halfway would leave
+	// the old position standing over half-rewritten entries, and the next start
+	// would resume from it instead of scanning again.
+	if err := store.Apply(func(w *Writer) error { return w.ClearPosition() }); err != nil {
+		return SeedResult{}, fmt.Errorf("identity: clear previous seed position: %w", err)
+	}
 
 	submodels, err := seedSubmodels(ctx, pool, store, cfg)
 	if err != nil {
@@ -117,6 +130,17 @@ func Seed(ctx context.Context, pool *pgxpool.Pool, store *Store, cfg SeedConfig)
 	}
 	result.Elements, result.Paths = elements, paths
 
+	// Every entry reaches the disk before the position that vouches for them.
+	// NoSync leaves the pages written but unflushed, and the order in which the
+	// operating system flushes them is its own business — so writing the
+	// position first and syncing once afterwards would allow a crash to land
+	// the position while entries were still in the page cache. That is the
+	// exact state this ordering exists to make impossible: an index claiming
+	// completeness it does not have.
+	if err := store.Sync(); err != nil {
+		return SeedResult{}, fmt.Errorf("identity: flush seeded entries: %w", err)
+	}
+
 	// The final transaction, and the only one that writes the position. It is
 	// deliberately separate rather than folded into the last batch: an empty
 	// table has no last batch, and a table whose size is an exact multiple of
@@ -126,12 +150,8 @@ func Seed(ctx context.Context, pool *pgxpool.Pool, store *Store, cfg SeedConfig)
 	}); err != nil {
 		return SeedResult{}, fmt.Errorf("identity: record seed position: %w", err)
 	}
-
-	// bbolt's Close does not flush what NoSync skipped, so without this a crash
-	// right after the seed would lose batches the seed reported as written —
-	// and the position, once written, says they are there.
 	if err := store.Sync(); err != nil {
-		return SeedResult{}, fmt.Errorf("identity: flush seeded index: %w", err)
+		return SeedResult{}, fmt.Errorf("identity: flush seed position: %w", err)
 	}
 
 	result.Duration = time.Since(started)
@@ -221,10 +241,12 @@ func seedElements(ctx context.Context, pool *pgxpool.Pool, store *Store, cfg See
 	}
 
 	var (
-		cursor   int64
-		elements int64
-		paths    int64
+		cursor       int64
+		elements     int64
+		paths        int64
+		nextProgress int64
 	)
+	log := cfg.Logger
 	for {
 		rows, err := pool.Query(ctx, query, cursor, cfg.BatchSize)
 		if err != nil {
@@ -249,8 +271,10 @@ func seedElements(ctx context.Context, pool *pgxpool.Pool, store *Store, cfg See
 			break
 		}
 
+		var batchPaths int64
 		if err := store.Apply(func(w *Writer) error {
 			w.FillPercent(SequentialFillPercent)
+			batchPaths = 0
 			for _, r := range batch {
 				if err := w.PutElement(r.id, Element{SubmodelSurrogate: r.submodelID, RootID: r.rootID}); err != nil {
 					return err
@@ -259,7 +283,7 @@ func seedElements(ctx context.Context, pool *pgxpool.Pool, store *Store, cfg See
 					if err := w.PutElementPath(r.id, r.idShortPath); err != nil {
 						return err
 					}
-					paths++
+					batchPaths++
 				}
 			}
 			return nil
@@ -268,7 +292,16 @@ func seedElements(ctx context.Context, pool *pgxpool.Pool, store *Store, cfg See
 		}
 
 		elements += int64(len(batch))
+		paths += batchPaths
 		cursor = batch[len(batch)-1].id
+
+		// A full scan runs for minutes; without this it is indistinguishable
+		// from a hang, and the one thing an operator watching a cold start needs
+		// is evidence that it is moving.
+		if elements/progressEvery != nextProgress {
+			nextProgress = elements / progressEvery
+			log.Info("identity: seeding", "elements", elements, "paths", paths, "last_id", cursor)
+		}
 
 		if len(batch) < cfg.BatchSize {
 			break
@@ -276,6 +309,9 @@ func seedElements(ctx context.Context, pool *pgxpool.Pool, store *Store, cfg See
 	}
 	return elements, paths, nil
 }
+
+// progressEvery is how many element rows pass between progress log lines.
+const progressEvery = 1_000_000
 
 // SeedReason says why a seed is needed. The empty value means no seed.
 type SeedReason string
@@ -327,14 +363,18 @@ func NeedsSeed(store *Store, slotRestartLSN pglogrepl.LSN) (bool, SeedReason, er
 // SlotRestartLSN reports the position a replication slot can still be resumed
 // from — the oldest WAL the server keeps for it.
 //
-// Zero is returned, without an error, both when the slot does not exist yet
-// (nothing has been reserved, so nothing can be behind it) and when
-// restart_lsn is NULL (a slot that has reserved no WAL). Either way the
-// comparison in NeedsSeed cannot fire, which is right: the reason to re-seed in
-// those cases, if there is one, is the index's own state.
-func SlotRestartLSN(ctx context.Context, pool *pgxpool.Pool, slotName string) (pglogrepl.LSN, error) {
+// The boolean is false when there is no such position: the slot does not exist,
+// or it exists with restart_lsn NULL because it has reserved no WAL yet. That
+// is not the same as a restart position of zero, and the caller must not pass
+// it to NeedsSeed as one. An absent slot is the *strongest* reason to re-seed,
+// not a neutral one: the streamer will create a fresh slot reserving WAL from
+// now, so everything committed between the index's position and now is in no
+// log the adapter will ever read. A caller in that situation should compare the
+// index against the position its new slot starts at, not against zero — zero
+// would report the gap as an uninterrupted stream.
+func SlotRestartLSN(ctx context.Context, pool *pgxpool.Pool, slotName string) (pglogrepl.LSN, bool, error) {
 	if pool == nil {
-		return 0, errors.New("identity: SlotRestartLSN needs a connection pool")
+		return 0, false, errors.New("identity: SlotRestartLSN needs a connection pool")
 	}
 	var raw *string
 	err := pool.QueryRow(ctx,
@@ -342,17 +382,17 @@ func SlotRestartLSN(ctx context.Context, pool *pgxpool.Pool, slotName string) (p
 		slotName,
 	).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("identity: read restart_lsn of slot %q: %w", slotName, err)
+		return 0, false, fmt.Errorf("identity: read restart_lsn of slot %q: %w", slotName, err)
 	}
 	if raw == nil {
-		return 0, nil
+		return 0, false, nil
 	}
 	lsn, err := pglogrepl.ParseLSN(*raw)
 	if err != nil {
-		return 0, fmt.Errorf("identity: parse restart_lsn %q of slot %q: %w", *raw, slotName, err)
+		return 0, false, fmt.Errorf("identity: parse restart_lsn %q of slot %q: %w", *raw, slotName, err)
 	}
-	return lsn, nil
+	return lsn, true, nil
 }

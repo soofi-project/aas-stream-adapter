@@ -103,9 +103,13 @@ func TestNeedsSeedRejectsANilStore(t *testing.T) {
 	}
 }
 
-// A NoSync store defers its writes, and Close does not flush them. The seed
-// therefore has to Sync explicitly, and this is the call it relies on.
-func TestSyncFlushesANoSyncStore(t *testing.T) {
+// Sync has to work on a NoSync store, which is the only kind the seed opens.
+//
+// This asserts that it succeeds and that the data is readable afterwards; it
+// does not — and in-process cannot — prove the fsync reached the platter, since
+// NoSync still writes every page and only skips the flush. Durability under
+// power loss is argued in Seed's comments, not measured here.
+func TestSyncSucceedsOnANoSyncStore(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "identity.db")
 	s, err := Open(path, Options{NoSync: true})
 	if err != nil {
@@ -133,6 +137,37 @@ func TestSyncFlushesANoSyncStore(t *testing.T) {
 	}
 }
 
+// ClearPosition is what keeps "a crashed seed leaves no position" true for a
+// re-seed as well as a first seed. It must remove the position and leave the
+// entries, which are harmless: the next seed overwrites them.
+func TestClearPositionLeavesEntriesAndDropsThePosition(t *testing.T) {
+	s, _ := openTestStore(t)
+
+	if err := s.Apply(func(w *Writer) error {
+		if err := w.PutElement(42, Element{SubmodelSurrogate: 7, RootID: 40}); err != nil {
+			return err
+		}
+		return w.SetPosition(0x1000)
+	}); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if err := s.Apply(func(w *Writer) error { return w.ClearPosition() }); err != nil {
+		t.Fatalf("ClearPosition: %v", err)
+	}
+
+	if _, ok, err := s.Position(); ok || err != nil {
+		t.Errorf("Position() = _, %v, %v after ClearPosition; want not found", ok, err)
+	}
+	if _, ok, _ := s.Element(42); !ok {
+		t.Error("ClearPosition removed an entry; it must only remove the position")
+	}
+	// And the index now reads as one that needs seeding, which is the point.
+	seed, reason, err := NeedsSeed(s, 0)
+	if err != nil || !seed || reason != SeedNoIndex {
+		t.Errorf("NeedsSeed after ClearPosition = %v, %q, %v; want true, %q", seed, reason, err, SeedNoIndex)
+	}
+}
+
 func TestSeedRejectsMissingArguments(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openTestStore(t)
@@ -153,7 +188,7 @@ func TestSeedRejectsMissingArguments(t *testing.T) {
 }
 
 func TestSlotRestartLSNRejectsANilPool(t *testing.T) {
-	if _, err := SlotRestartLSN(context.Background(), nil, "slot"); err == nil {
+	if _, _, err := SlotRestartLSN(context.Background(), nil, "slot"); err == nil {
 		t.Error("SlotRestartLSN(nil pool) succeeded; want an error")
 	}
 }

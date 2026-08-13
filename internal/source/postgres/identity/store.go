@@ -317,6 +317,14 @@ func (w *Writer) SetPosition(pos uint64) error {
 	return w.tx.Bucket(bucketMeta).Put(keyPosition, buf[:])
 }
 
+// ClearPosition removes the recorded position, leaving the index in the state a
+// fresh one is in: entries may be present, but nothing vouches for them being
+// complete. The seed clears it before rewriting, so that a crash during a
+// re-seed is as recoverable as one during a first seed.
+func (w *Writer) ClearPosition() error {
+	return w.tx.Bucket(bucketMeta).Delete(keyPosition)
+}
+
 // FillPercent biases page splits for an append-heavy load. The cold-start seed
 // writes keys in ascending order, where bbolt's default of splitting at 50%
 // leaves every page half empty; 90% roughly halves the resulting file. It has
