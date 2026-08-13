@@ -35,11 +35,11 @@ func newTestAdapter(t *testing.T) *Adapter {
 			t.Error("unexpected queryIdent call")
 			return "", errors.New("unexpected queryIdent call")
 		},
-		readElement: func(context.Context, string) (aastypes.ISubmodelElement, error) {
+		readElement: func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
 			t.Error("unexpected readElement call")
 			return nil, errors.New("unexpected readElement call")
 		},
-		readFullSubmodel: func(context.Context, string) (aastypes.ISubmodel, error) {
+		readFullSubmodel: func(context.Context, string, walOverlay) (aastypes.ISubmodel, error) {
 			t.Error("unexpected readFullSubmodel call")
 			return nil, errors.New("unexpected readFullSubmodel call")
 		},
@@ -491,7 +491,7 @@ func TestHandleElementChanges_OnlyLastItemCarriesCommitLSN(t *testing.T) {
 	ch := make(chan mirror.StreamItem, 2)
 	lastSent := pglogrepl.LSN(500) // checkpoint of the previous commit
 
-	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent); err != nil {
+	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent, newWalOverlay(tg.Changes)); err != nil {
 		t.Fatalf("handleElementChanges returned error: %v", err)
 	}
 	close(ch)
@@ -533,7 +533,7 @@ func TestHandleElementChange_InsertBuildsSmeCreated(t *testing.T) {
 	idShort := "temperature"
 	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
 	prop.SetIDShort(&idShort)
-	a.readElement = func(_ context.Context, rootID string) (aastypes.ISubmodelElement, error) {
+	a.readElement = func(_ context.Context, rootID string, _ walOverlay) (aastypes.ISubmodelElement, error) {
 		if rootID != "10" {
 			t.Errorf("readElement called with rootID %q, want 10", rootID)
 		}
@@ -542,7 +542,7 @@ func TestHandleElementChange_InsertBuildsSmeCreated(t *testing.T) {
 
 	ev, err := a.handleElementChange(context.Background(), resolvedElement{
 		rootID: "10", smID: "https://example.com/sm/1", typ: cdc.Insert,
-	}, time.Time{})
+	}, time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -567,13 +567,13 @@ func TestHandleElementChange_InsertBuildsSmeCreated(t *testing.T) {
 func TestHandleElementChange_UpdateBuildsSmeUpdated(t *testing.T) {
 	a := newTestAdapter(t)
 	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
-	a.readElement = func(context.Context, string) (aastypes.ISubmodelElement, error) {
+	a.readElement = func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
 		return prop, nil
 	}
 
 	ev, err := a.handleElementChange(context.Background(), resolvedElement{
 		rootID: "10", smID: "https://example.com/sm/1", typ: cdc.Update,
-	}, time.Time{})
+	}, time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -612,13 +612,13 @@ func TestHandleElementChange_SetsElementIDShortPath(t *testing.T) {
 			idShort := "Container"
 			prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
 			prop.SetIDShort(&idShort)
-			a.readElement = func(context.Context, string) (aastypes.ISubmodelElement, error) {
+			a.readElement = func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
 				return prop, nil
 			}
 
 			ev, err := a.handleElementChange(context.Background(), resolvedElement{
 				rootID: "10", smID: "https://example.com/sm/1", typ: tc.typ,
-			}, time.Time{})
+			}, time.Time{}, nil)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -644,14 +644,14 @@ func TestHandleElementChange_PrefersWALIDShortPath(t *testing.T) {
 	idShort := "Reconstructed"
 	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
 	prop.SetIDShort(&idShort)
-	a.readElement = func(context.Context, string) (aastypes.ISubmodelElement, error) {
+	a.readElement = func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
 		return prop, nil
 	}
 
 	ev, err := a.handleElementChange(context.Background(), resolvedElement{
 		rootID: "10", smID: "https://example.com/sm/1", typ: cdc.Update,
 		idShortPath: "FromWAL",
-	}, time.Time{})
+	}, time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -669,13 +669,13 @@ func TestHandleElementChange_EmptyPathIsWarnedNotDropped(t *testing.T) {
 	var logged bytes.Buffer
 	a := newTestAdapter(t)
 	a.log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	a.readElement = func(context.Context, string) (aastypes.ISubmodelElement, error) {
+	a.readElement = func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
 		return aastypes.NewProperty(aastypes.DataTypeDefXSDString), nil // no idShort
 	}
 
 	ev, err := a.handleElementChange(context.Background(), resolvedElement{
 		rootID: "10", smID: "https://example.com/sm/1", typ: cdc.Update,
-	}, time.Time{})
+	}, time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -714,13 +714,13 @@ func TestResolveTouchedRoots_CarriesIDShortPathForUpdates(t *testing.T) {
 // at-least-once — there is no minimal-element fallback to degrade to.
 func TestHandleElementChange_ReadFailureReturnsError(t *testing.T) {
 	a := newTestAdapter(t)
-	a.readElement = func(context.Context, string) (aastypes.ISubmodelElement, error) {
+	a.readElement = func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
 		return nil, errors.New("row gone")
 	}
 
 	ev, err := a.handleElementChange(context.Background(), resolvedElement{
 		rootID: "10", smID: "https://example.com/sm/1", typ: cdc.Insert,
-	}, time.Time{})
+	}, time.Time{}, nil)
 	if ev != nil {
 		t.Fatalf("event = %v, want nil", ev)
 	}
@@ -736,7 +736,7 @@ func TestHandleElementChange_DeleteBuildsSmeDeletedWithPath(t *testing.T) {
 
 	ev, err := a.handleElementChange(context.Background(), resolvedElement{
 		rootID: "10", smID: "https://example.com/sm/1", typ: cdc.Delete, idShortPath: "temperature",
-	}, time.Time{})
+	}, time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -763,7 +763,7 @@ func TestHandleElementChange_DeleteBuildsSmeDeletedWithPath(t *testing.T) {
 func TestHandleElementChanges_ReadFailureAbortsAndReplays(t *testing.T) {
 	a := newTestAdapter(t)
 	a.surrogate.Set("100", "https://example.com/sm/1")
-	a.readElement = func(context.Context, string) (aastypes.ISubmodelElement, error) {
+	a.readElement = func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
 		return nil, errors.New("db unavailable")
 	}
 
@@ -779,7 +779,7 @@ func TestHandleElementChanges_ReadFailureAbortsAndReplays(t *testing.T) {
 	ch := make(chan mirror.StreamItem, 1)
 	lastSent := pglogrepl.LSN(500)
 
-	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent); err == nil {
+	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent, newWalOverlay(tg.Changes)); err == nil {
 		t.Fatal("want error (read failure must abort the stream for replay), got nil")
 	}
 	select {
@@ -806,7 +806,7 @@ func TestHandleElementChanges_NoResolvableRootsEmitsCheckpointOnly(t *testing.T)
 	ch := make(chan mirror.StreamItem, 1)
 	lastSent := pglogrepl.LSN(500)
 
-	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent); err != nil {
+	if err := a.handleElementChanges(context.Background(), tg, ch, &lastSent, newWalOverlay(tg.Changes)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	select {

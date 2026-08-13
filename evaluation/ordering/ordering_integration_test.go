@@ -46,27 +46,20 @@ func TestOrderingRun(t *testing.T) {
 	}
 	// Only now can the BaSyx topic be named: the MQTT feature publishes one
 	// topic per element, so the topic contains the submodel that was just
-	// discovered.
-	if err := cfg.ResolveBasyxTopic(); err != nil {
-		t.Fatalf("resolve BaSyx topic: %v", err)
+	// discovered. On PostgreSQL there is no BaSyx arm at all, so there is no
+	// topic to derive and nothing to collide with.
+	if cfg.Backend != BackendPostgres {
+		if err := cfg.ResolveBasyxTopic(); err != nil {
+			t.Fatalf("resolve BaSyx topic: %v", err)
+		}
 	}
+	t.Logf("backend: %s, arms: %v", cfg.Backend, cfg.Backend.Arms())
 	t.Logf("probe element: %s / %s", cfg.SubmodelID, cfg.ElementPath)
 	t.Logf("topics: basyx=%s adapter=%s", cfg.BasyxTopic, cfg.AdapterTopic)
 
 	// The ground truth first: its stream must be open before any load runs, or
 	// commits would be missing from the yardstick rather than from an arm.
-	truth, err := NewTruth(ctx, cfg)
-	if err != nil {
-		t.Fatalf("connect ground truth: %v", err)
-	}
-	defer func() {
-		if cerr := truth.Close(context.Background()); cerr != nil {
-			t.Logf("close ground truth: %v", cerr)
-		}
-	}()
-	if err := truth.Start(ctx); err != nil {
-		t.Fatalf("start ground truth: %v", err)
-	}
+	truth := startTruth(t, ctx, cfg)
 
 	arms := startRecorders(t, ctx, cfg)
 
@@ -74,6 +67,7 @@ func TestOrderingRun(t *testing.T) {
 		Config:      cfg.ConfigLabel,
 		Timestamp:   time.Now(),
 		Transport:   cfg.Transport,
+		Backend:     cfg.Backend,
 		SubmodelID:  cfg.SubmodelID,
 		ElementPath: cfg.ElementPath,
 	}
@@ -157,6 +151,52 @@ func TestOrderingRun(t *testing.T) {
 	t.Logf("report written: %s", reportPath)
 }
 
+// startTruth opens the ground-truth reader for the configured backend and
+// registers its teardown.
+//
+// Which reader it is follows from the backend and is never a separate choice:
+// MongoDB's change stream on the submodel collection, PostgreSQL's own
+// replication slot on property_element. Both hold the same property — one entry
+// per commit, in log order, timestamped on arrival here — which is what lets
+// everything downstream work against TruthReader alone.
+func startTruth(t *testing.T, ctx context.Context, cfg Config) TruthReader {
+	t.Helper()
+	if cfg.Backend == BackendPostgres {
+		truth, err := NewPostgresTruth(ctx, PostgresTruthConfig{
+			ReplURI:     cfg.PGReplURI,
+			QueryURI:    cfg.PGQueryURI,
+			SubmodelID:  cfg.SubmodelID,
+			ElementPath: cfg.ElementPath,
+		})
+		if err != nil {
+			t.Fatalf("connect PostgreSQL ground truth: %v", err)
+		}
+		t.Cleanup(func() {
+			if cerr := truth.Close(context.Background()); cerr != nil {
+				t.Logf("close ground truth: %v", cerr)
+			}
+		})
+		if err := truth.Start(ctx); err != nil {
+			t.Fatalf("start PostgreSQL ground truth: %v", err)
+		}
+		return truth
+	}
+
+	truth, err := NewTruth(ctx, cfg)
+	if err != nil {
+		t.Fatalf("connect MongoDB ground truth: %v", err)
+	}
+	t.Cleanup(func() {
+		if cerr := truth.Close(context.Background()); cerr != nil {
+			t.Logf("close ground truth: %v", cerr)
+		}
+	})
+	if err := truth.Start(ctx); err != nil {
+		t.Fatalf("start MongoDB ground truth: %v", err)
+	}
+	return truth
+}
+
 // armRecorder pairs a recorder with the schema its topic carries. The two arms
 // publish different formats, so the reader cannot be shared.
 type armRecorder struct {
@@ -165,15 +205,30 @@ type armRecorder struct {
 	recorder Recorder
 }
 
+// startRecorders opens one recorder per arm the backend has.
+//
+// On PostgreSQL that is the adapter alone: BaSyx Go ships no in-request
+// publisher. Starting a BaSyx recorder there anyway would subscribe to a topic
+// nothing publishes to, and the soundness check would abort the run for total
+// silence on an arm that does not exist.
 func startRecorders(t *testing.T, ctx context.Context, cfg Config) []armRecorder {
 	t.Helper()
-	specs := []struct {
-		arm    Arm
+	byArm := map[Arm]struct {
 		schema Schema
 		topic  string
 	}{
-		{ArmBasyx, BasyxSchema(cfg.Transport), cfg.BasyxTopic},
-		{ArmAdapter, SchemaIDTA, cfg.AdapterTopic},
+		ArmBasyx:   {BasyxSchema(cfg.Transport), cfg.BasyxTopic},
+		ArmAdapter: {SchemaIDTA, cfg.AdapterTopic},
+	}
+	type armSpec struct {
+		arm    Arm
+		schema Schema
+		topic  string
+	}
+	var specs []armSpec
+	for _, arm := range cfg.Backend.Arms() {
+		s := byArm[arm]
+		specs = append(specs, armSpec{arm: arm, schema: s.schema, topic: s.topic})
 	}
 	arms := make([]armRecorder, 0, len(specs))
 	for _, spec := range specs {
@@ -197,7 +252,7 @@ func startRecorders(t *testing.T, ctx context.Context, cfg Config) []armRecorder
 // cursor remembers how much of each sequence previous cells already consumed,
 // so a cell is scored on its own delta rather than on the whole run.
 type cursor struct {
-	truth *Truth
+	truth TruthReader
 	arms  []armRecorder
 	// consumed[i] is how many messages of arm i earlier cells accounted for;
 	// truthConsumed is the same for the commit sequence.
@@ -205,17 +260,22 @@ type cursor struct {
 	truthConsumed int
 }
 
-func newCursor(truth *Truth, arms []armRecorder) *cursor {
+func newCursor(truth TruthReader, arms []armRecorder) *cursor {
 	return &cursor{truth: truth, arms: arms, consumed: make([]int, len(arms))}
 }
 
 // take returns everything recorded since the previous call and advances.
-func (c *cursor) take() (truthDelta []int64, armDeltas [][][]byte) {
-	all := c.truth.Values()
+//
+// It hands back the timestamped entries rather than bare values: a cell's
+// latency is measured on the same delta its defects are, and re-deriving the
+// timestamps from a second read of the readers would let a message that arrived
+// in between belong to one measurement and not the other.
+func (c *cursor) take() (truthDelta []TruthEntry, armDeltas [][]RecordedMessage) {
+	all := c.truth.Entries()
 	truthDelta = all[c.truthConsumed:]
 	c.truthConsumed = len(all)
 
-	armDeltas = make([][][]byte, len(c.arms))
+	armDeltas = make([][]RecordedMessage, len(c.arms))
 	for i, a := range c.arms {
 		msgs := a.recorder.Messages()
 		armDeltas[i] = msgs[c.consumed[i]:]
@@ -238,7 +298,8 @@ func runCell(t *testing.T, cfg Config, writer *Writer, cur *cursor, concurrency,
 
 	truthDelta, armDeltas := cur.take()
 	domain := NewDomain(phase.Issued)
-	own, foreign := SplitTruth(truthDelta, domain)
+	own, foreign := SplitTruthEntries(truthDelta, domain)
+	ownValues := truthValues(own)
 
 	cell := CellResult{
 		Concurrency:    concurrency,
@@ -246,18 +307,24 @@ func runCell(t *testing.T, cfg Config, writer *Writer, cur *cursor, concurrency,
 		TruthEvents:    len(own),
 		ForeignCommits: foreign,
 		Duration:       phase.Duration,
+		ReaderLag:      MeasureReaderLag(own),
 	}
 	for i, a := range cur.arms {
-		values, skipped, err := ExtractSequence(a.schema, cfg.ElementPath, armDeltas[i])
+		values, skipped, err := ExtractSequence(a.schema, cfg.ElementPath, messageData(armDeltas[i]))
 		if err != nil {
 			t.Fatalf("arm %s N=%d: %v", a.arm, concurrency, err)
+		}
+		latency, err := MeasureLatency(own, a.schema, cfg.ElementPath, armDeltas[i])
+		if err != nil {
+			t.Fatalf("arm %s N=%d latency: %v", a.arm, concurrency, err)
 		}
 		cell.Arms = append(cell.Arms, ArmResult{
 			Arm:     a.arm,
 			Topic:   a.recorder.Topic(),
 			Schema:  a.schema,
 			Skipped: skipped,
-			Defects: Analyze(own, values),
+			Defects: Analyze(ownValues, values),
+			Latency: latency,
 		})
 	}
 	return cell
@@ -273,7 +340,7 @@ func waitQuiet(t *testing.T, cfg Config, cur *cursor) {
 	last := -1
 	quietSince := time.Now()
 	for {
-		total := len(cur.truth.Values())
+		total := len(cur.truth.Entries())
 		for _, a := range cur.arms {
 			total += len(a.recorder.Messages())
 		}
@@ -315,8 +382,10 @@ func assertCellSound(t *testing.T, cell CellResult, cur *cursor) {
 			"the measurement is not isolated", cell.Concurrency, cell.ForeignCommits)
 	}
 	if cell.TruthEvents == 0 {
-		t.Fatalf("N=%d: the change stream recorded no commit for the probe element — "+
-			"check ORDERING_MONGO_DB/ORDERING_MONGO_COLLECTION", cell.Concurrency)
+		t.Fatalf("N=%d: the ground truth recorded no commit for the probe element — "+
+			"check ORDERING_MONGO_DB/ORDERING_MONGO_COLLECTION on MongoDB, or that "+
+			"ORDERING_PG_QUERY_URI/ORDERING_PG_REPL_URI point at the database BaSyx writes to",
+			cell.Concurrency)
 	}
 	for _, arm := range cell.Arms {
 		// Total silence from an arm is a wiring failure, not a finding: the
@@ -344,6 +413,11 @@ func logCell(t *testing.T, label string, cell CellResult) {
 		t.Logf("%-6s N=%-3d %-8s commits=%-5d events=%-5d inversions=%d/%d (%.4f%%) lost=%d stale=%d unexpected=%d skipped=%d",
 			label, cell.Concurrency, arm.Arm, cell.TruthEvents, d.ObservedEvents,
 			d.InvertedPairs, d.ComparablePairs, d.InversionRate*100, d.Lost, d.Stale, d.Unexpected, arm.Skipped)
+		l := arm.Latency
+		t.Logf("%-6s N=%-3d %-8s latency n=%-5d p50=%s p95=%s p99=%s min=%s max=%s negative=%d unmatched=%d readerlag_p50=%s",
+			label, cell.Concurrency, arm.Arm, l.Samples,
+			ms(l.P50), ms(l.P95), ms(l.P99), ms(l.Min), ms(l.Max),
+			l.Negative, l.Unmatched, readerLagCell(cell.ReaderLag))
 	}
 }
 

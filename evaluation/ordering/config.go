@@ -31,6 +31,28 @@ func ParseTransport(s string) (Transport, error) {
 	}
 }
 
+// Backend names the database the ground truth is read from, which also decides
+// how many arms the run has.
+//
+// It is not a free choice: BaSyx Java (MongoDB) ships an in-request publisher to
+// compare against and BaSyx Go (PostgreSQL) ships none, which is the same reason
+// the write-path evaluation has no C1 on PostgreSQL. A PostgreSQL run therefore
+// measures the adapter against the ground truth alone.
+type Backend string
+
+const (
+	BackendMongo    Backend = "mongodb"
+	BackendPostgres Backend = "postgresql"
+)
+
+// Arms lists the publishers a run on this backend scores.
+func (b Backend) Arms() []Arm {
+	if b == BackendPostgres {
+		return []Arm{ArmAdapter}
+	}
+	return []Arm{ArmBasyx, ArmAdapter}
+}
+
 // DefaultElementPath is the idShort of the probe Property the harness writes
 // to. A dedicated element rather than one of the dataset's own: every session
 // hammers the same element on purpose — contention is the measurement — and a
@@ -123,6 +145,17 @@ type Config struct {
 	MongoURI        string
 	MongoDatabase   string
 	MongoCollection string
+	// Backend selects which ground-truth reader the run opens, derived from
+	// whether the PostgreSQL DSNs are set rather than named separately: a run
+	// configured for one backend and labelled for the other would score the
+	// adapter against a yardstick watching a database nothing wrote to, and
+	// report every commit as lost.
+	Backend Backend
+	// PGQueryURI and PGReplURI address the PostgreSQL ground truth
+	// (ORDERING_PG_QUERY_URI, ORDERING_PG_REPL_URI). Setting both selects the
+	// PostgreSQL backend; ReplURI must carry replication=database.
+	PGQueryURI string
+	PGReplURI  string
 	// SubmodelID is the submodel holding the probe element
 	// (ORDERING_SUBMODEL_ID). Empty means "discover one from the repository".
 	SubmodelID string
@@ -207,7 +240,12 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		MongoCollection: envString(getenv, "ORDERING_MONGO_COLLECTION", "submodel-repo"),
 		SubmodelID:      submodelID,
 		ElementPath:     elementPath,
+		PGQueryURI:      getenv("ORDERING_PG_QUERY_URI"),
+		PGReplURI:       getenv("ORDERING_PG_REPL_URI"),
 		OutDir:          envString(getenv, "ORDERING_OUT", "results"),
+	}
+	if cfg.Backend, err = resolveBackend(cfg.PGQueryURI, cfg.PGReplURI); err != nil {
+		return Config{}, err
 	}
 	if err := cfg.checkTopicsDistinct(); err != nil {
 		return Config{}, err
@@ -237,6 +275,29 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		cfg.Concurrency = append(cfg.Concurrency, n)
 	}
 	return cfg, nil
+}
+
+// resolveBackend picks the ground-truth backend from the PostgreSQL DSNs.
+//
+// Both or neither. One alone is always a mistake — the reader needs an ordinary
+// connection to resolve the probe element *and* a replication connection to
+// stream the WAL — and defaulting the missing one silently would fall back to
+// MongoDB, which on a PostgreSQL stack means a change stream against a database
+// nothing writes to and a run that reports total event loss on every arm.
+func resolveBackend(queryURI, replURI string) (Backend, error) {
+	switch {
+	case queryURI == "" && replURI == "":
+		return BackendMongo, nil
+	case queryURI != "" && replURI != "":
+		return BackendPostgres, nil
+	case queryURI == "":
+		return "", fmt.Errorf("ordering: ORDERING_PG_REPL_URI is set but ORDERING_PG_QUERY_URI is not — " +
+			"the PostgreSQL ground truth needs both, and running without it would score the arms " +
+			"against a MongoDB change stream nothing is writing to")
+	default:
+		return "", fmt.Errorf("ordering: ORDERING_PG_QUERY_URI is set but ORDERING_PG_REPL_URI is not — " +
+			"the PostgreSQL ground truth needs both (the replication DSN must carry replication=database)")
+	}
 }
 
 // ResolveBasyxTopic fills in the BaSyx topic once the probe submodel is known,

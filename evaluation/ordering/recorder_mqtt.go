@@ -35,7 +35,7 @@ type mqttRecorder struct {
 	client paho.Client
 
 	mu       sync.Mutex
-	messages [][]byte
+	messages []RecordedMessage
 	err      error
 }
 
@@ -50,9 +50,13 @@ func (m *mqttRecorder) Topic() string { return m.topic }
 // before the subscription is gone.
 func (m *mqttRecorder) Start(ctx context.Context) error {
 	handler := func(_ paho.Client, msg paho.Message) {
+		// MQTT carries no timestamp of its own, so the host clock is not a
+		// choice here — it is the only one available, and it is the same clock
+		// the ground truth is stamped with.
+		at := time.Now()
 		payload := append([]byte(nil), msg.Payload()...)
 		m.mu.Lock()
-		m.messages = append(m.messages, payload)
+		m.messages = append(m.messages, RecordedMessage{Data: payload, At: at})
 		m.mu.Unlock()
 	}
 	opts := paho.NewClientOptions().
@@ -118,10 +122,10 @@ func (m *mqttRecorder) fail(err error) {
 	m.mu.Unlock()
 }
 
-func (m *mqttRecorder) Messages() [][]byte {
+func (m *mqttRecorder) Messages() []RecordedMessage {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return append([][]byte(nil), m.messages...)
+	return append([]RecordedMessage(nil), m.messages...)
 }
 
 func (m *mqttRecorder) Err() error {

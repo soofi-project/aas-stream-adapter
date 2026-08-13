@@ -358,3 +358,56 @@ func TestLoadConfig_NoLabelMeansNoRunRequested(t *testing.T) {
 		t.Errorf("ConfigLabel = %q, want empty", cfg.ConfigLabel)
 	}
 }
+
+// The backend is derived from the PostgreSQL DSNs rather than named separately,
+// so a run cannot be configured for one database and pointed at the other. The
+// failure that would cause is silent and total: a change stream on a MongoDB
+// nothing writes to records no commit, and every arm reports every event lost.
+
+func TestLoadConfig_NoPostgresDSNsMeansTheMongoDBBackend(t *testing.T) {
+	cfg, err := LoadConfig(env(map[string]string{"ORDERING_CONFIG": "mongo-kafka"}))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Backend != BackendMongo {
+		t.Errorf("Backend = %q, want %q", cfg.Backend, BackendMongo)
+	}
+}
+
+func TestLoadConfig_BothPostgresDSNsSelectThePostgresBackend(t *testing.T) {
+	cfg, err := LoadConfig(env(map[string]string{
+		"ORDERING_CONFIG":       "postgres-kafka",
+		"ORDERING_PG_QUERY_URI": "postgres://u@h/db?sslmode=disable",
+		"ORDERING_PG_REPL_URI":  "postgres://u@h/db?sslmode=disable&replication=database",
+	}))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Backend != BackendPostgres {
+		t.Fatalf("Backend = %q, want %q", cfg.Backend, BackendPostgres)
+	}
+	if got := cfg.Backend.Arms(); len(got) != 1 || got[0] != ArmAdapter {
+		t.Errorf("Arms() = %v, want [%s] — BaSyx Go ships no in-request publisher to compare against",
+			got, ArmAdapter)
+	}
+}
+
+func TestLoadConfig_OnePostgresDSNAloneIsAnError(t *testing.T) {
+	for name, kv := range map[string]map[string]string{
+		"query only": {"ORDERING_PG_QUERY_URI": "postgres://u@h/db"},
+		"repl only":  {"ORDERING_PG_REPL_URI": "postgres://u@h/db?replication=database"},
+	} {
+		kv["ORDERING_CONFIG"] = "postgres-kafka"
+		if _, err := LoadConfig(env(kv)); err == nil {
+			t.Errorf("%s: LoadConfig accepted a half-configured PostgreSQL ground truth; "+
+				"want an error rather than a silent fall back to MongoDB", name)
+		}
+	}
+}
+
+func TestBackendArms_MongoDBHasBothPublishers(t *testing.T) {
+	got := BackendMongo.Arms()
+	if len(got) != 2 || got[0] != ArmBasyx || got[1] != ArmAdapter {
+		t.Errorf("Arms() = %v, want [%s %s]", got, ArmBasyx, ArmAdapter)
+	}
+}

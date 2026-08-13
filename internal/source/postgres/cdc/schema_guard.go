@@ -1,0 +1,120 @@
+package cdc
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// The adapter reads BaSyx Go's fully normalised schema directly: it decodes
+// pgoutput tuples of `submodel`, `submodel_element`, `property_element` and
+// their siblings, and resolves identity by joining those tables. That is a
+// coupling to a schema this project does not own, and BaSyx Go migrates it.
+//
+// The coupling fails silently. A renamed column arrives as a tuple the decoder
+// simply does not find its field in; a moved detail row arrives as a change on
+// a table the publication does not carry. Neither raises an error — both yield
+// an adapter that connects cleanly, streams happily and emits nothing, or emits
+// events with a field quietly missing. That is the same failure mode as the
+// transactional outbox's, and it is the one a consumer cannot detect either.
+//
+// So the version is checked at startup, where it can still be loud.
+const (
+	// schemaVersionTable is BaSyx Go's own marker, one row, written by
+	// basyx-config-go at startup. Despite the name it is a table in the public
+	// schema, not a schema of its own.
+	schemaVersionTable = "basyxsystem"
+	// schemaStateClean is the only state a migration leaves behind when it
+	// finished. Anything else means the schema is mid-migration and its shape
+	// is not the shape either version describes.
+	schemaStateClean = "clean"
+)
+
+// SupportedSchemaVersions are the BaSyx Go schema versions the mapping in
+// internal/source/postgres has been verified against.
+//
+// Adding a version here is a claim that the tuple decoding and the identity
+// resolution were checked against it, not a way to silence the guard. The
+// paper states versioning the mapping as an obligation this design carries;
+// this list is that obligation in executable form.
+var SupportedSchemaVersions = []string{"v1.1.4"}
+
+// ErrUnsupportedSchema is returned when the database's schema version is not
+// one the mapping was verified against.
+var ErrUnsupportedSchema = errors.New("cdc: unsupported BaSyx Go schema version")
+
+// VerifySchemaVersion reads the database's schema marker and refuses to start
+// against a version the mapping does not claim.
+//
+// Failing closed rather than warning: a warning on a startup path that then
+// proceeds produces an adapter that runs for weeks and emits subtly wrong
+// events, which is strictly worse than one that does not start. An operator who
+// has verified a new version adds it to SupportedSchemaVersions.
+//
+// A *missing* marker is a different case and is not fatal. The table is
+// BaSyx Go's own and older builds may predate it; refusing to start there would
+// make the guard a compatibility break rather than a check. It logs loudly
+// instead, which is the most an absent marker can support.
+func (s *WalStreamer) VerifySchemaVersion(ctx context.Context) error {
+	version, state, err := s.readSchemaVersion(ctx)
+	if err != nil {
+		return err
+	}
+	if version == "" {
+		s.log.Warn("cdc: no BaSyx Go schema-version marker in the database — "+
+			"the mapping's assumptions about table and column names cannot be checked, "+
+			"and a schema change would surface as missing events rather than as an error",
+			"table", schemaVersionTable, "supported", SupportedSchemaVersions)
+		return nil
+	}
+	if state != schemaStateClean {
+		return fmt.Errorf("%w: %s reports state %q, not %q — the schema is mid-migration, "+
+			"so its shape is neither the old version's nor the new one's",
+			ErrUnsupportedSchema, schemaVersionTable, state, schemaStateClean)
+	}
+	if !slices.Contains(SupportedSchemaVersions, version) {
+		return fmt.Errorf("%w: the database is at %q, the mapping is verified against %s. "+
+			"The adapter decodes BaSyx Go's normalised tables directly, and a schema change "+
+			"surfaces as events that silently stop or lose a field rather than as an error — "+
+			"so it refuses to start. Verify the mapping against %q and add it to "+
+			"cdc.SupportedSchemaVersions",
+			ErrUnsupportedSchema, version, strings.Join(SupportedSchemaVersions, ", "), version)
+	}
+	s.log.Info("cdc: BaSyx Go schema version verified", "version", version, "state", state)
+	return nil
+}
+
+// readSchemaVersion returns the marker's version and state, or empty strings if
+// the table does not exist or holds no row.
+func (s *WalStreamer) readSchemaVersion(ctx context.Context) (version, state string, err error) {
+	var exists bool
+	if err := s.queryPool.QueryRow(ctx,
+		`SELECT EXISTS (
+		     SELECT 1 FROM information_schema.tables
+		     WHERE table_schema = 'public' AND table_name = $1
+		 )`, schemaVersionTable).Scan(&exists); err != nil {
+		return "", "", fmt.Errorf("cdc: look for the schema-version marker: %w", err)
+	}
+	if !exists {
+		return "", "", nil
+	}
+
+	// Highest identifier, not "the row": the table is append-friendly and a
+	// migration that inserted rather than updated would leave the old version
+	// behind. Reading an arbitrary row would then pass the guard on a database
+	// that has since moved on.
+	err = s.queryPool.QueryRow(ctx,
+		`SELECT schema_version, state FROM `+schemaVersionTable+` ORDER BY identifier DESC LIMIT 1`).
+		Scan(&version, &state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("cdc: read the schema-version marker: %w", err)
+	}
+	return version, state, nil
+}

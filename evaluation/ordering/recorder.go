@@ -17,8 +17,9 @@ type Recorder interface {
 	// positioned at the live end of the topic, so that a message published
 	// afterwards cannot be missed.
 	Start(ctx context.Context) error
-	// Messages returns what has arrived so far, in arrival order.
-	Messages() [][]byte
+	// Messages returns what has arrived so far, in arrival order, each stamped
+	// with the instant this process received it.
+	Messages() []RecordedMessage
 	// Err reports the first failure, if any.
 	Err() error
 	// Close releases the connection.

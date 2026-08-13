@@ -57,9 +57,15 @@ type PostgresTruth struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
-	mu     sync.Mutex
-	values []int64
-	err    error
+	// txCommitTime is the commit timestamp of the transaction currently being
+	// decoded, carried from its BEGIN to the changes framed by it. Owned by the
+	// stream goroutine alone — written and read only in handle — so it needs no
+	// lock, unlike entries below.
+	txCommitTime time.Time
+
+	mu      sync.Mutex
+	entries []TruthEntry
+	err     error
 }
 
 // PostgresTruthConfig names what the reader needs to attach itself.
@@ -250,6 +256,11 @@ func (t *PostgresTruth) stream(ctx context.Context, startLSN pglogrepl.LSN) {
 			return
 		}
 
+		// Stamped on receipt, before parsing: parsing is this reader's own work
+		// and belongs to the reader's delay, not to the interval being
+		// measured. See TruthEntry on why this clock and not the database's.
+		at := time.Now()
+
 		if cd, ok := msg.(*pgproto3.CopyData); ok && len(cd.Data) > 0 {
 			switch cd.Data[0] {
 			case pglogrepl.XLogDataByteID:
@@ -265,7 +276,7 @@ func (t *PostgresTruth) stream(ctx context.Context, startLSN pglogrepl.LSN) {
 					t.fail(fmt.Errorf("ordering: parse pgoutput: %w", perr))
 					return
 				}
-				t.handle(parsed, relations, columns)
+				t.handle(parsed, at, relations, columns)
 
 			case pglogrepl.PrimaryKeepaliveMessageByteID:
 				pkm, kerr := pglogrepl.ParsePrimaryKeepaliveMessage(cd.Data[1:])
@@ -285,8 +296,19 @@ func (t *PostgresTruth) stream(ctx context.Context, startLSN pglogrepl.LSN) {
 }
 
 // handle turns one decoded pgoutput message into at most one recorded value.
-func (t *PostgresTruth) handle(msg pglogrepl.Message, relations map[uint32]string, columns map[uint32][]string) {
+//
+// at is when this process received the WAL record carrying msg. txCommitTime is
+// the database's own commit instant for the transaction currently being
+// decoded, taken from its BEGIN — pgoutput frames every change between a BEGIN
+// and a COMMIT, and both carry the same transaction commit timestamp, but only
+// BEGIN arrives before the change it belongs to. Reading it off COMMIT instead
+// would mean holding every value back until the transaction closed, for a
+// timestamp that is identical.
+func (t *PostgresTruth) handle(msg pglogrepl.Message, at time.Time, relations map[uint32]string, columns map[uint32][]string) {
 	switch m := msg.(type) {
+	case *pglogrepl.BeginMessage:
+		t.txCommitTime = m.CommitTime
+
 	case *pglogrepl.RelationMessage:
 		relations[m.RelationID] = m.RelationName
 		names := make([]string, 0, len(m.Columns))
@@ -313,7 +335,7 @@ func (t *PostgresTruth) handle(msg pglogrepl.Message, relations map[uint32]strin
 			}
 			if v, err := strconv.ParseInt(raw, 10, 64); err == nil {
 				t.mu.Lock()
-				t.values = append(t.values, v)
+				t.entries = append(t.entries, TruthEntry{Value: v, At: at, DBTime: t.txCommitTime})
 				t.mu.Unlock()
 				return
 			}
@@ -338,13 +360,20 @@ func tupleColumns(names []string, tuple *pglogrepl.TupleData) map[string]string 
 	return row
 }
 
-// Values returns the commit sequence recorded so far.
-func (t *PostgresTruth) Values() []int64 {
+// Entries returns the timestamped commit sequence recorded so far, in WAL
+// order.
+func (t *PostgresTruth) Entries() []TruthEntry {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := make([]int64, len(t.values))
-	copy(out, t.values)
+	out := make([]TruthEntry, len(t.entries))
+	copy(out, t.entries)
 	return out
+}
+
+// Values returns the commit sequence recorded so far. It is the projection the
+// ordering analysis works in; the latency join needs Entries.
+func (t *PostgresTruth) Values() []int64 {
+	return truthValues(t.Entries())
 }
 
 // Err reports a reader failure. A run whose yardstick failed has no yardstick,

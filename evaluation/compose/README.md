@@ -425,6 +425,54 @@ target submodel and has every session write *that one element*: contention is
 the measurement, so a working set would spread the load and make even a broken
 publisher look correct.
 
+### Commit-to-broker latency
+
+The same run also measures **how long the adapter itself takes**: the interval
+between a commit landing in the database log and the corresponding event
+reaching the broker. The write-path evaluation measures what the adapter *costs
+BaSyx*; this measures what it *takes*, which is the obvious follow-up question
+to "publication is off the request path now".
+
+No extra harness — the ordering run already held both endpoints open at once and
+correlated them by probe value, it just discarded the timestamps. Both stamps
+are taken with `time.Now()` in the harness process, so the difference is free of
+clock skew by construction. The database's own commit instant is recorded
+alongside but never subtracted from a broker timestamp: those are two foreign
+clocks. It bounds how far the figure under-reports instead — see
+`ordering/latency.go`.
+
+Negative samples are kept, not clamped. BaSyx publishes inside the request, so
+its event can reach the broker before the commit is readable from the log at
+all; clamping would erase exactly that.
+
+`run-ordering.sh` is the executable protocol, the sibling of `run-arm.sh`:
+
+```bash
+evaluation/compose/run-ordering.sh mongo-kafka-c2b '<probe submodel id>'
+```
+
+Arms: `mongo-kafka-c2a` / `mongo-kafka-c2b` (pre-images off / on),
+`mongo-mqtt-c2b`, `postgres-kafka`. `REPEATS` defaults to 5 and the report
+gives the median with a min–max range; a single run cannot separate a tail
+effect from run-to-run noise.
+
+**MQTT figures are not comparable with Kafka ones.** The ordering overlay pins
+MQTT to QoS 0 to match what BaSyx Java publishes at, and QoS 0 returns on
+handoff rather than on ack. Compare arms within a transport, never across.
+
+Render the report from the curated results:
+
+```bash
+cd evaluation
+ORDERING_REPORT_IN=../docs/latency-results \
+ORDERING_REPORT_OUT=../docs/latency-results.md \
+ORDERING_REPORT_DATASET="synthetic, 40000 shells (dataset seed 1)" \
+  go test ./ordering/ -run TestRenderLatencyReport -v
+```
+
+`docs/latency-results.md` is generated and must not be hand-edited: a number
+corrected there and not in the results would survive the next render.
+
 ### The sanity gate is not optional
 
 Before the sweep, the harness runs a single-session cell. With one session

@@ -1,0 +1,184 @@
+package ordering
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+// run builds a one-cell result for one label, with the given per-arm p50s.
+func run(label string, concurrency int, gateClean bool, p50s map[Arm]time.Duration) Result {
+	r := Result{Config: label, Backend: BackendMongo, Transport: TransportKafka}
+	for arm := range p50s {
+		defects := Defects{ObservedEvents: 10}
+		if !gateClean {
+			defects.Lost = 1
+		}
+		r.Gate.Arms = append(r.Gate.Arms, ArmResult{Arm: arm, Defects: defects})
+	}
+	cell := CellResult{
+		Concurrency: concurrency,
+		ReaderLag:   ReaderLag{Samples: 5, P50: 2 * time.Millisecond},
+	}
+	// Deterministic arm order in the fixture; the aggregator sorts anyway.
+	for _, arm := range []Arm{ArmBasyx, ArmAdapter} {
+		p50, ok := p50s[arm]
+		if !ok {
+			continue
+		}
+		cell.Arms = append(cell.Arms, ArmResult{
+			Arm:     arm,
+			Latency: Latency{Samples: 100, P50: p50, P95: p50 * 2, P99: p50 * 3},
+		})
+	}
+	r.Cells = append(r.Cells, cell)
+	return r
+}
+
+// TestAggregateLatencyTakesTheMedianOfTheRepeats is the whole point of running
+// k sweeps: one sweep cannot separate an effect from run-to-run noise, so the
+// reported value must be the median with the range beside it.
+func TestAggregateLatencyTakesTheMedianOfTheRepeats(t *testing.T) {
+	results := []Result{
+		run("mongo-kafka", 10, true, map[Arm]time.Duration{ArmAdapter: 10 * time.Millisecond}),
+		run("mongo-kafka", 10, true, map[Arm]time.Duration{ArmAdapter: 30 * time.Millisecond}),
+		run("mongo-kafka", 10, true, map[Arm]time.Duration{ArmAdapter: 20 * time.Millisecond}),
+	}
+
+	aggs := AggregateLatency(results)
+	if len(aggs) != 1 {
+		t.Fatalf("got %d aggregates, want 1", len(aggs))
+	}
+	agg := aggs[0]
+	if agg.Repeats != 3 {
+		t.Errorf("repeats = %d, want 3", agg.Repeats)
+	}
+	if len(agg.Cells) != 1 {
+		t.Fatalf("got %d cells, want 1", len(agg.Cells))
+	}
+	cell := agg.Cells[0]
+	if cell.P50.Median != 20*time.Millisecond {
+		t.Errorf("p50 median = %v, want 20ms", cell.P50.Median)
+	}
+	if cell.P50.Min != 10*time.Millisecond || cell.P50.Max != 30*time.Millisecond {
+		t.Errorf("p50 range = %v–%v, want 10ms–30ms", cell.P50.Min, cell.P50.Max)
+	}
+	// Counts are summed, not medianed: a repeat that lost half its events must
+	// stay visible in the total rather than being averaged away.
+	if cell.Samples != 300 {
+		t.Errorf("samples = %d, want 300 (summed across repeats)", cell.Samples)
+	}
+}
+
+// TestAggregateLatencyKeepsTheArmsApart: concurrency alone as a key would merge
+// the in-request publisher's distribution with the CDC one and report a median
+// belonging to neither.
+func TestAggregateLatencyKeepsTheArmsApart(t *testing.T) {
+	results := []Result{
+		run("mongo-kafka", 10, true, map[Arm]time.Duration{
+			ArmBasyx:   -5 * time.Millisecond,
+			ArmAdapter: 25 * time.Millisecond,
+		}),
+	}
+
+	agg := AggregateLatency(results)[0]
+	if len(agg.Cells) != 2 {
+		t.Fatalf("got %d cells, want 2 (one per arm)", len(agg.Cells))
+	}
+	byArm := map[Arm]LatencyCell{}
+	for _, c := range agg.Cells {
+		byArm[c.Arm] = c
+	}
+	if got := byArm[ArmBasyx].P50.Median; got != -5*time.Millisecond {
+		t.Errorf("basyx p50 = %v, want -5ms", got)
+	}
+	if got := byArm[ArmAdapter].P50.Median; got != 25*time.Millisecond {
+		t.Errorf("adapter p50 = %v, want 25ms", got)
+	}
+}
+
+// TestAggregateLatencyFlagsAFailedGateInAnyRepeat: the gate is the precondition
+// for reading any latency figure, so one bad repeat must taint the label rather
+// than be outvoted by the clean ones.
+func TestAggregateLatencyFlagsAFailedGateInAnyRepeat(t *testing.T) {
+	results := []Result{
+		run("mongo-kafka", 10, true, map[Arm]time.Duration{ArmAdapter: 10 * time.Millisecond}),
+		run("mongo-kafka", 10, false, map[Arm]time.Duration{ArmAdapter: 10 * time.Millisecond}),
+		run("mongo-kafka", 10, true, map[Arm]time.Duration{ArmAdapter: 10 * time.Millisecond}),
+	}
+
+	agg := AggregateLatency(results)[0]
+	if agg.GateClean {
+		t.Error("GateClean = true although a repeat's gate reported a defect")
+	}
+	report := RenderLatencyReport(results, LatencyConstants{})
+	if !strings.Contains(report, "sanity gate failed") {
+		t.Error("the report does not warn that the sanity gate failed")
+	}
+}
+
+// TestAggregateLatencyDoesNotMixLabels: two configurations in one directory are
+// two runs, and folding them together would state a median no stack produced.
+func TestAggregateLatencyDoesNotMixLabels(t *testing.T) {
+	results := []Result{
+		run("mongo-kafka", 10, true, map[Arm]time.Duration{ArmAdapter: 10 * time.Millisecond}),
+		run("mongo-mqtt", 10, true, map[Arm]time.Duration{ArmAdapter: 40 * time.Millisecond}),
+	}
+
+	aggs := AggregateLatency(results)
+	if len(aggs) != 2 {
+		t.Fatalf("got %d aggregates, want 2", len(aggs))
+	}
+	if aggs[0].Config != "mongo-kafka" || aggs[1].Config != "mongo-mqtt" {
+		t.Errorf("labels = %q, %q, want sorted mongo-kafka, mongo-mqtt", aggs[0].Config, aggs[1].Config)
+	}
+}
+
+// TestRenderSpreadOmitsAZeroWidthRange: a single measurement printed with a
+// range would suggest a dispersion nobody measured.
+func TestRenderSpreadOmitsAZeroWidthRange(t *testing.T) {
+	one := Spread{Median: 12 * time.Millisecond, Min: 12 * time.Millisecond, Max: 12 * time.Millisecond}
+	if got := renderSpread(one); strings.Contains(got, "–") {
+		t.Errorf("renderSpread(single measurement) = %q, want no range", got)
+	}
+	many := Spread{Median: 12 * time.Millisecond, Min: 10 * time.Millisecond, Max: 15 * time.Millisecond}
+	if got := renderSpread(many); !strings.Contains(got, "–") {
+		t.Errorf("renderSpread(spread) = %q, want a range", got)
+	}
+}
+
+// TestRenderLagUnavailableIsNotZero: log records that carried no database
+// instant leave the bound unknown. Rendering it as "0.0 ms" would read as a
+// reader that kept up perfectly.
+func TestRenderLagUnavailableIsNotZero(t *testing.T) {
+	if got := renderLagSpread(LatencyCell{ReaderLagSamples: 0}); got != "n/a" {
+		t.Errorf("renderLagSpread(no samples) = %q, want %q", got, "n/a")
+	}
+}
+
+// TestWriteResultDoesNotOverwriteAWithinTheSameSecond: repeats run back to back
+// and the file name is second-resolution. A collision that overwrote would
+// leave a "5 repeats" run reporting a median over 4.
+func TestWriteResultDoesNotOverwriteWithinTheSameSecond(t *testing.T) {
+	dir := t.TempDir()
+	ts := time.Date(2026, 8, 13, 9, 0, 0, 0, time.UTC)
+
+	first, err := WriteResult(dir, Result{Config: "mongo-kafka", Timestamp: ts})
+	if err != nil {
+		t.Fatalf("first WriteResult: %v", err)
+	}
+	second, err := WriteResult(dir, Result{Config: "mongo-kafka", Timestamp: ts})
+	if err != nil {
+		t.Fatalf("second WriteResult: %v", err)
+	}
+	if first == second {
+		t.Fatalf("both repeats wrote to %s — the second overwrote the first", first)
+	}
+	results, err := LoadResults(dir)
+	if err != nil {
+		t.Fatalf("load results: %v", err)
+	}
+	if len(results) != 2 {
+		t.Errorf("loaded %d results, want 2", len(results))
+	}
+}

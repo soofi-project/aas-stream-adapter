@@ -71,6 +71,22 @@ func SplitTruth(truth []int64, domain map[int64]bool) (own []int64, foreign int)
 	return own, foreign
 }
 
+// SplitTruthEntries is SplitTruth over timestamped entries. The latency join
+// needs the timestamps of the phase's *own* commits, and filtering after the
+// fact on a second pass would risk the two measurements disagreeing about which
+// commits belong to the cell.
+func SplitTruthEntries(truth []TruthEntry, domain map[int64]bool) (own []TruthEntry, foreign int) {
+	own = make([]TruthEntry, 0, len(truth))
+	for _, e := range truth {
+		if domain[e.Value] {
+			own = append(own, e)
+			continue
+		}
+		foreign++
+	}
+	return own, foreign
+}
+
 // Analyze compares the broker's event order against the database's commit
 // order. truth is the value sequence in commit order (from the change stream,
 // whose order is the oplog's); observed is the value sequence in broker order
