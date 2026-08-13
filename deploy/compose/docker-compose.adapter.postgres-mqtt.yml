@@ -53,6 +53,14 @@ services:
       SINK_TOPIC: submodel-events
       PAYLOAD_ENCODING: json
       LOG_LEVEL: info
+    # The submodel source's identity index (surrogate -> submodel identifier and
+    # idShort path, maintained from the WAL) is a file under /data. Without a
+    # volume it lives in the container layer and every `down` throws it away,
+    # costing a full repository scan on the next start. Only this service has
+    # one: the aas and conceptdescription sources have no surrogate keys to
+    # resolve.
+    volumes:
+      - adapter-identity-postgres:/data
     depends_on:
       postgresql:
         condition: service_healthy
@@ -85,3 +93,6 @@ services:
         condition: service_healthy
     networks:
       - aas-network
+
+volumes:
+  adapter-identity-postgres:

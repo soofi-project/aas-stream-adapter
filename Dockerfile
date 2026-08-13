@@ -32,5 +32,12 @@ USER adapter
 # (the in-binary default is a relative path and would depend on the workdir).
 # The adapter binary ignores this variable.
 ENV INDEX_CHECKPOINT_PATH=/data/route-index-checkpoint
+# Same reasoning for the PostgreSQL submodel source's identity index. Mount a
+# volume on /data to keep it: without one it lives in the container layer and a
+# fresh container re-seeds it from a full repository scan. The file name is
+# derived from the replication slot, so the adapter, the bridge pipeline and the
+# bridge's index maintainer can share this directory without contending for
+# bbolt's exclusive file lock.
+ENV IDENTITY_INDEX_DIR=/data
 COPY --from=build /out/app /app
 ENTRYPOINT ["/app"]

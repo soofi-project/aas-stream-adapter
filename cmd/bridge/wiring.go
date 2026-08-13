@@ -95,6 +95,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 			URI:             cfg.Source.URI,
 			SlotName:        pgSubmodel.DefaultSlotName + "_bridge",
 			PublicationName: pgSubmodel.DefaultPublicationName + "_bridge",
+			IndexDir:        cfg.Source.IdentityIndexDir,
 			Logger:          logger,
 		})
 	default:

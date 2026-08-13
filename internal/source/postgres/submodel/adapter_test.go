@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pglogrepl"
+
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
@@ -16,66 +18,9 @@ func TestAdapterImplementsSourceAdapter(t *testing.T) {
 	var _ mirror.SourceAdapter = a
 }
 
-func TestSurrogateCacheSetGet(t *testing.T) {
-	c := newSurrogateCache()
-	c.Set("1", "https://example.com/sm/1")
-	c.Set("2", "https://example.com/sm/2")
-
-	val, ok := c.Get("1")
-	if !ok {
-		t.Fatal("expected to find key 1")
-	}
-	if val != "https://example.com/sm/1" {
-		t.Errorf("got %q, want https://example.com/sm/1", val)
-	}
-}
-
-func TestSurrogateCacheGetUnknown(t *testing.T) {
-	c := newSurrogateCache()
-	_, ok := c.Get("999")
-	if ok {
-		t.Error("expected false for unknown key")
-	}
-}
-
-func TestSurrogateCacheOverwrite(t *testing.T) {
-	c := newSurrogateCache()
-	c.Set("1", "old-value")
-	c.Set("1", "new-value")
-
-	val, ok := c.Get("1")
-	if !ok {
-		t.Fatal("expected to find key 1 after overwrite")
-	}
-	if val != "new-value" {
-		t.Errorf("got %q, want new-value", val)
-	}
-}
-
-func TestSurrogateCacheConcurrentSafe(t *testing.T) {
-	c := newSurrogateCache()
-	done := make(chan struct{})
-	go func() {
-		for i := 0; i < 100; i++ {
-			c.Set("key", "val")
-		}
-		done <- struct{}{}
-	}()
-	go func() {
-		for i := 0; i < 100; i++ {
-			c.Get("key")
-		}
-		done <- struct{}{}
-	}()
-	<-done
-	<-done
-}
-
 func TestHandleDeleteUnderFull(t *testing.T) {
-	a := &Adapter{
-		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
-		surrogate: newSurrogateCache(),
-	}
+	a := newTestAdapter(t)
+	a.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	ts := time.Date(2026, 7, 3, 8, 0, 0, 0, time.UTC)
 
 	del := cdc.Change{
@@ -101,10 +46,8 @@ func TestHandleDeleteUnderFull(t *testing.T) {
 }
 
 func TestHandleDeleteBacklogDefaultIdentity(t *testing.T) {
-	a := &Adapter{
-		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
-		surrogate: newSurrogateCache(),
-	}
+	a := newTestAdapter(t)
+	a.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	ts := time.Date(2026, 7, 3, 8, 0, 0, 0, time.UTC)
 
 	del := cdc.Change{
@@ -125,13 +68,30 @@ func TestHandleDeleteBacklogDefaultIdentity(t *testing.T) {
 	}
 }
 
-func TestHandleDeleteWarmCacheFallback(t *testing.T) {
-	a := &Adapter{
-		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
-		surrogate: newSurrogateCache(),
+// A backlog DELETE without the identifier column resolves from the index — and,
+// unlike the process-local cache this used to depend on, it does so on a cold
+// process. The index is on disk, so a restart between the commit and its
+// processing no longer turns the delete into an event with an empty id.
+func TestHandleDeleteResolvesSurrogateAcrossRestart(t *testing.T) {
+	index := newTestIndex(t)
+
+	// First process: the submodel's insert is applied to the index.
+	first := newTestAdapterWithIndex(t, index)
+	first.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	if err := first.applyIndex(cdc.TxGroup{
+		CommitLSN: pglogrepl.LSN(100),
+		Changes: []cdc.Change{
+			change("submodel", cdc.Insert, map[string]string{
+				"id": "42", "submodel_identifier": "https://example.com/sm/1",
+			}),
+		},
+	}); err != nil {
+		t.Fatalf("applyIndex: %v", err)
 	}
-	// Pre-populate the cache from a prior insert/update in this session.
-	a.surrogate.Set("42", "https://example.com/sm/1")
+
+	// Restart: a fresh adapter over the same store, with nothing in memory.
+	second := newTestAdapterWithIndex(t, index)
+	second.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	ts := time.Date(2026, 7, 3, 8, 0, 0, 0, time.UTC)
 
 	del := cdc.Change{
@@ -142,7 +102,7 @@ func TestHandleDeleteWarmCacheFallback(t *testing.T) {
 		},
 	}
 
-	ev := a.handleDelete(del, ts)
+	ev := second.handleDelete(del, ts)
 	se, ok := ev.(*event.SubmodelEvent)
 	if !ok {
 		t.Fatalf("event is %T, want *event.SubmodelEvent", ev)

@@ -4,13 +4,13 @@ import (
 	"context"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pglogrepl"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 )
 
-// A value-only PATCH followed by a DELETE of the owning submodel is enough to
-// lose the PATCH's event, and no concurrency is needed for it.
+// A value-only PATCH followed by a DELETE of the owning submodel used to lose
+// the PATCH's event, and no concurrency was needed for it.
 //
 // The sequence is two ordinary transactions:
 //
@@ -20,25 +20,19 @@ import (
 // The adapter reads the WAL behind the writer, so by the time it processes tx A
 // the database is already in tx B's state. tx A's WAL record carries only
 // property_element columns — not the idShort path, not the submodel identifier
-// (see docs/knowledge/findings/idta/event-inhalt-aus-dem-log.md) — so identity
-// has to be resolved by query, and that query now finds nothing.
+// — so identity used to be resolved by query, and that query found nothing:
+// the change was dropped with a warning and never published. Convergent for a
+// state replica, since the delete follows and the end state is right, but a
+// real loss for an event stream.
 //
-// This is the same shape as the value re-read that walvalues.go fixes, and it is
-// *not* fixed by it: the value overlay puts the committed value back, but there
-// is no path to address it with. The overlay closes the "wrong value" half of
-// the race; this is the "no row at all" half.
-//
-// The test pins current behaviour rather than asserting the behaviour we want:
-// the change is dropped with a warning and the event is never published. It
-// exists so the gap is executable and visible, not to bless it.
+// It resolves now because identity comes from the index, which is advanced only
+// after a transaction's events are emitted. While tx A is processed the index
+// still holds the state tx A committed against, whatever the database has since
+// become.
 func TestResolveTouchedRoots_OwnerDeletedBeforeProcessing(t *testing.T) {
 	a := newTestAdapter(t)
-	queried := 0
-	a.queryOwner = func(context.Context, string) (string, string, error) {
-		queried++
-		// What the join returns once the submodel (and its cascade) is gone.
-		return "", "", pgx.ErrNoRows
-	}
+	putSubmodel(t, a, 7, "https://example.com/sm/1")
+	putElement(t, a, 42, 7, 42, "Nest")
 
 	tg := cdc.TxGroup{
 		Tables: map[string]bool{"property_element": true},
@@ -51,28 +45,46 @@ func TestResolveTouchedRoots_OwnerDeletedBeforeProcessing(t *testing.T) {
 
 	roots := a.resolveTouchedRoots(context.Background(), tg)
 
-	if queried != 1 {
-		t.Fatalf("queryOwner called %d times, want 1 — identity is resolved by query on this path", queried)
+	// newTestAdapter's queryOwner fails the test if called: nothing is asked of
+	// the database, so it does not matter that the row is already gone there.
+	if len(roots) != 1 {
+		t.Fatalf("resolved %d roots, want 1 — the index still holds tx A's state", len(roots))
 	}
-	if len(roots) != 0 {
-		t.Fatalf("resolved %d roots, want 0 — the owner row is gone", len(roots))
+	if roots[0].smID != "https://example.com/sm/1" || roots[0].idShortPath != "Nest" {
+		t.Errorf("got %+v, want the submodel and path as of tx A", roots[0])
 	}
-	// The committed value change produced no event at all. Convergent for a
-	// state replica (the delete follows and the end state is right), but a real
-	// loss for an event stream: the paper claims delivery of every committed
-	// value, and this one is never delivered.
-	t.Log("known gap: the PATCH's event is dropped because its owner row was deleted before processing")
+
+	// tx B, applied afterwards, removes what it deleted — so a later event
+	// about the same surrogate no longer resolves to a submodel that is gone.
+	if err := a.applyIndex(cdc.TxGroup{
+		CommitLSN: pglogrepl.LSN(200),
+		Changes: []cdc.Change{
+			change("submodel", cdc.Delete, map[string]string{
+				"id": "7", "submodel_identifier": "https://example.com/sm/1",
+			}),
+			change("submodel_element", cdc.Delete, map[string]string{
+				"id": "42", "submodel_id": "7", "root_sme_id": "42", "idshort_path": "Nest",
+			}),
+		},
+	}); err != nil {
+		t.Fatalf("applyIndex(tx B): %v", err)
+	}
+	if _, found, _ := a.index.Element(42); found {
+		t.Error("the cascaded element delete was not applied to the index")
+	}
+	if _, found, _ := a.index.SubmodelIdentifier(7); found {
+		t.Error("the submodel delete was not applied to the index")
+	}
 }
 
 // The same commit that deletes the element carries its own submodel_element
 // tuple, and under REPLICA IDENTITY FULL that tuple is self-describing. Identity
-// then needs no query at all — which is why the delete of an element is *not*
-// affected by the gap above, and shows what a log-carried identity would buy.
+// then needs neither a query nor the index — the log speaks about its own
+// transaction, which is why an element delete was never affected by the gap
+// above.
 func TestResolveTouchedRoots_DeleteTupleCarriesItsOwnIdentity(t *testing.T) {
 	a := newTestAdapter(t)
-	a.queryIdent = func(context.Context, string) (string, error) {
-		return "https://example.com/sm/1", nil
-	}
+	putSubmodel(t, a, 7, "https://example.com/sm/1")
 
 	tg := cdc.TxGroup{
 		Tables: map[string]bool{"submodel_element": true},

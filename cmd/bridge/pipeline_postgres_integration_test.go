@@ -340,9 +340,10 @@ func TestBridgePostgresTwoBEEsSharedTopicProduceDistinctEvents(t *testing.T) {
 	t.Setenv("INDEX_CHECKPOINT_PATH", filepath.Join(t.TempDir(), "index-checkpoint"))
 	cfg := &config.Config{
 		Source: config.SourceConfig{
-			Type:   config.SourcePostgreSQL,
-			Entity: config.EntitySubmodel,
-			URI:    conns.QueryURI,
+			Type:             config.SourcePostgreSQL,
+			Entity:           config.EntitySubmodel,
+			URI:              conns.QueryURI,
+			IdentityIndexDir: t.TempDir(),
 		},
 		Sink:       config.SinkConfig{Type: config.SinkNATS, URL: natsURL, Topic: "bridge-pg-itest-default"},
 		Checkpoint: config.CheckpointConfig{Type: config.SinkNATS, Topic: "bridge-pg-itest-checkpoints"},
@@ -464,8 +465,9 @@ func TestBridgePostgresPipelineSourceDoesNotCollideWithAdapterSlot(t *testing.T)
 	// constructs (no SlotName/PublicationName override), which is by design
 	// left unchanged by this fix.
 	adapterSource, err := pgSubmodel.New(ctx, pgSubmodel.Config{
-		URI:    conns.QueryURI,
-		Logger: slog.Default(),
+		URI:      conns.QueryURI,
+		IndexDir: t.TempDir(),
+		Logger:   slog.Default(),
 	})
 	if err != nil {
 		t.Fatalf("simulated adapter source: %v", err)
@@ -476,9 +478,10 @@ func TestBridgePostgresPipelineSourceDoesNotCollideWithAdapterSlot(t *testing.T)
 	t.Setenv("INDEX_CHECKPOINT_PATH", filepath.Join(t.TempDir(), "index-checkpoint"))
 	cfg := &config.Config{
 		Source: config.SourceConfig{
-			Type:   config.SourcePostgreSQL,
-			Entity: config.EntitySubmodel,
-			URI:    conns.QueryURI,
+			Type:             config.SourcePostgreSQL,
+			Entity:           config.EntitySubmodel,
+			URI:              conns.QueryURI,
+			IdentityIndexDir: t.TempDir(),
 		},
 		Sink:       config.SinkConfig{Type: config.SinkNATS, URL: natsURL, Topic: "bridge-pg-itest-collision-default"},
 		Checkpoint: config.CheckpointConfig{Type: config.SinkNATS, Topic: "bridge-pg-itest-collision-checkpoints"},

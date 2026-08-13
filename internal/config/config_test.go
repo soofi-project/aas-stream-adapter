@@ -114,6 +114,29 @@ func TestLoad_ObservablePerspectiveAccepted(t *testing.T) {
 	}
 }
 
+// The identity index has no opt-in: an unset IDENTITY_INDEX_DIR still yields a
+// directory, so every deployment gets the index without anyone configuring it.
+// Case and surrounding whitespace are preserved — it is a path, not an enum.
+func TestLoad_IdentityIndexDir(t *testing.T) {
+	setRequired(t) // no IDENTITY_INDEX_DIR
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if cfg.Source.IdentityIndexDir != config.DefaultIdentityIndexDir {
+		t.Errorf("IdentityIndexDir default = %q, want %q", cfg.Source.IdentityIndexDir, config.DefaultIdentityIndexDir)
+	}
+
+	t.Setenv("IDENTITY_INDEX_DIR", "  /data/Identity ")
+	cfg, err = config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if cfg.Source.IdentityIndexDir != "/data/Identity" {
+		t.Errorf("IdentityIndexDir = %q, want %q", cfg.Source.IdentityIndexDir, "/data/Identity")
+	}
+}
+
 func TestLoad_PreImagesDefaultsToOn(t *testing.T) {
 	setRequired(t) // no SOURCE_MONGO_PRE_IMAGES
 
