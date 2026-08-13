@@ -82,6 +82,27 @@ type SourceAdapter interface {
 	Start(ctx context.Context, from Checkpoint) (<-chan StreamItem, error)
 }
 
+// CheckpointConfirmer is an optional extension of SourceAdapter for sources
+// that must know when a checkpoint became durable — e.g. to advance state that
+// must never run ahead of the resume point.
+//
+// Without it a source can only infer durability from the pipeline's strict
+// sequencing: because the item channel is unbuffered, the acceptance of item
+// n+1 proves item n was published and stored. That inference is one item late
+// and, worse, never arrives at all on an idle stream, so state gated on it
+// would sit permanently one transaction behind. ConfirmCheckpoint says the same
+// thing explicitly and on time.
+//
+// It is called from Run's goroutine, immediately after the checkpoint was
+// stored, and therefore concurrently with whatever goroutine feeds the item
+// channel — implementations must be safe for that.
+type CheckpointConfirmer interface {
+	// ConfirmCheckpoint reports that cp has been durably stored. It is called
+	// only after a successful Store, never after a failed one, so the source
+	// may treat cp as the position a restart would resume behind.
+	ConfirmCheckpoint(cp Checkpoint)
+}
+
 // Publisher serialises and publishes an Event to the broker, blocking until the
 // broker acknowledges. Encoding (json/json+blob) is the Publisher's concern.
 type Publisher interface {

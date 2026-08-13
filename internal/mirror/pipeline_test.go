@@ -260,6 +260,73 @@ func TestRunExpandsEventsAndCheckpointsOnce(t *testing.T) {
 	}
 }
 
+// --- checkpoint confirmation ---
+
+// confirmingSource is a scriptedSource that also implements
+// CheckpointConfirmer, recording every checkpoint the pipeline confirmed.
+type confirmingSource struct {
+	scriptedSource
+	confirmed []Checkpoint
+}
+
+func (s *confirmingSource) ConfirmCheckpoint(cp Checkpoint) {
+	s.confirmed = append(s.confirmed, cp)
+}
+
+var _ CheckpointConfirmer = (*confirmingSource)(nil)
+
+// The confirmation is what lets a source advance state that must never run
+// ahead of the resume point, so it has to arrive for every stored checkpoint —
+// including the checkpoint-only items, which are the only signal an idle stream
+// produces at all.
+func TestRunConfirmsEveryStoredCheckpoint(t *testing.T) {
+	src := &confirmingSource{scriptedSource: scriptedSource{items: []StreamItem{
+		{Event: ev("SM_CREATED"), Checkpoint: Checkpoint("cp-1")},
+		{Checkpoint: Checkpoint("cp-2"), CheckpointOnly: true},
+	}}}
+	store := &memStore{}
+
+	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, store); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
+	}
+	if got := cpStrings(src.confirmed); !equalStrings(got, []string{"cp-1", "cp-2"}) {
+		t.Errorf("confirmed = %v, want [cp-1 cp-2]", got)
+	}
+}
+
+// A checkpoint that did not reach the store is not a resume point, so
+// confirming it would let the source advance past state a restart would replay.
+func TestRunDoesNotConfirmAFailedStore(t *testing.T) {
+	src := &confirmingSource{scriptedSource: scriptedSource{items: []StreamItem{
+		{Event: ev("SM_CREATED"), Checkpoint: Checkpoint("cp-1")},
+		{Event: ev("SM_UPDATED"), Checkpoint: Checkpoint("cp-2")},
+	}}}
+	store := &crashStore{failStoreAt: 2}
+
+	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, store); !errors.Is(err, errStore) {
+		t.Fatalf("Run error = %v, want errStore", err)
+	}
+	if got := cpStrings(src.confirmed); !equalStrings(got, []string{"cp-1"}) {
+		t.Errorf("confirmed = %v, want [cp-1] — cp-2's store failed", got)
+	}
+}
+
+// Sources that do not implement the interface are unaffected: the pipeline must
+// not require the hook, since only the PostgreSQL submodel source needs it.
+func TestRunWithoutCheckpointConfirmer(t *testing.T) {
+	src := &scriptedSource{items: []StreamItem{
+		{Event: ev("SM_CREATED"), Checkpoint: Checkpoint("cp-1")},
+	}}
+	store := &memStore{}
+
+	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, store); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
+	}
+	if got := cpStrings(store.stored); !equalStrings(got, []string{"cp-1"}) {
+		t.Errorf("stored checkpoints = %v, want [cp-1]", got)
+	}
+}
+
 // --- topic-aware publishing ---
 
 // topicRouter routes every event to a fixed topic override.

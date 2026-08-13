@@ -32,7 +32,27 @@ type fakeSource struct {
 	failFirst  error
 	onStart    func()
 	startCalls int
+
+	confirmMu sync.Mutex
+	confirmed []string
 }
+
+// ConfirmCheckpoint makes fakeSource a mirror.CheckpointConfirmer: the
+// maintainer is a second driver of the same adapters mirror.Run drives, and a
+// source that gates state on checkpoint durability has to hear it from both.
+func (f *fakeSource) ConfirmCheckpoint(cp mirror.Checkpoint) {
+	f.confirmMu.Lock()
+	defer f.confirmMu.Unlock()
+	f.confirmed = append(f.confirmed, string(cp))
+}
+
+func (f *fakeSource) confirmedCheckpoints() []string {
+	f.confirmMu.Lock()
+	defer f.confirmMu.Unlock()
+	return append([]string(nil), f.confirmed...)
+}
+
+var _ mirror.CheckpointConfirmer = (*fakeSource)(nil)
 
 func newFakeSource() *fakeSource {
 	return &fakeSource{items: make(chan mirror.StreamItem, 16)}
@@ -326,6 +346,12 @@ func TestRun_AppliesEventsAndStoresCheckpointPerEvent(t *testing.T) {
 	assertTopics(t, ix.Lookup("urn:sm:9", "Prop_Y"), "ty")
 	if string(st.storedAt(0)) != "cp-1" || string(st.storedAt(1)) != "cp-2" {
 		t.Errorf("stored checkpoints = [%s %s], want [cp-1 cp-2]", st.storedAt(0), st.storedAt(1))
+	}
+	// And each one is reported back to the source. Without this the identity
+	// index of a PostgreSQL source driven by the maintainer would never be
+	// written and its WAL never released.
+	if got := src.confirmedCheckpoints(); len(got) != 2 || got[0] != "cp-1" || got[1] != "cp-2" {
+		t.Errorf("confirmed checkpoints = %v, want [cp-1 cp-2]", got)
 	}
 
 	cancel()

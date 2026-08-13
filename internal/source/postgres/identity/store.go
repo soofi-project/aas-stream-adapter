@@ -269,10 +269,26 @@ func (s *Store) Position() (uint64, bool, error) {
 	return out, found, err
 }
 
+// Mutator is the entry-level write surface of the index, without the position.
+// *Writer is its only production implementation; the interface exists so that a
+// caller which has to buffer changes before committing them can record them
+// through the very same maintenance code that later replays them. Splitting
+// that into a "record" path and an "apply" path is how the two drift apart.
+type Mutator interface {
+	PutElement(id int64, e Element) error
+	DeleteElement(id int64) error
+	PutElementPath(rootID int64, path string) error
+	DeleteElementPath(rootID int64) error
+	PutSubmodel(surrogate int64, identifier string) error
+	DeleteSubmodel(surrogate int64) error
+}
+
 // Writer is the write side of one transaction, handed to Apply.
 type Writer struct {
 	tx *bbolt.Tx
 }
+
+var _ Mutator = (*Writer)(nil)
 
 // PutElement records or replaces an element's identity.
 func (w *Writer) PutElement(id int64, e Element) error {

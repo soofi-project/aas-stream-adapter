@@ -56,7 +56,7 @@ func TestResolveTouchedRoots_OwnerDeletedBeforeProcessing(t *testing.T) {
 
 	// tx B, applied afterwards, removes what it deleted — so a later event
 	// about the same surrogate no longer resolves to a submodel that is gone.
-	if err := a.applyIndex(cdc.TxGroup{
+	if err := a.applyIndexNow(cdc.TxGroup{
 		CommitLSN: pglogrepl.LSN(200),
 		Changes: []cdc.Change{
 			change("submodel", cdc.Delete, map[string]string{
@@ -67,7 +67,7 @@ func TestResolveTouchedRoots_OwnerDeletedBeforeProcessing(t *testing.T) {
 			}),
 		},
 	}); err != nil {
-		t.Fatalf("applyIndex(tx B): %v", err)
+		t.Fatalf("applyIndexNow(tx B): %v", err)
 	}
 	if _, found, _ := a.index.Element(42); found {
 		t.Error("the cascaded element delete was not applied to the index")

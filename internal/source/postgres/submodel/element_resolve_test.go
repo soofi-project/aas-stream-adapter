@@ -67,8 +67,19 @@ func newTestIndex(t *testing.T) *identity.Store {
 	return store
 }
 
+// applyIndexNow stages a transaction and immediately confirms its checkpoint,
+// collapsing the two halves of the steady-state sequence into one call. Tests
+// that care about the split use stageIndex and flushIndex directly; the rest
+// only want the resulting on-disk state and say so with this.
+func (a *Adapter) applyIndexNow(tg cdc.TxGroup) error {
+	if err := a.stageIndex(tg); err != nil {
+		return err
+	}
+	return a.flushIndex(tg.CommitLSN)
+}
+
 // putSubmodel records a surrogate→identifier mapping in the index, standing in
-// for the applyIndex call an earlier transaction would have made.
+// for the index maintenance an earlier transaction would have done.
 func putSubmodel(t *testing.T, a *Adapter, surrogate int64, identifier string) {
 	t.Helper()
 	if err := a.index.Apply(func(w *identity.Writer) error {
@@ -79,7 +90,7 @@ func putSubmodel(t *testing.T, a *Adapter, surrogate int64, identifier string) {
 }
 
 // putElement records an element's owner and, for a root, its path — again as an
-// earlier transaction's applyIndex would have.
+// earlier transaction's index maintenance would have.
 func putElement(t *testing.T, a *Adapter, id, submodelSurrogate, rootID int64, path string) {
 	t.Helper()
 	if err := a.index.Apply(func(w *identity.Writer) error {

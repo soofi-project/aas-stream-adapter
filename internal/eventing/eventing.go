@@ -41,6 +41,13 @@ func Run(ctx context.Context, src mirror.SourceAdapter, pub mirror.Publisher, lo
 		return err
 	}
 
+	// Sources that gate state on checkpoint durability still have to be told,
+	// even though nothing here is durable. There is no resume point to stay
+	// behind — this loop restarts at the live tail — so every item is as
+	// confirmed as it will ever get, published or dropped. Staying silent would
+	// leave such a source holding that state, and its log, indefinitely.
+	cc, _ := src.(mirror.CheckpointConfirmer)
+
 	for it := range items {
 		if err := pub.Publish(ctx, it.Event); err != nil {
 			// A cancelled context means the adapter is shutting down, not that
@@ -51,7 +58,9 @@ func Run(ctx context.Context, src mirror.SourceAdapter, pub mirror.Publisher, lo
 			}
 			logger.Warn("eventing: publish failed, dropping event (fire-and-forget)",
 				"error", err, "sink", pub.Name())
-			continue
+		}
+		if cc != nil {
+			cc.ConfirmCheckpoint(it.Checkpoint)
 		}
 	}
 

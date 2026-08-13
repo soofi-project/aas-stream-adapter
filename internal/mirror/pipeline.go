@@ -14,6 +14,11 @@ import "context"
 // delivery; consumers must apply changes idempotently). A dropped event (Router
 // returns nothing) still advances the checkpoint so it is not replayed.
 //
+// A source implementing CheckpointConfirmer is told about each stored
+// checkpoint right after the store succeeds, so it can advance state that must
+// stay behind the resume point (see the PostgreSQL identity index). A failed
+// Store is never confirmed.
+//
 // Any error from Load, Start, Route, Publish or Store is returned to the caller
 // so the process can exit and be restarted (e.g. by Kubernetes), resuming from
 // the last stored checkpoint. Run returns nil when the source channel closes
@@ -34,6 +39,10 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 	// sink's default topic (Run has no logger — routers that produce overrides
 	// warn about unmappable destinations themselves).
 	tp, _ := pub.(TopicPublisher)
+
+	// Likewise resolved once: the assertion is per-source, not per-item, and a
+	// source that does not care about durability simply gets no callback.
+	cc, _ := src.(CheckpointConfirmer)
 
 	for it := range items {
 		if !it.CheckpointOnly {
@@ -56,6 +65,9 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 		}
 		if err := store.Store(ctx, it.Checkpoint); err != nil {
 			return err
+		}
+		if cc != nil {
+			cc.ConfirmCheckpoint(it.Checkpoint)
 		}
 	}
 

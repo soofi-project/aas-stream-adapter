@@ -3,6 +3,7 @@ package submodel
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"testing"
 
@@ -90,25 +91,104 @@ func TestHandleTransaction_RenameAfterCommitDoesNotReaddressEarlierEvent(t *test
 		t.Errorf("IndexMisses = %d, want 0", n)
 	}
 
-	// tx B is applied once its own event is out, so anything after it is
-	// addressed with the new path.
-	if path, found, err := a.index.ElementPath(42); err != nil || !found || path != "renamed" {
-		t.Errorf("index path after tx B = (%q, %v, %v), want (\"renamed\", true, nil)", path, found, err)
+	// tx B is staged once its own event is out, so anything after it is
+	// addressed with the new path...
+	if path := a.indexElementPath("42"); path != "renamed" {
+		t.Errorf("index path after tx B = %q, want %q", path, "renamed")
+	}
+	// ...while the store still holds the old one, because tx B's checkpoint has
+	// not been confirmed durable. That is the whole point of the staging: on
+	// disk the index never runs ahead of the position a restart resumes from.
+	if path, found, err := a.index.ElementPath(42); err != nil || !found || path != "temperature" {
+		t.Errorf("stored path after tx B = (%q, %v, %v), want (\"temperature\", true, nil) — tx B is unconfirmed", path, found, err)
 	}
 }
 
-// applyIndex must run for transactions that touch the `submodel` table too.
-// handleTransaction branches away to handleElementChanges as soon as the
+// The crash the staging closes.
+//
+// The transaction a restart replays first is precisely the one whose events
+// were emitted but whose checkpoint never became durable. Writing the index
+// right after emitting would leave that transaction already applied to it, so
+// the replay resolves against a state that includes the very change it is
+// reporting.
+//
+// The backlog delete has exactly that shape — it both reads the index and
+// removes what it read. submodel_identifier is absent from the tuple (WAL
+// written before REPLICA IDENTITY FULL took effect), so the event's identifier
+// can only come from the index, and the same transaction deletes that entry.
+func TestHandleTransaction_CrashBeforeConfirmReplaysAgainstThePreTransactionIndex(t *testing.T) {
+	index := newTestIndex(t)
+	txDelete := cdc.TxGroup{
+		CommitLSN: pglogrepl.LSN(200),
+		Tables:    map[string]bool{"submodel": true},
+		Changes: []cdc.Change{
+			change("submodel", cdc.Delete, map[string]string{"id": "42"}),
+		},
+	}
+
+	a := newTestAdapterWithIndex(t, index)
+	a.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	if err := a.applyIndexNow(cdc.TxGroup{
+		CommitLSN: pglogrepl.LSN(100),
+		Changes: []cdc.Change{
+			change("submodel", cdc.Insert, map[string]string{
+				"id": "42", "submodel_identifier": "https://example.com/sm/1",
+			}),
+		},
+	}); err != nil {
+		t.Fatalf("applyIndexNow: %v", err)
+	}
+
+	ch := make(chan mirror.StreamItem, 4)
+	lastSent := pglogrepl.LSN(100)
+	if err := a.handleTransaction(context.Background(), txDelete, ch, &lastSent); err != nil {
+		t.Fatalf("handleTransaction: %v", err)
+	}
+	if got := submodelIDOf(t, <-ch); got != "https://example.com/sm/1" {
+		t.Fatalf("first pass resolved %q, want the identifier from the index", got)
+	}
+
+	// The process dies here: the checkpoint never reached the broker, so
+	// ConfirmCheckpoint was never called. The store must still be at the
+	// previous transaction, and the staged delete must be gone with the
+	// process — a restart is a fresh Adapter over the same store.
+	if pos, found, _ := index.Position(); !found || pos != 100 {
+		t.Errorf("index position = %d after the crash, want 100 — the delete must not have been written", pos)
+	}
+	restarted := newTestAdapterWithIndex(t, index)
+	restarted.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	ch2 := make(chan mirror.StreamItem, 4)
+	lastSent2 := pglogrepl.LSN(100)
+	if err := restarted.handleTransaction(context.Background(), txDelete, ch2, &lastSent2); err != nil {
+		t.Fatalf("handleTransaction after restart: %v", err)
+	}
+	if got := submodelIDOf(t, <-ch2); got != "https://example.com/sm/1" {
+		t.Errorf("replayed delete resolved %q, want the identifier as of before the transaction", got)
+	}
+}
+
+func submodelIDOf(t *testing.T, item mirror.StreamItem) string {
+	t.Helper()
+	se, ok := item.Event.(*event.SubmodelEvent)
+	if !ok {
+		t.Fatalf("item event is %T, want *event.SubmodelEvent", item.Event)
+	}
+	return se.Submodel.ID()
+}
+
+// Index maintenance must run for transactions that touch the `submodel` table
+// too. handleTransaction branches away to handleElementChanges as soon as the
 // transaction leaves that table alone, so a maintenance hook placed in element
 // resolution would miss exactly the inserts and deletes that fill the submodel
 // bucket.
-func TestApplyIndex_MaintainsSubmodelBucket(t *testing.T) {
+func TestIndexMaintenance_MaintainsSubmodelBucket(t *testing.T) {
 	a := newTestAdapter(t)
 
 	apply := func(c cdc.Change, lsn pglogrepl.LSN) {
 		t.Helper()
-		if err := a.applyIndex(cdc.TxGroup{CommitLSN: lsn, Changes: []cdc.Change{c}}); err != nil {
-			t.Fatalf("applyIndex: %v", err)
+		if err := a.applyIndexNow(cdc.TxGroup{CommitLSN: lsn, Changes: []cdc.Change{c}}); err != nil {
+			t.Fatalf("applyIndexNow: %v", err)
 		}
 	}
 
@@ -134,13 +214,13 @@ func TestApplyIndex_MaintainsSubmodelBucket(t *testing.T) {
 	}
 }
 
-func TestApplyIndex_MaintainsElementBuckets(t *testing.T) {
+func TestIndexMaintenance_MaintainsElementBuckets(t *testing.T) {
 	a := newTestAdapter(t)
 
 	apply := func(cs []cdc.Change, lsn pglogrepl.LSN) {
 		t.Helper()
-		if err := a.applyIndex(cdc.TxGroup{CommitLSN: lsn, Changes: cs}); err != nil {
-			t.Fatalf("applyIndex: %v", err)
+		if err := a.applyIndexNow(cdc.TxGroup{CommitLSN: lsn, Changes: cs}); err != nil {
+			t.Fatalf("applyIndexNow: %v", err)
 		}
 	}
 
@@ -209,20 +289,44 @@ func TestApplyIndex_MaintainsElementBuckets(t *testing.T) {
 	}
 }
 
-// The position moves with the entries, in the same store transaction. Without
-// it a restart could not tell how far the index had been maintained, and every
-// start would either re-seed or resume from a position nothing vouches for.
-func TestApplyIndex_RecordsCommitPosition(t *testing.T) {
+// The position moves with the entries, in the same store transaction, and only
+// once the transaction's event checkpoint is durable.
+//
+// Both halves are load-bearing. Without the position a restart could not tell
+// how far the index had been maintained. Without the wait the index would sit
+// one transaction ahead of the resume point, and a crash in that gap would let
+// the replayed transaction resolve against an index that already holds it.
+func TestStageIndex_PositionAdvancesOnlyOnConfirm(t *testing.T) {
 	a := newTestAdapter(t)
-	if err := a.applyIndex(cdc.TxGroup{
+	tg := cdc.TxGroup{
 		CommitLSN: pglogrepl.LSN(4242),
 		Changes: []cdc.Change{
 			change("submodel", cdc.Insert, map[string]string{
 				"id": "100", "submodel_identifier": "https://example.com/sm/1",
 			}),
 		},
-	}); err != nil {
-		t.Fatalf("applyIndex: %v", err)
+	}
+	if err := a.stageIndex(tg); err != nil {
+		t.Fatalf("stageIndex: %v", err)
+	}
+
+	// Staged, so the entry answers lookups...
+	if got, ok := a.indexSubmodelIdentifier("100"); !ok || got != "https://example.com/sm/1" {
+		t.Errorf("staged lookup = (%q, %v), want the identifier", got, ok)
+	}
+	// ...but nothing is on disk, and the position has not moved.
+	if _, found, _ := a.index.SubmodelIdentifier(100); found {
+		t.Error("the staged entry reached the store before its checkpoint was confirmed")
+	}
+	if pos, found, _ := a.index.Position(); found {
+		t.Errorf("position = %d before confirmation, want none", pos)
+	}
+
+	if err := a.flushIndex(pglogrepl.LSN(4242)); err != nil {
+		t.Fatalf("flushIndex: %v", err)
+	}
+	if got, found, _ := a.index.SubmodelIdentifier(100); !found || got != "https://example.com/sm/1" {
+		t.Errorf("after confirmation: (%q, %v), want the identifier on disk", got, found)
 	}
 	pos, found, err := a.index.Position()
 	if err != nil || !found {
@@ -233,17 +337,44 @@ func TestApplyIndex_RecordsCommitPosition(t *testing.T) {
 	}
 }
 
+// A confirmation that names a checkpoint older than the staged commit — the
+// non-final item of a multi-event commit carries the previous one — flushes
+// nothing. Writing the transaction anyway would put the index ahead of the
+// resume point, which is the whole thing this avoids.
+func TestFlushIndex_LeavesTransactionsPastTheCheckpointStaged(t *testing.T) {
+	a := newTestAdapter(t)
+	if err := a.stageIndex(cdc.TxGroup{
+		CommitLSN: pglogrepl.LSN(200),
+		Changes: []cdc.Change{
+			change("submodel", cdc.Insert, map[string]string{
+				"id": "100", "submodel_identifier": "https://example.com/sm/1",
+			}),
+		},
+	}); err != nil {
+		t.Fatalf("stageIndex: %v", err)
+	}
+	if err := a.flushIndex(pglogrepl.LSN(100)); err != nil {
+		t.Fatalf("flushIndex: %v", err)
+	}
+	if _, found, _ := a.index.SubmodelIdentifier(100); found {
+		t.Error("a transaction past the confirmed checkpoint was written to the store")
+	}
+	if pos, found, _ := a.index.Position(); found {
+		t.Errorf("position = %d, want none — nothing was flushed", pos)
+	}
+}
+
 // A transaction touching neither table still advances the position, so an idle
 // stream does not leave the index looking arbitrarily far behind.
-func TestApplyIndex_AdvancesPositionForUnrelatedTransaction(t *testing.T) {
+func TestIndexMaintenance_AdvancesPositionForUnrelatedTransaction(t *testing.T) {
 	a := newTestAdapter(t)
-	if err := a.applyIndex(cdc.TxGroup{
+	if err := a.applyIndexNow(cdc.TxGroup{
 		CommitLSN: pglogrepl.LSN(7),
 		Changes: []cdc.Change{
 			change("property_element", cdc.Update, map[string]string{"id": "42"}),
 		},
 	}); err != nil {
-		t.Fatalf("applyIndex: %v", err)
+		t.Fatalf("applyIndexNow: %v", err)
 	}
 	if pos, _, _ := a.index.Position(); pos != 7 {
 		t.Errorf("position = %d, want 7", pos)
@@ -257,8 +388,8 @@ func TestStart_WarnsWhenResumingBehindTheIndex(t *testing.T) {
 	var logged bytes.Buffer
 	a := newTestAdapter(t)
 	a.log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	if err := a.applyIndex(cdc.TxGroup{CommitLSN: pglogrepl.LSN(1000)}); err != nil {
-		t.Fatalf("applyIndex: %v", err)
+	if err := a.applyIndexNow(cdc.TxGroup{CommitLSN: pglogrepl.LSN(1000)}); err != nil {
+		t.Fatalf("applyIndexNow: %v", err)
 	}
 
 	a.warnIfStartingBehindIndex(pglogrepl.LSN(400))
@@ -285,8 +416,8 @@ func TestStart_IndexBehindCheckpointFailsLoudly(t *testing.T) {
 	var logged bytes.Buffer
 	a := newTestAdapter(t)
 	a.log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	if err := a.applyIndex(cdc.TxGroup{CommitLSN: pglogrepl.LSN(1000)}); err != nil {
-		t.Fatalf("applyIndex: %v", err)
+	if err := a.applyIndexNow(cdc.TxGroup{CommitLSN: pglogrepl.LSN(1000)}); err != nil {
+		t.Fatalf("applyIndexNow: %v", err)
 	}
 
 	err := a.reconcileIndex(context.Background(), pglogrepl.LSN(2000))

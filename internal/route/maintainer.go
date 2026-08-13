@@ -126,6 +126,13 @@ func (m *Maintainer) Run(ctx context.Context) error {
 
 	close(m.ready)
 
+	// Same contract as mirror.Run: a source that keeps state which must not run
+	// ahead of the resume point is told when a checkpoint became durable. This
+	// loop is a second driver of the very adapters that need it, so leaving the
+	// hook out here would leave that state — and the source's log — pinned
+	// forever.
+	cc, _ := m.cfg.Source.(mirror.CheckpointConfirmer)
+
 	for item := range items {
 		if item.Event == nil {
 			log.Warn("route: stream item with nil event, skipping")
@@ -134,6 +141,9 @@ func (m *Maintainer) Run(ctx context.Context) error {
 		m.cfg.Index.Apply(item.Event)
 		if err := m.cfg.Store.Store(ctx, item.Checkpoint); err != nil {
 			return fmt.Errorf("route: store checkpoint: %w", err)
+		}
+		if cc != nil {
+			cc.ConfirmCheckpoint(item.Checkpoint)
 		}
 	}
 	if ctx.Err() != nil {
