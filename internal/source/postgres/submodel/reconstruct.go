@@ -296,14 +296,29 @@ func fillElementPayload(ctx context.Context, pool *pgxpool.Pool, id int64, elem 
 
 func fillPropertyElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
 	row := pool.QueryRow(ctx, `
-		SELECT value_type, value_text, value_num, value_bool,
+		SELECT value_type, value_text, value_num::text, value_bool,
 			value_time, value_date, value_datetime
 		FROM property_element WHERE id = $1
 	`, id)
 
 	var valueType int
 	var valueText, valueTime, valueDate, valueDatetime *string
-	var valueNum *float64
+	// value_num is cast in SQL rather than scanned into a float64 and formatted
+	// here. Two reasons, and both produced wrong events:
+	//
+	//   - value_num is `numeric`, an exact decimal. float64 is not, so a value
+	//     with more precision than a float64 carries came back altered.
+	//   - Go's default float formatting switches to scientific notation above
+	//     ~1e6, so 1000001 was rendered "1.000001e+06" — which is not a
+	//     lexically valid xs:long, xs:int or xs:integer. BaSyx Go's own REST API
+	//     returns "1000001" for the same element, so the divergence was the
+	//     adapter's alone, and a spec-conformant consumer had to reject the
+	//     event. Found by the commit-to-broker latency run, whose probe writes
+	//     values above 1e6.
+	//
+	// PostgreSQL's own numeric text output is exact and plain-decimal, which is
+	// valid for every xsd numeric type including the floating-point ones.
+	var valueNum *string
 	var valueBool *bool
 	if err := row.Scan(&valueType, &valueText, &valueNum, &valueBool,
 		&valueTime, &valueDate, &valueDatetime); err != nil {
@@ -311,7 +326,7 @@ func fillPropertyElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem
 	}
 
 	elem["valueType"] = xsdTypeName(valueType)
-	setIfNotNil(elem, "value", coalesceStr(valueText, formatFloat(valueNum), formatBool(valueBool), valueTime, valueDate, valueDatetime))
+	setIfNotNil(elem, "value", coalesceStr(valueText, valueNum, formatBool(valueBool), valueTime, valueDate, valueDatetime))
 	return nil
 }
 
@@ -341,22 +356,24 @@ func fillMultiLanguageProperty(ctx context.Context, pool *pgxpool.Pool, id int64
 
 func fillRangeElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
 	row := pool.QueryRow(ctx, `
-		SELECT value_type, min_text, min_num, min_time, min_date, min_datetime,
-			max_text, max_num, max_time, max_date, max_datetime
+		SELECT value_type, min_text, min_num::text, min_time, min_date, min_datetime,
+			max_text, max_num::text, max_time, max_date, max_datetime
 		FROM range_element WHERE id = $1
 	`, id)
 
 	var valueType int
 	var minText, maxText, minTime, maxTime, minDate, maxDate, minDatetime, maxDatetime *string
-	var minNum, maxNum *float64
+	// Cast in SQL rather than formatted here — same exactness and
+	// scientific-notation defects as in fillPropertyElement, see there.
+	var minNum, maxNum *string
 	if err := row.Scan(&valueType, &minText, &minNum, &minTime, &minDate, &minDatetime,
 		&maxText, &maxNum, &maxTime, &maxDate, &maxDatetime); err != nil {
 		return err
 	}
 
 	elem["valueType"] = xsdTypeName(valueType)
-	setIfNotNil(elem, "min", coalesceStr(minText, formatFloat(minNum), minTime, minDate, minDatetime))
-	setIfNotNil(elem, "max", coalesceStr(maxText, formatFloat(maxNum), maxTime, maxDate, maxDatetime))
+	setIfNotNil(elem, "min", coalesceStr(minText, minNum, minTime, minDate, minDatetime))
+	setIfNotNil(elem, "max", coalesceStr(maxText, maxNum, maxTime, maxDate, maxDatetime))
 	return nil
 }
 
@@ -786,14 +803,6 @@ func coalesceStr(ptrs ...*string) *string {
 		}
 	}
 	return nil
-}
-
-func formatFloat(f *float64) *string {
-	if f == nil {
-		return nil
-	}
-	s := fmt.Sprintf("%v", *f)
-	return &s
 }
 
 func formatBool(b *bool) *string {
