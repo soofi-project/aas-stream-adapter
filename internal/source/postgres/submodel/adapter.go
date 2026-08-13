@@ -75,7 +75,7 @@ type Adapter struct {
 	log         *slog.Logger
 
 	// index is the adapter's own surrogate→identity mapping, seeded from a
-	// scan and maintained from the WAL (see applyIndex). It answers as of the
+	// scan and maintained from the WAL (see stageIndex). It answers as of the
 	// transaction being processed, which is the whole reason it exists: a live
 	// query answers as of now, and now is a different database than the one the
 	// event was committed against.
@@ -83,6 +83,18 @@ type Adapter struct {
 	// Nil only in unit tests that construct an Adapter directly; every path
 	// that reads it degrades to the live query rather than panicking.
 	index *identity.Store
+
+	// pending holds the transactions that have been emitted but whose event
+	// checkpoint is not yet durable. They are readable like index entries and
+	// written to index only on ConfirmCheckpoint, which is what keeps the index
+	// from running ahead of the position a restart resumes from. See pending.go.
+	pending pendingIndex
+
+	// flushErr latches the first failure to write staged transactions to the
+	// index. ConfirmCheckpoint cannot report an error to the pipeline, so the
+	// stream is terminated from the next transaction instead — a replay is
+	// cheap, an index quietly drifting away from the log is not.
+	flushErr atomic.Pointer[error]
 
 	// indexMisses counts identity lookups the index could not answer and that
 	// fell back to a live query. A miss is a symptom, not an operating mode —
@@ -235,6 +247,11 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	return a, nil
 }
 
+var (
+	_ mirror.SourceAdapter       = (*Adapter)(nil)
+	_ mirror.CheckpointConfirmer = (*Adapter)(nil)
+)
+
 func (a *Adapter) Name() string { return SourceName }
 
 func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
@@ -252,9 +269,9 @@ func (a *Adapter) streamLoop(ctx context.Context, startLSN pglogrepl.LSN, ch cha
 
 	// lastSent tracks the checkpoint LSN attached to the most recently emitted
 	// StreamItem — the commit's own LSN, except for the non-final items of a
-	// multi-event commit, which carry the previous checkpoint instead (see
-	// handleElementChanges). It is confirmed as durably stored only once the
-	// *next* item is accepted downstream (see handleTransaction).
+	// multi-event commit, which carry the previous checkpoint instead. That is
+	// the only thing it is still for; durability is reported by
+	// ConfirmCheckpoint, not inferred from the next item.
 	lastSent := startLSN
 	handler := func(tg cdc.TxGroup) error {
 		return a.handleTransaction(ctx, tg, ch, &lastSent)
@@ -266,12 +283,12 @@ func (a *Adapter) streamLoop(ctx context.Context, startLSN pglogrepl.LSN, ch cha
 	}
 }
 
-// handleTransaction emits one source transaction's events and then advances the
-// identity index by that same transaction.
+// handleTransaction emits one source transaction's events and then stages that
+// same transaction's identity updates.
 //
 // The two steps are in this order and at this level on purpose. Emitting first
 // keeps the index answering as of the transaction being resolved, which is the
-// property the whole index exists for (see applyIndex). Doing it here rather
+// property the whole index exists for (see stageIndex). Doing it here rather
 // than inside the resolution rules them both out of being missed: the branch
 // below hands element-only transactions to handleElementChanges, so a hook
 // placed there would skip every transaction that writes the submodel row —
@@ -279,12 +296,47 @@ func (a *Adapter) streamLoop(ctx context.Context, startLSN pglogrepl.LSN, ch cha
 //
 // A failed index write aborts the stream, like a failed read-back does. The
 // commit then replays from the last durable checkpoint (at-least-once), which
-// is cheap; an index quietly drifting away from the log is not.
+// is cheap; an index quietly drifting away from the log is not. The write now
+// happens on the confirmation path, which cannot return an error, so a failure
+// there is latched and surfaced here at the next transaction.
 func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
+	if err := a.flushFailure(); err != nil {
+		return err
+	}
 	if err := a.emitTransaction(ctx, tg, ch, lastSent); err != nil {
 		return err
 	}
-	return a.applyIndex(tg)
+	return a.stageIndex(tg)
+}
+
+// ConfirmCheckpoint implements mirror.CheckpointConfirmer: the pipeline has
+// durably stored cp, so everything staged up to it may now reach the index and
+// Postgres may release the WAL behind it.
+//
+// Both follow from the same fact and are therefore done together. The order is
+// not arbitrary either: a failed flush must not confirm the LSN to Postgres, or
+// the server recycles the log of transactions the index never received and the
+// re-seed on restart is the only remaining repair.
+func (a *Adapter) ConfirmCheckpoint(cp mirror.Checkpoint) {
+	if a.flushFailure() != nil {
+		return
+	}
+	lsn := cdc.LSNFromCheckpoint(cp)
+	if err := a.flushIndex(lsn); err != nil {
+		a.log.Error("postgres/submodel: identity index write failed, terminating the stream",
+			"lsn", lsn, "error", err)
+		a.flushErr.CompareAndSwap(nil, &err)
+		return
+	}
+	a.streamer.ConfirmLSN(lsn)
+}
+
+// flushFailure returns the latched index-write error, if any.
+func (a *Adapter) flushFailure() error {
+	if err := a.flushErr.Load(); err != nil {
+		return *err
+	}
+	return nil
 }
 
 func (a *Adapter) emitTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
@@ -326,7 +378,6 @@ func (a *Adapter) emitTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<-
 		}
 		select {
 		case ch <- item:
-			a.streamer.ConfirmLSN(*lastSent)
 			*lastSent = tg.CommitLSN
 		case <-ctx.Done():
 			return ctx.Err()
@@ -340,11 +391,6 @@ func (a *Adapter) emitTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<-
 	}
 	select {
 	case ch <- item:
-		// The unbuffered channel and mirror.Run's strictly sequential
-		// publish-then-store loop guarantee that once this send is received,
-		// the previously sent item has been published and its checkpoint
-		// durably stored. Only then is its LSN safe to acknowledge to Postgres.
-		a.streamer.ConfirmLSN(*lastSent)
 		*lastSent = tg.CommitLSN
 	case <-ctx.Done():
 		return ctx.Err()
@@ -468,7 +514,6 @@ func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch c
 		}
 		select {
 		case ch <- item:
-			a.streamer.ConfirmLSN(*lastSent)
 			*lastSent = tg.CommitLSN
 		case <-ctx.Done():
 			return ctx.Err()
@@ -495,9 +540,6 @@ func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch c
 		}
 		select {
 		case ch <- item:
-			// See handleTransaction: once this send is accepted, the previous
-			// item's checkpoint has been durably stored.
-			a.streamer.ConfirmLSN(*lastSent)
 			*lastSent = cpLSN
 		case <-ctx.Done():
 			return ctx.Err()

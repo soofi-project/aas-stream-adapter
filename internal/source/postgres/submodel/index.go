@@ -135,7 +135,8 @@ func seedComparisonLSN(ctx context.Context, streamer *cdc.WalStreamer, slotName 
 	return now, nil
 }
 
-// applyIndex advances the identity index by one source transaction.
+// stageIndex advances the identity index by one source transaction — into the
+// staging overlay, not yet onto disk.
 //
 // It is called after the transaction's events have been emitted, and that order
 // is the mechanism, not a detail. While transaction A is being resolved the
@@ -146,34 +147,41 @@ func seedComparisonLSN(ctx context.Context, streamer *cdc.WalStreamer, slotName 
 // is what a live query cannot do: it is always current, and current is a
 // different database than the one A was committed against.
 //
-// Everything one transaction writes goes into a single store transaction,
-// including the position. Entries that landed without their position would,
-// after a crash, leave the index claiming to be further along than it is.
-func (a *Adapter) applyIndex(tg cdc.TxGroup) error {
+// The staging is what extends that property across a crash. A's events become
+// durable in the broker after this call, so writing A to bbolt here would leave
+// the index one transaction ahead of the position a restart resumes from — and
+// the replayed A would resolve against an index that already holds A. So the
+// entries wait in memory until ConfirmCheckpoint reports A's checkpoint stored;
+// a crash before that simply discards them, leaving both positions level. See
+// pending.go.
+func (a *Adapter) stageIndex(tg cdc.TxGroup) error {
 	if a.index == nil {
 		return nil
 	}
-	return a.index.Apply(func(w *identity.Writer) error {
-		for _, c := range tg.Changes {
-			var err error
-			switch c.Table {
-			case "submodel":
-				err = applySubmodelChange(w, c)
-			case "submodel_element":
-				err = applyElementChange(w, c)
-			}
-			if err != nil {
-				return err
-			}
-		}
-		return w.SetPosition(uint64(tg.CommitLSN))
-	})
+	return a.pending.stage(tg, a.index)
+}
+
+// flushIndex writes every staged transaction whose checkpoint is now durable.
+// Called from ConfirmCheckpoint, i.e. from mirror.Run's goroutine.
+//
+// Everything that lands goes into a single store transaction, including the
+// position. Entries that landed without their position would, after a crash,
+// leave the index claiming to be further along than it is.
+func (a *Adapter) flushIndex(lsn pglogrepl.LSN) error {
+	if a.index == nil {
+		return nil
+	}
+	return a.pending.confirm(lsn, a.index)
 }
 
 // applySubmodelChange maintains the surrogate→identifier mapping. Every tuple
 // carries both columns: submodel runs under REPLICA IDENTITY FULL, so even a
 // delete is self-describing.
-func applySubmodelChange(w *identity.Writer, c cdc.Change) error {
+//
+// The Mutator is the staging recorder while the transaction is unconfirmed and
+// the store's Writer when it is flushed — one description of what a change
+// means for the index, used by both.
+func applySubmodelChange(w identity.Mutator, c cdc.Change) error {
 	id, ok := parseSurrogate(string(c.Columns["id"]))
 	if !ok {
 		return nil
@@ -197,7 +205,7 @@ func applySubmodelChange(w *identity.Writer, c cdc.Change) error {
 // Paths are kept for roots only. The adapter resolves any change to its root
 // element and rebuilds that, so a nested element's path is never the one an
 // event carries.
-func applyElementChange(w *identity.Writer, c cdc.Change) error {
+func applyElementChange(w identity.Mutator, c cdc.Change) error {
 	rawID := string(c.Columns["id"])
 	id, ok := parseSurrogate(rawID)
 	if !ok {
@@ -240,6 +248,11 @@ func rootOfSMETuple(id string, rootColumn []byte) string {
 // identifier and its root element, from the index alone. ok is false on any
 // miss — an unparseable id, an absent entry, or an entry whose submodel
 // surrogate the index cannot resolve — and the caller falls back to a query.
+//
+// The staging overlay is consulted first: it holds the transactions that are
+// emitted but not yet confirmed durable, which on disk are still absent. A
+// tombstone there is a miss, not a reason to fall through — the older entry
+// bbolt still carries describes a row that no longer exists.
 func (a *Adapter) indexSMEOwner(smeID string) (smID, rootID string, ok bool) {
 	if a.index == nil {
 		return "", "", false
@@ -248,13 +261,23 @@ func (a *Adapter) indexSMEOwner(smeID string) (smID, rootID string, ok bool) {
 	if !ok {
 		return "", "", false
 	}
-	elem, found, err := a.index.Element(id)
-	if err != nil {
-		a.log.Warn("postgres/submodel: identity index read failed", "sme_id", smeID, "error", err)
+	elem, hit, tombstone := a.pending.lookupElement(id)
+	if tombstone {
 		return "", "", false
 	}
-	if !found {
-		return "", "", false
+	if !hit {
+		var (
+			found bool
+			err   error
+		)
+		elem, found, err = a.index.Element(id)
+		if err != nil {
+			a.log.Warn("postgres/submodel: identity index read failed", "sme_id", smeID, "error", err)
+			return "", "", false
+		}
+		if !found {
+			return "", "", false
+		}
 	}
 	smID, ok = a.indexSubmodelIdentifierByID(elem.SubmodelSurrogate)
 	if !ok {
@@ -279,6 +302,9 @@ func (a *Adapter) indexSubmodelIdentifierByID(surrogate int64) (string, bool) {
 	if a.index == nil {
 		return "", false
 	}
+	if smID, hit, tombstone := a.pending.lookupSubmodel(surrogate); hit {
+		return smID, !tombstone
+	}
 	smID, found, err := a.index.SubmodelIdentifier(surrogate)
 	if err != nil {
 		a.log.Warn("postgres/submodel: identity index read failed", "surrogate_id", surrogate, "error", err)
@@ -298,6 +324,13 @@ func (a *Adapter) indexElementPath(rootID string) string {
 	id, ok := parseSurrogate(rootID)
 	if !ok {
 		return ""
+	}
+	if path, hit, tombstone := a.pending.lookupPath(id); hit {
+		if tombstone {
+			a.noteIndexMiss("element path", "root_id", rootID)
+			return ""
+		}
+		return path
 	}
 	path, found, err := a.index.ElementPath(id)
 	if err != nil {
@@ -328,17 +361,19 @@ func (a *Adapter) noteIndexMiss(kind string, attrs ...any) {
 // query. Zero is the expected steady state.
 func (a *Adapter) IndexMisses() int64 { return a.indexMisses.Load() }
 
-// warnIfStartingBehindIndex reports the case the seed anchor cannot cover: the
-// index is anchored at the position its scan was taken from, but the event
-// checkpoint lives in the broker and can be older. Replay then runs
-// transactions committed before the anchor against an index that already holds
-// the anchor's state, so those events are addressed as of too late a moment —
-// the same class of error as the query, over a bounded window.
+// warnIfStartingBehindIndex reports the one case that remains: a fresh seed's
+// anchor. A scan can only be anchored at the position it was taken from, i.e.
+// at *now*, while the event checkpoint lives in the broker and can be older.
+// Replay then runs transactions committed before the anchor against an index
+// that already holds the anchor's state, so those events are addressed as of
+// too late a moment — the same class of error as the query, over a bounded
+// window.
 //
-// The steady state is unaffected: once the index has been maintained from the
-// log, its position and the processing position advance together. Only the
-// window between a broker checkpoint and a fresh seed's anchor is exposed, and
-// it is reported loudly here rather than left to be discovered in the events.
+// Streaming cannot produce this state any more: entries are written only once
+// their transaction's checkpoint is durable (see stageIndex), so the index
+// position never overtakes the resume point. What is left is the seed, whose
+// anchor is not a checkpoint at all, and it is reported loudly here rather than
+// left to be discovered in the events.
 func (a *Adapter) warnIfStartingBehindIndex(startLSN pglogrepl.LSN) {
 	if a.index == nil || startLSN == 0 {
 		return
@@ -358,18 +393,21 @@ func (a *Adapter) warnIfStartingBehindIndex(startLSN pglogrepl.LSN) {
 // reconcileIndex checks the identity index against the broker checkpoint before
 // streaming resumes, and re-seeds when the checkpoint has run ahead of it.
 //
-// The two positions normally move together — the index is advanced right after
-// the transaction whose events the broker just acknowledged (see
-// handleTransaction) — so a checkpoint ahead of the index is not a harmless
-// lag but the crash window this recovery exists for: the broker durably
-// stored the checkpoint of a transaction whose index write never landed. The
-// index then quietly misses that transaction's identity updates forever, which
-// is exactly the defect the index exists to remove. A full scan is the only way
-// to recover, since the log between the two positions has already been
-// published past.
+// The two positions move together by construction — a transaction is written to
+// the index exactly when its checkpoint is confirmed durable (see stageIndex
+// and ConfirmCheckpoint) — so a checkpoint ahead of the index is not a harmless
+// lag but the crash window this recovery exists for: the broker durably stored
+// the checkpoint of a transaction whose index write never landed. That window
+// is now a single bbolt fsync wide rather than a whole broker round-trip, but
+// it cannot be closed entirely: two stores cannot be made durable atomically.
+// The index would then quietly miss that transaction's identity updates
+// forever, which is exactly the defect the index exists to remove. A full scan
+// is the only way to recover, since the log between the two positions has
+// already been published past.
 //
-// The opposite direction — the index ahead of the checkpoint — is expected and
-// warned about by warnIfStartingBehindIndex.
+// The opposite direction — the index ahead of the checkpoint — no longer occurs
+// in the steady state; only a fresh seed's anchor produces it, and
+// warnIfStartingBehindIndex reports that.
 func (a *Adapter) reconcileIndex(ctx context.Context, startLSN pglogrepl.LSN) error {
 	if a.index == nil || startLSN == 0 {
 		return nil

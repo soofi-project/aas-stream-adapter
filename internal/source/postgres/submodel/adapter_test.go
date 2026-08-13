@@ -78,7 +78,7 @@ func TestHandleDeleteResolvesSurrogateAcrossRestart(t *testing.T) {
 	// First process: the submodel's insert is applied to the index.
 	first := newTestAdapterWithIndex(t, index)
 	first.log = slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := first.applyIndex(cdc.TxGroup{
+	if err := first.applyIndexNow(cdc.TxGroup{
 		CommitLSN: pglogrepl.LSN(100),
 		Changes: []cdc.Change{
 			change("submodel", cdc.Insert, map[string]string{
@@ -86,7 +86,7 @@ func TestHandleDeleteResolvesSurrogateAcrossRestart(t *testing.T) {
 			}),
 		},
 	}); err != nil {
-		t.Fatalf("applyIndex: %v", err)
+		t.Fatalf("applyIndexNow: %v", err)
 	}
 
 	// Restart: a fresh adapter over the same store, with nothing in memory.
