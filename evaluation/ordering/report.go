@@ -38,6 +38,11 @@ type ArmResult struct {
 	// element (seeding events, other elements) and were therefore not scored.
 	Skipped int     `json:"skipped"`
 	Defects Defects `json:"defects"`
+	// Latency is how long this arm's events took to reach the broker, relative
+	// to an independent reader of the database log. It answers the question the
+	// defect counters do not: taking publication off the request path is only
+	// worth having if what replaces it arrives in time.
+	Latency Latency `json:"latency"`
 }
 
 // CellResult is one concurrency level, measured once and scored per arm
@@ -54,17 +59,25 @@ type CellResult struct {
 	ForeignCommits int           `json:"foreign_commits"`
 	Duration       time.Duration `json:"-"`
 	DurationSec    float64       `json:"duration_sec"`
-	Arms           []ArmResult   `json:"arms"`
+	// ReaderLag bounds how far every latency in this cell under-reports. It is
+	// a property of the ground truth, so it is recorded once for the cell
+	// rather than repeated per arm.
+	ReaderLag ReaderLag   `json:"reader_lag"`
+	Arms      []ArmResult `json:"arms"`
 }
 
 // Result is one harness run: one transport, both arms, the sanity gate and the
 // sweep.
 type Result struct {
-	Config      string    `json:"config"`
-	Timestamp   time.Time `json:"timestamp"`
-	Transport   Transport `json:"transport"`
-	SubmodelID  string    `json:"submodel_id"`
-	ElementPath string    `json:"element_path"`
+	Config    string    `json:"config"`
+	Timestamp time.Time `json:"timestamp"`
+	Transport Transport `json:"transport"`
+	// Backend is the database the ground truth was read from, and with it how
+	// many arms the run had. Empty in files written before it was recorded,
+	// which were all MongoDB.
+	Backend     Backend `json:"backend,omitempty"`
+	SubmodelID  string  `json:"submodel_id"`
+	ElementPath string  `json:"element_path"`
 	// Gate is the single-session run that must show no defect at all before
 	// any sweep number is worth reading.
 	Gate  CellResult   `json:"gate"`
@@ -147,10 +160,14 @@ func RenderReport(results []Result) string {
 	sb.WriteString("# Dual-write vs. CDC: event ordering\n\n")
 	sb.WriteString("BaSyx Java's Kafka/MQTT repository features publish inside the request path: ")
 	sb.WriteString("they write the element, read it back, and publish what the read returned, with no ")
-	sb.WriteString("transaction spanning the two. The adapter publishes from the MongoDB change stream, ")
-	sb.WriteString("whose delivery order is the oplog order. Both run at the same time against the same ")
-	sb.WriteString("load, on separate topics of the same broker, scored against the same ground truth — ")
-	sb.WriteString("so run-to-run variance cannot account for a difference between them.\n\n")
+	sb.WriteString("transaction spanning the two. The adapter publishes from the database log — the ")
+	sb.WriteString("MongoDB change stream, whose delivery order is the oplog order, or the PostgreSQL ")
+	sb.WriteString("write-ahead log, delivered in commit order. Both run at the same time against the ")
+	sb.WriteString("same load, on separate topics of the same broker, scored against the same ground ")
+	sb.WriteString("truth — so run-to-run variance cannot account for a difference between them.\n\n")
+	sb.WriteString("**PostgreSQL runs have one arm, not two.** BaSyx Go ships no in-request publisher ")
+	sb.WriteString("to compare against, which is the same reason the write-path evaluation has no C1 ")
+	sb.WriteString("there. Such a run measures the adapter against the ground truth alone.\n\n")
 
 	sb.WriteString("Three defect classes, not one. The re-read means a value that lost the race is ")
 	sb.WriteString("never published while the winner's is published twice, so the damage is loss and ")
@@ -181,8 +198,62 @@ func RenderReport(results []Result) string {
 			r.ElementPath, r.SubmodelID, r.Timestamp.UTC().Format(time.RFC3339))
 		sb.WriteString(renderGate(r.Gate))
 		sb.WriteString(renderCells(r.Cells))
+		sb.WriteString(renderLatency(append([]CellResult{r.Gate}, r.Cells...)))
 	}
 	return sb.String()
+}
+
+// renderLatency renders the commit-to-broker distribution per arm.
+//
+// It comes after the defect tables because it is only interpretable once they
+// are clean: a distribution over surviving events says nothing useful about an
+// arm that lost half of them, which is why `Samples` and `Unmatched` are in the
+// table rather than in a footnote.
+func renderLatency(cells []CellResult) string {
+	var sb strings.Builder
+	sb.WriteString("### Commit-to-broker latency\n\n")
+	sb.WriteString("Broker arrival minus arrival at an independent reader of the database log, ")
+	sb.WriteString("both stamped on the host clock in the harness process — one clock, so no skew ")
+	sb.WriteString("to reconcile. It is **not** the true commit-to-broker interval: the ground-truth ")
+	sb.WriteString("reader has its own delay between the commit and its receipt of the log record, ")
+	sb.WriteString("and that delay is subtracted out of every sample. Every figure below therefore ")
+	sb.WriteString("under-reports, by the same amount for both arms. `Reader lag` bounds it: the gap ")
+	sb.WriteString("between host receipt and the database's own commit instant, which mixes the ")
+	sb.WriteString("reader's delay with the host-to-database clock offset and cannot separate them.\n\n")
+	sb.WriteString("Negative samples are kept, not clamped. An in-request publisher writes and ")
+	sb.WriteString("publishes inside the request, so its event can reach the broker before the commit ")
+	sb.WriteString("is readable from the log at all — clamping would erase exactly that.\n\n")
+
+	sb.WriteString("| N | Arm | Samples | p50 | p95 | p99 | min | max | Negative | Unmatched | Reader lag p50 |\n")
+	sb.WriteString("|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
+	for _, c := range cells {
+		for _, arm := range c.Arms {
+			l := arm.Latency
+			fmt.Fprintf(&sb, "| %d | %s | %d | %s | %s | %s | %s | %s | %d | %d | %s |\n",
+				c.Concurrency, arm.Arm, l.Samples,
+				ms(l.P50), ms(l.P95), ms(l.P99), ms(l.Min), ms(l.Max),
+				l.Negative, l.Unmatched, readerLagCell(c.ReaderLag))
+		}
+	}
+	sb.WriteString("\n")
+	return sb.String()
+}
+
+// ms renders a duration in milliseconds. Signed, and to one decimal: the
+// samples straddle zero by design, and a formatter that dropped the sign would
+// turn the in-request arm's head start into a delay.
+func ms(d time.Duration) string {
+	return fmt.Sprintf("%.1f ms", float64(d)/float64(time.Millisecond))
+}
+
+// readerLagCell renders the bound, or says it is unavailable. "0.0 ms" would
+// read as a reader that kept up perfectly rather than as log records that
+// carried no database instant at all.
+func readerLagCell(rl ReaderLag) string {
+	if rl.Samples == 0 {
+		return "n/a"
+	}
+	return ms(rl.P50)
 }
 
 // renderGate renders the single-session verdict. It comes first and says so

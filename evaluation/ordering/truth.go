@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -43,9 +44,9 @@ type Truth struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
-	mu     sync.Mutex
-	values []int64
-	err    error
+	mu      sync.Mutex
+	entries []TruthEntry
+	err     error
 }
 
 // NewTruth connects to MongoDB and makes sure the observed collection records
@@ -149,12 +150,21 @@ func (t *Truth) Start(ctx context.Context) error {
 func (t *Truth) consume(ctx context.Context) {
 	defer close(t.done)
 	for t.stream.Next(ctx) {
+		// Stamped before Decode, not after: Decode is this reader's own work,
+		// and time spent in it belongs to the reader's delay rather than to the
+		// commit-to-broker interval being measured. Taking it first keeps that
+		// work on the conservative side of the figure.
+		at := time.Now()
 		var ev struct {
 			// bson.D, not map[string]any: the driver decodes embedded
 			// documents and arrays into bson.D/bson.A, which
 			// probeValueFromDocument normalises. Decoding straight into a map
 			// would only push the same problem one level down.
 			FullDocument bson.D `bson:"fullDocument"`
+			// WallTime is the server's own instant for the oplog entry
+			// (MongoDB 6.0+). It is a foreign clock — see TruthEntry — and is
+			// carried only to bound how far At lags the commit.
+			WallTime time.Time `bson:"wallTime"`
 		}
 		if err := t.stream.Decode(&ev); err != nil {
 			t.fail(fmt.Errorf("ordering: decode change event: %w", err))
@@ -176,7 +186,7 @@ func (t *Truth) consume(ctx context.Context) {
 			continue
 		}
 		t.mu.Lock()
-		t.values = append(t.values, value)
+		t.entries = append(t.entries, TruthEntry{Value: value, At: at, DBTime: ev.WallTime})
 		t.mu.Unlock()
 	}
 	if err := t.stream.Err(); err != nil && ctx.Err() == nil {
@@ -192,11 +202,18 @@ func (t *Truth) fail(err error) {
 	t.mu.Unlock()
 }
 
-// Values returns the commit sequence recorded so far, in oplog order.
-func (t *Truth) Values() []int64 {
+// Entries returns the timestamped commit sequence recorded so far, in oplog
+// order.
+func (t *Truth) Entries() []TruthEntry {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return append([]int64(nil), t.values...)
+	return append([]TruthEntry(nil), t.entries...)
+}
+
+// Values returns the commit sequence recorded so far, in oplog order. It is the
+// projection the ordering analysis works in; the latency join needs Entries.
+func (t *Truth) Values() []int64 {
+	return truthValues(t.Entries())
 }
 
 // Err reports the first failure the recorder hit, if any. A run whose ground

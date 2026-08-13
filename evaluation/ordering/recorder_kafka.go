@@ -29,7 +29,7 @@ type kafkaRecorder struct {
 	done   chan struct{}
 
 	mu       sync.Mutex
-	messages [][]byte
+	messages []RecordedMessage
 	err      error
 }
 
@@ -151,17 +151,23 @@ func (k *kafkaRecorder) consume(ctx context.Context) {
 			}
 			return
 		}
+		// The host clock, not msg.Time. Kafka's message timestamp is set by the
+		// producer (or by the broker, depending on the topic's
+		// message.timestamp.type) and so comes off a clock this process shares
+		// with neither. The ground truth is stamped here too, and only two
+		// stamps from the same clock subtract cleanly — see TruthEntry.
+		at := time.Now()
 		value := append([]byte(nil), msg.Value...)
 		k.mu.Lock()
-		k.messages = append(k.messages, value)
+		k.messages = append(k.messages, RecordedMessage{Data: value, At: at})
 		k.mu.Unlock()
 	}
 }
 
-func (k *kafkaRecorder) Messages() [][]byte {
+func (k *kafkaRecorder) Messages() []RecordedMessage {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return append([][]byte(nil), k.messages...)
+	return append([]RecordedMessage(nil), k.messages...)
 }
 
 func (k *kafkaRecorder) Err() error {

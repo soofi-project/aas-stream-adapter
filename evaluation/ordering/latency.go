@@ -1,0 +1,234 @@
+package ordering
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/soofi-project/aas-stream-adapter/evaluation/writepath"
+)
+
+// Latency is one arm's commit-to-broker distribution for one cell.
+//
+// The quantity is *broker arrival minus arrival at the ground-truth reader*,
+// both stamped on the host clock in this process (see TruthEntry). It is not
+// the true commit-to-broker interval: the ground-truth reader has its own delay
+// between the commit and its receipt of the log record, and that delay is
+// subtracted out of every sample. Every figure here therefore under-reports the
+// true interval, by the same amount for both arms of a run. ReaderLag is what
+// bounds the size of that under-report.
+//
+// Samples are signed, and negative ones are kept rather than clamped. An
+// in-request publisher writes and publishes inside the request, so its event can
+// reach the broker before the commit it describes is even readable from the log
+// — a negative sample is that publisher being *earlier* than the yardstick, and
+// clamping it at zero would erase precisely the advantage the comparison is
+// meant to show.
+type Latency struct {
+	// Samples is how many commits were matched to a first arrival, which is the
+	// population the percentiles are drawn from.
+	Samples int `json:"samples"`
+	// P50, P95, P99, Min and Max describe the sample distribution.
+	P50 time.Duration `json:"-"`
+	P95 time.Duration `json:"-"`
+	P99 time.Duration `json:"-"`
+	Min time.Duration `json:"-"`
+	Max time.Duration `json:"-"`
+	// The same five in milliseconds, which is what the result files carry: a
+	// nanosecond integer is unit-ambiguous on the wire and unreadable by eye.
+	P50Ms float64 `json:"p50_ms"`
+	P95Ms float64 `json:"p95_ms"`
+	P99Ms float64 `json:"p99_ms"`
+	MinMs float64 `json:"min_ms"`
+	MaxMs float64 `json:"max_ms"`
+	// Negative counts samples in which the event arrived before the ground
+	// truth saw the commit. Expected and informative for an in-request
+	// publisher; on the CDC arm it would mean the adapter beat an independent
+	// reader of the same log to it, which is possible but worth seeing.
+	Negative int `json:"negative"`
+	// Unmatched counts committed values that no event carried, so no sample
+	// could be taken. It is the same population as Defects.Lost and is repeated
+	// here so a latency figure can be read without cross-referencing: a small
+	// sample count next to a large Unmatched is a distribution over survivors,
+	// not over commits.
+	Unmatched int `json:"unmatched"`
+	// Duplicates counts arrivals after the first for a value. Only the first
+	// arrival is sampled — a re-read publisher republishes the winner's value,
+	// and timing the republication would credit the publisher with delivering a
+	// commit it never delivered.
+	Duplicates int `json:"duplicates"`
+	// Foreign counts events carrying a value this cell never committed. Nothing
+	// pairs them, so they are dropped rather than matched to a neighbouring
+	// commit; a non-zero count means the same leak Defects.Unexpected reports.
+	Foreign int `json:"foreign"`
+}
+
+// ReaderLag bounds how far Latency under-reports.
+//
+// It is the gap between the two clock bases: the ground-truth reader's
+// host-clock receipt of a commit minus the database's own instant for it. That
+// gap mixes the reader's delay with the host-to-database clock offset and
+// cannot separate them, which is why it is reported beside the latencies as a
+// bound rather than subtracted from them as a correction.
+//
+// It is a property of the ground truth, so it is the same for every arm of a
+// cell and is recorded once per cell rather than once per arm.
+type ReaderLag struct {
+	// Samples is how many commits carried a database-side instant at all. Zero
+	// means the log records carried none and the bound is unavailable — not
+	// that the lag is zero.
+	Samples int           `json:"samples"`
+	P50     time.Duration `json:"-"`
+	P95     time.Duration `json:"-"`
+	P50Ms   float64       `json:"p50_ms"`
+	P95Ms   float64       `json:"p95_ms"`
+}
+
+// MeasureReaderLag reports the clock-basis gap over a cell's commits.
+func MeasureReaderLag(truth []TruthEntry) ReaderLag {
+	lags := make([]time.Duration, 0, len(truth))
+	for _, e := range truth {
+		if e.DBTime.IsZero() {
+			continue
+		}
+		lags = append(lags, e.At.Sub(e.DBTime))
+	}
+	var rl ReaderLag
+	rl.Samples = len(lags)
+	rl.P50, rl.P95, _ = writepath.Percentiles(lags)
+	rl.fillMillis()
+	return rl
+}
+
+func (r *ReaderLag) fillMillis() {
+	r.P50Ms = float64(r.P50) / float64(time.Millisecond)
+	r.P95Ms = float64(r.P95) / float64(time.Millisecond)
+}
+
+// MarshalJSON and UnmarshalJSON keep the millisecond fields and the durations in
+// step across a round trip, for the same reason as on Latency.
+func (r ReaderLag) MarshalJSON() ([]byte, error) {
+	type alias ReaderLag
+	r.fillMillis()
+	return json.Marshal(alias(r))
+}
+
+func (r *ReaderLag) UnmarshalJSON(data []byte) error {
+	type alias ReaderLag
+	var a alias
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	*r = ReaderLag(a)
+	r.P50 = time.Duration(r.P50Ms * float64(time.Millisecond))
+	r.P95 = time.Duration(r.P95Ms * float64(time.Millisecond))
+	return nil
+}
+
+// MeasureLatency pairs each committed value with the first event that carried
+// it and reports the resulting distribution.
+//
+// The join is on the probe value, not on position. Probe values are globally
+// unique within a run (see EncodeValue), so a value names exactly one commit and
+// exactly one intended delivery; joining by position would instead pair the
+// n-th commit with the n-th arrival, which is only correct when nothing was
+// lost, duplicated or reordered — that is, only when there is nothing to
+// measure.
+//
+// truth must already be restricted to this cell's own commits (SplitTruth), so
+// that a foreign commit does not silently become an unmatched one.
+//
+// An event this arm cannot parse at all is an error, not a dropped sample: it
+// points at a misconfigured arm, and shrinking the sample instead would report
+// a distribution over whatever happened to decode.
+func MeasureLatency(truth []TruthEntry, schema Schema, elementPath string, messages []RecordedMessage) (Latency, error) {
+	// First commit wins for a value. Values are unique per run, so a second
+	// commit of one is a harness fault rather than a case to average over —
+	// SplitTruth's foreign count and the sanity gate catch it; taking the first
+	// here just keeps this function total.
+	committed := make(map[int64]time.Time, len(truth))
+	for _, e := range truth {
+		if _, seen := committed[e.Value]; !seen {
+			committed[e.Value] = e.At
+		}
+	}
+
+	var lat Latency
+	samples := make([]time.Duration, 0, len(truth))
+	matched := make(map[int64]bool, len(truth))
+	for i, msg := range messages {
+		value, ok, err := ExtractValue(schema, elementPath, msg.Data)
+		if err != nil {
+			return Latency{}, fmt.Errorf("ordering: latency: message %d of %d: %w", i, len(messages), err)
+		}
+		if !ok {
+			// Not about the probe element — seeding events, other elements.
+			// Already counted as Skipped by the ordering pass.
+			continue
+		}
+		commitAt, isCommitted := committed[value]
+		if !isCommitted {
+			lat.Foreign++
+			continue
+		}
+		if matched[value] {
+			lat.Duplicates++
+			continue
+		}
+		matched[value] = true
+		delta := msg.At.Sub(commitAt)
+		if delta < 0 {
+			lat.Negative++
+		}
+		samples = append(samples, delta)
+	}
+	lat.Unmatched = len(committed) - len(matched)
+
+	lat.Samples = len(samples)
+	lat.P50, lat.P95, lat.P99 = writepath.Percentiles(samples)
+	for i, s := range samples {
+		if i == 0 || s < lat.Min {
+			lat.Min = s
+		}
+		if i == 0 || s > lat.Max {
+			lat.Max = s
+		}
+	}
+
+	lat.fillMillis()
+	return lat, nil
+}
+
+// fillMillis mirrors the durations into the millisecond fields the result files
+// carry. Kept in one place so a JSON figure can never disagree with the
+// duration it was derived from.
+func (l *Latency) fillMillis() {
+	ms := func(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
+	l.P50Ms, l.P95Ms, l.P99Ms = ms(l.P50), ms(l.P95), ms(l.P99)
+	l.MinMs, l.MaxMs = ms(l.Min), ms(l.Max)
+}
+
+// UnmarshalJSON restores the durations from the milliseconds on the wire.
+// Without it the report would read zero durations out of every result file.
+func (l *Latency) UnmarshalJSON(data []byte) error {
+	type alias Latency
+	var a alias
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	*l = Latency(a)
+	dur := func(msValue float64) time.Duration {
+		return time.Duration(msValue * float64(time.Millisecond))
+	}
+	l.P50, l.P95, l.P99 = dur(l.P50Ms), dur(l.P95Ms), dur(l.P99Ms)
+	l.Min, l.Max = dur(l.MinMs), dur(l.MaxMs)
+	return nil
+}
+
+// MarshalJSON keeps the millisecond fields in step with the durations even when
+// a Latency was built by hand rather than by MeasureLatency.
+func (l Latency) MarshalJSON() ([]byte, error) {
+	type alias Latency
+	l.fillMillis()
+	return json.Marshal(alias(l))
+}
