@@ -168,6 +168,11 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
+// Sync flushes writes a NoSync store deferred. The seed must call it before the
+// index is used, or a crash after seeding loses batches the seed reported as
+// written — Close does not flush them.
+func (s *Store) Sync() error { return s.db.Sync() }
+
 // Path returns the file the index is stored in, for logging.
 func (s *Store) Path() string { return s.db.Path() }
 
