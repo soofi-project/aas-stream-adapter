@@ -273,6 +273,34 @@ func TestStart_WarnsWhenResumingBehindTheIndex(t *testing.T) {
 	}
 }
 
+// The other direction of warnIfStartingBehindIndex — the broker checkpoint AHEAD
+// of the index — is not a harmless lag but the crash window the recovery exists
+// for: the broker durably stored a transaction's checkpoint whose index write
+// never landed, and the index would quietly miss that identity update forever.
+// reconcileIndex must detect it and fail loudly rather than stream on.
+//
+// The unit adapter has no query pool, so the re-seed itself fails — which is
+// the point: a start in this state is a startup error, not a resumed stream.
+func TestStart_IndexBehindCheckpointFailsLoudly(t *testing.T) {
+	var logged bytes.Buffer
+	a := newTestAdapter(t)
+	a.log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	if err := a.applyIndex(cdc.TxGroup{CommitLSN: pglogrepl.LSN(1000)}); err != nil {
+		t.Fatalf("applyIndex: %v", err)
+	}
+
+	err := a.reconcileIndex(context.Background(), pglogrepl.LSN(2000))
+	if err == nil {
+		t.Fatal("reconcileIndex with a checkpoint ahead of the index succeeded; want an error")
+	}
+	if !bytes.Contains(logged.Bytes(), []byte("identity index is behind the broker checkpoint")) {
+		t.Errorf("no warning for a checkpoint ahead of the index; got: %s", logged.String())
+	}
+	if a.index != nil {
+		t.Error("index not released after a failed re-seed")
+	}
+}
+
 // The index directory is required rather than defaulted here: the default
 // belongs to configuration loading, and silently picking one would let a
 // mis-wired composition root write the index somewhere nobody mounted.

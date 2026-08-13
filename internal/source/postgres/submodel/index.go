@@ -58,27 +58,14 @@ func openIndex(ctx context.Context, streamer *cdc.WalStreamer, dir, slotName str
 		return store, nil
 	}
 
-	// The bulk load runs against a NoSync store: a crash mid-seed means
-	// re-seeding either way, so an fsync per batch buys nothing. Streaming must
-	// not run that way — the position and the entries it vouches for have to
-	// reach the disk together — hence the reopen afterwards.
+	// See seedIdentityIndex for why the reopen happens at all: the bulk load
+	// runs against a NoSync store, which must not be left in charge of a
+	// streaming position.
 	if err := store.Close(); err != nil {
 		return nil, fmt.Errorf("postgres/submodel: close identity index before seeding: %w", err)
 	}
-	store, err = identity.Open(path, identity.Options{NoSync: true})
-	if err != nil {
-		return nil, err
-	}
 	log.Info("postgres/submodel: identity index needs a full scan", "reason", string(reason), "index", path)
-	result, seedErr := identity.Seed(ctx, streamer.QueryPool(), store, identity.SeedConfig{Logger: log})
-	if closeErr := store.Close(); closeErr != nil && seedErr == nil {
-		seedErr = fmt.Errorf("postgres/submodel: close identity index after seeding: %w", closeErr)
-	}
-	if seedErr != nil {
-		return nil, seedErr
-	}
-
-	store, err = identity.Open(path, identity.Options{})
+	store, result, err := seedIdentityIndex(ctx, streamer, path, log)
 	if err != nil {
 		return nil, err
 	}
@@ -91,6 +78,35 @@ func openIndex(ctx context.Context, streamer *cdc.WalStreamer, dir, slotName str
 		"submodels", result.Submodels,
 		"duration", result.Duration)
 	return store, nil
+}
+
+// seedIdentityIndex rebuilds the index at path from a full scan and reopens it
+// for streaming. The caller must have closed the previous store first: bbolt's
+// exclusive file lock would make the NoSync open below fail.
+//
+// The bulk load runs against a NoSync store: a crash mid-seed means re-seeding
+// either way, so an fsync per batch buys nothing. Streaming must not run that
+// way — the position and the entries it vouches for have to reach the disk
+// together — hence the reopen afterwards. Both openIndex's first seed and the
+// crash-window recovery in reconcileIndex go through here so the sequence
+// cannot drift between the two paths.
+func seedIdentityIndex(ctx context.Context, streamer *cdc.WalStreamer, path string, log *slog.Logger) (*identity.Store, identity.SeedResult, error) {
+	store, err := identity.Open(path, identity.Options{NoSync: true})
+	if err != nil {
+		return nil, identity.SeedResult{}, err
+	}
+	result, seedErr := identity.Seed(ctx, streamer.QueryPool(), store, identity.SeedConfig{Logger: log})
+	if closeErr := store.Close(); closeErr != nil && seedErr == nil {
+		seedErr = fmt.Errorf("postgres/submodel: close identity index after seeding: %w", closeErr)
+	}
+	if seedErr != nil {
+		return nil, identity.SeedResult{}, seedErr
+	}
+	store, err = identity.Open(path, identity.Options{})
+	if err != nil {
+		return nil, identity.SeedResult{}, err
+	}
+	return store, result, nil
 }
 
 // seedComparisonLSN is the position an existing index is judged against.
@@ -289,8 +305,7 @@ func (a *Adapter) indexElementPath(rootID string) string {
 		return ""
 	}
 	if !found {
-		a.log.Warn("postgres/submodel: identity index has no path for this element, falling back to the read-back idShort",
-			"root_id", rootID)
+		a.noteIndexMiss("element path", "root_id", rootID)
 		return ""
 	}
 	return path
@@ -338,6 +353,64 @@ func (a *Adapter) warnIfStartingBehindIndex(startLSN pglogrepl.LSN) {
 	}
 	a.log.Warn("postgres/submodel: resuming behind the identity index; replayed events in this window are addressed as of the index position, not their own commit",
 		"start_lsn", startLSN, "index_lsn", indexLSN, "behind_bytes", uint64(indexLSN)-uint64(startLSN))
+}
+
+// reconcileIndex checks the identity index against the broker checkpoint before
+// streaming resumes, and re-seeds when the checkpoint has run ahead of it.
+//
+// The two positions normally move together — the index is advanced right after
+// the transaction whose events the broker just acknowledged (see
+// handleTransaction) — so a checkpoint ahead of the index is not a harmless
+// lag but the crash window this recovery exists for: the broker durably
+// stored the checkpoint of a transaction whose index write never landed. The
+// index then quietly misses that transaction's identity updates forever, which
+// is exactly the defect the index exists to remove. A full scan is the only way
+// to recover, since the log between the two positions has already been
+// published past.
+//
+// The opposite direction — the index ahead of the checkpoint — is expected and
+// warned about by warnIfStartingBehindIndex.
+func (a *Adapter) reconcileIndex(ctx context.Context, startLSN pglogrepl.LSN) error {
+	if a.index == nil || startLSN == 0 {
+		return nil
+	}
+	pos, found, err := a.index.Position()
+	if err != nil || !found {
+		return nil
+	}
+	indexLSN := pglogrepl.LSN(pos)
+	if startLSN <= indexLSN {
+		a.warnIfStartingBehindIndex(startLSN)
+		return nil
+	}
+
+	path := a.index.Path()
+	a.log.Warn("postgres/submodel: identity index is behind the broker checkpoint; re-seeding from a full scan",
+		"start_lsn", startLSN, "index_lsn", indexLSN, "behind_bytes", uint64(startLSN)-uint64(indexLSN), "index", path)
+	if err := a.index.Close(); err != nil {
+		return fmt.Errorf("postgres/submodel: close identity index before re-seed: %w", err)
+	}
+	// The closed store is dead; a failed re-seed leaves the adapter without an
+	// index (which Start reports as a startup error) rather than holding a
+	// handle to a closed database.
+	a.index = nil
+	store, result, err := seedIdentityIndex(ctx, a.streamer, path, a.log)
+	if err != nil {
+		return fmt.Errorf("postgres/submodel: re-seed identity index: %w", err)
+	}
+	a.index = store
+	a.log.Info("postgres/submodel: identity index re-seeded",
+		"index", path,
+		"anchor_lsn", result.LSN,
+		"elements", result.Elements,
+		"paths", result.Paths,
+		"submodels", result.Submodels,
+		"duration", result.Duration)
+	// The re-seeded index is anchored at now, ahead of the checkpoint again, so
+	// the replay window [startLSN, anchor] is the same bounded, warned case as a
+	// cold-start seed with a pre-existing broker checkpoint.
+	a.warnIfStartingBehindIndex(startLSN)
+	return nil
 }
 
 // parseSurrogate decodes a WAL column holding a PostgreSQL bigserial key.

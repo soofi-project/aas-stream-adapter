@@ -239,7 +239,9 @@ func (a *Adapter) Name() string { return SourceName }
 
 func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
 	startLSN := cdc.LSNFromCheckpoint(from)
-	a.warnIfStartingBehindIndex(startLSN)
+	if err := a.reconcileIndex(ctx, startLSN); err != nil {
+		return nil, err
+	}
 	ch := make(chan mirror.StreamItem)
 	go a.streamLoop(ctx, startLSN, ch)
 	return ch, nil

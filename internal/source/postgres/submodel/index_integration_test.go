@@ -7,11 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pglogrepl"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/itest"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 )
 
 // TestPostgresSubmodel_BacklogIsAddressedAsOfItsOwnCommit is the whole story
@@ -155,5 +157,68 @@ func TestPostgresSubmodel_RestartResumesTheIndex(t *testing.T) {
 	}
 	if resumed != seeded {
 		t.Errorf("position = %d, want the first run's %d — the restart re-seeded instead of resuming", resumed, seeded)
+	}
+}
+
+// The crash window reconcileIndex recovers: the broker checkpoint is ahead of
+// the index (a transaction's checkpoint was durably stored but its index write
+// never landed). Start must re-seed from a full scan instead of streaming on a
+// silently stale index.
+func TestPostgresSubmodel_StartReconcilesAnIndexBehindTheCheckpoint(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+
+	conns := itest.StartPostgres(ctx, t)
+	pool, err := pgxpool.New(ctx, conns.QueryURI)
+	if err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+	defer pool.Close()
+
+	setupMonitoredSchema(ctx, t, pool)
+
+	a, err := New(ctx, Config{
+		ReplURI:         conns.ReplURI,
+		QueryURI:        conns.QueryURI,
+		SlotName:        "identity_reconcile_itest_slot",
+		PublicationName: "identity_reconcile_itest_pub",
+		IndexDir:        t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { a.Close() })
+
+	// Move the checkpoint ahead of the index position, as a crash between the
+	// broker's durable checkpoint store and the index write would leave it. The
+	// index still holds its seed position; the write below then advances the
+	// real WAL past it, and the checkpoint is taken from that newer position.
+	seedLSN, found, err := a.index.Position()
+	if err != nil || !found {
+		t.Fatalf("index position = (%d, %v, %v)", seedLSN, found, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE property_element SET value_num = 99 WHERE id = 5`); err != nil {
+		t.Fatalf("write past the seed anchor: %v", err)
+	}
+	var checkpointLSN pglogrepl.LSN
+	if err := pool.QueryRow(ctx, `SELECT pg_current_wal_lsn()`).Scan(&checkpointLSN); err != nil {
+		t.Fatalf("read current WAL position: %v", err)
+	}
+	if uint64(checkpointLSN) <= seedLSN {
+		t.Fatalf("checkpoint %d not ahead of seed position %d", checkpointLSN, seedLSN)
+	}
+
+	if _, err := a.Start(ctx, mirror.Checkpoint(cdc.LSNToCheckpoint(checkpointLSN))); err != nil {
+		t.Fatalf("Start with a checkpoint ahead of the index: %v", err)
+	}
+
+	// The recovery must have re-seeded, so the index now covers at least the
+	// checkpoint rather than still claiming the stale seed position.
+	pos, found, err := a.index.Position()
+	if err != nil || !found {
+		t.Fatalf("index position after reconcile = (%d, %v, %v)", pos, found, err)
+	}
+	if pos < uint64(checkpointLSN) {
+		t.Errorf("index position after reconcile = %d, want at least the checkpoint %d — the re-seed did not advance past it", pos, checkpointLSN)
 	}
 }

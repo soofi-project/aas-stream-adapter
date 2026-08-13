@@ -181,8 +181,12 @@ func TestResolveTouchedRoots_IndexMissFallsBackToQueryLoudly(t *testing.T) {
 	if got[0].rootID != "42" || got[0].smID != "https://example.com/sm/1" {
 		t.Errorf("got %+v", got[0])
 	}
-	if n := a.IndexMisses(); n != 1 {
-		t.Errorf("IndexMisses = %d, want 1", n)
+	// The index is empty here, so BOTH lookups miss: the element owner (which
+	// falls back to queryOwner) and the idShort path (which falls back to the
+	// read-back idShort). Each miss is counted — that is the point of the
+	// counter, and it is how a path miss stops passing as normal.
+	if n := a.IndexMisses(); n != 2 {
+		t.Errorf("IndexMisses = %d, want 2 (owner + path)", n)
 	}
 	if !strings.Contains(logged.String(), "identity index miss") {
 		t.Errorf("no warning logged for the index miss; got: %s", logged.String())
