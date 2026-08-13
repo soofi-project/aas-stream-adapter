@@ -70,6 +70,18 @@ func RenderLatencyReport(results []Result, c LatencyConstants) string {
 	sb.WriteString("A Kafka figure and an MQTT figure are therefore not the same quantity, and the ")
 	sb.WriteString("comparison to draw is between arms within a transport, never across transports.\n\n")
 
+	sb.WriteString("### Which cell compares the arms\n\n")
+	sb.WriteString("**N=1 is the comparison.** There both arms deliver every committed value, so the two ")
+	sb.WriteString("percentile columns describe the same population and the difference between them is the ")
+	sb.WriteString("mechanism — what it costs to publish from the log rather than from inside the request.\n\n")
+	sb.WriteString("**At N=10 only the adapter's figure is interpretable.** The in-request arm loses most of ")
+	sb.WriteString("its events there, so its distribution is over survivors — and the survivors are not a ")
+	sb.WriteString("random sample. A re-read publisher publishes whatever the read returned, which is the ")
+	sb.WriteString("value of whichever write committed last before that read; the events that survive are ")
+	sb.WriteString("therefore systematically the ones whose commit was most recent, i.e. the fast ones. Its ")
+	sb.WriteString("N=10 latency is biased low by an amount the data cannot recover. Read that row as ")
+	sb.WriteString("*behaviour under load for the arm that delivered everything*, not as a comparison.\n\n")
+
 	sb.WriteString("### What is not measured\n\n")
 	sb.WriteString("The adapter's internal spans — log read, event built, publish acked — are not ")
 	sb.WriteString("decomposed. The adapter carries no metrics, tracing or timing facility, so there is ")

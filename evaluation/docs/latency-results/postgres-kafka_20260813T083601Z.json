@@ -1,6 +1,6 @@
 {
   "config": "postgres-kafka",
-  "timestamp": "2026-08-13T10:12:57.8571866+02:00",
+  "timestamp": "2026-08-13T10:36:01.7081456+02:00",
   "transport": "kafka",
   "backend": "postgresql",
   "submodel_id": "urn:synthetic:writepath:submodel:000009:00",
@@ -10,11 +10,11 @@
     "ops": 100,
     "truth_events": 100,
     "foreign_commits": 0,
-    "duration_sec": 0.3815482,
+    "duration_sec": 0.3872972,
     "reader_lag": {
       "samples": 100,
-      "p50_ms": 1.6735,
-      "p95_ms": 2.832
+      "p50_ms": 1.7216,
+      "p95_ms": 2.7365
     },
     "arms": [
       {
@@ -35,12 +35,12 @@
         },
         "latency": {
           "samples": 100,
-          "p50_ms": 1.4942,
-          "p95_ms": 2.8494,
-          "p99_ms": 3.4534,
-          "min_ms": -2.9382,
-          "max_ms": 4.0934,
-          "negative": 1,
+          "p50_ms": 1.5036,
+          "p95_ms": 3.3016,
+          "p99_ms": 3.9103,
+          "min_ms": 0.5044,
+          "max_ms": 6.4183,
+          "negative": 0,
           "unmatched": 0,
           "duplicates": 0,
           "foreign": 0
@@ -54,11 +54,11 @@
       "ops": 500,
       "truth_events": 500,
       "foreign_commits": 0,
-      "duration_sec": 1.866831,
+      "duration_sec": 2.2501579,
       "reader_lag": {
         "samples": 500,
-        "p50_ms": 1.6342,
-        "p95_ms": 2.8526
+        "p50_ms": 1.8182,
+        "p95_ms": 3.5236
       },
       "arms": [
         {
@@ -69,24 +69,24 @@
           "defects": {
             "TruthEvents": 500,
             "ObservedEvents": 500,
-            "Matched": 498,
-            "ComparablePairs": 123753,
+            "Matched": 500,
+            "ComparablePairs": 124750,
             "InvertedPairs": 0,
             "InversionRate": 0,
-            "Lost": 2,
-            "Stale": 2,
+            "Lost": 0,
+            "Stale": 0,
             "Unexpected": 0
           },
           "latency": {
-            "samples": 498,
-            "p50_ms": 1.3213,
-            "p95_ms": 2.523,
-            "p99_ms": 3.691,
-            "min_ms": -1.4008,
-            "max_ms": 4.4334,
-            "negative": 1,
-            "unmatched": 2,
-            "duplicates": 2,
+            "samples": 500,
+            "p50_ms": 1.879,
+            "p95_ms": 4.0174,
+            "p99_ms": 5.5344,
+            "min_ms": 0,
+            "max_ms": 15.3572,
+            "negative": 0,
+            "unmatched": 0,
+            "duplicates": 0,
             "foreign": 0
           }
         }
@@ -97,11 +97,11 @@
       "ops": 500,
       "truth_events": 500,
       "foreign_commits": 0,
-      "duration_sec": 1.032552,
+      "duration_sec": 1.1409557,
       "reader_lag": {
         "samples": 500,
-        "p50_ms": 1.5486,
-        "p95_ms": 2.7677
+        "p50_ms": 1.7491,
+        "p95_ms": 3.2323
       },
       "arms": [
         {
@@ -112,24 +112,24 @@
           "defects": {
             "TruthEvents": 500,
             "ObservedEvents": 500,
-            "Matched": 497,
-            "ComparablePairs": 123256,
+            "Matched": 500,
+            "ComparablePairs": 124750,
             "InvertedPairs": 0,
             "InversionRate": 0,
-            "Lost": 3,
-            "Stale": 3,
+            "Lost": 0,
+            "Stale": 0,
             "Unexpected": 0
           },
           "latency": {
-            "samples": 497,
-            "p50_ms": 1.386,
-            "p95_ms": 2.3174,
-            "p99_ms": 3.6712,
-            "min_ms": 0.5034,
-            "max_ms": 4.0794,
-            "negative": 0,
-            "unmatched": 3,
-            "duplicates": 3,
+            "samples": 500,
+            "p50_ms": 1.7717,
+            "p95_ms": 6.6033,
+            "p99_ms": 17.9953,
+            "min_ms": -3.0217,
+            "max_ms": 27.5056,
+            "negative": 2,
+            "unmatched": 0,
+            "duplicates": 0,
             "foreign": 0
           }
         }
