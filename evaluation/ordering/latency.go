@@ -141,42 +141,67 @@ func (r *ReaderLag) UnmarshalJSON(data []byte) error {
 // An event this arm cannot parse at all is an error, not a dropped sample: it
 // points at a misconfigured arm, and shrinking the sample instead would report
 // a distribution over whatever happened to decode.
-func MeasureLatency(truth []TruthEntry, schema Schema, elementPath string, messages []RecordedMessage) (Latency, error) {
+// The address comparison rides along here rather than in its own pass because
+// this is the only place where a commit and the event that delivered it are
+// already paired: comparing addresses needs both sides of that pair, and a
+// second pass would have to redo the join to get it.
+func MeasureLatency(truth []TruthEntry, schema Schema, elementPath string, messages []RecordedMessage) (Latency, Addressing, error) {
 	// First commit wins for a value. Values are unique per run, so a second
 	// commit of one is a harness fault rather than a case to average over —
 	// SplitTruth's foreign count and the sanity gate catch it; taking the first
 	// here just keeps this function total.
-	committed := make(map[int64]time.Time, len(truth))
+	//
+	// The whole entry is kept, not just its timestamp: the commit's path is the
+	// left-hand side of the address comparison, and it is only correct as the
+	// path *that* commit wrote under.
+	committed := make(map[int64]TruthEntry, len(truth))
 	for _, e := range truth {
 		if _, seen := committed[e.Value]; !seen {
-			committed[e.Value] = e.At
+			committed[e.Value] = e
 		}
 	}
 
 	var lat Latency
+	var addr Addressing
 	samples := make([]time.Duration, 0, len(truth))
 	matched := make(map[int64]bool, len(truth))
 	for i, msg := range messages {
-		value, ok, err := ExtractValue(schema, elementPath, msg.Data)
+		probe, ok, err := ExtractProbe(schema, elementPath, msg.Data)
 		if err != nil {
-			return Latency{}, fmt.Errorf("ordering: latency: message %d of %d: %w", i, len(messages), err)
+			return Latency{}, Addressing{}, fmt.Errorf("ordering: latency: message %d of %d: %w", i, len(messages), err)
 		}
 		if !ok {
 			// Not about the probe element — seeding events, other elements.
 			// Already counted as Skipped by the ordering pass.
 			continue
 		}
-		commitAt, isCommitted := committed[value]
+		entry, isCommitted := committed[probe.Value]
 		if !isCommitted {
 			lat.Foreign++
 			continue
 		}
-		if matched[value] {
+		if matched[probe.Value] {
 			lat.Duplicates++
 			continue
 		}
-		matched[value] = true
-		delta := msg.At.Sub(commitAt)
+		matched[probe.Value] = true
+
+		switch {
+		case !probe.PathKnown || entry.Path == "":
+			// One side said nothing about the address, so nothing was compared.
+			// Both cases end up here on purpose: an event format without an
+			// address (BaSyx over MQTT) and a ground truth that could not date
+			// the path are equally uncheckable, and neither may be scored as a
+			// clean address.
+			addr.Unverifiable++
+		case probe.Path == entry.Path:
+			addr.Checked++
+		default:
+			addr.Checked++
+			addr.Misaddressed++
+		}
+
+		delta := msg.At.Sub(entry.At)
 		if delta < 0 {
 			lat.Negative++
 		}
@@ -196,7 +221,7 @@ func MeasureLatency(truth []TruthEntry, schema Schema, elementPath string, messa
 	}
 
 	lat.fillMillis()
-	return lat, nil
+	return lat, addr, nil
 }
 
 // fillMillis mirrors the durations into the millisecond fields the result files

@@ -53,6 +53,23 @@ func (b Backend) Arms() []Arm {
 	return []Arm{ArmBasyx, ArmAdapter}
 }
 
+// DefaultGateOps is how many writes the single-session sanity gate issues
+// before the sweep is allowed to run.
+//
+// It is 1000 because 100 was demonstrably too few. The defects that motivated
+// the addressing checks occur at a rate around half a percent; at p=0.005 a
+// 100-write gate misses them about 61 % of the time, and it did — five gate
+// runs in a row passed while the defect was present, and the harness was
+// believed clean on that evidence. A 1000-write gate misses the same rate under
+// 1 % of the time. That is the whole justification for the number, and it is
+// written down here because a gate is the first thing anyone shortens when a
+// run feels slow: shortening it below ~1000 does not make the gate faster, it
+// makes it decorative.
+//
+// ORDERING_GATE_OPS still overrides it for bring-up runs, where the point is to
+// find out whether anything arrives at all.
+const DefaultGateOps = 1000
+
 // DefaultElementPath is the idShort of the probe Property the harness writes
 // to. A dedicated element rather than one of the dataset's own: every session
 // hammers the same element on purpose — contention is the measurement — and a
@@ -161,6 +178,14 @@ type Config struct {
 	SubmodelID string
 	// ElementPath is the probe element's idShort path (ORDERING_ELEMENT).
 	ElementPath string
+	// Workload selects what the cells drive (ORDERING_WORKLOAD): the value
+	// sweep, the rename-under-load workload or the delete-under-load workload.
+	// Defaults to the value sweep.
+	//
+	// Note that the rename and delete workloads *move* the probe as part of
+	// preparing themselves, so SubmodelID and ElementPath above are what the
+	// run started from, not necessarily what it ended up writing to.
+	Workload WorkloadKind
 	// Concurrency is the sweep's session counts (ORDERING_CONCURRENCY,
 	// comma-separated).
 	Concurrency []int
@@ -247,6 +272,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if cfg.Backend, err = resolveBackend(cfg.PGQueryURI, cfg.PGReplURI); err != nil {
 		return Config{}, err
 	}
+	if cfg.Workload, err = ParseWorkload(getenv("ORDERING_WORKLOAD")); err != nil {
+		return Config{}, err
+	}
 	if err := cfg.checkTopicsDistinct(); err != nil {
 		return Config{}, err
 	}
@@ -254,7 +282,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if cfg.Ops, err = envInt(getenv, "ORDERING_OPS", 500, 1); err != nil {
 		return Config{}, err
 	}
-	if cfg.GateOps, err = envInt(getenv, "ORDERING_GATE_OPS", 100, 1); err != nil {
+	if cfg.GateOps, err = envInt(getenv, "ORDERING_GATE_OPS", DefaultGateOps, 1); err != nil {
 		return Config{}, err
 	}
 

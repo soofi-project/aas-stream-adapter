@@ -296,8 +296,12 @@ func TestLoadConfig_GateOpsDefaultsToAMeasurableRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	if cfg.GateOps < 1 {
-		t.Errorf("GateOps = %d, want >= 1", cfg.GateOps)
+	// Not "> 0" but "large enough to resolve a sub-percent defect rate": a gate
+	// of 100 passed five times in a row against a defect present at ~0.5 %, and
+	// the harness was called clean on the strength of it. See DefaultGateOps.
+	if cfg.GateOps < 1000 {
+		t.Errorf("GateOps = %d, want >= 1000 — a smaller gate cannot resolve a sub-percent defect rate",
+			cfg.GateOps)
 	}
 	if cfg.Ops < 1 {
 		t.Errorf("Ops = %d, want >= 1", cfg.Ops)

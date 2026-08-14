@@ -40,6 +40,51 @@ type Defects struct {
 	// apart from Stale so that a broken setup cannot be mistaken for a
 	// dual-write defect.
 	Unexpected int
+
+	// Misaddressed counts events that delivered a committed value under an
+	// idShort path other than the one that value's commit wrote it to.
+	//
+	// A defect class of its own, and the reason this harness gained an address
+	// comparison at all: an event carrying the right value at the right time
+	// under the wrong address is indistinguishable from a correct event to any
+	// check that only looks at values, and three such defects survived to
+	// production on exactly that blind spot. A consumer that routes on the
+	// address — which is what the address is for — applies the change to the
+	// wrong element.
+	//
+	// Misaddressed events are still counted as delivered and still contribute
+	// their latency sample: they arrived, at a measurable time, at the wrong
+	// place. Excluding them would flatter the latency figures by removing the
+	// events of exactly the configuration under suspicion.
+	Misaddressed int
+	// AddressChecked is how many matched events had an address on both sides
+	// and could therefore be compared. It is Misaddressed' denominator.
+	AddressChecked int
+	// AddressUnverifiable counts matched events whose format carried no address
+	// at all, so no comparison was possible — the BaSyx MQTT arm, whose body is
+	// the bare element and whose address lives in the topic.
+	//
+	// Reported rather than folded into either outcome: "not checked" must not
+	// read as "checked and clean", or the one arm blind to misaddressing would
+	// be the one that reports none of it.
+	AddressUnverifiable int
+}
+
+// Addressing is the address comparison's tally for one arm, produced by the
+// latency join (where commit and event are already paired) and merged into
+// Defects, where it belongs — a wrong address is a defect, not a distribution.
+type Addressing struct {
+	Checked      int
+	Misaddressed int
+	Unverifiable int
+}
+
+// withAddressing returns d carrying the address tally.
+func (d Defects) withAddressing(a Addressing) Defects {
+	d.Misaddressed = a.Misaddressed
+	d.AddressChecked = a.Checked
+	d.AddressUnverifiable = a.Unverifiable
+	return d
 }
 
 // NewDomain is the set of values one load phase issued. Every commit and every

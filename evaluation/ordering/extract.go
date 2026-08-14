@@ -53,6 +53,25 @@ func BasyxSchema(transport Transport) Schema {
 	return SchemaBasyx
 }
 
+// Probe is what an event said about the probe element: the value it carried and
+// the address it carried it under.
+//
+// PathKnown separates "the event addressed this element as X" from "this format
+// does not say". They must not be conflated: a comparison that was never made
+// has to look different in the result from one that was made and passed, or the
+// arm that cannot be checked would be reported as clean. The BaSyx MQTT feature
+// is the case in point — its message body is the bare element, and the address
+// lives in the topic the message arrived on.
+type Probe struct {
+	// Value is the probe value the event carried.
+	Value int64
+	// Path is the idShort path the event addressed the element by. Empty when
+	// PathKnown is false.
+	Path string
+	// PathKnown reports whether the format carried an address at all.
+	PathKnown bool
+}
+
 // ExtractValue recovers the probe value an event carries for the element at
 // elementPath. The second result is false when the event is simply not about
 // that element — foreign elements, submodel-level creates, deletes without a
@@ -60,9 +79,23 @@ func BasyxSchema(transport Transport) Schema {
 // be understood at all, which points at a misconfigured arm rather than at a
 // defect and must stop the run instead of shrinking the sample.
 func ExtractValue(schema Schema, elementPath string, data []byte) (int64, bool, error) {
+	p, ok, err := ExtractProbe(schema, elementPath, data)
+	return p.Value, ok, err
+}
+
+// ExtractProbe is ExtractValue plus the address the event delivered the value
+// under. Same skip and error contract.
+//
+// The element is recognised by its trailing idShort rather than by the whole
+// path (see matchesProbe): a workload that renames an ancestor moves the
+// element's path without the element ceasing to be the probe, and an extractor
+// that insisted on the configured path would score every post-rename event as
+// "not about this element" — turning a misaddressing defect into a silently
+// shorter sample.
+func ExtractProbe(schema Schema, elementPath string, data []byte) (Probe, bool, error) {
 	var msg map[string]any
 	if err := json.Unmarshal(data, &msg); err != nil {
-		return 0, false, fmt.Errorf("ordering: decode event: %w", err)
+		return Probe{}, false, fmt.Errorf("ordering: decode event: %w", err)
 	}
 	switch schema {
 	case SchemaBasyx:
@@ -72,27 +105,51 @@ func ExtractValue(schema Schema, elementPath string, data []byte) (int64, bool, 
 	case SchemaIDTA:
 		return extractIDTA(msg, elementPath)
 	default:
-		return 0, false, fmt.Errorf("ordering: unknown payload schema %q", schema)
+		return Probe{}, false, fmt.Errorf("ordering: unknown payload schema %q", schema)
 	}
+}
+
+// matchesProbe reports whether candidate addresses the probe element that was
+// configured as elementPath.
+//
+// Exact match, or same trailing idShort. The second case is what survives a
+// rename of an ancestor: "Nest.Value" and "Renamed.Value" are the same element
+// under two addresses, and telling them apart is the measurement, not a reason
+// to discard one of them. The leaf itself never changes in the workloads that
+// use this — they rename the containing collection, never the probe.
+func matchesProbe(candidate, elementPath string) bool {
+	if candidate == elementPath {
+		return true
+	}
+	return candidate != "" && lastPathSegment(candidate) == lastPathSegment(elementPath)
 }
 
 // extractBasyx reads the value out of a BaSyx SME_* event. The element is
 // identified by smElementPath, the value sits in smElement.value. Events
 // without an smElement (SM_CREATED and friends, produced by seeding) carry no
 // element value and are skipped.
-func extractBasyx(msg map[string]any, elementPath string) (int64, bool, error) {
+func extractBasyx(msg map[string]any, elementPath string) (Probe, bool, error) {
 	path, _ := msg["smElementPath"].(string)
 	element, _ := msg["smElement"].(map[string]any)
 	if element == nil {
-		return 0, false, nil
+		return Probe{}, false, nil
 	}
+	// smElementPath is the address; the element's own idShort is only the leaf
+	// and stands in when the envelope omitted the path. PathKnown follows that
+	// distinction rather than the substitution: a leaf is not an address, and
+	// scoring it as one would pass every rename unnoticed.
+	pathKnown := path != ""
 	if path == "" {
 		path, _ = element["idShort"].(string)
 	}
-	if path != elementPath {
-		return 0, false, nil
+	if !matchesProbe(path, elementPath) {
+		return Probe{}, false, nil
 	}
-	return propertyValue(element)
+	value, ok, err := propertyValue(element)
+	if !ok || err != nil {
+		return Probe{}, ok, err
+	}
+	return Probe{Value: value, Path: path, PathKnown: pathKnown}, true, nil
 }
 
 // extractBasyxMQTT reads the value out of a bare SubmodelElement, the shape
@@ -109,12 +166,23 @@ func extractBasyx(msg map[string]any, elementPath string) (int64, bool, error) {
 // Submodel-level events (.../submodels/created carries a whole Submodel) have
 // no value and a different idShort, so they skip rather than fail — the
 // concrete subscription means they should never arrive in the first place.
-func extractBasyxMQTT(msg map[string]any, elementPath string) (int64, bool, error) {
+//
+// This arm therefore never reports an address: PathKnown stays false, and the
+// harness records the address comparison as not performed rather than as
+// passed. Recovering it would mean carrying the topic each message arrived on
+// down from the recorder, and a bare leaf idShort dressed up as a path would be
+// worse than no answer — it would mark the one arm that cannot see rename
+// defects as the arm that found none.
+func extractBasyxMQTT(msg map[string]any, elementPath string) (Probe, bool, error) {
 	idShort, _ := msg["idShort"].(string)
 	if idShort != "" && idShort != lastPathSegment(elementPath) {
-		return 0, false, nil
+		return Probe{}, false, nil
 	}
-	return propertyValue(msg)
+	value, ok, err := propertyValue(msg)
+	if !ok || err != nil {
+		return Probe{}, ok, err
+	}
+	return Probe{Value: value}, true, nil
 }
 
 // lastPathSegment returns the trailing idShort of a dotted idShort path.
@@ -129,27 +197,133 @@ func lastPathSegment(elementPath string) string {
 // either the changed SubmodelElement itself (the differential case) or the
 // whole submodel (the adapter's fallback when it cannot diff) — both carry the
 // value, so both are read rather than only the first.
-func extractIDTA(msg map[string]any, elementPath string) (int64, bool, error) {
+//
+// The two cases yield their address differently, and that is not an
+// implementation detail but the thing being measured:
+//
+//   - Differential: the address is the event's own claim, carried in
+//     observableReference's trailing SubmodelElement key. It is what the source
+//     resolved the element to, so it is what can be wrong.
+//   - Whole-entity: there is no per-element claim, so the address is composed
+//     from where the element sits in the submodel document the event carried.
+//
+// The whole-entity search is recursive because the workloads that exercise
+// addressing put the probe *inside* a collection — the level a top-level-only
+// scan cannot reach. Without recursion the whole-entity arm (MongoDB with
+// pre-images off, which is precisely the degraded configuration to be measured)
+// would find nothing at all and report an empty sample instead of a defect.
+func extractIDTA(msg map[string]any, elementPath string) (Probe, bool, error) {
 	payload, _ := msg["payload"].(map[string]any)
 	if payload == nil {
-		return 0, false, nil
+		return Probe{}, false, nil
 	}
-	if idShort, _ := payload["idShort"].(string); idShort == elementPath {
+
+	// Differential: the payload is the element itself.
+	if idShort, _ := payload["idShort"].(string); idShort == lastPathSegment(elementPath) {
 		if _, hasValue := payload["value"]; hasValue {
-			return propertyValue(payload)
+			value, ok, err := propertyValue(payload)
+			if !ok || err != nil {
+				return Probe{}, ok, err
+			}
+			path, pathKnown := idtaElementAddress(msg)
+			if !pathKnown {
+				// No address on the event at all: still the probe's value, but
+				// nothing to compare, so it must not be scored as correct.
+				return Probe{Value: value}, true, nil
+			}
+			if !matchesProbe(path, elementPath) {
+				return Probe{}, false, nil
+			}
+			return Probe{Value: value, Path: path, PathKnown: true}, true, nil
 		}
 	}
+
+	// Whole-entity: walk the submodel and compose the path on the way down.
 	elements, _ := payload["submodelElements"].([]any)
-	for _, raw := range elements {
+	if found, ok, err := findProbeInElements(elements, "", elementPath); ok || err != nil {
+		return found, ok, err
+	}
+	return Probe{}, false, nil
+}
+
+// findProbeInElements searches a submodelElements array for the probe,
+// composing the idShort path from prefix as it descends.
+//
+// Collections and lists are both `value` arrays in AAS JSON, and they address
+// their children differently: a collection's child is named by its idShort, a
+// list's by its position, since list items have none. Getting the second case
+// wrong would only mis-render a path the workloads do not produce — but a path
+// silently built out of empty segments would compare unequal to every truth
+// entry and read as a wall of defects, so it is handled rather than assumed
+// away.
+func findProbeInElements(elements []any, prefix, elementPath string) (Probe, bool, error) {
+	for i, raw := range elements {
 		element, ok := raw.(map[string]any)
 		if !ok {
 			continue
 		}
-		if idShort, _ := element["idShort"].(string); idShort == elementPath {
-			return propertyValue(element)
+		idShort, _ := element["idShort"].(string)
+		path := joinElementPath(prefix, idShort, i)
+
+		if children, isContainer := element["value"].([]any); isContainer {
+			if found, ok, err := findProbeInElements(children, path, elementPath); ok || err != nil {
+				return found, ok, err
+			}
+			continue
+		}
+		if !matchesProbe(path, elementPath) {
+			continue
+		}
+		value, ok, err := propertyValue(element)
+		if !ok || err != nil {
+			return Probe{}, ok, err
+		}
+		return Probe{Value: value, Path: path, PathKnown: true}, true, nil
+	}
+	return Probe{}, false, nil
+}
+
+// joinElementPath appends one segment to an idShort path. Nameless children —
+// SubmodelElementList items — are addressed by index, as the AAS path syntax
+// does.
+func joinElementPath(prefix, idShort string, index int) string {
+	segment := idShort
+	if segment == "" {
+		segment = fmt.Sprintf("[%d]", index)
+		if prefix == "" {
+			return segment
+		}
+		return prefix + segment
+	}
+	if prefix == "" {
+		return segment
+	}
+	return prefix + "." + segment
+}
+
+// idtaElementAddress reads the element address off an IDTA event's
+// observableReference: the value of its trailing SubmodelElement key. That
+// reference is the adapter's own statement of what changed, which is why it and
+// not the payload is what gets compared against the commit's recorded path.
+func idtaElementAddress(msg map[string]any) (string, bool) {
+	ref, _ := msg["observableReference"].(map[string]any)
+	if ref == nil {
+		return "", false
+	}
+	keys, _ := ref["keys"].([]any)
+	for i := len(keys) - 1; i >= 0; i-- {
+		key, ok := keys[i].(map[string]any)
+		if !ok {
+			continue
+		}
+		if t, _ := key["type"].(string); t != "SubmodelElement" {
+			continue
+		}
+		if v, _ := key["value"].(string); v != "" {
+			return v, true
 		}
 	}
-	return 0, false, nil
+	return "", false
 }
 
 // propertyValue parses a Property's value as the integer probe value. AAS JSON
@@ -180,10 +354,24 @@ func propertyValue(element map[string]any) (int64, bool, error) {
 // the probe values they carry, and reports how many were skipped as not being
 // about the target element.
 func ExtractSequence(schema Schema, elementPath string, messages [][]byte) ([]int64, int, error) {
-	values := make([]int64, 0, len(messages))
+	probes, skipped, err := ExtractProbeSequence(schema, elementPath, messages)
+	if err != nil {
+		return nil, 0, err
+	}
+	values := make([]int64, len(probes))
+	for i, p := range probes {
+		values[i] = p.Value
+	}
+	return values, skipped, nil
+}
+
+// ExtractProbeSequence is ExtractSequence keeping each event's address beside
+// its value, for the callers that compare addresses as well as order.
+func ExtractProbeSequence(schema Schema, elementPath string, messages [][]byte) ([]Probe, int, error) {
+	probes := make([]Probe, 0, len(messages))
 	skipped := 0
 	for i, raw := range messages {
-		v, ok, err := ExtractValue(schema, elementPath, raw)
+		p, ok, err := ExtractProbe(schema, elementPath, raw)
 		if err != nil {
 			return nil, 0, fmt.Errorf("ordering: message %d of %d: %w", i, len(messages), err)
 		}
@@ -191,7 +379,7 @@ func ExtractSequence(schema Schema, elementPath string, messages [][]byte) ([]in
 			skipped++
 			continue
 		}
-		values = append(values, v)
+		probes = append(probes, p)
 	}
-	return values, skipped, nil
+	return probes, skipped, nil
 }
