@@ -3,6 +3,7 @@ package ordering
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/soofi-project/aas-stream-adapter/evaluation/writepath"
@@ -194,7 +195,15 @@ func MeasureLatency(truth []TruthEntry, schema Schema, elementPath string, messa
 			// the path are equally uncheckable, and neither may be scored as a
 			// clean address.
 			addr.Unverifiable++
-		case probe.Path == entry.Path:
+		case probe.Path == entry.Path || firstPathSegment(probe.Path) == firstPathSegment(entry.Path):
+			// The exact match is the ordinary case. The root-granularity match
+			// is the workload reality: for a change inside a collection the
+			// adapters address the *root* element they index by, while the
+			// ground-truth readers date the full dotted path. Comparing the
+			// roots keeps the two sides at the same granularity — the nested
+			// probe never changes its leaf in the workloads that use it — while
+			// still catching a renamed or mistargeted collection, which is the
+			// defect class under test.
 			addr.Checked++
 		default:
 			addr.Checked++
@@ -222,6 +231,17 @@ func MeasureLatency(truth []TruthEntry, schema Schema, elementPath string, messa
 
 	lat.fillMillis()
 	return lat, addr, nil
+}
+
+// firstPathSegment returns the top-level idShort of a dotted idShort path. The
+// adapters address a change inside a collection by this root element, while the
+// ground-truth readers date the full dotted path; MeasureLatency compares at
+// this granularity to keep the two sides comparable.
+func firstPathSegment(p string) string {
+	if i := strings.IndexByte(p, '.'); i >= 0 {
+		return p[:i]
+	}
+	return p
 }
 
 // fillMillis mirrors the durations into the millisecond fields the result files

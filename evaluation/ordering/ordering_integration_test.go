@@ -107,7 +107,7 @@ func TestOrderingRun(t *testing.T) {
 	// every counter in every arm must be zero. If it is not, the harness is
 	// measuring itself and no number from the sweep would mean anything —
 	// which is why this runs before the sweep and aborts it.
-	result.Gate = runCell(t, cfg, workload, cursor, 1, cfg.GateOps)
+	result.Gate = runCell(t, cfg, workload, cursor, 1, cfg.GateOps, CellGate)
 	logCell(t, "gate", result.Gate)
 	assertCellSound(t, result.Gate, cursor)
 	for _, arm := range result.Gate.Arms {
@@ -134,8 +134,16 @@ func TestOrderingRun(t *testing.T) {
 	}
 	t.Log("sanity gate passed: both arms clean at concurrency 1")
 
-	for _, n := range cfg.Concurrency {
-		cell := runCell(t, cfg, workload, cursor, n, cfg.Ops)
+	// The last sweep cell is the only place the delete workload may destroy
+	// what it writes to; every earlier cell must leave it in place, or its
+	// PATCHes would fail after the first delete. The rename workload fires its
+	// single rename in the first sweep cell, after the pure gate.
+	for i, n := range cfg.Concurrency {
+		kind := CellSweep
+		if i == len(cfg.Concurrency)-1 {
+			kind = CellSweepLast
+		}
+		cell := runCell(t, cfg, workload, cursor, n, cfg.Ops, kind)
 		logCell(t, fmt.Sprintf("N=%d", n), cell)
 		assertCellSound(t, cell, cursor)
 		result.Cells = append(result.Cells, cell)
@@ -292,8 +300,16 @@ func (c *cursor) take() (truthDelta []TruthEntry, armDeltas [][]RecordedMessage)
 }
 
 // runCell drives one concurrency level and scores both arms on it.
-func runCell(t *testing.T, cfg Config, workload Workload, cur *cursor, concurrency, ops int) CellResult {
+//
+// kind tells the workload what role the cell plays (gate, ordinary sweep, or
+// the run's last sweep cell). It is propagated before Run so the workload can
+// place its single-shot or destructive step correctly.
+func runCell(t *testing.T, cfg Config, workload Workload, cur *cursor, concurrency, ops int, kind CellKind) CellResult {
 	t.Helper()
+
+	if ca, ok := workload.(CellAware); ok {
+		ca.SetCell(kind)
+	}
 
 	phase, err := workload.Run(concurrency, ops)
 	if err != nil {

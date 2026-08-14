@@ -112,16 +112,25 @@ func ExtractProbe(schema Schema, elementPath string, data []byte) (Probe, bool, 
 // matchesProbe reports whether candidate addresses the probe element that was
 // configured as elementPath.
 //
-// Exact match, or same trailing idShort. The second case is what survives a
-// rename of an ancestor: "Nest.Value" and "Renamed.Value" are the same element
-// under two addresses, and telling them apart is the measurement, not a reason
-// to discard one of them. The leaf itself never changes in the workloads that
-// use this — they rename the containing collection, never the probe.
+// Exact match, or same trailing idShort *at the same path depth*. The second
+// case is what survives a rename of an ancestor: "Nest.Value" and
+// "Renamed.Value" are the same element under two addresses, and telling them
+// apart is the measurement, not a reason to discard one of them. The depth
+// guard is what keeps that same-leaf match from becoming a latent
+// false positive: without it, a candidate "Deep.Nest.Value" would match an
+// elementPath of "Value" on nothing but the leaf, and events from a deeper
+// nesting that this harness never produced would be scored as the probe. The
+// leaf itself never changes in the workloads that use this — they rename the
+// containing collection, never the probe.
 func matchesProbe(candidate, elementPath string) bool {
 	if candidate == elementPath {
 		return true
 	}
-	return candidate != "" && lastPathSegment(candidate) == lastPathSegment(elementPath)
+	if candidate == "" || !strings.Contains(candidate, ".") {
+		return false
+	}
+	return strings.Count(candidate, ".") == strings.Count(elementPath, ".") &&
+		lastPathSegment(candidate) == lastPathSegment(elementPath)
 }
 
 // extractBasyx reads the value out of a BaSyx SME_* event. The element is
@@ -235,6 +244,26 @@ func extractIDTA(msg map[string]any, elementPath string) (Probe, bool, error) {
 				return Probe{}, false, nil
 			}
 			return Probe{Value: value, Path: path, PathKnown: true}, true, nil
+		}
+	}
+
+	// Collection-rooted: the payload is the whole collection, with the probe
+	// somewhere in its value array, and the payload's idShort is the
+	// collection's name — not the probe's leaf, which is why the differential
+	// branch above fell through. Both adapters emit this shape for a change
+	// inside a collection: they resolve the changed element by the root path
+	// they index it by, and the observableReference trailing key is that root
+	// rather than the dotted path. The address that gets compared is composed
+	// from the collection name and the element's position inside it, which
+	// carries the collection name *as delivered* — exactly what a rename
+	// changes. The event's own root claim is the granularity the comparison
+	// works in (see MeasureLatency), so composing the full path here is the
+	// information-rich side of that pairing.
+	if idShort, _ := payload["idShort"].(string); idShort != "" {
+		if children, ok := payload["value"].([]any); ok {
+			if found, foundOK, err := findProbeInElements(children, idShort, elementPath); foundOK || err != nil {
+				return found, foundOK, err
+			}
 		}
 	}
 

@@ -161,6 +161,9 @@ func (t *Truth) consume(ctx context.Context) {
 			// probeValueFromDocument normalises. Decoding straight into a map
 			// would only push the same problem one level down.
 			FullDocument bson.D `bson:"fullDocument"`
+			// OperationType tells a delete from a lost post-image: a delete has
+			// no post-image by definition, while every other event should.
+			OperationType string `bson:"operationType"`
 			// WallTime is the server's own instant for the oplog entry
 			// (MongoDB 6.0+). It is a foreign clock — see TruthEntry — and is
 			// carried only to bound how far At lags the commit.
@@ -171,11 +174,18 @@ func (t *Truth) consume(ctx context.Context) {
 			return
 		}
 		if ev.FullDocument == nil {
-			// A delete, or a commit whose post-image the server could not
-			// supply. Either would break the one-entry-per-commit contract, so
-			// it is recorded as a failure rather than skipped.
-			t.fail(errors.New("ordering: change event carried no post-image — is changeStreamPreAndPostImages still enabled?"))
-			return
+			// A delete has no post-image by definition, and the delete
+			// workload's terminal submodel delete is the one such event this
+			// harness legitimately produces — it is not a probe-value commit,
+			// since every committed value has already been recorded. So it is
+			// skipped. Any other nil post-image — a commit whose image the
+			// server could not supply — would break the one-entry-per-commit
+			// contract and is recorded as a failure rather than skipped.
+			if ev.OperationType != "delete" {
+				t.fail(errors.New("ordering: change event carried no post-image — is changeStreamPreAndPostImages still enabled?"))
+				return
+			}
+			continue
 		}
 		probe, ok, err := probeFromDocument(ev.FullDocument, t.elementPath)
 		if err != nil {

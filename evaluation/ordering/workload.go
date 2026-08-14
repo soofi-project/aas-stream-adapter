@@ -39,7 +39,39 @@ var (
 	_ Workload = (*Writer)(nil)
 	_ Workload = (*RenameWorkload)(nil)
 	_ Workload = (*DeleteWorkload)(nil)
+	_ CellAware = (*RenameWorkload)(nil)
+	_ CellAware = (*DeleteWorkload)(nil)
 )
+
+// CellKind tells a workload what kind of cell it is about to run, so that a
+// workload whose single-shot or destructive step must land in a specific place
+// in the run can plan for it. The value sweep ignores it entirely.
+type CellKind int
+
+const (
+	// CellSweep is an ordinary load cell: the workload mutates as usual. It is
+	// the zero value so that a caller that never sets a cell kind — a standalone
+	// workload test calling Run directly — gets the ordinary behaviour.
+	CellSweep CellKind = iota
+	// CellGate is the single-session sanity cell. It runs before any sweep
+	// cell, so a workload must keep it pure: the gate's whole point is that at
+	// concurrency 1 every counter in every arm is zero, and a rename or delete
+	// during the gate would make the "no race" reading a lie. It must also not
+	// consume the workload's single-shot step, or the sweep that follows would
+	// have nothing left to provoke.
+	CellGate
+	// CellSweepLast is the final sweep cell. It is where a workload that
+	// destroys what it writes to is allowed to do so — after every other cell
+	// has had its commits measured, so no later cell PATCHes a deleted element.
+	CellSweepLast
+)
+
+// CellAware is the optional contract for a workload whose behaviour differs by
+// cell kind. A workload that does not implement it runs every cell the same
+// way, which is what the value sweep does.
+type CellAware interface {
+	SetCell(CellKind)
+}
 
 // WorkloadKind selects a workload by name (ORDERING_WORKLOAD).
 type WorkloadKind string
@@ -157,6 +189,9 @@ type RenameWorkload struct {
 	// renamedAt is when the rename call returned, so the analysis can tell
 	// before from after. Zero until Run has performed one.
 	renamedAt time.Time
+	// cellKind is which kind of cell the current Run is, set by the harness
+	// before each call. It decides whether the rename fires at all.
+	cellKind CellKind
 }
 
 // Default names for the rename workload's own structure. They are the
@@ -181,7 +216,11 @@ func NewRenameWorkload(api *matrix.BasyxAPI, submodelID string) *RenameWorkload 
 	}
 }
 
-func (w *RenameWorkload) Name() string { return "rename-under-load" }
+func (w *RenameWorkload) Name() string { return string(WorkloadRename) }
+
+// SetCell records which kind of cell the harness is about to run. The rename
+// fires in the first ordinary sweep cell and is skipped in the gate — see Run.
+func (w *RenameWorkload) SetCell(kind CellKind) { w.cellKind = kind }
 
 // ElementPath is the probe's path as of now — the collection's current name
 // plus the leaf. It moves when the rename does.
@@ -237,6 +276,13 @@ func (w *RenameWorkload) Run(sessions, ops int) (PhaseResult, error) {
 	base := w.nextSession
 	w.nextSession += sessions
 
+	// The rename is a single-shot step. It fires in the first ordinary sweep
+	// cell and is skipped in the gate and in later sweep cells: the gate must
+	// stay pure or its "no race at concurrency 1" reading is a lie, and a
+	// second rename would be a no-op that simply consumed the run's step in
+	// the wrong cell.
+	renamePending := w.cellKind != CellGate && w.collection != w.renamedTo
+
 	var (
 		wg       sync.WaitGroup
 		mu       sync.Mutex
@@ -249,11 +295,6 @@ func (w *RenameWorkload) Run(sessions, ops int) (PhaseResult, error) {
 		pathMu sync.RWMutex
 		path   = w.ElementPath()
 	)
-	currentPath := func() string {
-		pathMu.RLock()
-		defer pathMu.RUnlock()
-		return path
-	}
 
 	start := time.Now()
 	// The rename fires once the load is under way. Halfway through by write
@@ -261,38 +302,53 @@ func (w *RenameWorkload) Run(sessions, ops int) (PhaseResult, error) {
 	// by count of *completed* writes, tracked with a counter the sessions bump.
 	var written int64
 	var writtenMu sync.Mutex
-	renameDone := make(chan struct{})
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		defer close(renameDone)
-		for {
+	// fireCount is the write count at the moment the rename was decided. It is
+	// what the halfway predicate really answered, and it is checked after the
+	// phase to make sure the load was still in flight when the rename landed.
+	var fireCount int64
+	if renamePending {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				writtenMu.Lock()
+				n := written
+				writtenMu.Unlock()
+				if n*2 >= int64(ops) {
+					break
+				}
+				// The load is the clock here; a fixed sleep would fire the rename
+				// before the first write at high op counts and after the last at
+				// low ones.
+				time.Sleep(5 * time.Millisecond)
+				if time.Since(start) > 10*time.Minute {
+					break
+				}
+			}
 			writtenMu.Lock()
-			n := written
+			fireCount = written
 			writtenMu.Unlock()
-			if n*2 >= int64(ops) {
-				break
+			// Sessions read path under RLock and PATCH under it (see below).
+			// Taking the write lock here, before the rename's GET+PUT, means a
+			// session can neither read the old path while the PUT is in flight
+			// nor start a PATCH that would land after the server flipped the
+			// name. That closes the window in which a session would 404 because
+			// it read before and wrote after — the race that would fail the
+			// phase for the wrong reason.
+			pathMu.Lock()
+			if err := w.rename(); err != nil {
+				pathMu.Unlock()
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+				return
 			}
-			// The load is the clock here; a fixed sleep would fire the rename
-			// before the first write at high op counts and after the last at
-			// low ones.
-			time.Sleep(5 * time.Millisecond)
-			if time.Since(start) > 10*time.Minute {
-				break
-			}
-		}
-		if err := w.rename(); err != nil {
-			mu.Lock()
-			if firstErr == nil {
-				firstErr = err
-			}
-			mu.Unlock()
-			return
-		}
-		pathMu.Lock()
-		path = w.ElementPath()
-		pathMu.Unlock()
-	}()
+			path = w.ElementPath()
+			pathMu.Unlock()
+		}()
+	}
 
 	for i := 0; i < sessions; i++ {
 		count := ops / sessions
@@ -306,7 +362,13 @@ func (w *RenameWorkload) Run(sessions, ops int) (PhaseResult, error) {
 			var err error
 			for seq := 1; seq <= count; seq++ {
 				v := EncodeValue(session, seq)
-				if err = w.api.PatchElementValue(w.submodelID, strconv.FormatInt(v, 10), currentPath()); err != nil {
+				// The lock spans the PATCH, not just the read: the path is only
+				// safe to PATCH with if the rename cannot land in between, and
+				// it is exactly that gap the write lock above closes.
+				pathMu.RLock()
+				err = w.api.PatchElementValue(w.submodelID, strconv.FormatInt(v, 10), path)
+				pathMu.RUnlock()
+				if err != nil {
 					break
 				}
 				local = append(local, v)
@@ -326,8 +388,14 @@ func (w *RenameWorkload) Run(sessions, ops int) (PhaseResult, error) {
 	if firstErr != nil {
 		return PhaseResult{}, firstErr
 	}
-	if w.renamedAt.IsZero() {
-		return PhaseResult{}, fmt.Errorf("ordering: the rename never ran — the phase measured nothing it was written for")
+	if renamePending {
+		if w.renamedAt.IsZero() {
+			return PhaseResult{}, fmt.Errorf("ordering: the rename never ran — the phase measured nothing it was written for")
+		}
+		if fireCount >= int64(ops) {
+			return PhaseResult{}, fmt.Errorf("ordering: the rename fired only after all %d writes had completed (it saw %d) — "+
+				"no commit landed after the rename and the phase measured no misaddressing at all", ops, fireCount)
+		}
 	}
 	return PhaseResult{Sessions: sessions, Ops: ops, Issued: issued, Duration: time.Since(start)}, nil
 }
@@ -340,6 +408,9 @@ func (w *RenameWorkload) Run(sessions, ops int) (PhaseResult, error) {
 // PostgreSQL ground-truth reader is built to follow, and which is itself part of
 // what makes this workload worth running.
 func (w *RenameWorkload) rename() error {
+	if w.collection == w.renamedTo {
+		return nil
+	}
 	current, err := w.api.GetElement(w.submodelID, w.collection)
 	if err != nil {
 		return fmt.Errorf("ordering: read collection before rename: %w", err)
@@ -347,6 +418,15 @@ func (w *RenameWorkload) rename() error {
 	current["idShort"] = w.renamedTo
 	if err := w.api.PutElement(w.submodelID, current, w.collection); err != nil {
 		return fmt.Errorf("ordering: rename collection %s to %s: %w", w.collection, w.renamedTo, err)
+	}
+	// A rename the server silently ignored — an implementation that only
+	// patches the fields it diffs, or that rejects an idShort change without
+	// erroring — would leave the workload writing to a name that was never
+	// created. Every commit of the second half would then PATCH a 404 and fail
+	// the phase for the wrong reason, so the new name is verified to exist
+	// before the path is flipped.
+	if _, err := w.api.GetElement(w.submodelID, w.renamedTo); err != nil {
+		return fmt.Errorf("ordering: verify renamed collection %s: %w", w.renamedTo, err)
 	}
 	w.collection = w.renamedTo
 	w.renamedAt = time.Now()
@@ -372,6 +452,9 @@ type DeleteWorkload struct {
 
 	nextSession int
 	deletedAt   time.Time
+	// cellKind is which kind of cell the current Run is, set by the harness
+	// before each call. Only the last sweep cell deletes.
+	cellKind CellKind
 }
 
 // NewDeleteWorkload returns a workload that writes to a disposable submodel and
@@ -389,7 +472,11 @@ const (
 	DeleteProbeIDShort = "OrderingProbe"
 )
 
-func (w *DeleteWorkload) Name() string { return "delete-under-load" }
+func (w *DeleteWorkload) Name() string { return string(WorkloadDelete) }
+
+// SetCell records which kind of cell the harness is about to run. The submodel
+// is deleted only in the last sweep cell — see Run.
+func (w *DeleteWorkload) SetCell(kind CellKind) { w.cellKind = kind }
 
 // DeletedAt reports when the submodel delete returned, or the zero time if none
 // has happened yet.
@@ -417,13 +504,22 @@ func (w *DeleteWorkload) Prepare(api *matrix.BasyxAPI, cfg *Config) error {
 	return nil
 }
 
-// Run drives the writes to completion and then deletes the submodel.
+// Run drives the writes to completion and, in the last sweep cell, deletes the
+// submodel.
 //
 // After the writes, not during them: a delete racing the PATCHes would fail
 // sessions with 404s, and a phase that errors is not scored at all — the loss
 // this is looking for would never be measured. Deleting immediately after the
 // last write still leaves the source's backlog undrained, which is the
 // condition that matters.
+//
+// The delete is the terminal action of the whole run, not of this cell: every
+// cell writes to the same disposable submodel, and deleting it after the first
+// one would make the next cell's PATCHes 404 and fail the phase for reasons
+// the workload exists to rule out. So only the harness's CellSweepLast cell
+// deletes; the gate and the earlier sweep cells just write. A standalone call
+// that never sets a cell kind also just writes, leaving the submodel in place
+// for whoever called it to inspect.
 func (w *DeleteWorkload) Run(sessions, ops int) (PhaseResult, error) {
 	writer := &Writer{
 		api:         w.api,
@@ -437,9 +533,11 @@ func (w *DeleteWorkload) Run(sessions, ops int) (PhaseResult, error) {
 	}
 	w.nextSession = writer.nextSession
 
-	if err := w.api.DeleteSubmodel(w.submodelID); err != nil {
-		return PhaseResult{}, fmt.Errorf("ordering: delete the probe's submodel: %w", err)
+	if w.cellKind == CellSweepLast {
+		if err := w.api.DeleteSubmodel(w.submodelID); err != nil {
+			return PhaseResult{}, fmt.Errorf("ordering: delete the probe's submodel: %w", err)
+		}
+		w.deletedAt = time.Now()
 	}
-	w.deletedAt = time.Now()
 	return phase, nil
 }

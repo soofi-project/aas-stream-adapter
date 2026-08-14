@@ -39,6 +39,22 @@ func idtaWholeSubmodelEvent(collection string, value int64) []byte {
 		collection, value))
 }
 
+// idtaCollectionRootedEvent is the shape both adapters emit for a change inside
+// a collection: the payload is the collection itself — idShort is the
+// collection's name, value is its children array — and the observableReference
+// trailing key is the root the source indexed the change by, not the dotted
+// path. It is the shape the rename workload's commits arrive in, so an
+// extractor that does not descend into it scores the whole arm as silent.
+func idtaCollectionRootedEvent(collection string, value int64) []byte {
+	return []byte(fmt.Sprintf(`{
+		"observableReference":{"type":"ModelReference","keys":[
+			{"type":"Submodel","value":"urn:sm:probe"},
+			{"type":"SubmodelElement","value":%q}]},
+		"payload":{"idShort":%q,"modelType":"SubmodelElementCollection","value":[
+			{"idShort":"OrderingProbe","modelType":"Property","value":"%d"}]}}`,
+		collection, collection, value))
+}
+
 func TestExtractProbe_IDTADifferentialReportsTheEventsOwnAddress(t *testing.T) {
 	probe, ok, err := ExtractProbe(SchemaIDTA, "Nest.OrderingProbe",
 		idtaAddressedEvent("Renamed.OrderingProbe", 7))
@@ -77,6 +93,32 @@ func TestExtractProbe_IDTAWholeSubmodelComposesTheNestedPath(t *testing.T) {
 	}
 	if !probe.PathKnown || probe.Path != "Renamed.OrderingProbe" {
 		t.Errorf("path = (%q, known=%v), want (\"Renamed.OrderingProbe\", true)", probe.Path, probe.PathKnown)
+	}
+}
+
+// The collection-rooted shape has no per-element address either, but it does
+// carry the collection's name in both the payload idShort and the
+// observableReference's trailing key, so the path is composed from where the
+// probe sits inside the collection. The collection name *as delivered* is what
+// a rename changes, which is why this is the shape the rename workload
+// produces and must extract.
+func TestExtractProbe_IDTACollectionRootedComposesTheNestedPath(t *testing.T) {
+	probe, ok, err := ExtractProbe(SchemaIDTA, "OrderingNest.OrderingProbe",
+		idtaCollectionRootedEvent("OrderingNest", 11))
+
+	if err != nil {
+		t.Fatalf("ExtractProbe: %v", err)
+	}
+	if !ok {
+		t.Fatal("the probe inside a collection-rooted payload was not recognised — the adapter's " +
+			"nested-change shape is skipped and the arm reports an empty sample")
+	}
+	if probe.Value != 11 {
+		t.Errorf("value = %d, want 11", probe.Value)
+	}
+	if !probe.PathKnown || probe.Path != "OrderingNest.OrderingProbe" {
+		t.Errorf("path = (%q, known=%v), want (\"OrderingNest.OrderingProbe\", true)",
+			probe.Path, probe.PathKnown)
 	}
 }
 
@@ -170,6 +212,71 @@ func TestMeasureLatency_UnaddressedFormatIsUnverifiableNotClean(t *testing.T) {
 	}
 	if addr.Unverifiable != 1 {
 		t.Errorf("unverifiable = %d, want 1", addr.Unverifiable)
+	}
+}
+
+// The adapter addresses a change inside a collection by the root element it
+// indexes, the ground truth dates the full dotted path. Comparing at root
+// granularity is what keeps the two sides comparable: a root claim that matches
+// the commit's root is the correct delivery, not a misaddressing.
+func TestMeasureLatency_RootClaimMatchingTheCommitRootIsClean(t *testing.T) {
+	truth := []TruthEntry{{Value: 1, At: base, Path: "OrderingNest.OrderingProbe"}}
+	messages := []RecordedMessage{
+		{Data: idtaCollectionRootedEvent("OrderingNest", 1), At: base.Add(5 * time.Millisecond)},
+	}
+
+	_, addr, err := MeasureLatency(truth, SchemaIDTA, "OrderingNest.OrderingProbe", messages)
+	if err != nil {
+		t.Fatalf("MeasureLatency: %v", err)
+	}
+	if addr.Misaddressed != 0 {
+		t.Errorf("misaddressed = %d, want 0 — a root claim equal to the commit's root is not a defect",
+			addr.Misaddressed)
+	}
+	if addr.Checked != 1 {
+		t.Errorf("checked = %d, want 1", addr.Checked)
+	}
+	if addr.Unverifiable != 0 {
+		t.Errorf("unverifiable = %d, want 0", addr.Unverifiable)
+	}
+}
+
+// The same comparison must still catch the defect it exists for: a collection
+// renamed after the commit is a root mismatch, however the leaves agree.
+func TestMeasureLatency_RootGranularityStillCatchesARenamedCollection(t *testing.T) {
+	truth := []TruthEntry{{Value: 1, At: base, Path: "OrderingNest.OrderingProbe"}}
+	messages := []RecordedMessage{
+		{Data: idtaCollectionRootedEvent("OrderingNestRenamed", 1), At: base.Add(5 * time.Millisecond)},
+	}
+
+	_, addr, err := MeasureLatency(truth, SchemaIDTA, "OrderingNest.OrderingProbe", messages)
+	if err != nil {
+		t.Fatalf("MeasureLatency: %v", err)
+	}
+	if addr.Misaddressed != 1 {
+		t.Errorf("misaddressed = %d, want 1 — a collection renamed against the commit's root is the defect under test",
+			addr.Misaddressed)
+	}
+	if addr.Checked != 1 {
+		t.Errorf("checked = %d, want 1", addr.Checked)
+	}
+}
+
+// A same-leaf candidate from a *different depth* must not be taken for the
+// probe: the trailing idShort alone is not the identity, or events for a
+// deeper nesting the harness never produced would be scored as this element.
+func TestMatchesProbe_LeafMatchIsScopedToPathDepth(t *testing.T) {
+	if !matchesProbe("Renamed.OrderingProbe", "Nest.OrderingProbe") {
+		t.Error("same-depth same-leaf candidate did not match — a renamed ancestor is the measurement")
+	}
+	if !matchesProbe("OrderingProbe", "OrderingProbe") {
+		t.Error("exact match failed")
+	}
+	if matchesProbe("Deep.Nest.OrderingProbe", "OrderingProbe") {
+		t.Error("a deeper candidate matched on the leaf alone — a latent false positive")
+	}
+	if matchesProbe("Other", "OrderingProbe") {
+		t.Error("an unrelated single-segment candidate matched")
 	}
 }
 
