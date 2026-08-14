@@ -3,12 +3,24 @@
 # wal_level=logical is already the base file's setting, so this overlay does not
 # restate the command — C2 is the base, C0 is the deviation.
 #
-# deploy/compose/ has no docker-compose.adapter.postgres-*.yml (MongoDB is the
-# priority tier per the development notes, and the PostgreSQL adapter has never been
-# deployed via Compose), so this overlay introduces the service. It mirrors
-# docker-compose.adapter.mongo-kafka.yml's adapter-submodel: same image, same
-# sink, same topic, same 2 CPU / 1 GiB limit — the only differences are the
-# source backend and its URI, which is the point of the arm.
+# The evaluation stack composes deploy/compose/docker-compose.yml plus overlays
+# of its own and never loads deploy/compose/docker-compose.adapter.postgres-*,
+# so this overlay introduces the adapter service for every PostgreSQL arm
+# (write-path and ordering alike). It mirrors
+# docker-compose.adapter.postgres-kafka.yml's adapter-submodel — same image,
+# same sink, same topic, same identity-index volume — with the 2 CPU / 1 GiB
+# limit the evaluation puts on every adapter. What it deliberately drops is the
+# AAS_REPO_URL / SM_REPO_URL pair and the aas / conceptdescription adapters:
+# the workload patches submodels, so those would burn CPU observing tables that
+# receive no writes and muddy the attribution the resource limits exist to
+# protect.
+#
+# Mirroring the deploy overlay is a rule, not a courtesy. When this file said
+# no PostgreSQL adapter overlay existed — true when it was written, false once
+# they landed — nobody re-read it, and the identity-index volume the deploy
+# side had gained was missing here for every measured PostgreSQL run. bbolt's
+# fsync then landed on the container's writable layer, and the resulting
+# handoff figure described that storage path rather than the adapter.
 #
 # The replication slot needs no Compose work: the adapter creates it
 # idempotently at startup (internal/source/postgres/cdc/streamer.go), and
@@ -18,10 +30,6 @@
 # it (cdc.ReplicationURI) — PostgreSQL's replication and query protocols are
 # mutually exclusive on one connection, so a single configured URI cannot carry
 # replication=database.
-#
-# Only the submodel adapter runs: the workload patches submodels, so aas /
-# conceptdescription adapters would burn CPU observing tables that receive no
-# writes and muddy the attribution the resource limits exist to protect.
 
 name: aas-stream-adapter
 
@@ -43,6 +51,17 @@ services:
       SINK_TOPIC: submodel-events
       PAYLOAD_ENCODING: json
       LOG_LEVEL: info
+    # The submodel source's identity index (surrogate -> submodel identifier and
+    # idShort path, maintained from the WAL) is a bbolt file under /data, made
+    # durable with an fsync per source transaction. Without a volume it lives in
+    # the container's writable layer, so that fsync is measured against the
+    # storage overlay rather than against a filesystem anyone would deploy on —
+    # and the index is thrown away on every `down`, costing a full repository
+    # scan at the next start. IDENTITY_INDEX_DIR is not set here: the image
+    # pins it to /data and gives that directory to uid 10001, so a named volume
+    # inherits the ownership when Docker first creates it.
+    volumes:
+      - adapter-identity-postgres:/data
     depends_on:
       postgresql:
         condition: service_healthy
@@ -55,3 +74,6 @@ services:
           memory: 1g
     networks:
       - aas-network
+
+volumes:
+  adapter-identity-postgres:
