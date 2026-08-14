@@ -521,4 +521,3 @@ func resolveSubmodelID(cfg Config, api *matrix.BasyxAPI) (string, error) {
 	}
 	return id, nil
 }
-

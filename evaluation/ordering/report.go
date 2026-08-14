@@ -312,9 +312,36 @@ func renderRunSpanCell(arm ArmResult, concurrency int) string {
 		fmt.Fprintf(&sb, "| %s | %d | %s | %s | %s | %.1f%% |\n",
 			phase, ps.Samples, ms(ps.P50), ms(ps.P95), ms(ps.P99), ps.Share*100)
 	}
-	fmt.Fprintf(&sb, "Matched commits %d; unmatched %d; orphan spans %d.\n\n",
-		sp.Commits, sp.UnmatchedCommits, sp.OrphanSpans)
+	fmt.Fprintf(&sb, "| **pipeline** | %d | %s | %s | %s | 100%% |\n",
+		sp.Commits, ms(sp.Pipeline.P50), ms(sp.Pipeline.P95), ms(sp.Pipeline.P99))
+	sb.WriteString("\n")
+	sb.WriteString(renderSpanCoverage(sp.Pipeline.P50, arm.Latency.P50))
+	fmt.Fprintf(&sb, "Matched commits %d; unmatched %d; orphan spans %d; duplicate commit keys %d.\n\n",
+		sp.Commits, sp.UnmatchedCommits, sp.OrphanSpans, sp.DuplicateCommits)
 	return sb.String()
+}
+
+// renderSpanCoverage states how much of the cell's end-to-end latency the
+// decomposition accounts for.
+//
+// Without it the two tables sit under each other and invite the assumption that
+// the phases add up to the latency above them. They do not: the spans start
+// when the adapter has the log record, and everything before that — the wait in
+// the database log — is outside them. Naming the remainder turns "handoff is
+// 68% of the pipeline" into a statement a reader can size, and makes the case
+// where the pipeline explains almost none of the latency impossible to miss.
+//
+// Both figures are p50s of different populations, so the remainder is an
+// order-of-magnitude statement, not an exact decomposition — the wording says
+// so.
+func renderSpanCoverage(pipeline, endToEnd time.Duration) string {
+	if pipeline <= 0 || endToEnd <= 0 {
+		return ""
+	}
+	share := float64(pipeline) / float64(endToEnd) * 100
+	return fmt.Sprintf(
+		"Pipeline p50 %s of end-to-end p50 %s — the decomposition accounts for about %.0f%% of the measured latency; the remaining %s is the wait before the adapter holds the log record (upstream of every span).\n\n",
+		ms(pipeline), ms(endToEnd), share, ms(endToEnd-pipeline))
 }
 
 // ms renders a duration in milliseconds. Signed, and to one decimal: the

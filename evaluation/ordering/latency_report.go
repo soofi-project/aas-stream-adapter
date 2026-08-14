@@ -203,8 +203,16 @@ func renderSpanCell(cell LatencyCell) string {
 		fmt.Fprintf(&sb, "| %s | %d | %s | %s |\n",
 			phase, pc.Samples, renderSpread(pc.P50), renderShare(pc.Share))
 	}
-	fmt.Fprintf(&sb, "Matched commits %d; unmatched %d; orphan spans %d.\n\n",
-		sp.Commits, sp.UnmatchedCommits, sp.OrphanSpans)
+	fmt.Fprintf(&sb, "| **pipeline** | %d | %s | 100%% |\n",
+		sp.Commits, renderSpread(sp.Pipeline))
+	sb.WriteString("\n")
+	sb.WriteString("`handoff` is the source waiting for the pipeline to take the item, not work being done — ")
+	sb.WriteString("its share is queue depth. The five phases are sequential *for one commit*, which is why ")
+	sb.WriteString("they partition that commit's pipeline time; across commits they overlap, because a ")
+	sb.WriteString("commit's handoff is spent on its predecessor's publish and store.\n\n")
+	sb.WriteString(renderSpanCoverage(sp.Pipeline.Median, cell.P50.Median))
+	fmt.Fprintf(&sb, "Matched commits %d; unmatched %d; orphan spans %d; duplicate commit keys %d.\n\n",
+		sp.Commits, sp.UnmatchedCommits, sp.OrphanSpans, sp.DuplicateCommits)
 	return sb.String()
 }
 

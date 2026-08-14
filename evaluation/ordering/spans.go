@@ -136,6 +136,50 @@ type SpanStats struct {
 	OrphanSpans int `json:"orphan_spans"`
 	// Phases carries one entry per phase that produced at least one sample.
 	Phases map[Phase]PhaseStats `json:"phases"`
+	// Pipeline is the distribution of the *whole* in-adapter time per commit —
+	// the sum of that commit's phases, which are sequential for a single commit
+	// (received, reconstructed, handed over, published, stored).
+	//
+	// It exists to be held against the end-to-end latency of the same cell. The
+	// spans cover only what happens once the adapter has the log record; the
+	// wait before that is upstream and invisible here. Reporting the pipeline
+	// total makes the size of that remainder visible instead of leaving a
+	// reader to assume the phases add up to the latency they were shown. A
+	// decomposition covering 1% of the measured latency is a finding, and it
+	// should not take arithmetic on the reader's part to notice it.
+	Pipeline PipelineStats `json:"pipeline"`
+}
+
+// PipelineStats is the per-commit total of all phases.
+type PipelineStats struct {
+	P50 time.Duration `json:"-"`
+	P95 time.Duration `json:"-"`
+	P99 time.Duration `json:"-"`
+	// The same in milliseconds, which is what the result files carry.
+	P50Ms float64 `json:"p50_ms"`
+	P95Ms float64 `json:"p95_ms"`
+	P99Ms float64 `json:"p99_ms"`
+}
+
+// MarshalJSON mirrors the durations into the millisecond fields.
+func (p PipelineStats) MarshalJSON() ([]byte, error) {
+	type alias PipelineStats
+	ms := func(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
+	p.P50Ms, p.P95Ms, p.P99Ms = ms(p.P50), ms(p.P95), ms(p.P99)
+	return json.Marshal(alias(p))
+}
+
+// UnmarshalJSON restores the durations from the milliseconds on the wire.
+func (p *PipelineStats) UnmarshalJSON(data []byte) error {
+	type alias PipelineStats
+	var a alias
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	*p = PipelineStats(a)
+	ms := func(v float64) time.Duration { return time.Duration(v * float64(time.Millisecond)) }
+	p.P50, p.P95, p.P99 = ms(a.P50Ms), ms(a.P95Ms), ms(a.P99Ms)
+	return nil
 }
 
 // PhaseStats is one phase's distribution over the commits of a cell.
@@ -147,7 +191,7 @@ type PhaseStats struct {
 	Total time.Duration `json:"-"`
 	// Share is Total's fraction of the commits' summed pipeline time, the
 	// quantity that answers "where does the pipeline spend its time".
-	Share float64 `json:"share"`
+	Share float64       `json:"share"`
 	P50   time.Duration `json:"-"`
 	P95   time.Duration `json:"-"`
 	P99   time.Duration `json:"-"`
@@ -220,6 +264,16 @@ func keyOfSpan(s spanLog) commitKey {
 // truth must already be restricted to this cell's own commits (SplitTruth), so
 // a foreign commit does not silently inflate UnmatchedCommits.
 func DecomposeSpans(truth []TruthEntry, spans []spanLog) SpanStats {
+	// No spans at all is "nothing was collected", not "nothing was there to
+	// collect": the adapter ran with its span recorder disabled, or the log
+	// never reached the collector. Reporting that as a successful
+	// decomposition would publish every commit as unmatched and invite the
+	// reader to conclude the join is broken. Same distinction aggregateSpanCell
+	// makes across repeats, made here for the single run.
+	if len(spans) == 0 {
+		return SpanStats{Err: "no spans in the adapter log (span recording disabled, or the log was not collected)"}
+	}
+
 	stats := SpanStats{Collected: true, Phases: map[Phase]PhaseStats{}}
 
 	committed := make(map[commitKey]bool, len(truth))
@@ -278,11 +332,16 @@ func DecomposeSpans(truth []TruthEntry, spans []spanLog) SpanStats {
 	stats.UnmatchedCommits = len(committed) - stats.Commits
 
 	// The share was summed per commit above; fold it into one ratio per phase.
-	// The percentiles are over per-commit durations, which were not accumulated
-	// here — recomputed below in a single pass.
+	//
+	// The denominator is every joined commit, not the commits that recorded
+	// this particular phase. Dividing by the phase's own sample count would
+	// weigh a phase that appeared in half the commits as if it had appeared in
+	// all of them, and the shares would then no longer add up to the whole they
+	// are shares of. A commit that never recorded the phase contributes a zero,
+	// which is exactly what it spent there.
 	for phase, ps := range stats.Phases {
-		if ps.Samples > 0 {
-			ps.Share /= float64(ps.Samples)
+		if stats.Commits > 0 {
+			ps.Share /= float64(stats.Commits)
 		}
 		stats.Phases[phase] = ps
 	}
@@ -301,6 +360,16 @@ func DecomposeSpans(truth []TruthEntry, spans []spanLog) SpanStats {
 		ps.P50, ps.P95, ps.P99 = writepath.Percentiles(ds)
 		stats.Phases[phase] = ps
 	}
+
+	// The per-commit totals, for holding the decomposition against the cell's
+	// end-to-end latency.
+	totals := make([]time.Duration, 0, len(totalByCommit))
+	for _, d := range totalByCommit {
+		totals = append(totals, d)
+	}
+	if len(totals) > 0 {
+		stats.Pipeline.P50, stats.Pipeline.P95, stats.Pipeline.P99 = writepath.Percentiles(totals)
+	}
 	return stats
 }
 
@@ -315,8 +384,21 @@ func DecomposeSpans(truth []TruthEntry, spans []spanLog) SpanStats {
 // (aas-adapter-submodel, see the compose overlays).
 type SpanCollector struct {
 	container string
-	seen      int
-	err       error
+	// since is the timestamp handed to `docker logs --since` on the next call:
+	// the previous call's read instant, so each call transfers only what the
+	// container logged in between. Reading the whole log every time would grow
+	// quadratically over a sweep — and a multi-megabyte transfer per cell is
+	// load the harness puts on the same Docker daemon it is measuring through.
+	since time.Time
+	// startedAt is the container's start time as Docker reports it. A change
+	// means the container was recreated mid-run, and the `--since` window no
+	// longer refers to the log it was computed against.
+	startedAt string
+	// lastWindow counts the span identities the previous call read, so the
+	// second-granular overlap of the next `--since` window can be cancelled
+	// against it instead of double-counting.
+	lastWindow map[string]int
+	err        error
 }
 
 // NewSpanCollector returns a collector reading the adapter container's log.
@@ -324,9 +406,13 @@ func NewSpanCollector(container string) *SpanCollector {
 	return &SpanCollector{container: container}
 }
 
-// New returns the span lines not yet consumed. Each call re-reads the whole
-// container log and returns the tail after the previous call's position, so a
-// slow docker flush cannot lose a line between two calls.
+// New returns the span lines the container logged since the previous call.
+//
+// The window is `--since <previous read>`, with the boundary deliberately
+// overlapping by a second (Docker's --since is second-granular and inclusive)
+// and duplicates dropped by the join rather than by trusting the clock: a span
+// that arrives twice matches the same commit twice, and the extra sample would
+// be visible as an inflated phase — so the overlap is trimmed here instead.
 //
 // The adapter's spans are slog lines, which land on stderr (slog's default
 // writer) — CombinedOutput is required, not a nicety: Output() would capture
@@ -336,20 +422,92 @@ func (c *SpanCollector) New() ([]spanLog, error) {
 	if c.err != nil {
 		return nil, c.err
 	}
-	out, err := exec.Command("docker", "logs", c.container).CombinedOutput()
+	started, err := c.containerStart()
+	if err != nil {
+		c.err = err
+		return nil, c.err
+	}
+	if started != c.startedAt {
+		// First call, or the container was recreated (compose down/up between
+		// cells). Either way the previous window means nothing for this log —
+		// read it from the beginning.
+		c.startedAt = started
+		c.since = time.Time{}
+		c.lastWindow = nil
+	}
+
+	args := []string{"logs"}
+	if !c.since.IsZero() {
+		args = append(args, "--since", c.since.UTC().Format(time.RFC3339))
+	}
+	args = append(args, c.container)
+
+	readAt := time.Now()
+	out, err := exec.Command("docker", args...).CombinedOutput()
 	if err != nil {
 		c.err = fmt.Errorf("ordering: docker logs %s: %w", c.container, err)
 		return nil, c.err
 	}
 	spans := parseSpanLines(out)
-	if c.seen > len(spans) {
-		// The container was recreated mid-run (compose down/up between cells
-		// would do this) — restart from the new container's beginning.
-		c.seen = 0
+	// Docker's --since resolves to whole seconds, so the window re-delivers up
+	// to a second of already-consumed lines. Cut them against the previous
+	// window before overwriting it with this one.
+	previous := c.lastWindow
+	c.rememberWindow(spans)
+	spans = trimSeen(spans, previous)
+	c.since = readAt.Add(-time.Second)
+	return spans, nil
+}
+
+// trimSeen drops the spans the previous call already returned.
+//
+// It counts rather than sets: a multi-event commit logs publish and store once
+// per outgoing event, all under the same key, and dropping "every span whose
+// key was seen before" would delete the repeats that were never returned. Each
+// span seen last time cancels exactly one span this time.
+func trimSeen(spans []spanLog, previous map[string]int) []spanLog {
+	if len(previous) == 0 {
+		return spans
 	}
-	delta := spans[c.seen:]
-	c.seen = len(spans)
-	return delta, nil
+	remaining := make(map[string]int, len(previous))
+	for k, n := range previous {
+		remaining[k] = n
+	}
+	out := make([]spanLog, 0, len(spans))
+	for _, s := range spans {
+		k := spanKey(s)
+		if remaining[k] > 0 {
+			remaining[k]--
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// rememberWindow records how often each span identity occurred in the window
+// just read, so the next call's overlap can be cancelled against it.
+func (c *SpanCollector) rememberWindow(spans []spanLog) {
+	counts := make(map[string]int, len(spans))
+	for _, s := range spans {
+		counts[spanKey(s)]++
+	}
+	c.lastWindow = counts
+}
+
+// spanKey identifies one logged span by its commit and phase.
+func spanKey(s spanLog) string {
+	return s.CommitID + "|" + s.CommitTime.UTC().Format(time.RFC3339Nano) + "|" + s.Span
+}
+
+// containerStart reads the container's start time, the marker that tells a
+// recreated container from the one the previous window was read against.
+func (c *SpanCollector) containerStart() (string, error) {
+	out, err := exec.Command("docker", "inspect", "-f", "{{.State.StartedAt}}", c.container).Output()
+	if err != nil {
+		return "", fmt.Errorf("ordering: docker inspect %s: %w", c.container, err)
+	}
+	return string(bytes.TrimSpace(out)), nil
 }
 
 // Err returns the first collection failure, if any.

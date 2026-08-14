@@ -36,9 +36,9 @@ type Workload interface {
 }
 
 var (
-	_ Workload = (*Writer)(nil)
-	_ Workload = (*RenameWorkload)(nil)
-	_ Workload = (*DeleteWorkload)(nil)
+	_ Workload  = (*Writer)(nil)
+	_ Workload  = (*RenameWorkload)(nil)
+	_ Workload  = (*DeleteWorkload)(nil)
 	_ CellAware = (*RenameWorkload)(nil)
 	_ CellAware = (*DeleteWorkload)(nil)
 )

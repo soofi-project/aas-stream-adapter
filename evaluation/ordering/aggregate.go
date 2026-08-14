@@ -68,20 +68,33 @@ type LatencyCell struct {
 	// Spans is the adapter's pipeline decomposition, spread over the repeats.
 	// Empty when no repeat of the cell carried span data (the MongoDB basyx
 	// arm never does).
-	Spans SpanCell `json:"spans,omitempty"`
+	Spans SpanCell
 }
 
 // SpanCell is one cell's pipeline decomposition folded across repeats.
 type SpanCell struct {
-	// Collected is false if any repeat's span collection failed — the
-	// decomposition is then partial at best and is rendered as such.
+	// Collected is true only when at least one repeat contributed span data and
+	// none failed to collect. "No repeat carried spans" is not a successful
+	// collection of nothing, and reporting it as one would let an empty
+	// decomposition pass for a measured one.
 	Collected bool `json:"collected"`
 	// Repeats is how many repeats contributed span data.
 	Repeats int `json:"repeats"`
-	// Commits, UnmatchedCommits and OrphanSpans are summed across repeats.
+	// Commits, UnmatchedCommits, OrphanSpans and DuplicateCommits are summed
+	// across repeats.
 	Commits          int `json:"commits"`
 	UnmatchedCommits int `json:"unmatched_commits"`
 	OrphanSpans      int `json:"orphan_spans"`
+	// DuplicateCommits counts ground-truth commits whose join identity
+	// collided with an earlier one and were therefore folded together. It is
+	// carried through the aggregation and rendered for the same reason it is
+	// counted at all: a collision shrinks the population silently, and the
+	// count is the only place that says so.
+	DuplicateCommits int `json:"duplicate_commits"`
+	// Pipeline is the per-commit total across phases, spread over the repeats.
+	// Held against the cell's end-to-end latency it shows how much of that
+	// latency the decomposition actually accounts for.
+	Pipeline Spread `json:"pipeline"`
 	// Phases carries one entry per phase observed in any repeat.
 	Phases map[Phase]PhaseCell `json:"phases"`
 }
@@ -242,22 +255,26 @@ func aggregateLatencyCell(key cellKey, arms []ArmResult, lags []ReaderLag) Laten
 // the whole cell as incomplete.
 func aggregateSpanCell(arms []ArmResult) SpanCell {
 	var out SpanCell
-	out.Collected = true
 	out.Phases = map[Phase]PhaseCell{}
 	p50s := map[Phase][]time.Duration{}
 	shares := map[Phase][]float64{}
+	pipelines := make([]time.Duration, 0, len(arms))
+	failed := false
 	for _, a := range arms {
 		s := a.Spans
-		if s == nil || !s.Collected {
-			if s != nil && !s.Collected {
-				out.Collected = false
-			}
+		if s == nil {
+			continue
+		}
+		if !s.Collected {
+			failed = true
 			continue
 		}
 		out.Repeats++
 		out.Commits += s.Commits
 		out.UnmatchedCommits += s.UnmatchedCommits
 		out.OrphanSpans += s.OrphanSpans
+		out.DuplicateCommits += s.DuplicateCommits
+		pipelines = append(pipelines, s.Pipeline.P50)
 		for phase, ps := range s.Phases {
 			pc := out.Phases[phase]
 			pc.Repeats++
@@ -267,6 +284,9 @@ func aggregateSpanCell(arms []ArmResult) SpanCell {
 			shares[phase] = append(shares[phase], ps.Share)
 		}
 	}
+	// A cell is collected when something was collected and nothing failed.
+	out.Collected = out.Repeats > 0 && !failed
+	out.Pipeline = spread(pipelines)
 	for phase, pc := range out.Phases {
 		pc.P50 = spread(p50s[phase])
 		pc.Share = ratioSpread(shares[phase])

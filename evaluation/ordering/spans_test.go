@@ -205,15 +205,23 @@ func TestDecomposeSpansCountsMissingCommit(t *testing.T) {
 	}
 }
 
-// An empty span stream yields an empty (not nil) decomposition that reports
-// every commit unmatched.
+// An empty span stream is "not collected", not "collected and empty". The
+// adapter ran with its span recorder off, or the log never reached the
+// collector; reporting a successful decomposition would mark every commit
+// unmatched and read as a broken join.
 func TestDecomposeSpansEmptyStream(t *testing.T) {
 	c1 := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
 	truth := []TruthEntry{truthAtCommit(1, c1)}
 
 	stats := DecomposeSpans(truth, nil)
-	if !stats.Collected || stats.Commits != 0 || stats.UnmatchedCommits != 1 {
-		t.Errorf("stats = %+v, want collected with 0 commits and 1 unmatched", stats)
+	if stats.Collected {
+		t.Errorf("stats = %+v, want not collected", stats)
+	}
+	if stats.Err == "" {
+		t.Error("Err empty, want the reason the decomposition is unavailable")
+	}
+	if stats.Commits != 0 || stats.UnmatchedCommits != 0 {
+		t.Errorf("stats = %+v, want no commit counts on an uncollected decomposition", stats)
 	}
 	if len(stats.Phases) != 0 {
 		t.Errorf("phases = %v, want empty map", stats.Phases)
@@ -265,6 +273,7 @@ func TestParseSpanLinesIgnoresUnknownPhase(t *testing.T) {
 		t.Errorf("parsed %d spans, want 0 for an unknown phase", len(got))
 	}
 }
+
 // renderSpanCell must state that the decomposition was not recorded rather than
 // silently omitting the section, and must render the phases in pipeline order
 // with their p50 and share.
@@ -283,6 +292,8 @@ func TestRenderSpanCell(t *testing.T) {
 			Commits:          200,
 			UnmatchedCommits: 1,
 			OrphanSpans:      3,
+			DuplicateCommits: 4,
+			Pipeline:         Spread{Median: 20 * time.Millisecond, Min: 20 * time.Millisecond, Max: 20 * time.Millisecond},
 			Phases: map[Phase]PhaseCell{
 				PhaseReceive: {Repeats: 2, Samples: 200, P50: Spread{Median: 1 * time.Millisecond, Min: 1 * time.Millisecond, Max: 1 * time.Millisecond}, Share: RatioSpread{Median: 0.01, Min: 0.01, Max: 0.01}},
 				PhasePublish: {Repeats: 2, Samples: 200, P50: Spread{Median: 12 * time.Millisecond, Min: 10 * time.Millisecond, Max: 15 * time.Millisecond}, Share: RatioSpread{Median: 0.6, Min: 0.55, Max: 0.65}},
@@ -290,7 +301,8 @@ func TestRenderSpanCell(t *testing.T) {
 		},
 	}
 	out := renderSpanCell(cell)
-	for _, want := range []string{"| receive |", "| publish |", "12.0 ms (10.0", "60.0% (55.0", "Matched commits 200; unmatched 1; orphan spans 3."} {
+	for _, want := range []string{"| receive |", "| publish |", "12.0 ms (10.0", "60.0% (55.0",
+		"Matched commits 200; unmatched 1; orphan spans 3; duplicate commit keys 4."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered span cell missing %q:\n%s", want, out)
 		}
@@ -304,7 +316,7 @@ func TestRenderSpanCell(t *testing.T) {
 // the aggregated one — same phases, same order, share rendered as a percentage.
 func TestRenderRunSpanCell(t *testing.T) {
 	arm := ArmResult{
-		Arm:   ArmAdapter,
+		Arm: ArmAdapter,
 		Spans: &SpanStats{
 			Collected: true,
 			Commits:   100,
@@ -323,5 +335,109 @@ func TestRenderRunSpanCell(t *testing.T) {
 	// The in-request arm never carries span data and must render nothing.
 	if got := renderRunSpanCell(ArmResult{Arm: ArmBasyx}, 10); got != "" {
 		t.Errorf("basyx arm rendered %q, want empty", got)
+	}
+}
+
+// The share of a phase is its part of the commits' pipeline time, and the
+// denominator is every joined commit — not the commits that happened to record
+// that phase. A phase seen in half the commits owns half of what it would own
+// had it been seen in all of them; dividing by its own sample count would
+// report it as if it were always there, and the shares would stop adding up to
+// the whole they are shares of.
+func TestDecomposeSpansSharesUseEveryCommitAsDenominator(t *testing.T) {
+	truth := []TruthEntry{{CommitID: "a"}, {CommitID: "b"}}
+	spans := []spanLog{
+		// Commit a: one publish, nothing else — publish is 100% of its time.
+		{Msg: "event span", Span: "publish", CommitID: "a", DurationMS: 10},
+		// Commit b: one store, nothing else — store is 100% of its time.
+		{Msg: "event span", Span: "store", CommitID: "b", DurationMS: 10},
+	}
+
+	stats := DecomposeSpans(truth, spans)
+	if stats.Commits != 2 {
+		t.Fatalf("Commits = %d, want 2", stats.Commits)
+	}
+	for _, phase := range []Phase{PhasePublish, PhaseStore} {
+		if got := stats.Phases[phase].Share; got < 0.49 || got > 0.51 {
+			t.Errorf("%s share = %.3f, want ~0.5 (one of two commits spent all its time there)", phase, got)
+		}
+	}
+	// Every commit's time is accounted for exactly once, so the shares of the
+	// phases sum to one.
+	var sum float64
+	for _, ps := range stats.Phases {
+		sum += ps.Share
+	}
+	if sum < 0.99 || sum > 1.01 {
+		t.Errorf("shares sum to %.3f, want 1.0 — the decomposition must partition the pipeline time", sum)
+	}
+}
+
+// The pipeline total is the per-commit sum of the phases; it is what the report
+// holds against the end-to-end latency to show how much of it the spans explain.
+func TestDecomposeSpansReportsThePipelineTotal(t *testing.T) {
+	truth := []TruthEntry{{CommitID: "a"}}
+	spans := []spanLog{
+		{Msg: "event span", Span: "reconstruct", CommitID: "a", DurationMS: 2},
+		{Msg: "event span", Span: "publish", CommitID: "a", DurationMS: 3},
+		{Msg: "event span", Span: "store", CommitID: "a", DurationMS: 5},
+	}
+
+	stats := DecomposeSpans(truth, spans)
+	if want := 10 * time.Millisecond; stats.Pipeline.P50 != want {
+		t.Errorf("Pipeline.P50 = %s, want %s (2+3+5 ms)", stats.Pipeline.P50, want)
+	}
+}
+
+// The coverage sentence is the one line that would have caught a decomposition
+// explaining 2% of the measured latency. It must name the remainder rather than
+// leaving the reader to subtract two tables.
+func TestRenderSpanCoverageNamesTheRemainder(t *testing.T) {
+	out := renderSpanCoverage(6*time.Millisecond, 300*time.Millisecond)
+	for _, want := range []string{"6.0 ms", "300.0 ms", "2%", "294.0 ms"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("coverage line missing %q:\n%s", want, out)
+		}
+	}
+	if got := renderSpanCoverage(0, 300*time.Millisecond); got != "" {
+		t.Errorf("coverage line for an empty decomposition = %q, want nothing rather than a bogus 0%%", got)
+	}
+}
+
+// Docker's --since is second-granular, so consecutive reads overlap. The
+// overlap must be cancelled span by span: dropping every identity seen before
+// would delete the repeated publish/store spans of a multi-event commit, which
+// were never returned.
+func TestTrimSeenCancelsTheOverlapPerOccurrence(t *testing.T) {
+	span := func(phase, id string) spanLog {
+		return spanLog{Msg: "event span", Span: phase, CommitID: id, DurationMS: 1}
+	}
+	previous := map[string]int{
+		spanKey(span("publish", "a")): 1,
+		spanKey(span("store", "a")):   1,
+	}
+	// The new window re-delivers commit a's two spans and adds commit b's, plus
+	// a second publish for a (a multi-event commit) that is genuinely new.
+	window := []spanLog{
+		span("publish", "a"), span("store", "a"), span("publish", "a"), span("publish", "b"),
+	}
+
+	got := trimSeen(window, previous)
+	if len(got) != 2 {
+		t.Fatalf("trimSeen returned %d spans, want 2 (the second publish of a, and b's)", len(got))
+	}
+	if got[0].CommitID != "a" || got[0].Span != "publish" {
+		t.Errorf("first kept span = %+v, want a's repeated publish", got[0])
+	}
+	if got[1].CommitID != "b" {
+		t.Errorf("second kept span = %+v, want commit b's", got[1])
+	}
+}
+
+// With no previous window every span is new.
+func TestTrimSeenKeepsEverythingOnTheFirstRead(t *testing.T) {
+	window := []spanLog{{Msg: "event span", Span: "publish", CommitID: "a"}}
+	if got := trimSeen(window, nil); len(got) != 1 {
+		t.Errorf("trimSeen(first read) dropped %d of 1 spans", 1-len(got))
 	}
 }
