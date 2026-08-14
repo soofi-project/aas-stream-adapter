@@ -28,12 +28,12 @@ The decomposition below is the adapter's own *pipeline* time — what a change c
 
 | Constant | Value |
 |---|---|
-| Dataset | synthetic, 40000 shells / 240000 submodels (seed-snapshot 'synthetic'), probe element OrderingProbe (xs:long) on urn:synthetic:writepath:submodel:000009:00 |
-| Submodel size | ~8.8 kB p50 (generator default; the size axis is tracked separately) |
+| Dataset | synthetic, 40000 shells (dataset seed 1) |
+| Submodel size | _not recorded_ |
 | Container limits | BaSyx 4 CPU / 4 GiB, database 4 CPU / 8 GiB, Kafka 2 CPU / 2 GiB, adapter 2 CPU / 1 GiB |
 | BaSyx Java | 2.0.0-milestone-10 |
 | BaSyx Go | 1.0.0-rc.6 |
-| Adapter commit | 55c149f (pipeline span instrumentation: commit-id join via the oplog clusterTime, spans collected from stderr) |
+| Adapter commit | dc99958 |
 
 ## mongo-kafka-c2a (mongodb, kafka)
 
@@ -41,32 +41,44 @@ The decomposition below is the adapter's own *pipeline* time — what a change c
 
 | N | Arm | k | Samples | p50 | p95 | p99 | Negative | Unmatched | Reader lag p50 |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | adapter | 5 | 2500 | 1.9 ms (1.6–2.2) | 3.6 ms (3.0–3.7) | 5.8 ms (4.6–6.2) | 1 | 0 | 3.7 ms (3.6–4.3) |
-| 1 | basyx | 5 | 2500 | 1.2 ms (0.8–2.1) | 2.6 ms (2.1–3.4) | 4.7 ms (4.0–6.2) | 2 | 0 | 3.7 ms (3.6–4.3) |
-| 10 | adapter | 5 | 136 | 7.9 ms (3.7–17.3) | 78.4 ms (21.4–203.0) | 78.4 ms (31.1–203.0) | 5 | 2364 | 8.9 ms (8.3–9.7) |
-| 10 | basyx | 5 | 717 | -5.8 ms (-6.2–-4.9) | -2.2 ms (-2.6–43.7) | 1.7 ms (-1.0–52.4) | 694 | 1783 | 8.9 ms (8.3–9.7) |
+| 1 | adapter | 5 | 2500 | 1.6 ms (1.4–1.7) | 3.4 ms (3.4–5.4) | 6.4 ms (6.1–7.5) | 4 | 0 | 3.8 ms (3.6–3.8) |
+| 1 | basyx | 5 | 2500 | 1.0 ms (0.5–1.5) | 2.7 ms (2.3–4.9) | 5.5 ms (4.7–7.3) | 9 | 0 | 3.8 ms (3.6–3.8) |
+| 10 | adapter | 5 | 128 | 7.9 ms (4.9–9.6) | 110.4 ms (24.5–176.1) | 126.7 ms (40.5–176.1) | 2 | 2372 | 8.7 ms (8.6–8.9) |
+| 10 | basyx | 5 | 730 | -5.9 ms (-6.3–-4.9) | -2.3 ms (-3.1–0.0) | 1.0 ms (-1.6–42.1) | 716 | 1770 | 8.7 ms (8.6–8.9) |
 
 Adapter pipeline decomposition for N=1 (5 repeat(s)). Spans joined to commits by the database commit instant.
 
 | Phase | Commits | p50 | Share of pipeline time |
 |---|---:|---:|---:|
-| receive | 2500 | 0.0 ms (0.0–0.0) | 2.2% (2.1–2.3%) |
-| reconstruct | 2500 | 1.1 ms (1.0–1.3) | 57.7% (48.8–59.7%) |
-| handoff | 2500 | 0.0 ms (0.0–0.0) | 0.7% (0.6–0.8%) |
-| publish | 2500 | 0.4 ms (0.4–0.7) | 21.9% (20.7–28.2%) |
-| store | 2500 | 0.3 ms (0.3–0.5) | 17.4% (16.8–20.2%) |
-Matched commits 2500; unmatched 0; orphan spans 0.
+| receive | 2500 | 0.0 ms (0.0–0.0) | 1.9% (1.8–2.2%) |
+| reconstruct | 2500 | 0.9 ms (0.9–0.9) | 56.9% (51.4–58.5%) |
+| handoff | 2500 | 0.0 ms (0.0–0.0) | 0.1% (0.1–0.2%) |
+| publish | 2500 | 0.4 ms (0.4–0.5) | 23.4% (22.3–26.6%) |
+| store | 2500 | 0.3 ms (0.3–0.4) | 17.3% (16.9–20.0%) |
+| **pipeline** | 2500 | 1.8 ms (1.6–1.9) | 100% |
+
+`handoff` is the source waiting for the pipeline to take the item, not work being done — its share is queue depth. The five phases are sequential *for one commit*, which is why they partition that commit's pipeline time; across commits they overlap, because a commit's handoff is spent on its predecessor's publish and store.
+
+Pipeline p50 1.8 ms of end-to-end p50 1.6 ms — the decomposition accounts for about 114% of the measured latency; the remaining -0.2 ms is the wait before the adapter holds the log record (upstream of every span).
+
+Matched commits 2500; unmatched 0; orphan spans 0; duplicate commit keys 0.
 
 Adapter pipeline decomposition for N=10 (5 repeat(s)). Spans joined to commits by the database commit instant.
 
 | Phase | Commits | p50 | Share of pipeline time |
 |---|---:|---:|---:|
-| receive | 2500 | 0.0 ms (0.0–0.0) | 1.3% (1.2–1.4%) |
-| reconstruct | 2500 | 1.1 ms (1.0–1.6) | 53.6% (48.6–56.3%) |
-| handoff | 2500 | 0.0 ms (0.0–0.0) | 4.3% (2.7–6.4%) |
-| publish | 2500 | 0.5 ms (0.4–0.7) | 21.3% (20.8–22.5%) |
-| store | 2500 | 0.4 ms (0.4–0.7) | 19.6% (18.9–21.2%) |
-Matched commits 2500; unmatched 0; orphan spans 0.
+| receive | 2500 | 0.0 ms (0.0–0.0) | 1.3% (1.2–1.3%) |
+| reconstruct | 2500 | 1.1 ms (1.0–1.3) | 54.3% (47.7–54.9%) |
+| handoff | 2500 | 0.0 ms (0.0–0.0) | 3.3% (3.0–5.8%) |
+| publish | 2500 | 0.5 ms (0.4–0.7) | 21.5% (21.0–23.5%) |
+| store | 2500 | 0.4 ms (0.4–0.6) | 20.0% (19.1–21.7%) |
+| **pipeline** | 2500 | 2.2 ms (1.9–3.0) | 100% |
+
+`handoff` is the source waiting for the pipeline to take the item, not work being done — its share is queue depth. The five phases are sequential *for one commit*, which is why they partition that commit's pipeline time; across commits they overlap, because a commit's handoff is spent on its predecessor's publish and store.
+
+Pipeline p50 2.2 ms of end-to-end p50 7.9 ms — the decomposition accounts for about 28% of the measured latency; the remaining 5.7 ms is the wait before the adapter holds the log record (upstream of every span).
+
+Matched commits 2500; unmatched 0; orphan spans 0; duplicate commit keys 0.
 
 ## mongo-kafka-c2b (mongodb, kafka)
 
@@ -74,32 +86,44 @@ Matched commits 2500; unmatched 0; orphan spans 0.
 
 | N | Arm | k | Samples | p50 | p95 | p99 | Negative | Unmatched | Reader lag p50 |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | adapter | 5 | 2500 | 1.8 ms (1.7–2.1) | 3.1 ms (2.8–3.3) | 4.2 ms (3.8–6.1) | 0 | 0 | 3.9 ms (3.9–4.1) |
-| 1 | basyx | 5 | 2500 | 1.3 ms (1.1–1.9) | 2.1 ms (2.0–3.1) | 3.7 ms (3.0–6.0) | 1 | 0 | 3.9 ms (3.9–4.1) |
-| 10 | adapter | 5 | 2500 | 147.9 ms (96.2–201.6) | 206.0 ms (114.3–243.1) | 209.9 ms (116.1–262.1) | 5 | 0 | 9.1 ms (8.9–10.2) |
-| 10 | basyx | 5 | 690 | -6.2 ms (-6.8–-5.2) | -2.6 ms (-3.2–34.8) | -1.3 ms (-2.0–57.4) | 667 | 1810 | 9.1 ms (8.9–10.2) |
+| 1 | adapter | 5 | 2500 | 1.5 ms (1.4–1.8) | 3.5 ms (3.0–3.6) | 5.9 ms (5.7–6.2) | 1 | 0 | 3.7 ms (3.6–3.7) |
+| 1 | basyx | 5 | 2500 | 1.0 ms (0.5–1.6) | 2.9 ms (2.4–3.3) | 5.3 ms (4.3–5.7) | 1 | 0 | 3.7 ms (3.6–3.7) |
+| 10 | adapter | 5 | 2500 | 132.2 ms (49.0–174.2) | 170.6 ms (79.7–217.9) | 171.5 ms (88.2–223.4) | 0 | 0 | 8.7 ms (8.4–9.9) |
+| 10 | basyx | 5 | 773 | -5.8 ms (-7.1–-5.0) | -2.6 ms (-4.2–18.9) | 1.2 ms (-1.9–49.3) | 746 | 1727 | 8.7 ms (8.4–9.9) |
 
 Adapter pipeline decomposition for N=1 (5 repeat(s)). Spans joined to commits by the database commit instant.
 
 | Phase | Commits | p50 | Share of pipeline time |
 |---|---:|---:|---:|
-| receive | 2500 | 0.0 ms (0.0–0.0) | 2.3% (2.3–2.4%) |
-| reconstruct | 2500 | 1.0 ms (1.0–1.1) | 57.5% (49.8–58.7%) |
-| handoff | 2500 | 0.0 ms (0.0–0.0) | 0.7% (0.6–0.8%) |
-| publish | 2500 | 0.4 ms (0.4–0.6) | 22.0% (21.5–27.2%) |
-| store | 2500 | 0.3 ms (0.3–0.4) | 17.4% (16.8–20.1%) |
-Matched commits 2500; unmatched 0; orphan spans 0.
+| receive | 2500 | 0.0 ms (0.0–0.0) | 2.1% (1.9–2.2%) |
+| reconstruct | 2500 | 0.9 ms (0.9–0.9) | 57.0% (50.6–58.2%) |
+| handoff | 2500 | 0.0 ms (0.0–0.0) | 0.1% (0.1–0.2%) |
+| publish | 2500 | 0.4 ms (0.4–0.5) | 23.7% (22.6–27.3%) |
+| store | 2500 | 0.3 ms (0.3–0.4) | 17.2% (17.0–20.0%) |
+| **pipeline** | 2500 | 1.7 ms (1.6–2.0) | 100% |
+
+`handoff` is the source waiting for the pipeline to take the item, not work being done — its share is queue depth. The five phases are sequential *for one commit*, which is why they partition that commit's pipeline time; across commits they overlap, because a commit's handoff is spent on its predecessor's publish and store.
+
+Pipeline p50 1.7 ms of end-to-end p50 1.5 ms — the decomposition accounts for about 112% of the measured latency; the remaining -0.2 ms is the wait before the adapter holds the log record (upstream of every span).
+
+Matched commits 2500; unmatched 0; orphan spans 0; duplicate commit keys 0.
 
 Adapter pipeline decomposition for N=10 (5 repeat(s)). Spans joined to commits by the database commit instant.
 
 | Phase | Commits | p50 | Share of pipeline time |
 |---|---:|---:|---:|
 | receive | 2500 | 0.0 ms (0.0–0.0) | 1.3% (1.2–1.4%) |
-| reconstruct | 2500 | 1.1 ms (1.1–1.6) | 53.9% (44.1–55.8%) |
-| handoff | 2500 | 0.0 ms (0.0–0.0) | 3.8% (3.0–9.4%) |
-| publish | 2500 | 0.5 ms (0.4–0.8) | 21.5% (21.1–23.6%) |
-| store | 2500 | 0.4 ms (0.4–0.8) | 19.5% (18.8–21.7%) |
-Matched commits 2500; unmatched 0; orphan spans 0.
+| reconstruct | 2500 | 1.1 ms (1.0–1.4) | 55.3% (45.2–56.4%) |
+| handoff | 2500 | 0.0 ms (0.0–0.0) | 2.5% (2.1–7.4%) |
+| publish | 2500 | 0.5 ms (0.4–0.8) | 21.9% (21.2–23.6%) |
+| store | 2500 | 0.4 ms (0.3–0.7) | 19.3% (18.6–22.6%) |
+| **pipeline** | 2500 | 2.2 ms (1.9–3.4) | 100% |
+
+`handoff` is the source waiting for the pipeline to take the item, not work being done — its share is queue depth. The five phases are sequential *for one commit*, which is why they partition that commit's pipeline time; across commits they overlap, because a commit's handoff is spent on its predecessor's publish and store.
+
+Pipeline p50 2.2 ms of end-to-end p50 132.2 ms — the decomposition accounts for about 2% of the measured latency; the remaining 130.0 ms is the wait before the adapter holds the log record (upstream of every span).
+
+Matched commits 2500; unmatched 0; orphan spans 0; duplicate commit keys 0.
 
 ## postgres-kafka (postgresql, kafka)
 
@@ -109,31 +133,40 @@ One arm only: BaSyx Go ships no in-request publisher to compare against. The ada
 
 | N | Arm | k | Samples | p50 | p95 | p99 | Negative | Unmatched | Reader lag p50 |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | adapter | 5 | 2500 | 140.6 ms (52.0–296.3) | 237.2 ms (96.1–501.1) | 239.3 ms (100.1–505.1) | 0 | 0 | 2.2 ms (2.1–2.4) |
-| 10 | adapter | 5 | 2500 | 779.2 ms (749.6–788.3) | 1132.7 ms (1073.5–1159.5) | 1161.8 ms (1098.8–1192.2) | 0 | 0 | 2.6 ms (2.4–2.7) |
+| 1 | adapter | 5 | 2500 | 323.9 ms (241.6–597.4) | 471.8 ms (369.0–697.1) | 473.8 ms (371.8–701.9) | 0 | 0 | 2.0 ms (1.8–2.0) |
+| 10 | adapter | 5 | 2500 | 757.9 ms (736.9–786.7) | 1009.8 ms (968.3–1042.4) | 1030.0 ms (985.0–1069.8) | 0 | 0 | 2.2 ms (2.1–2.4) |
 
 Adapter pipeline decomposition for N=1 (5 repeat(s)). Spans joined to commits by the database commit instant.
 
 | Phase | Commits | p50 | Share of pipeline time |
 |---|---:|---:|---:|
 | receive | 2500 | 0.0 ms (0.0–0.0) | 0.0% (0.0–0.0%) |
-| reconstruct | 2500 | 0.8 ms (0.7–0.9) | 13.5% (12.0–16.2%) |
-| handoff | 2500 | 4.3 ms (4.2–4.5) | 68.0% (66.6–70.0%) |
-| publish | 2500 | 0.6 ms (0.6–0.8) | 10.6% (10.2–12.1%) |
-| store | 2500 | 0.4 ms (0.3–0.5) | 6.6% (6.3–7.9%) |
-Matched commits 2500; unmatched 0; orphan spans 0.
+| reconstruct | 2500 | 0.6 ms (0.6–0.6) | 11.3% (11.1–12.6%) |
+| handoff | 2500 | 4.3 ms (4.3–4.5) | 76.2% (73.4–77.0%) |
+| publish | 2500 | 0.4 ms (0.3–0.5) | 6.8% (6.6–8.5%) |
+| store | 2500 | 0.3 ms (0.3–0.4) | 5.3% (5.1–7.0%) |
+| **pipeline** | 2500 | 5.7 ms (5.6–5.9) | 100% |
+
+`handoff` is the source waiting for the pipeline to take the item, not work being done — its share is queue depth. The five phases are sequential *for one commit*, which is why they partition that commit's pipeline time; across commits they overlap, because a commit's handoff is spent on its predecessor's publish and store.
+
+Pipeline p50 5.7 ms of end-to-end p50 323.9 ms — the decomposition accounts for about 2% of the measured latency; the remaining 318.2 ms is the wait before the adapter holds the log record (upstream of every span).
+
+Matched commits 2500; unmatched 0; orphan spans 0; duplicate commit keys 0.
 
 Adapter pipeline decomposition for N=10 (5 repeat(s)). Spans joined to commits by the database commit instant.
 
 | Phase | Commits | p50 | Share of pipeline time |
 |---|---:|---:|---:|
 | receive | 2500 | 0.0 ms (0.0–0.0) | 0.0% (0.0–0.0%) |
-| reconstruct | 2500 | 0.8 ms (0.7–0.8) | 13.6% (13.0–14.1%) |
-| handoff | 2500 | 4.5 ms (4.4–4.7) | 69.9% (67.5–71.3%) |
-| publish | 2500 | 0.6 ms (0.6–0.8) | 10.0% (9.3–11.7%) |
-| store | 2500 | 0.3 ms (0.3–0.5) | 6.2% (5.8–7.9%) |
-Matched commits 2500; unmatched 0; orphan spans 0.
+| reconstruct | 2500 | 0.6 ms (0.6–0.6) | 11.7% (11.5–12.2%) |
+| handoff | 2500 | 4.3 ms (4.1–4.8) | 75.7% (73.3–75.9%) |
+| publish | 2500 | 0.4 ms (0.3–0.5) | 7.4% (6.9–8.6%) |
+| store | 2500 | 0.3 ms (0.3–0.3) | 5.3% (5.1–6.6%) |
+| **pipeline** | 2500 | 5.8 ms (5.7–6.2) | 100% |
 
-## Notes
+`handoff` is the source waiting for the pipeline to take the item, not work being done — its share is queue depth. The five phases are sequential *for one commit*, which is why they partition that commit's pipeline time; across commits they overlap, because a commit's handoff is spent on its predecessor's publish and store.
 
-All three arms re-run on 2026-08-14 with the pipeline span instrumentation in place; span decomposition added. Session replaces the 2026-08-13 numbers, which predate the instrumentation.
+Pipeline p50 5.8 ms of end-to-end p50 757.9 ms — the decomposition accounts for about 1% of the measured latency; the remaining 752.1 ms is the wait before the adapter holds the log record (upstream of every span).
+
+Matched commits 2500; unmatched 0; orphan spans 0; duplicate commit keys 0.
+
