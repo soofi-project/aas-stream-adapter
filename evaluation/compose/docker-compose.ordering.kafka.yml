@@ -57,4 +57,10 @@ services:
       # structured "event span" line per phase per commit, parsed off the
       # container log by ordering/spans.go. Off is the default everywhere else;
       # the measurement opts in.
-      EVENT_METRICS: log
+      #
+      # Overridable so the control experiment — the same arm measured with the
+      # instrumentation off — needs no edit to this file. Any measurement
+      # facility can perturb what it measures, and the only way to know is to
+      # run the arm both ways; a knob that requires editing a compose file is a
+      # knob nobody turns.
+      EVENT_METRICS: ${ORDERING_EVENT_METRICS:-log}
