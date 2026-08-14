@@ -309,15 +309,17 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 
 		// Timing spans for this change (measurement mode only, a.metrics nil in
 		// the default configuration). CommitTime is the change's own oplog wall
-		// time, decoded once here so the spans carry it and the ordering
-		// harness can join them to its ground truth. The extra decode only
-		// happens when spans are recorded.
+		// time and CommitID its unique clusterTime, decoded once here so the
+		// spans carry them and the ordering harness can join them to its ground
+		// truth. The extra decode only happens when spans are recorded.
 		var commitTime time.Time
+		var commitID string
 		var receivedAt, reconstructStart time.Time
 		if a.metrics != nil {
 			receivedAt = time.Now()
 			if ce, err := cdc.DecodeChangeEvent(raw); err == nil {
 				commitTime = ce.Timestamp()
+				commitID = fmt.Sprintf("%d_%d", ce.ClusterTime.T, ce.ClusterTime.I)
 			}
 			reconstructStart = time.Now()
 		}
@@ -332,9 +334,9 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			// receive: log record received → reconstruction started. The source
 			// does nothing between the two but decode the change, so this span
 			// is expected to be near zero — any queueing shows up in handoff.
-			a.recordSpan(measure.SpanReceive, commitTime, receivedAt, reconstructStart)
+			a.recordSpan(measure.SpanReceive, commitTime, commitID, receivedAt, reconstructStart)
 			// reconstruct: the mapping of the change into its events.
-			a.recordSpan(measure.SpanReconstruct, commitTime, reconstructStart, time.Now())
+			a.recordSpan(measure.SpanReconstruct, commitTime, commitID, reconstructStart, time.Now())
 		}
 
 		resumeToken := stream.ResumeToken()
@@ -360,7 +362,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			case <-ctx.Done():
 				return
 			}
-			a.recordHandoff(commitTime, handoffStart)
+			a.recordHandoff(commitTime, commitID, handoffStart)
 			prevToken = mirror.Checkpoint(resumeToken)
 			continue
 		}
@@ -387,7 +389,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 				return
 			}
 		}
-		a.recordHandoff(commitTime, handoffStart)
+		a.recordHandoff(commitTime, commitID, handoffStart)
 		prevToken = mirror.Checkpoint(resumeToken)
 	}
 }
@@ -395,7 +397,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 // recordSpan records one span on a.metrics when metrics are enabled. It is a
 // no-op in the default configuration (a.metrics nil), which is how the hot path
 // stays free of timestamp bookkeeping.
-func (a *Adapter) recordSpan(name measure.SpanName, commitTime time.Time, begin, end time.Time) {
+func (a *Adapter) recordSpan(name measure.SpanName, commitTime time.Time, commitID string, begin, end time.Time) {
 	if a.metrics == nil {
 		return
 	}
@@ -403,6 +405,7 @@ func (a *Adapter) recordSpan(name measure.SpanName, commitTime time.Time, begin,
 		Name:       name,
 		Source:     SourceName,
 		CommitTime: commitTime,
+		CommitID:   commitID,
 		Begin:      begin,
 		End:        end,
 	})
@@ -411,9 +414,9 @@ func (a *Adapter) recordSpan(name measure.SpanName, commitTime time.Time, begin,
 // recordHandoff records the handoff span: the time the source spent blocked
 // handing a change's items to the pipeline. It is the source-side queue depth —
 // the pipeline was busy draining an earlier change while this source waited.
-func (a *Adapter) recordHandoff(commitTime time.Time, begin time.Time) {
+func (a *Adapter) recordHandoff(commitTime time.Time, commitID string, begin time.Time) {
 	if a.metrics == nil {
 		return
 	}
-	a.recordSpan(measure.SpanHandoff, commitTime, begin, time.Now())
+	a.recordSpan(measure.SpanHandoff, commitTime, commitID, begin, time.Now())
 }

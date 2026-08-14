@@ -8,6 +8,56 @@ import (
 	"time"
 )
 
+// Two commits that share one millisecond of MongoDB wall time must not merge
+// into one joined commit: the oplog clusterTime (commit_id) separates them.
+// Without it this cell would report one commit with doubled durations and the
+// percentiles would be drawn from the wrong population.
+func TestDecomposeSpansDisambiguatesByCommitID(t *testing.T) {
+	sameInstant := time.Date(2026, 8, 14, 12, 0, 0, 123000000, time.UTC)
+	truth := []TruthEntry{
+		{Value: 1, At: sameInstant.Add(time.Second), DBTime: sameInstant, CommitID: "10_1"},
+		{Value: 2, At: sameInstant.Add(time.Second), DBTime: sameInstant, CommitID: "10_2"},
+	}
+
+	spans := []spanLog{
+		{Msg: "event span", Span: string(PhaseReceive), CommitTime: sameInstant, CommitID: "10_1", DurationMS: 0.1},
+		{Msg: "event span", Span: string(PhaseReconstruct), CommitTime: sameInstant, CommitID: "10_1", DurationMS: 1},
+		{Msg: "event span", Span: string(PhaseHandoff), CommitTime: sameInstant, CommitID: "10_1", DurationMS: 0.5},
+		{Msg: "event span", Span: string(PhasePublish), CommitTime: sameInstant, CommitID: "10_1", DurationMS: 7},
+		{Msg: "event span", Span: string(PhaseStore), CommitTime: sameInstant, CommitID: "10_1", DurationMS: 3},
+		{Msg: "event span", Span: string(PhaseReceive), CommitTime: sameInstant, CommitID: "10_2", DurationMS: 0.2},
+		{Msg: "event span", Span: string(PhaseReconstruct), CommitTime: sameInstant, CommitID: "10_2", DurationMS: 2},
+		{Msg: "event span", Span: string(PhaseHandoff), CommitTime: sameInstant, CommitID: "10_2", DurationMS: 1},
+		{Msg: "event span", Span: string(PhasePublish), CommitTime: sameInstant, CommitID: "10_2", DurationMS: 8},
+		{Msg: "event span", Span: string(PhaseStore), CommitTime: sameInstant, CommitID: "10_2", DurationMS: 4},
+	}
+
+	stats := DecomposeSpans(truth, spans)
+	if stats.Commits != 2 {
+		t.Fatalf("commits = %d, want 2 (clusterTime keeps the same-instant commits apart)", stats.Commits)
+	}
+	if stats.DuplicateCommits != 0 {
+		t.Errorf("duplicate commits = %d, want 0", stats.DuplicateCommits)
+	}
+	if stats.OrphanSpans != 0 || stats.UnmatchedCommits != 0 {
+		t.Errorf("join leaked: orphans=%d unmatched=%d, want 0/0", stats.OrphanSpans, stats.UnmatchedCommits)
+	}
+	// Without the ID both commits would merge and publish total would be 7+8=15
+	// under one commit; with the ID they stay separate and total is still 15 but
+	// over two samples.
+	pub := stats.Phases[PhasePublish]
+	if pub.Samples != 2 {
+		t.Errorf("publish samples = %d, want 2 (one per commit)", pub.Samples)
+	}
+	if pub.Total != 15*time.Millisecond {
+		t.Errorf("publish total = %v, want 15ms", pub.Total)
+	}
+	// p50 over [7,8] is 7 (nearest-rank over 2 samples).
+	if pub.P50 != 7*time.Millisecond {
+		t.Errorf("publish p50 = %v, want 7ms (per-commit durations, unmerged)", pub.P50)
+	}
+}
+
 // spanAt renders one "event span" log line the adapter emits, in the shape
 // internal/measure.LogRecorder writes (JSON with msg "event span").
 func spanAt(phase Phase, commit time.Time, durationMS float64) []byte {

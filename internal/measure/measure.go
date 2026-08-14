@@ -62,6 +62,15 @@ type Span struct {
 	// spans to its ground-truth commits. Zero when the change carried no
 	// commit time (checkpoint-only items have no event).
 	CommitTime time.Time
+	// CommitID is the change's unique identifier in the database log, when the
+	// backend has one (MongoDB's oplog clusterTime, unique per change). It
+	// joins as exactly as CommitTime does — both sides read it off the same log
+	// — and where a clock resolution would merge two commits in the same
+	// instant, the ID still separates them (MongoDB's wall time is
+	// millisecond-grained; at sweep concurrency two commits in one
+	// millisecond are routine). Empty on backends without one (PostgreSQL),
+	// which fall back to CommitTime.
+	CommitID string
 	// Begin and End bound the phase on the host clock.
 	Begin time.Time
 	End   time.Time
@@ -109,6 +118,7 @@ func (r *LogRecorder) RecordSpan(s Span) {
 		"span", string(s.Name),
 		"source", s.Source,
 		"commit_time", s.CommitTime.Format(time.RFC3339Nano),
+		"commit_id", s.CommitID,
 		"duration_ms", s.Duration().Seconds()*1000,
 	)
 }

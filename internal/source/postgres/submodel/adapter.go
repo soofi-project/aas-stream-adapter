@@ -357,7 +357,7 @@ func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan
 		// receive: log record received → reconstruction started. Reconstruction
 		// starts immediately here, so this span is expected to be near zero —
 		// any queueing shows up in handoff, not in the source's own turn.
-		a.recordSpan(measure.SpanReceive, tg.CommitTime, time.Now(), time.Now())
+		a.recordSpan(measure.SpanReceive, tg.CommitTime, "", time.Now(), time.Now())
 	}
 	if err := a.emitTransaction(ctx, tg, ch, lastSent); err != nil {
 		return err
@@ -473,8 +473,10 @@ func (a *Adapter) emitTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<-
 
 // recordSpan records one completed span when metrics are enabled. It is a
 // no-op in the default configuration (a.metrics nil), which is how the hot path
-// stays free of timestamp bookkeeping.
-func (a *Adapter) recordSpan(name measure.SpanName, commitTime time.Time, begin, end time.Time) {
+// stays free of timestamp bookkeeping. PostgreSQL has no unique per-commit
+// identifier on the wire, so commitID is always empty here and the harness
+// joins on commitTime alone — its microsecond resolution keeps that exact.
+func (a *Adapter) recordSpan(name measure.SpanName, commitTime time.Time, commitID string, begin, end time.Time) {
 	if a.metrics == nil {
 		return
 	}
@@ -482,6 +484,7 @@ func (a *Adapter) recordSpan(name measure.SpanName, commitTime time.Time, begin,
 		Name:       name,
 		Source:     SourceName,
 		CommitTime: commitTime,
+		CommitID:   commitID,
 		Begin:      begin,
 		End:        end,
 	})
@@ -493,7 +496,7 @@ func (a *Adapter) recordSpanFrom(name measure.SpanName, commitTime, begin time.T
 	if a.metrics == nil {
 		return
 	}
-	a.recordSpan(name, commitTime, begin, time.Now())
+	a.recordSpan(name, commitTime, "", begin, time.Now())
 }
 
 func (a *Adapter) handleInsert(ctx context.Context, c cdc.Change, ts time.Time, overlay walOverlay) event.Event {

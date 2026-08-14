@@ -59,6 +59,7 @@ type spanLog struct {
 	Span       string    `json:"span"`
 	Source     string    `json:"source"`
 	CommitTime time.Time `json:"commit_time"`
+	CommitID   string    `json:"commit_id"`
 	DurationMS float64   `json:"duration_ms"`
 }
 
@@ -97,19 +98,18 @@ func parseSpanLines(data []byte) []spanLog {
 // commit, how its time split across the phases, joined by the database's own
 // commit instant.
 //
-// The join is on CommitTime == TruthEntry.DBTime — both are the database's
-// instant for the commit, read independently off the same log, so a match is a
-// fact and not an approximation. The adapter logs one span set per commit
-// (receive, reconstruct, handoff, then publish and store per outgoing event),
-// so a multi-event commit contributes several publish/store samples to its
-// sums.
+// The join is on the commit identity both sides read off the same log — the
+// backend's unique commit id where it has one (MongoDB oplog clusterTime),
+// otherwise the commit instant (PostgreSQL, whose microsecond resolution keeps
+// that exact). The adapter logs one span set per commit (receive, reconstruct,
+// handoff, then publish and store per outgoing event), so a multi-event commit
+// contributes several publish/store samples to its sums.
 //
-// The join key has the database clock's resolution — millisecond on MongoDB's
-// oplog wall time, microsecond on PostgreSQL — so two commits in the same
-// instant collapse into one joined commit. DuplicateCommits counts the ground-
-// truth commits whose instant duplicated an earlier one; at sweep concurrency
-// this is a MongoDB-only concern, and the number keeps the merge surfaced
-// rather than silently shrinking the population.
+// DuplicateCommits counts the ground-truth commits whose identity duplicated an
+// earlier one. Under commit-instant keys this is a MongoDB-only concern — the
+// wall time is millisecond-grained, and at sweep concurrency two commits in one
+// millisecond are routine — and the count keeps the merge surfaced rather than
+// silently shrinking the population.
 //
 // UnmatchedCommits and OrphanSpans carry the join's honesty: the former counts
 // commits that produced no attributable span, the latter spans whose commit
@@ -126,9 +126,9 @@ type SpanStats struct {
 	// span; UnmatchedCommits the rest.
 	Commits          int `json:"commits"`
 	UnmatchedCommits int `json:"unmatched_commits"`
-	// DuplicateCommits counts ground-truth commits whose instant duplicated an
-	// earlier one, collapsing them into one joined commit (see the type doc:
-	// the join key has the database clock's resolution).
+	// DuplicateCommits counts ground-truth commits whose identity (see the type
+	// doc: backend commit id, else commit instant) duplicated an earlier one,
+	// collapsing them into one joined commit.
 	DuplicateCommits int `json:"duplicate_commits"`
 	// OrphanSpans counts spans whose commit instant matched no ground-truth
 	// commit — commits outside the cell (seeding, other elements) or a join
@@ -184,46 +184,72 @@ func (p *PhaseStats) fillMillis() {
 	p.TotalMs, p.P50Ms, p.P95Ms, p.P99Ms = ms(p.Total), ms(p.P50), ms(p.P95), ms(p.P99)
 }
 
+// commitKey identifies one ground-truth commit for the span join. The primary
+// key is the backend's unique commit id (MongoDB oplog clusterTime); where the
+// backend has none (PostgreSQL) it falls back to the commit instant. The fall
+// back is exact there because pgoutput's microsecond resolution does not merge
+// distinct commits the way MongoDB's millisecond wall time does.
+type commitKey struct {
+	id string
+	t  time.Time
+}
+
+func keyOfCommit(e TruthEntry) commitKey {
+	if e.CommitID != "" {
+		return commitKey{id: e.CommitID}
+	}
+	return commitKey{t: e.DBTime}
+}
+
+func keyOfSpan(s spanLog) commitKey {
+	if s.CommitID != "" {
+		return commitKey{id: s.CommitID}
+	}
+	return commitKey{t: s.CommitTime}
+}
+
 // DecomposeSpans attributes each span to the ground-truth commit that carries
-// the same database commit instant and sums each phase over the commits.
+// the same identity and sums each phase over the commits.
 //
 // truth must already be restricted to this cell's own commits (SplitTruth), so
 // a foreign commit does not silently inflate UnmatchedCommits.
 func DecomposeSpans(truth []TruthEntry, spans []spanLog) SpanStats {
 	stats := SpanStats{Collected: true, Phases: map[Phase]PhaseStats{}}
 
-	committed := make(map[time.Time]bool, len(truth))
+	committed := make(map[commitKey]bool, len(truth))
 	duplicates := 0
 	for _, e := range truth {
-		if e.DBTime.IsZero() {
+		k := keyOfCommit(e)
+		if (commitKey{}) == k {
 			continue
 		}
-		if committed[e.DBTime] {
+		if committed[k] {
 			duplicates++
 		}
-		committed[e.DBTime] = true
+		committed[k] = true
 	}
 	stats.DuplicateCommits = duplicates
 
 	// byCommit accumulates each phase's summed duration per commit, plus the
 	// commit's total pipeline time (the share denominator).
-	byCommit := make(map[time.Time]map[Phase]time.Duration)
-	totalByCommit := make(map[time.Time]time.Duration)
+	byCommit := make(map[commitKey]map[Phase]time.Duration)
+	totalByCommit := make(map[commitKey]time.Duration)
 	for _, s := range spans {
 		phase, ok := s.phase()
 		if !ok {
 			continue
 		}
-		if !committed[s.CommitTime] {
+		k := keyOfSpan(s)
+		if (commitKey{}) == k || !committed[k] {
 			stats.OrphanSpans++
 			continue
 		}
 		d := time.Duration(s.DurationMS * float64(time.Millisecond))
-		if byCommit[s.CommitTime] == nil {
-			byCommit[s.CommitTime] = map[Phase]time.Duration{}
+		if byCommit[k] == nil {
+			byCommit[k] = map[Phase]time.Duration{}
 		}
-		byCommit[s.CommitTime][phase] += d
-		totalByCommit[s.CommitTime] += d
+		byCommit[k][phase] += d
+		totalByCommit[k] += d
 	}
 
 	for commit, phases := range byCommit {
@@ -295,11 +321,16 @@ func NewSpanCollector(container string) *SpanCollector {
 // New returns the span lines not yet consumed. Each call re-reads the whole
 // container log and returns the tail after the previous call's position, so a
 // slow docker flush cannot lose a line between two calls.
+//
+// The adapter's spans are slog lines, which land on stderr (slog's default
+// writer) — CombinedOutput is required, not a nicety: Output() would capture
+// only stdout and silently return nothing, which the join then reports as a
+// perfectly matched empty pipeline instead of a failure.
 func (c *SpanCollector) New() ([]spanLog, error) {
 	if c.err != nil {
 		return nil, c.err
 	}
-	out, err := exec.Command("docker", "logs", c.container).Output()
+	out, err := exec.Command("docker", "logs", c.container).CombinedOutput()
 	if err != nil {
 		c.err = fmt.Errorf("ordering: docker logs %s: %w", c.container, err)
 		return nil, c.err
