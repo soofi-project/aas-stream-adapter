@@ -59,7 +59,8 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 	for it := range items {
 		// commitTime attributes the publish/store spans to the commit that
 		// caused them; it is the join key the ordering harness matches against
-		// its ground truth. A checkpoint-only item has no event and therefore
+		// its ground truth (the backend's unique commit id when there is one,
+		// else this instant). A checkpoint-only item has no event and therefore
 		// no commit time — the zero value keeps such spans unjoinable, which is
 		// fine since they produce no broker message for the harness to match.
 		commitTime := time.Time{}
@@ -87,6 +88,7 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 						Name:       measure.SpanPublish,
 						Source:     sourceName,
 						CommitTime: commitTime,
+						CommitID:   it.CommitID,
 						Begin:      pubBegin,
 						End:        time.Now(),
 					})
@@ -102,6 +104,7 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 				Name:       measure.SpanStore,
 				Source:     sourceName,
 				CommitTime: commitTime,
+				CommitID:   it.CommitID,
 				Begin:      storeBegin,
 				End:        time.Now(),
 			})

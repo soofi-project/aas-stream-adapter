@@ -416,8 +416,8 @@ func TestRunRecordsPublishAndStoreSpans(t *testing.T) {
 	commit1 := time.Date(2026, 8, 14, 12, 0, 1, 0, time.UTC)
 	commit2 := time.Date(2026, 8, 14, 12, 0, 2, 0, time.UTC)
 	src := &scriptedSource{items: []StreamItem{
-		{Event: stubEvent{changeType: "SM_CREATED", occurredAt: commit1}, Checkpoint: Checkpoint("cp-1")},
-		{Event: stubEvent{changeType: "SM_UPDATED", occurredAt: commit2}, Checkpoint: Checkpoint("cp-2")},
+		{Event: stubEvent{changeType: "SM_CREATED", occurredAt: commit1}, Checkpoint: Checkpoint("cp-1"), CommitID: "10_1"},
+		{Event: stubEvent{changeType: "SM_UPDATED", occurredAt: commit2}, Checkpoint: Checkpoint("cp-2"), CommitID: "10_2"},
 	}}
 	rec := &recordingSpans{}
 
@@ -444,6 +444,13 @@ func TestRunRecordsPublishAndStoreSpans(t *testing.T) {
 		pub2.CommitTime != commit2 || store2.CommitTime != commit2 {
 		t.Errorf("commit times = [%v %v %v %v], want [c1 c1 c2 c2]",
 			pub1.CommitTime, store1.CommitTime, pub2.CommitTime, store2.CommitTime)
+	}
+	// The pipeline must carry the source's commit id so the harness can join
+	// publish/store spans to the same commit as receive/reconstruct/handoff.
+	if pub1.CommitID != "10_1" || store1.CommitID != "10_1" ||
+		pub2.CommitID != "10_2" || store2.CommitID != "10_2" {
+		t.Errorf("commit ids = [%q %q %q %q], want [10_1 10_1 10_2 10_2]",
+			pub1.CommitID, store1.CommitID, pub2.CommitID, store2.CommitID)
 	}
 	for _, s := range rec.spans {
 		if d := s.Duration(); d < 0 {

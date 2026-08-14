@@ -72,6 +72,7 @@ func Run(ctx context.Context, src mirror.SourceAdapter, pub mirror.Publisher, lo
 					Name:       measure.SpanPublish,
 					Source:     sourceName,
 					CommitTime: it.Event.OccurredAt(),
+					CommitID:   it.CommitID,
 					Begin:      begin,
 					End:        time.Now(),
 				})

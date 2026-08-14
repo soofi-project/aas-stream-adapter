@@ -356,6 +356,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			item := mirror.StreamItem{
 				Checkpoint:     mirror.Checkpoint(resumeToken),
 				CheckpointOnly: true,
+				CommitID:       commitID,
 			}
 			select {
 			case ch <- item:
@@ -382,6 +383,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			item := mirror.StreamItem{
 				Event:      ev,
 				Checkpoint: cp,
+				CommitID:   commitID,
 			}
 			select {
 			case ch <- item:
