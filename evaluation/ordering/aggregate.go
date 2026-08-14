@@ -80,8 +80,8 @@ type SpanCell struct {
 	Collected bool `json:"collected"`
 	// Repeats is how many repeats contributed span data.
 	Repeats int `json:"repeats"`
-	// Commits, UnmatchedCommits, OrphanSpans and DuplicateCommits are summed
-	// across repeats.
+	// Commits, UnmatchedCommits, OrphanSpans, DuplicateCommits and
+	// UnkeyableCommits are summed across repeats.
 	Commits          int `json:"commits"`
 	UnmatchedCommits int `json:"unmatched_commits"`
 	OrphanSpans      int `json:"orphan_spans"`
@@ -91,6 +91,9 @@ type SpanCell struct {
 	// counted at all: a collision shrinks the population silently, and the
 	// count is the only place that says so.
 	DuplicateCommits int `json:"duplicate_commits"`
+	// UnkeyableCommits counts ground-truth entries that carried nothing to join
+	// on. See the field of the same name on SpanStats.
+	UnkeyableCommits int `json:"unkeyable_commits"`
 	// Pipeline is the per-commit total across phases, spread over the repeats.
 	// Held against the cell's end-to-end latency it shows how much of that
 	// latency the decomposition actually accounts for.
@@ -274,6 +277,7 @@ func aggregateSpanCell(arms []ArmResult) SpanCell {
 		out.UnmatchedCommits += s.UnmatchedCommits
 		out.OrphanSpans += s.OrphanSpans
 		out.DuplicateCommits += s.DuplicateCommits
+		out.UnkeyableCommits += s.UnkeyableCommits
 		pipelines = append(pipelines, s.Pipeline.P50)
 		for phase, ps := range s.Phases {
 			pc := out.Phases[phase]

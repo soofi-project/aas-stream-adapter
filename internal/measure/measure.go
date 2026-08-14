@@ -96,10 +96,16 @@ type DiscardRecorder struct{}
 // RecordSpan implements Recorder.
 func (DiscardRecorder) RecordSpan(Span) {}
 
-// LogRecorder emits one structured slog line per span (level Info, so it is
-// visible at the default log level when enabled; the flag gates it, not the
-// level). The ordering harness runs the adapter with EVENT_METRICS=log and
-// parses these lines off its stderr.
+// LogRecorder emits one structured slog line per span at level Info, so it is
+// visible at the default log level once EVENT_METRICS=log selects it. The
+// ordering harness runs the adapter that way and parses these lines off its
+// stderr.
+//
+// The flag and the level both gate it, and the level is the one that bites:
+// under LOG_LEVEL=warn the spans are recorded and then swallowed by the
+// handler, and the harness reports the run as "nothing collected" although it
+// was configured correctly. A measurement run therefore needs the default log
+// level as much as it needs the flag.
 type LogRecorder struct {
 	log *slog.Logger
 }
@@ -151,6 +157,7 @@ type AsyncRecorder struct {
 	inner   Recorder
 	log     *slog.Logger
 	spans   chan Span
+	closing chan struct{}
 	done    chan struct{}
 	dropped atomic.Int64
 }
@@ -166,10 +173,11 @@ func NewAsyncRecorder(inner Recorder, buffer int, log *slog.Logger) *AsyncRecord
 		log = slog.Default()
 	}
 	r := &AsyncRecorder{
-		inner: inner,
-		log:   log,
-		spans: make(chan Span, buffer),
-		done:  make(chan struct{}),
+		inner:   inner,
+		log:     log,
+		spans:   make(chan Span, buffer),
+		closing: make(chan struct{}),
+		done:    make(chan struct{}),
 	}
 	go r.write()
 	return r
@@ -177,7 +185,20 @@ func NewAsyncRecorder(inner Recorder, buffer int, log *slog.Logger) *AsyncRecord
 
 // RecordSpan implements Recorder. It never blocks: a full buffer drops the span
 // and increments the drop count.
+//
+// A span offered after Close is dropped rather than written, and never panics.
+// That is why Close signals through its own channel instead of closing this
+// one: a producer that outlives the recorder is not hypothetical — on the error
+// exit path the source goroutine can still be mid-iteration while the wiring
+// unwinds, and a send on a closed channel is a hard panic, which is a
+// spectacular way for an *optional diagnostic* to take down the process.
 func (r *AsyncRecorder) RecordSpan(s Span) {
+	select {
+	case <-r.closing:
+		r.dropped.Add(1)
+		return
+	default:
+	}
 	select {
 	case r.spans <- s:
 	default:
@@ -197,12 +218,30 @@ func (r *AsyncRecorder) Dropped() int64 { return r.dropped.Load() }
 func (r *AsyncRecorder) write() {
 	defer close(r.done)
 	var reported int64
-	for s := range r.spans {
+	record := func(s Span) {
 		r.inner.RecordSpan(s)
 		if d := r.dropped.Load(); d >= reported+dropReportEvery {
 			reported = d
 			r.log.Warn("event span buffer full, spans dropped",
 				"dropped", d, "buffer", cap(r.spans))
+		}
+	}
+	for {
+		select {
+		case s := <-r.spans:
+			record(s)
+		case <-r.closing:
+			// Drain what is already queued before leaving — the spans of the
+			// last events are the ones a run ends on, and dropping them would
+			// truncate every decomposition at the tail.
+			for {
+				select {
+				case s := <-r.spans:
+					record(s)
+				default:
+					return
+				}
+			}
 		}
 	}
 }
@@ -211,9 +250,10 @@ func (r *AsyncRecorder) write() {
 const dropReportEvery = 100
 
 // Close stops the writer and waits for the queued spans to be written. It is
-// safe to call once; the recorder must not be used afterwards.
+// safe to call once. Spans offered afterwards are counted as dropped rather
+// than written — a late producer is a lossy diagnostic, not a crash.
 func (r *AsyncRecorder) Close() {
-	close(r.spans)
+	close(r.closing)
 	<-r.done
 	if d := r.dropped.Load(); d > 0 {
 		r.log.Warn("event span recording finished with drops",

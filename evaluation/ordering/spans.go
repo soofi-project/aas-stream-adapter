@@ -134,6 +134,14 @@ type SpanStats struct {
 	// commit — commits outside the cell (seeding, other elements) or a join
 	// drift.
 	OrphanSpans int `json:"orphan_spans"`
+	// UnkeyableCommits counts ground-truth entries that carry neither a backend
+	// commit id nor a commit instant, so nothing can be joined to them. They
+	// never enter the population, which means they cannot surface as
+	// UnmatchedCommits either — hence their own counter. Every other way this
+	// join loses an entry is counted; this one would otherwise be the silent
+	// exception, and a reader comparing the report's commit count against the
+	// cell's op count would have no way to account for the difference.
+	UnkeyableCommits int `json:"unkeyable_commits"`
 	// Phases carries one entry per phase that produced at least one sample.
 	Phases map[Phase]PhaseStats `json:"phases"`
 	// Pipeline is the distribution of the *whole* in-adapter time per commit —
@@ -281,6 +289,7 @@ func DecomposeSpans(truth []TruthEntry, spans []spanLog) SpanStats {
 	for _, e := range truth {
 		k := keyOfCommit(e)
 		if (commitKey{}) == k {
+			stats.UnkeyableCommits++
 			continue
 		}
 		if committed[k] {

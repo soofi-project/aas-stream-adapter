@@ -77,10 +77,11 @@ the process refuses to start on an invalid configuration.
 | `CHECKPOINT_TOPIC`  | no       | store default | Subject/topic/stream checkpoints are stored in. Empty: the checkpoint store's default. |
 | `PAYLOAD_ENCODING`  | no       | `json`        | Wire encoding of the event payload: `json` or `json+blob`.                  |
 | `EVENT_PERSPECTIVE` | no       | `change`      | `cmd/bridge` only: what is delivered per matched BasicEventElement — `change` or `observable`. See [Event Perspectives](#event-perspectives-cmdbridge). |
-| `LOG_LEVEL`         | no       | `info`        | Log verbosity: `debug`, `info`, `warn` or `error`.                          |
+| `EVENT_METRICS`     | no       | `off`         | Per-event timing spans: `off` or `log`. `log` emits one structured line per pipeline phase at level `info`; `off` costs nothing on the hot path. |
+| `LOG_LEVEL`         | no       | `info`        | Log verbosity: `debug`, `info`, `warn` or `error`. `EVENT_METRICS=log` needs this at `info` or lower, or the spans are recorded and then dropped by the handler. |
 
 Enum values (`*_TYPE`, `SOURCE_ENTITY`, `PAYLOAD_ENCODING`, `EVENT_PERSPECTIVE`,
-`LOG_LEVEL`) are matched case-insensitively, and surrounding whitespace is
+`EVENT_METRICS`, `LOG_LEVEL`) are matched case-insensitively, and surrounding whitespace is
 trimmed from every value.
 
 Example:

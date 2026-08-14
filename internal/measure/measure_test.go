@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -167,4 +168,57 @@ func TestAsyncRecorderCloseWithoutSpans(t *testing.T) {
 	if r.Dropped() != 0 {
 		t.Errorf("Dropped() = %d on an unused recorder, want 0", r.Dropped())
 	}
+}
+
+// A source goroutine can outlive the recorder: on the error exit path the
+// wiring unwinds while the source is still mid-iteration. Recording then must
+// count a drop, not panic — an optional diagnostic taking the process down
+// would be a worse failure than the missing measurement.
+func TestAsyncRecorderRecordAfterCloseDropsInsteadOfPanicking(t *testing.T) {
+	r := NewAsyncRecorder(DiscardRecorder{}, 4, slog.Default())
+	r.Close()
+
+	before := r.Dropped()
+	for range 3 {
+		r.RecordSpan(Span{Name: SpanPublish}) // must not panic
+	}
+	if got := r.Dropped() - before; got != 3 {
+		t.Errorf("post-Close spans counted as dropped = %d, want 3", got)
+	}
+}
+
+// Close must not truncate the tail: the spans of a run's last events are
+// already queued when it is called, and losing them would shorten every
+// decomposition at the end.
+func TestAsyncRecorderCloseDrainsTheQueue(t *testing.T) {
+	c := &countingRecorder{}
+	r := NewAsyncRecorder(c, 64, slog.Default())
+	for range 20 {
+		r.RecordSpan(Span{Name: SpanPublish})
+	}
+	r.Close()
+
+	if r.Dropped() != 0 {
+		t.Fatalf("Dropped() = %d although the buffer was ample", r.Dropped())
+	}
+	if got := c.count(); got != 20 {
+		t.Errorf("wrote %d spans, want all 20 — Close truncated the queue", got)
+	}
+}
+
+type countingRecorder struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (c *countingRecorder) RecordSpan(Span) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.n++
+}
+
+func (c *countingRecorder) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.n
 }

@@ -191,7 +191,7 @@ func renderSpanCell(cell LatencyCell) string {
 		sb.WriteString("span stream was not readable (container log or EVENT_METRICS).\n\n")
 		return sb.String()
 	}
-	fmt.Fprintf(&sb, "Adapter pipeline decomposition for N=%d (%d repeat(s)). Spans joined to commits by the database commit instant.\n\n",
+	fmt.Fprintf(&sb, "Adapter pipeline decomposition for N=%d (%d repeat(s)). Spans joined to commits by the backend's own commit id where it has one, by the commit instant otherwise.\n\n",
 		cell.Concurrency, sp.Repeats)
 	sb.WriteString("| Phase | Commits | p50 | Share of pipeline time |\n")
 	sb.WriteString("|---|---:|---:|---:|\n")
@@ -208,11 +208,14 @@ func renderSpanCell(cell LatencyCell) string {
 	sb.WriteString("\n")
 	sb.WriteString("`handoff` is the source waiting for the pipeline to take the item, not work being done — ")
 	sb.WriteString("its share is queue depth. The five phases are sequential *for one commit*, which is why ")
-	sb.WriteString("they partition that commit's pipeline time; across commits they overlap, because a ")
-	sb.WriteString("commit's handoff is spent on its predecessor's publish and store.\n\n")
+	sb.WriteString("they divide that commit's pipeline time between them; across commits they overlap, because a ")
+	sb.WriteString("commit's handoff is spent on its predecessor's publish and store. The division is not exhaustive: ")
+	sb.WriteString("a little in-memory work sits between the span boundaries and is counted in none of them, so the ")
+	sb.WriteString("phases sum to slightly less than the pipeline span they are shares of.\n\n")
 	sb.WriteString(renderSpanCoverage(sp.Pipeline.Median, cell.P50.Median))
-	fmt.Fprintf(&sb, "Matched commits %d; unmatched %d; orphan spans %d; duplicate commit keys %d.\n\n",
-		sp.Commits, sp.UnmatchedCommits, sp.OrphanSpans, sp.DuplicateCommits)
+	fmt.Fprintf(&sb, "Matched commits %d; unmatched %d; orphan spans %d; duplicate commit keys %d.%s\n\n",
+		sp.Commits, sp.UnmatchedCommits, sp.OrphanSpans, sp.DuplicateCommits,
+		unkeyableNote(sp.UnkeyableCommits))
 	return sb.String()
 }
 
