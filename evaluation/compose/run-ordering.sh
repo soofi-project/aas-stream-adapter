@@ -24,7 +24,20 @@
 #   run-ordering.sh <arm> [submodel-id]
 #
 #   <arm>          mongo-kafka-c2a | mongo-kafka-c2b | mongo-mqtt-c2b
-#                  postgres-kafka
+#                  postgres-kafka | postgres-kafka-noindex
+#
+#                  The arms come in pairs whose difference is a correctness
+#                  mechanism, and only the pair means anything:
+#
+#                    postgres-kafka       identity index on   (correct)
+#                    postgres-kafka-noindex  index off        (degraded)
+#                    mongo-kafka-c2b      pre-images on       (correct)
+#                    mongo-kafka-c2a      pre-images off      (degraded)
+#
+#                  Run the degraded arms with ORDERING_WORKLOAD=rename or
+#                  =delete: the value sweep never renames and never deletes, so
+#                  it walks the identity path only in its easy case and both
+#                  arms of a pair come back looking identical.
 #   [submodel-id]  the probe submodel. Mandatory at dataset scale: discovery
 #                  pages GET /submodels, which BaSyx Java cannot serve over a
 #                  large repository. May also be given as ORDERING_SUBMODEL_ID.
@@ -114,7 +127,7 @@ case "$arm" in
     files=("${base[@]}" "${adapter_base[@]}" "${limits[@]}" "${preimg[@]}"
            "${mongo_adapter[@]}" ${preimage_file} "${ordering_file[@]}" "${dataset[@]}")
     ;;
-  postgres-kafka)
+  postgres-kafka|postgres-kafka-noindex)
     backend=postgres
     transport=kafka
     # BaSyx Go publishes 8082 on host port 8091, not 8081.
@@ -124,6 +137,11 @@ case "$arm" in
     files=("${base[@]}" "${limits[@]}"
            -f evaluation/compose/docker-compose.writepath.postgres-c2.yml
            -f evaluation/compose/docker-compose.ordering.postgres.yml "${dataset[@]}")
+    # The degraded half of the PostgreSQL pair: same stack, index off. Appended
+    # last so its IDENTITY_INDEX wins over the base overlay.
+    if [[ "$arm" == postgres-kafka-noindex ]]; then
+      files+=(-f evaluation/compose/docker-compose.ordering.postgres-noindex.yml)
+    fi
     ;;
   *) die "unknown arm '$arm'" ;;
 esac
@@ -156,9 +174,16 @@ common=(
   ORDERING_TRANSPORT="$transport"
   ORDERING_CONCURRENCY="${ORDERING_CONCURRENCY:-1,10}"
   ORDERING_OPS="${ORDERING_OPS:-500}"
-  ORDERING_GATE_OPS="${ORDERING_GATE_OPS:-100}"
   ORDERING_SETTLE="${ORDERING_SETTLE:-15s}"
 )
+# ORDERING_GATE_OPS is deliberately not pinned here. The harness's own default
+# is sized to resolve a sub-percent defect rate, and a smaller number written
+# into this script would silently override it for every arm — which is how a
+# gate that had already passed five times over a live defect came to be trusted.
+[[ -n "${ORDERING_GATE_OPS:-}" ]] && common+=(ORDERING_GATE_OPS="$ORDERING_GATE_OPS")
+# The workload the cells drive. Empty means the harness's default value sweep;
+# the degraded arms are only meaningful under rename or delete.
+[[ -n "${ORDERING_WORKLOAD:-}" ]] && common+=(ORDERING_WORKLOAD="$ORDERING_WORKLOAD")
 [[ -n "$submodel_id" ]] && common+=(ORDERING_SUBMODEL_ID="$submodel_id")
 
 case "$backend" in
@@ -184,7 +209,17 @@ if [[ "${WARMUP:-0}" == "1" ]]; then
     go test ./ordering/ -tags=integration -run TestOrderingRun -timeout 0 >/dev/null
 fi
 
-run_out="${ORDERING_OUT:-${repo_root}/evaluation/ordering/results/${arm}_${run_id}}"
+# The run label carries the workload when it is not the default. The aggregator
+# groups on the label alone, so two workloads driven against the same arm would
+# otherwise be merged into one distribution — and the whole point of the rename
+# and delete workloads is that they do not behave like the value sweep.
+label="$arm"
+case "${ORDERING_WORKLOAD:-}" in
+  ""|value-sweep) ;;
+  *) label="${arm}-${ORDERING_WORKLOAD}" ;;
+esac
+
+run_out="${ORDERING_OUT:-${repo_root}/evaluation/ordering/results/${label}_${run_id}}"
 mkdir -p "$run_out"
 
 for ((i = 1; i <= REPEATS; i++)); do
@@ -193,10 +228,10 @@ for ((i = 1; i <= REPEATS; i++)); do
   # not trip pipefail, and running the pipeline as an `if` condition lets a
   # failed repeat reach the die below with a usable message instead of aborting
   # silently — while still stopping the arm rather than quietly lowering k.
-  if ! env "${common[@]}" ORDERING_CONFIG="$arm" ORDERING_OUT="$run_out" \
+  if ! env "${common[@]}" ORDERING_CONFIG="$label" ORDERING_OUT="$run_out" \
     go test ./ordering/ -tags=integration -run TestOrderingRun -v -timeout 0 \
     | { grep -E "N=|gate|latency|result written|FAIL|^ok" || true; }; then
-    die "repeat ${i}/${REPEATS} of ${arm} failed; the ${arm} results so far are in ${run_out} and are NOT a complete set"
+    die "repeat ${i}/${REPEATS} of ${label} failed; the ${arm} results so far are in ${run_out} and are NOT a complete set"
   fi
 done
 

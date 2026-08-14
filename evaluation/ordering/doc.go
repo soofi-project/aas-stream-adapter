@@ -48,6 +48,39 @@
 // reachable; under dual-write, fidelity is not. Any loss or staleness this
 // arm still shows is a publisher defect and is reported as one.
 //
+// # Addresses, not only values
+//
+// A value alone does not say whether an event was correct. An event can carry
+// the right value, at a measurable time, and deliver it under the wrong idShort
+// path — which is what a consumer routes on. For a long time this harness could
+// not see that at all: the ground truth recorded only values, and the join
+// paired commit and event by value alone, so a right value at a wrong address
+// was indistinguishable from a correct event.
+//
+// It now records, per commit, the path the element carried *at that commit*
+// (TruthEntry.Path), extracts the address each event claims (ExtractProbe), and
+// counts the disagreements as Defects.Misaddressed. Misaddressed events keep
+// their latency sample: they arrived, only elsewhere.
+//
+// Two limits are deliberate and visible in the output rather than smoothed over:
+//
+//   - The BaSyx MQTT arm carries no address in the message body — the element's
+//     identity lives in the topic — so its comparisons are counted as
+//     AddressUnverifiable. A zero in its Misaddressed column means *not
+//     measured*, never *none found*.
+//   - The value sweep never renames and never deletes, so it walks the identity
+//     path only in its easy case. Reaching the other branches needs
+//     ORDERING_WORKLOAD=rename or =delete (see Workload); the rename workload
+//     writes below a collection and renames the collection under load, the
+//     delete workload destroys the submodel it was writing to.
+//
+// The detection power itself is demonstrated rather than asserted, by running
+// one workload twice against configurations that differ in exactly one
+// correctness mechanism — the adapter's identity index on PostgreSQL
+// (IDENTITY_INDEX), change-stream pre-images on MongoDB. A harness reporting the
+// same numbers for both halves of such a pair has not gained the sight this is
+// about, and a green run alone would look no different.
+//
 // # Ground truth
 //
 // Truth opens its own change stream with SetFullDocument(options.Required) on a
@@ -55,6 +88,14 @@
 // order is the oplog order, and Required delivers the image recorded for that
 // commit and errors if there is none — no silent fallback to the fetch-time
 // lookup, which is what qualifies this reader as the yardstick.
+//
+// PostgresTruth is its counterpart on the other backend, and it decodes the
+// identity table as well as the value table: the path a commit wrote under is
+// only knowable from the log, since by scoring time the database holds whatever
+// the last rename left. That makes it a second, independent implementation of
+// the invariant the adapter's identity index also maintains — deliberately not
+// a reuse of it. A yardstick that imports the mechanism under test cannot
+// detect that mechanism failing.
 //
 // # Running
 //
