@@ -353,11 +353,14 @@ func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan
 	if err := a.flushFailure(); err != nil {
 		return err
 	}
-	if a.metrics != nil {
-		// receive: log record received → reconstruction started. Reconstruction
-		// starts immediately here, so this span is expected to be near zero —
-		// any queueing shows up in handoff, not in the source's own turn.
-		a.recordSpan(measure.SpanReceive, tg.CommitTime, "", time.Now(), time.Now())
+	if a.metrics != nil && !tg.ReceivedAt.IsZero() {
+		// receive: transaction read off the replication stream → reconstruction
+		// starts. Both ends are observed instants — the streamer stamps the
+		// first when the commit message closes the group, this handler the
+		// second — so a small value here is a measurement, not a definition.
+		// A TxGroup without a receipt stamp (hand-built in a test) records
+		// nothing rather than a fabricated zero.
+		a.recordSpan(measure.SpanReceive, tg.CommitTime, "", tg.ReceivedAt, time.Now())
 	}
 	if err := a.emitTransaction(ctx, tg, ch, lastSent); err != nil {
 		return err

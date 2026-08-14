@@ -89,7 +89,8 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	// "_maintainer" suffix — internal wiring, no new env var.
 	var source mirror.SourceAdapter
 	var err error
-	spans := wiring.NewSpanRecorder(*cfg, logger)
+	spans, stopSpans := wiring.NewSpanRecorder(*cfg, logger)
+	defer stopSpans()
 	switch cfg.Source.Type {
 	case config.SourcePostgreSQL:
 		source, err = pgSubmodel.New(ctx, pgSubmodel.Config{

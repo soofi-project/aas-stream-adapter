@@ -307,34 +307,45 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			continue
 		}
 
-		// Timing spans for this change (measurement mode only, a.metrics nil in
-		// the default configuration). CommitTime is the change's own oplog wall
-		// time and CommitID its unique clusterTime, decoded once here so the
-		// spans carry them and the ordering harness can join them to its ground
-		// truth. The extra decode only happens when spans are recorded.
-		var commitTime time.Time
-		var commitID string
-		var receivedAt, reconstructStart time.Time
+		// The change is decoded here, once, and the decoded form is handed to
+		// the mapping — measurement mode included. Decoding a second time just
+		// to read the commit time would make the receive span report the cost
+		// of measuring rather than the cost of the pipeline.
+		var receivedAt time.Time
 		if a.metrics != nil {
 			receivedAt = time.Now()
-			if ce, err := cdc.DecodeChangeEvent(raw); err == nil {
-				commitTime = ce.Timestamp()
-				commitID = fmt.Sprintf("%d_%d", ce.ClusterTime.T, ce.ClusterTime.I)
-			}
-			reconstructStart = time.Now()
+		}
+		ce, err := cdc.DecodeChangeEvent(raw)
+		if err != nil {
+			a.log.Error("mongo/submodel: failed to decode change event, dropping it", "error", err)
+			continue
 		}
 
-		events, err := mapChangeEvents(raw, a.log, a.wholeEntity)
+		// CommitTime is the change's own oplog wall time, CommitID its unique
+		// clusterTime; both are the join keys the ordering harness matches its
+		// ground truth against. Reading them is free — the decode above already
+		// happened — but the formatting is not, so it stays behind the guard.
+		var commitTime time.Time
+		var commitID string
+		var reconstructStart time.Time
+		if a.metrics != nil {
+			commitTime = ce.Timestamp()
+			commitID = fmt.Sprintf("%d_%d", ce.ClusterTime.T, ce.ClusterTime.I)
+			reconstructStart = time.Now()
+			// receive: change-stream record in hand → reconstruction starts.
+			// That is the decode above and nothing else, so the span is small
+			// by construction; the queueing it does not contain shows up in
+			// handoff.
+			a.recordSpan(measure.SpanReceive, commitTime, commitID, receivedAt, reconstructStart)
+		}
+
+		events, err := mapDecodedChangeEvents(ce, a.log, a.wholeEntity)
 		if err != nil {
 			a.log.Error("mongo/submodel: failed to map change-stream event, dropping it", "error", err)
 			continue
 		}
 
 		if a.metrics != nil {
-			// receive: log record received → reconstruction started. The source
-			// does nothing between the two but decode the change, so this span
-			// is expected to be near zero — any queueing shows up in handoff.
-			a.recordSpan(measure.SpanReceive, commitTime, commitID, receivedAt, reconstructStart)
 			// reconstruct: the mapping of the change into its events.
 			a.recordSpan(measure.SpanReconstruct, commitTime, commitID, reconstructStart, time.Now())
 		}

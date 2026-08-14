@@ -20,7 +20,8 @@ import (
 // It returns the first construction or pipeline error so main can exit non-zero
 // and let the orchestrator restart the process from the last stored checkpoint.
 func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
-	spans := wiring.NewSpanRecorder(*cfg, logger)
+	spans, stopSpans := wiring.NewSpanRecorder(*cfg, logger)
+	defer stopSpans()
 	source, err := wiring.NewSource(ctx, cfg.Source, logger, spans)
 	if err != nil {
 		return fmt.Errorf("build source: %w", err)

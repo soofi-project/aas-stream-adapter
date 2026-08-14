@@ -20,6 +20,7 @@ package measure
 
 import (
 	"log/slog"
+	"sync/atomic"
 	"time"
 )
 
@@ -121,4 +122,101 @@ func (r *LogRecorder) RecordSpan(s Span) {
 		"commit_id", s.CommitID,
 		"duration_ms", s.Duration().Seconds()*1000,
 	)
+}
+
+// DefaultBuffer is the span queue depth AsyncRecorder uses when none is given.
+// One ordering cell produces five spans per commit; a few thousand slots absorb
+// a whole cell's burst without the writer having to keep up instant by instant.
+const DefaultBuffer = 8192
+
+// AsyncRecorder decouples recording a span from writing it out.
+//
+// This is not an optimisation, it is a correctness requirement of the
+// measurement. A recorder that writes synchronously puts its writer — for
+// LogRecorder a slog handler, whose output in a container goes through the
+// Docker log driver — inside the pipeline's own critical path, and the pipeline
+// is strictly sequential (publish → store → confirm). The write then delays the
+// next commit, so the instrumentation changes the very latency it is there to
+// attribute. Measured on PostgreSQL, where the pipeline's baseline is ~1.5 ms,
+// the synchronous LogRecorder moved the end-to-end p50 to 140–780 ms: two
+// orders of magnitude, reproducible across every repeat.
+//
+// RecordSpan therefore only hands the span to a buffered channel and returns; a
+// single writer goroutine does the writing. When the buffer is full the span is
+// dropped rather than blocking the pipeline — blocking would reintroduce
+// exactly the coupling this type exists to remove. Drops are counted and
+// reported by the writer (see Dropped), so a measurement that lost spans says
+// so instead of quietly reporting a thinner distribution.
+type AsyncRecorder struct {
+	inner   Recorder
+	log     *slog.Logger
+	spans   chan Span
+	done    chan struct{}
+	dropped atomic.Int64
+}
+
+// NewAsyncRecorder wraps inner in a buffered writer goroutine. buffer is the
+// queue depth; zero or less selects DefaultBuffer. log carries the drop
+// reports (nil falls back to slog.Default). Close stops the writer.
+func NewAsyncRecorder(inner Recorder, buffer int, log *slog.Logger) *AsyncRecorder {
+	if buffer <= 0 {
+		buffer = DefaultBuffer
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	r := &AsyncRecorder{
+		inner: inner,
+		log:   log,
+		spans: make(chan Span, buffer),
+		done:  make(chan struct{}),
+	}
+	go r.write()
+	return r
+}
+
+// RecordSpan implements Recorder. It never blocks: a full buffer drops the span
+// and increments the drop count.
+func (r *AsyncRecorder) RecordSpan(s Span) {
+	select {
+	case r.spans <- s:
+	default:
+		r.dropped.Add(1)
+	}
+}
+
+// Dropped returns how many spans were discarded because the buffer was full.
+// A non-zero count means the decomposition is drawn from an incomplete
+// population.
+func (r *AsyncRecorder) Dropped() int64 { return r.dropped.Load() }
+
+// write drains the queue on its own goroutine. It reports drops as they
+// accumulate rather than only at Close, because the ordering harness reads the
+// log while the process is still running — a drop the harness never sees would
+// look like a phase that simply had fewer samples.
+func (r *AsyncRecorder) write() {
+	defer close(r.done)
+	var reported int64
+	for s := range r.spans {
+		r.inner.RecordSpan(s)
+		if d := r.dropped.Load(); d >= reported+dropReportEvery {
+			reported = d
+			r.log.Warn("event span buffer full, spans dropped",
+				"dropped", d, "buffer", cap(r.spans))
+		}
+	}
+}
+
+// dropReportEvery is how many further drops it takes to log another report.
+const dropReportEvery = 100
+
+// Close stops the writer and waits for the queued spans to be written. It is
+// safe to call once; the recorder must not be used afterwards.
+func (r *AsyncRecorder) Close() {
+	close(r.spans)
+	<-r.done
+	if d := r.dropped.Load(); d > 0 {
+		r.log.Warn("event span recording finished with drops",
+			"dropped", d, "buffer", cap(r.spans))
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
+	"github.com/soofi-project/aas-stream-adapter/internal/measure"
 )
 
 // NewSource for PostgreSQL must select the adapter matching the configured entity.
@@ -234,16 +235,36 @@ func TestNewCheckpointStoreKafka(t *testing.T) {
 // every timestamp and decode on the hot path. A non-nil discard recorder here
 // would silently re-enable all of that bookkeeping — the bug this test pins.
 func TestNewSpanRecorderDefaultIsNil(t *testing.T) {
-	if r := NewSpanRecorder(config.Config{}, slog.Default()); r != nil {
+	r, stop := NewSpanRecorder(config.Config{}, slog.Default())
+	if r != nil {
 		t.Errorf("NewSpanRecorder(default) = non-nil recorder, want nil so the hot path stays untouched")
 	}
+	if stop == nil {
+		t.Fatal("NewSpanRecorder(default) returned a nil stop function; callers defer it unconditionally")
+	}
+	stop()
 }
 
 // EVENT_METRICS=log must yield a recorder that emits; the value is asserted via
 // the enabled configuration path rather than the internals.
 func TestNewSpanRecorderLog(t *testing.T) {
 	cfg := config.Config{Metrics: config.MetricsLog}
-	if r := NewSpanRecorder(cfg, slog.Default()); r == nil {
-		t.Error("NewSpanRecorder(metrics=log) = nil, want a recording recorder")
+	r, stop := NewSpanRecorder(cfg, slog.Default())
+	if r == nil {
+		t.Fatal("NewSpanRecorder(metrics=log) = nil, want a recording recorder")
+	}
+	stop()
+}
+
+// The recorder handed to the pipeline must not write on the caller's goroutine:
+// a synchronous writer puts the log driver inside the sequential pipeline and
+// inflates the very latency the spans are meant to attribute. Asserting the
+// asynchronous wrapper here is the cheap standing guard against that regression.
+func TestNewSpanRecorderLogIsAsynchronous(t *testing.T) {
+	cfg := config.Config{Metrics: config.MetricsLog}
+	r, stop := NewSpanRecorder(cfg, slog.Default())
+	defer stop()
+	if _, ok := r.(*measure.AsyncRecorder); !ok {
+		t.Errorf("NewSpanRecorder(metrics=log) = %T, want *measure.AsyncRecorder so the write leaves the hot path", r)
 	}
 }

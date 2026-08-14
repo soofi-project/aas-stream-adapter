@@ -40,17 +40,26 @@ func NewSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger
 	}
 }
 
-// NewSpanRecorder constructs the span recorder selected by the configuration.
-// EVENT_METRICS=off (the default) yields nil, so the unconfigured pipeline
-// records nothing and keeps its previous timing behaviour — the adapters guard
-// on a nil recorder and skip every timestamp/decode in the hot path;
+// NewSpanRecorder constructs the span recorder selected by the configuration,
+// with a stop function the caller defers.
+//
+// EVENT_METRICS=off (the default) yields a nil recorder and a no-op stop, so
+// the unconfigured pipeline records nothing and keeps its previous timing
+// behaviour — the adapters guard on a nil recorder and skip every
+// timestamp/decode in the hot path.
+//
 // EVENT_METRICS=log yields the structured-log recorder the ordering harness
-// parses off the process stderr.
-func NewSpanRecorder(cfg config.Config, logger *slog.Logger) measure.Recorder {
-	if cfg.Metrics == config.MetricsLog {
-		return measure.NewLogRecorder(logger)
+// parses off the process stderr, wrapped in measure.AsyncRecorder so the log
+// write happens on its own goroutine. The wrapping is not optional: writing the
+// line inline puts the log driver inside the sequential pipeline and inflates
+// the latency being measured (see measure.AsyncRecorder). stop drains the queue
+// so the last commits' spans are not lost at shutdown.
+func NewSpanRecorder(cfg config.Config, logger *slog.Logger) (measure.Recorder, func()) {
+	if cfg.Metrics != config.MetricsLog {
+		return nil, func() {}
 	}
-	return nil
+	rec := measure.NewAsyncRecorder(measure.NewLogRecorder(logger), 0, logger)
+	return rec, rec.Close
 }
 
 // NewWholeEntitySubmodelSource builds the submodel source in whole-entity mode

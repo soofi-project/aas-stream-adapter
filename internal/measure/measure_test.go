@@ -88,3 +88,83 @@ func TestLogRecorderSubMillisecondDuration(t *testing.T) {
 		t.Errorf("duration_ms should be 0 for a zero-length span, got %s", s)
 	}
 }
+
+// blockingRecorder blocks in RecordSpan until it is released. It stands in for
+// the real cost the async wrapper exists to keep off the pipeline: a slog
+// handler writing through a container log driver.
+type blockingRecorder struct {
+	release chan struct{}
+	got     chan Span
+}
+
+func newBlockingRecorder(capacity int) *blockingRecorder {
+	return &blockingRecorder{release: make(chan struct{}), got: make(chan Span, capacity)}
+}
+
+func (b *blockingRecorder) RecordSpan(s Span) {
+	<-b.release
+	b.got <- s
+}
+
+// The point of AsyncRecorder: RecordSpan must return while the underlying
+// writer is still blocked. If it did not, the write would sit inside the
+// sequential pipeline and inflate the latency the spans are meant to attribute
+// — measured at two orders of magnitude on PostgreSQL, which is why this is a
+// test and not a comment.
+func TestAsyncRecorderDoesNotBlockTheCaller(t *testing.T) {
+	inner := newBlockingRecorder(4)
+	r := NewAsyncRecorder(inner, 8, slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil)))
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 4 {
+			r.RecordSpan(Span{Name: SpanPublish})
+		}
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("RecordSpan blocked on the writer; the write is back inside the pipeline")
+	}
+
+	close(inner.release)
+	r.Close()
+	if got := len(inner.got); got != 4 {
+		t.Errorf("writer received %d spans, want 4 — Close must drain the queue", got)
+	}
+}
+
+// A full buffer must drop rather than block, and must say how much it dropped:
+// a silent drop would show up as a phase with fewer samples, which reads like a
+// measurement rather than a loss.
+func TestAsyncRecorderDropsWhenFullAndCountsIt(t *testing.T) {
+	inner := newBlockingRecorder(64)
+	var logs bytes.Buffer
+	r := NewAsyncRecorder(inner, 2, slog.New(slog.NewJSONHandler(&logs, nil)))
+
+	// The writer is blocked, so at most the buffer (plus the one span the
+	// writer already pulled) can be accepted; the rest must be dropped.
+	for range 50 {
+		r.RecordSpan(Span{Name: SpanStore})
+	}
+	if d := r.Dropped(); d == 0 {
+		t.Fatal("Dropped() = 0 although the writer was blocked and the buffer is 2")
+	}
+
+	close(inner.release)
+	r.Close()
+	if !strings.Contains(logs.String(), "dropped") {
+		t.Errorf("no drop report in the log, so a lossy run would look like a thin one:\n%s", logs.String())
+	}
+}
+
+// Close must be safe on a recorder that never saw a span.
+func TestAsyncRecorderCloseWithoutSpans(t *testing.T) {
+	r := NewAsyncRecorder(DiscardRecorder{}, 4, slog.Default())
+	r.Close()
+	if r.Dropped() != 0 {
+		t.Errorf("Dropped() = %d on an unused recorder, want 0", r.Dropped())
+	}
+}
