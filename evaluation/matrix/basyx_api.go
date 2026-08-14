@@ -164,6 +164,20 @@ func (a *BasyxAPI) CreateConceptDescription(cd any) error {
 	return a.createOrUpsert("/concept-descriptions", cd)
 }
 
+// DeleteSubmodel removes the whole submodel, cascading to its elements.
+//
+// A missing submodel is success, not an error: the only caller deletes to make
+// sure the thing is gone, and demanding that it existed first would turn a
+// clean start into a failure.
+func (a *BasyxAPI) DeleteSubmodel(submodelID string) error {
+	p := "/submodels/" + encodeID(submodelID)
+	resp, err := a.doJSON(http.MethodDelete, p, nil)
+	if err != nil {
+		return err
+	}
+	return checkStatus(resp, http.StatusOK, http.StatusNoContent, http.StatusNotFound)
+}
+
 // GetElement fetches the submodel element at the dotted path under
 // submodelID.
 func (a *BasyxAPI) GetElement(submodelID string, path ...string) (map[string]any, error) {
