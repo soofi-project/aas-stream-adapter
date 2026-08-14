@@ -35,11 +35,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/measure"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 )
@@ -87,6 +89,10 @@ type Config struct {
 	// why "don't enable" is not the same as "off". Do not merge the two: a
 	// bridge maintainer that disabled pre-images would break its own sibling.
 	DisablePreImages bool
+	// Metrics receives per-change timing spans (receive, reconstruct, handoff)
+	// when set; nil (the default) records nothing and keeps the hot path
+	// unchanged. The composition root derives it from EVENT_METRICS.
+	Metrics measure.Recorder
 }
 
 // Adapter implements mirror.SourceAdapter for the BaSyx submodel service
@@ -98,6 +104,9 @@ type Adapter struct {
 	coll        *mongo.Collection
 	log         *slog.Logger
 	wholeEntity bool
+	// metrics records per-change timing spans when the configuration enabled
+	// them; nil keeps the pump free of timestamp bookkeeping.
+	metrics measure.Recorder
 	// preImages records whether this source actually enabled
 	// changeStreamPreAndPostImages on the collection: only then do update
 	// events carry a post-image recorded for the commit, which is what
@@ -186,6 +195,7 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 		coll:        coll,
 		log:         logger,
 		wholeEntity: cfg.WholeEntityEvents,
+		metrics:     cfg.Metrics,
 		preImages:   preImages,
 	}, nil
 }
@@ -297,13 +307,45 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			continue
 		}
 
+		// Timing spans for this change (measurement mode only, a.metrics nil in
+		// the default configuration). CommitTime is the change's own oplog wall
+		// time, decoded once here so the spans carry it and the ordering
+		// harness can join them to its ground truth. The extra decode only
+		// happens when spans are recorded.
+		var commitTime time.Time
+		var receivedAt, reconstructStart time.Time
+		if a.metrics != nil {
+			receivedAt = time.Now()
+			if ce, err := cdc.DecodeChangeEvent(raw); err == nil {
+				commitTime = ce.Timestamp()
+			}
+			reconstructStart = time.Now()
+		}
+
 		events, err := mapChangeEvents(raw, a.log, a.wholeEntity)
 		if err != nil {
 			a.log.Error("mongo/submodel: failed to map change-stream event, dropping it", "error", err)
 			continue
 		}
 
+		if a.metrics != nil {
+			// receive: log record received → reconstruction started. The source
+			// does nothing between the two but decode the change, so this span
+			// is expected to be near zero — any queueing shows up in handoff.
+			a.recordSpan(measure.SpanReceive, commitTime, receivedAt, reconstructStart)
+			// reconstruct: the mapping of the change into its events.
+			a.recordSpan(measure.SpanReconstruct, commitTime, reconstructStart, time.Now())
+		}
+
 		resumeToken := stream.ResumeToken()
+		// handoff begins when reconstruction is done and the source starts
+		// handing the change's items to the pipeline; the span then covers the
+		// time blocked on the channel (the source-side queue depth). Captured
+		// only in measurement mode so the default path stays free of it.
+		var handoffStart time.Time
+		if a.metrics != nil {
+			handoffStart = time.Now()
+		}
 
 		// A change that maps to zero events gets a checkpoint-only item so the
 		// durable checkpoint advances even when there is nothing to publish
@@ -318,6 +360,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			case <-ctx.Done():
 				return
 			}
+			a.recordHandoff(commitTime, handoffStart)
 			prevToken = mirror.Checkpoint(resumeToken)
 			continue
 		}
@@ -344,6 +387,33 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 				return
 			}
 		}
+		a.recordHandoff(commitTime, handoffStart)
 		prevToken = mirror.Checkpoint(resumeToken)
 	}
+}
+
+// recordSpan records one span on a.metrics when metrics are enabled. It is a
+// no-op in the default configuration (a.metrics nil), which is how the hot path
+// stays free of timestamp bookkeeping.
+func (a *Adapter) recordSpan(name measure.SpanName, commitTime time.Time, begin, end time.Time) {
+	if a.metrics == nil {
+		return
+	}
+	a.metrics.RecordSpan(measure.Span{
+		Name:       name,
+		Source:     SourceName,
+		CommitTime: commitTime,
+		Begin:      begin,
+		End:        end,
+	})
+}
+
+// recordHandoff records the handoff span: the time the source spent blocked
+// handing a change's items to the pipeline. It is the source-side queue depth —
+// the pipeline was busy draining an earlier change while this source waited.
+func (a *Adapter) recordHandoff(commitTime time.Time, begin time.Time) {
+	if a.metrics == nil {
+		return
+	}
+	a.recordSpan(measure.SpanHandoff, commitTime, begin, time.Now())
 }

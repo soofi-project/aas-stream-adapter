@@ -47,6 +47,9 @@ services:
   adapter-submodel:
     environment:
       SINK_TOPIC: ordering-adapter
+      # See the Kafka ordering overlay: the decomposition needs the adapter to
+      # log its spans.
+      EVENT_METRICS: log
       # QoS 0 — not the adapter's default of 1, and lower than it would run in
       # production. BaSyx publishes at QoS 0 and that is not ours to change, so
       # leaving the adapter at 1 would give the two arms different delivery

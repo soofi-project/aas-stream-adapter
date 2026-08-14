@@ -53,3 +53,8 @@ services:
   adapter-submodel:
     environment:
       SINK_TOPIC: ordering-adapter
+      # The pipeline decomposition the harness joins to its ground truth: one
+      # structured "event span" line per phase per commit, parsed off the
+      # container log by ordering/spans.go. Off is the default everywhere else;
+      # the measurement opts in.
+      EVENT_METRICS: log

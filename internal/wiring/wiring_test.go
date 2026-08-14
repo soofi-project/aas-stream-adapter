@@ -18,7 +18,7 @@ func TestNewSourcePostgresIsWired(t *testing.T) {
 				Type:   config.SourcePostgreSQL,
 				Entity: entity,
 				URI:    "postgres://localhost:5432/aas?sslmode=disable",
-			}, slog.Default())
+			}, slog.Default(), nil)
 			if err == nil {
 				t.Fatal("expected connection error for unreachable database")
 			}
@@ -45,7 +45,7 @@ func TestNewSourceMongoDispatchesPerEntity(t *testing.T) {
 				Type:   config.SourceMongoDB,
 				Entity: entity,
 				URI:    "mongodb://localhost:27017", // no database in path
-			}, slog.Default())
+			}, slog.Default(), nil)
 			if err == nil {
 				t.Fatalf("expected error for database-less URI")
 			}
@@ -151,7 +151,7 @@ func TestNewWholeEntitySubmodelSourceEntityMismatch(t *testing.T) {
 				Type:   sourceType,
 				Entity: config.EntityAAS, // wrong entity
 				URI:    "mongodb://localhost:27017/aas",
-			}, slog.Default())
+			}, slog.Default(), nil)
 			if err == nil {
 				t.Fatal("expected entity-mismatch error")
 			}
@@ -171,7 +171,7 @@ func TestNewWholeEntitySubmodelSourcePostgreSQL(t *testing.T) {
 		Type:   config.SourcePostgreSQL,
 		Entity: config.EntitySubmodel,
 		URI:    "postgres://localhost:5432/aas?sslmode=disable",
-	}, slog.Default())
+	}, slog.Default(), nil)
 	if err == nil {
 		t.Fatal("expected connection error for unreachable database")
 	}
@@ -188,7 +188,7 @@ func TestNewWholeEntitySubmodelSourceUnsupportedBackend(t *testing.T) {
 		Type:   config.SourceType("unknown"),
 		Entity: config.EntitySubmodel,
 		URI:    "mongodb://localhost:27017/aas",
-	}, slog.Default())
+	}, slog.Default(), nil)
 	if err == nil {
 		t.Fatal("expected unsupported backend error")
 	}
@@ -226,5 +226,24 @@ func TestNewCheckpointStoreKafka(t *testing.T) {
 	defer store.Close()
 	if _, ok := store.(CheckpointProvisioner); !ok {
 		t.Errorf("kafka checkpoint store should implement EnsureTopic for provisioning")
+	}
+}
+
+// The zero-cost contract of measurement: the default configuration must yield a
+// nil recorder, so the sources' and pipelines' `if spans != nil` guards skip
+// every timestamp and decode on the hot path. A non-nil discard recorder here
+// would silently re-enable all of that bookkeeping — the bug this test pins.
+func TestNewSpanRecorderDefaultIsNil(t *testing.T) {
+	if r := NewSpanRecorder(config.Config{}, slog.Default()); r != nil {
+		t.Errorf("NewSpanRecorder(default) = non-nil recorder, want nil so the hot path stays untouched")
+	}
+}
+
+// EVENT_METRICS=log must yield a recorder that emits; the value is asserted via
+// the enabled configuration path rather than the internals.
+func TestNewSpanRecorderLog(t *testing.T) {
+	cfg := config.Config{Metrics: config.MetricsLog}
+	if r := NewSpanRecorder(cfg, slog.Default()); r == nil {
+		t.Error("NewSpanRecorder(metrics=log) = nil, want a recording recorder")
 	}
 }

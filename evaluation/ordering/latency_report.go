@@ -83,9 +83,14 @@ func RenderLatencyReport(results []Result, c LatencyConstants) string {
 	sb.WriteString("*behaviour under load for the arm that delivered everything*, not as a comparison.\n\n")
 
 	sb.WriteString("### What is not measured\n\n")
-	sb.WriteString("The adapter's internal spans — log read, event built, publish acked — are not ")
-	sb.WriteString("decomposed. The adapter carries no metrics, tracing or timing facility, so there is ")
-	sb.WriteString("no in-flight timestamp to read. The figure here is end to end.\n\n")
+	sb.WriteString("The decomposition below is the adapter's own *pipeline* time — what a change costs ")
+	sb.WriteString("once its log record is in hand — and it does not include the wait between the ")
+	sb.WriteString("commit and the adapter pulling the record from the log. That wait is upstream of ")
+	sb.WriteString("the spans (in the database log the source pulls from, which the adapter does not ")
+	sb.WriteString("control), so the end-to-end figure above and the sum of the spans can differ by ")
+	sb.WriteString("exactly that upstream delay. The spans are also host-clock time *inside the adapter ")
+	sb.WriteString("container*; the end-to-end figures are host-clock time in the harness process, so ")
+	sb.WriteString("the two are compared by shape, not subtracted.\n\n")
 
 	sb.WriteString(renderLatencyConstants(c))
 
@@ -158,7 +163,58 @@ func renderLatencyAggregate(agg LatencyAggregate) string {
 			cell.Negative, cell.Unmatched, renderLagSpread(cell))
 	}
 	sb.WriteString("\n")
+
+	for _, cell := range agg.Cells {
+		sb.WriteString(renderSpanCell(cell))
+	}
 	return sb.String()
+}
+
+// renderSpanCell renders one cell's pipeline decomposition — where the adapter
+// spent the time between picking a commit's log record up and durably
+// checkpointing after publishing it. It is the answer to "what does the
+// adapter itself take?" that the end-to-end figures cannot give.
+//
+// The phases are named after the adapter's span kinds; each row reports the
+// per-commit phase duration (p50 over the commits) and its median share of the
+// commit's total pipeline time. `Commit`/`Unmatched`/`Orphan` are the join's
+// own health: a systematic mismatch between the span stream and the ground
+// truth shows up there, not as a silent gap.
+func renderSpanCell(cell LatencyCell) string {
+	var sb strings.Builder
+	if cell.Arm != ArmAdapter {
+		return sb.String()
+	}
+	sp := cell.Spans
+	if !sp.Collected || sp.Repeats == 0 {
+		sb.WriteString(fmt.Sprintf("Adapter pipeline decomposition for N=%d: **not recorded** — the adapter's ", cell.Concurrency))
+		sb.WriteString("span stream was not readable (container log or EVENT_METRICS).\n\n")
+		return sb.String()
+	}
+	fmt.Fprintf(&sb, "Adapter pipeline decomposition for N=%d (%d repeat(s)). Spans joined to commits by the database commit instant.\n\n",
+		cell.Concurrency, sp.Repeats)
+	sb.WriteString("| Phase | Commits | p50 | Share of pipeline time |\n")
+	sb.WriteString("|---|---:|---:|---:|\n")
+	for _, phase := range phaseOrder {
+		pc, ok := sp.Phases[phase]
+		if !ok {
+			continue
+		}
+		fmt.Fprintf(&sb, "| %s | %d | %s | %s |\n",
+			phase, pc.Samples, renderSpread(pc.P50), renderShare(pc.Share))
+	}
+	fmt.Fprintf(&sb, "Matched commits %d; unmatched %d; orphan spans %d.\n\n",
+		sp.Commits, sp.UnmatchedCommits, sp.OrphanSpans)
+	return sb.String()
+}
+
+// renderShare prints a per-repeat share of pipeline time as a percentage, with
+// the range when there is more than one repeat.
+func renderShare(s RatioSpread) string {
+	if s.Min == s.Max {
+		return fmt.Sprintf("%.1f%%", s.Median*100)
+	}
+	return fmt.Sprintf("%.1f%% (%.1f–%.1f%%)", s.Median*100, s.Min*100, s.Max*100)
 }
 
 // renderSpread prints the median, with the range only when there is more than

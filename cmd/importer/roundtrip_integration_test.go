@@ -236,7 +236,7 @@ func startOutPipeline(ctx context.Context, t *testing.T, mongoURI, dbName, broke
 
 	runCtx, cancel := context.WithCancel(ctx)
 	p := &outPipeline{source: source, pub: pub, store: store, cancel: cancel, errCh: make(chan error, 1)}
-	go func() { p.errCh <- mirror.Run(runCtx, source, mirror.PassthroughRouter{}, pub, store) }()
+	go func() { p.errCh <- mirror.Run(runCtx, source, mirror.PassthroughRouter{}, pub, store, nil) }()
 	t.Cleanup(p.stop)
 	return p
 }
@@ -299,7 +299,7 @@ func startInPipeline(ctx context.Context, t *testing.T, brokers, eventTopic, cpT
 
 	runCtx, cancel := context.WithCancel(ctx)
 	p := &inPipeline{source: source, applier: applier, store: store, cancel: cancel, errCh: make(chan error, 1)}
-	go func() { p.errCh <- mirror.Run(runCtx, source, mirror.PassthroughRouter{}, applier, store) }()
+	go func() { p.errCh <- mirror.Run(runCtx, source, mirror.PassthroughRouter{}, applier, store, nil) }()
 	t.Cleanup(p.stop)
 	return p
 }

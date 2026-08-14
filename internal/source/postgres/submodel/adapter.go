@@ -12,6 +12,7 @@ import (
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/measure"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/identity"
@@ -124,6 +125,10 @@ type Adapter struct {
 	// per-root SmeCreated/SmeUpdated/SmeDeleted events. See
 	// Config.WholeEntityEvents.
 	wholeEntity bool
+
+	// metrics records per-transaction timing spans when the configuration
+	// enabled them; nil keeps the handlers free of timestamp bookkeeping.
+	metrics measure.Recorder
 }
 
 type Config struct {
@@ -164,6 +169,10 @@ type Config struct {
 	// registrations from the whole submodel — set this; the event pipelines
 	// leave it false.
 	WholeEntityEvents bool
+	// Metrics receives per-transaction timing spans (receive, reconstruct,
+	// handoff) when set; nil (the default) records nothing and keeps the hot
+	// path unchanged. The composition root derives it from EVENT_METRICS.
+	Metrics measure.Recorder
 }
 
 func New(ctx context.Context, cfg Config) (*Adapter, error) {
@@ -263,6 +272,7 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 		index:       index,
 		log:         logger,
 		wholeEntity: cfg.WholeEntityEvents,
+		metrics:     cfg.Metrics,
 	}
 	a.queryOwner = func(ctx context.Context, smeID string) (string, string, error) {
 		return querySMEOwner(ctx, streamer.QueryPool(), smeID)
@@ -343,6 +353,12 @@ func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan
 	if err := a.flushFailure(); err != nil {
 		return err
 	}
+	if a.metrics != nil {
+		// receive: log record received → reconstruction started. Reconstruction
+		// starts immediately here, so this span is expected to be near zero —
+		// any queueing shows up in handoff, not in the source's own turn.
+		a.recordSpan(measure.SpanReceive, tg.CommitTime, time.Now(), time.Now())
+	}
 	if err := a.emitTransaction(ctx, tg, ch, lastSent); err != nil {
 		return err
 	}
@@ -393,8 +409,14 @@ func (a *Adapter) emitTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<-
 	if !tg.Tables["submodel"] {
 		// A full submodel rewrite (handled below) already reconstructs
 		// everything via readFullSubmodel, so element-only resolution only
-		// needs to run when the submodel row itself wasn't touched.
+		// needs to run when the submodel row itself wasn't touched. The
+		// element branch times its own reconstruct and handoff spans.
 		return a.handleElementChanges(ctx, tg, ch, lastSent, overlay)
+	}
+
+	var reconstructStart time.Time
+	if a.metrics != nil {
+		reconstructStart = time.Now()
 	}
 
 	var ev event.Event
@@ -414,7 +436,11 @@ func (a *Adapter) emitTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<-
 	}
 	if ev == nil {
 		// No event produced for this transaction — emit a checkpoint-only
-		// item so the durable checkpoint advances.
+		// item so the durable checkpoint advances. Reconstruction found
+		// nothing to build; the span is still recorded (zero or near-zero)
+		// so the harness sees every transaction, not only the eventful ones.
+		a.recordSpanFrom(measure.SpanReconstruct, tg.CommitTime, reconstructStart)
+		handoff := time.Now()
 		item := mirror.StreamItem{
 			Checkpoint:     cdc.LSNToCheckpoint(tg.CommitLSN),
 			CheckpointOnly: true,
@@ -425,9 +451,12 @@ func (a *Adapter) emitTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<-
 		case <-ctx.Done():
 			return ctx.Err()
 		}
+		a.recordSpanFrom(measure.SpanHandoff, tg.CommitTime, handoff)
 		return nil
 	}
 
+	a.recordSpanFrom(measure.SpanReconstruct, tg.CommitTime, reconstructStart)
+	handoff := time.Now()
 	item := mirror.StreamItem{
 		Event:      ev,
 		Checkpoint: cdc.LSNToCheckpoint(tg.CommitLSN),
@@ -438,7 +467,33 @@ func (a *Adapter) emitTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<-
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	a.recordSpanFrom(measure.SpanHandoff, tg.CommitTime, handoff)
 	return nil
+}
+
+// recordSpan records one completed span when metrics are enabled. It is a
+// no-op in the default configuration (a.metrics nil), which is how the hot path
+// stays free of timestamp bookkeeping.
+func (a *Adapter) recordSpan(name measure.SpanName, commitTime time.Time, begin, end time.Time) {
+	if a.metrics == nil {
+		return
+	}
+	a.metrics.RecordSpan(measure.Span{
+		Name:       name,
+		Source:     SourceName,
+		CommitTime: commitTime,
+		Begin:      begin,
+		End:        end,
+	})
+}
+
+// recordSpanFrom is recordSpan with End stamped now; used right after the phase
+// being timed completed.
+func (a *Adapter) recordSpanFrom(name measure.SpanName, commitTime, begin time.Time) {
+	if a.metrics == nil {
+		return
+	}
+	a.recordSpan(name, commitTime, begin, time.Now())
 }
 
 func (a *Adapter) handleInsert(ctx context.Context, c cdc.Change, ts time.Time, overlay walOverlay) event.Event {
@@ -515,6 +570,11 @@ type smeRowInfo struct {
 // SmeCreated/SmeUpdated/SmeDeleted event per distinct root element touched in
 // the transaction.
 func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN, overlay walOverlay) error {
+	var reconstructStart time.Time
+	if a.metrics != nil {
+		reconstructStart = time.Now()
+	}
+
 	roots := a.resolveTouchedRoots(ctx, tg)
 
 	var events []event.Event
@@ -549,8 +609,11 @@ func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch c
 	// A transaction touching only element tables may still produce zero events
 	// (e.g. a write to an unrelated SubmodelElement variant that resolveTouchedRoots
 	// does not track) — emit a checkpoint-only item so the durable checkpoint
-	// advances.
+	// advances. Reconstruction found nothing to build; the span is still
+	// recorded so the harness sees every transaction.
 	if len(events) == 0 {
+		a.recordSpanFrom(measure.SpanReconstruct, tg.CommitTime, reconstructStart)
+		handoff := time.Now()
 		item := mirror.StreamItem{
 			Checkpoint:     cdc.LSNToCheckpoint(tg.CommitLSN),
 			CheckpointOnly: true,
@@ -561,6 +624,7 @@ func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch c
 		case <-ctx.Done():
 			return ctx.Err()
 		}
+		a.recordSpanFrom(measure.SpanHandoff, tg.CommitTime, handoff)
 		return nil
 	}
 
@@ -571,6 +635,8 @@ func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch c
 	// permanently drop the remaining events. Earlier items carry the previous
 	// item's checkpoint instead; a crash mid-commit then replays the whole
 	// commit, and duplicates are fine under the at-least-once contract.
+	a.recordSpanFrom(measure.SpanReconstruct, tg.CommitTime, reconstructStart)
+	handoff := time.Now()
 	prevLSN := *lastSent
 	for i, ev := range events {
 		cpLSN := prevLSN
@@ -588,6 +654,7 @@ func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch c
 			return ctx.Err()
 		}
 	}
+	a.recordSpanFrom(measure.SpanHandoff, tg.CommitTime, handoff)
 	return nil
 }
 

@@ -44,6 +44,10 @@ type ArmResult struct {
 	// defect counters do not: taking publication off the request path is only
 	// worth having if what replaces it arrives in time.
 	Latency Latency `json:"latency"`
+	// Spans decomposes the adapter's own pipeline into its phases, joined to
+	// the cell's commits. Set for the adapter arm only — BaSyx' in-request
+	// publisher has no pipeline to decompose.
+	Spans *SpanStats `json:"spans,omitempty"`
 }
 
 // CellResult is one concurrency level, measured once and scored per arm
@@ -278,6 +282,38 @@ func renderLatency(cells []CellResult) string {
 		}
 	}
 	sb.WriteString("\n")
+
+	for _, c := range cells {
+		for _, arm := range c.Arms {
+			sb.WriteString(renderRunSpanCell(arm, c.Concurrency))
+		}
+	}
+	return sb.String()
+}
+
+// renderRunSpanCell renders one cell's adapter pipeline decomposition for the
+// run report. It is the per-run counterpart of the aggregated table in
+// latency_report.go; see renderSpanCell there for what the phases mean.
+func renderRunSpanCell(arm ArmResult, concurrency int) string {
+	var sb strings.Builder
+	if arm.Arm != ArmAdapter || arm.Spans == nil || !arm.Spans.Collected {
+		return sb.String()
+	}
+	sp := arm.Spans
+	fmt.Fprintf(&sb, "Adapter pipeline decomposition for N=%d. Spans joined to commits by the database commit instant.\n\n",
+		concurrency)
+	sb.WriteString("| Phase | Commits | p50 | p95 | p99 | Share |\n")
+	sb.WriteString("|---|---:|---:|---:|---:|---:|\n")
+	for _, phase := range phaseOrder {
+		ps, ok := sp.Phases[phase]
+		if !ok {
+			continue
+		}
+		fmt.Fprintf(&sb, "| %s | %d | %s | %s | %s | %.1f%% |\n",
+			phase, ps.Samples, ms(ps.P50), ms(ps.P95), ms(ps.P99), ps.Share*100)
+	}
+	fmt.Fprintf(&sb, "Matched commits %d; unmatched %d; orphan spans %d.\n\n",
+		sp.Commits, sp.UnmatchedCommits, sp.OrphanSpans)
 	return sb.String()
 }
 

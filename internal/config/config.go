@@ -117,6 +117,21 @@ const (
 // the writable /data volume.
 const DefaultIdentityIndexDir = "data"
 
+// Metrics selects whether the pipeline records per-change timing spans
+// (EVENT_METRICS). Off is the default so the adapter's timing behaviour is
+// unchanged unless a run opts in; the ordering harness opts in to attribute
+// spans to its ground-truth commits.
+type Metrics string
+
+const (
+	// MetricsOff (default): record no spans. The adapter behaves exactly as
+	// before.
+	MetricsOff Metrics = "off"
+	// MetricsLog: emit one structured log line per span on stderr, joined to
+	// commits by commit_time. The ordering harness parses these.
+	MetricsLog Metrics = "log"
+)
+
 // Config is the fully resolved adapter configuration. It is produced by Load
 // and consumed by the composition root.
 type Config struct {
@@ -125,6 +140,10 @@ type Config struct {
 	Checkpoint CheckpointConfig
 	Encoding   Encoding
 	LogLevel   slog.Level
+
+	// Metrics selects whether the pipeline records per-change timing spans
+	// (EVENT_METRICS). Defaults to MetricsOff.
+	Metrics Metrics
 
 	// Perspective is only consumed by cmd/bridge; the adapter's passthrough
 	// routing has no registrations to translate against.
@@ -232,6 +251,8 @@ func Load() (*Config, error) {
 		Encoding:    Encoding(enumDefault("PAYLOAD_ENCODING", string(EncodingJSON))),
 		Perspective: Perspective(enumDefault("EVENT_PERSPECTIVE", string(PerspectiveChange))),
 
+		Metrics: Metrics(enumDefault("EVENT_METRICS", string(MetricsOff))),
+
 		AASRepoURL: trimmed("AAS_REPO_URL"),
 		SMRepoURL:  trimmed("SM_REPO_URL"),
 	}
@@ -313,6 +334,12 @@ func (c *Config) validate() error {
 	case PerspectiveChange, PerspectiveObservable:
 	default:
 		return fmt.Errorf("config: invalid EVENT_PERSPECTIVE %q (want change or observable)", c.Perspective)
+	}
+
+	switch c.Metrics {
+	case MetricsOff, MetricsLog:
+	default:
+		return fmt.Errorf("config: invalid EVENT_METRICS %q (want off or log)", c.Metrics)
 	}
 	return nil
 }

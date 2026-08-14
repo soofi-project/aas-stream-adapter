@@ -1,6 +1,11 @@
 package mirror
 
-import "context"
+import (
+	"context"
+	"time"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/measure"
+)
 
 // Run drives the sequential mirroring pipeline until the source stream ends or
 // an error occurs.
@@ -19,11 +24,16 @@ import "context"
 // stay behind the resume point (see the PostgreSQL identity index). A failed
 // Store is never confirmed.
 //
+// When spans is non-nil it is fed a publish span per outgoing event and a store
+// span per stored checkpoint, both attributed to the item's commit time, so the
+// pipeline's share of an event's latency is measurable (see package measure).
+// A nil spans disables recording with zero overhead.
+//
 // Any error from Load, Start, Route, Publish or Store is returned to the caller
 // so the process can exit and be restarted (e.g. by Kubernetes), resuming from
 // the last stored checkpoint. Run returns nil when the source channel closes
 // cleanly without ctx being cancelled.
-func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, store CheckpointStore) error {
+func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, store CheckpointStore, spans measure.Recorder) error {
 	from, err := store.Load(ctx)
 	if err != nil {
 		return err
@@ -44,13 +54,24 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 	// source that does not care about durability simply gets no callback.
 	cc, _ := src.(CheckpointConfirmer)
 
+	sourceName := src.Name()
+
 	for it := range items {
+		// commitTime attributes the publish/store spans to the commit that
+		// caused them; it is the join key the ordering harness matches against
+		// its ground truth. A checkpoint-only item has no event and therefore
+		// no commit time — the zero value keeps such spans unjoinable, which is
+		// fine since they produce no broker message for the harness to match.
+		commitTime := time.Time{}
 		if !it.CheckpointOnly {
+			commitTime = it.Event.OccurredAt()
+
 			routed, err := router.Route(ctx, it.Event)
 			if err != nil {
 				return err
 			}
 			for _, out := range routed {
+				pubBegin := time.Now()
 				pubCtx, cancel := context.WithTimeout(ctx, defaultPublishTimeout)
 				if out.Topic != "" && tp != nil {
 					err = tp.PublishTo(pubCtx, out.Topic, out.Event)
@@ -61,10 +82,29 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 				if err != nil {
 					return err
 				}
+				if spans != nil {
+					spans.RecordSpan(measure.Span{
+						Name:       measure.SpanPublish,
+						Source:     sourceName,
+						CommitTime: commitTime,
+						Begin:      pubBegin,
+						End:        time.Now(),
+					})
+				}
 			}
 		}
+		storeBegin := time.Now()
 		if err := store.Store(ctx, it.Checkpoint); err != nil {
 			return err
+		}
+		if spans != nil {
+			spans.RecordSpan(measure.Span{
+				Name:       measure.SpanStore,
+				Source:     sourceName,
+				CommitTime: commitTime,
+				Begin:      storeBegin,
+				End:        time.Now(),
+			})
 		}
 		if cc != nil {
 			cc.ConfirmCheckpoint(it.Checkpoint)

@@ -204,6 +204,11 @@ type Config struct {
 	// OutDir is where result JSONs land (ORDERING_OUT), relative to the
 	// package directory where `go test` runs.
 	OutDir string
+	// AdapterContainer is the container whose log the span collector reads
+	// (ORDERING_ADAPTER_CONTAINER). The adapter runs as a compose service and
+	// its EVENT_METRICS=log lines land in the container's log; the name is
+	// fixed across every ordering arm (aas-adapter-submodel).
+	AdapterContainer string
 }
 
 func envInt(getenv func(string) string, key string, def, minimum int) (int, error) {
@@ -268,6 +273,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		PGQueryURI:      getenv("ORDERING_PG_QUERY_URI"),
 		PGReplURI:       getenv("ORDERING_PG_REPL_URI"),
 		OutDir:          envString(getenv, "ORDERING_OUT", "results"),
+		AdapterContainer: envString(getenv, "ORDERING_ADAPTER_CONTAINER", "aas-adapter-submodel"),
 	}
 	if cfg.Backend, err = resolveBackend(cfg.PGQueryURI, cfg.PGReplURI); err != nil {
 		return Config{}, err

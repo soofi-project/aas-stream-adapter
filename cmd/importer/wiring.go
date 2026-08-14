@@ -62,7 +62,7 @@ func run(ctx context.Context, cfg *config.ImporterConfig, logger *slog.Logger) e
 		"target_url", cfg.TargetURL,
 	)
 
-	err = mirror.Run(ctx, source, mirror.PassthroughRouter{}, applier, store)
+	err = mirror.Run(ctx, source, mirror.PassthroughRouter{}, applier, store, nil)
 	if err != nil {
 		logger.Error("importer stopped with error", "error", err)
 		return err

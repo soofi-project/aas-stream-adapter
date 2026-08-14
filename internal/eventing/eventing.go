@@ -16,7 +16,9 @@ package eventing
 import (
 	"context"
 	"log/slog"
+	"time"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/measure"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 )
 
@@ -31,7 +33,18 @@ import (
 // A failure to start the source is returned to the caller (the process can exit
 // and be restarted). Run returns nil when the source channel closes cleanly, or
 // ctx.Err() when the context is cancelled.
-func Run(ctx context.Context, src mirror.SourceAdapter, pub mirror.Publisher, logger *slog.Logger) error {
+//
+// Checkpoint-only items (a change that produced no event) advance the
+// confirmation callback but are never published — there is nothing to push, and
+// publishing the zero event would spam a downstream REST subscriber with empty
+// payloads.
+//
+// When spans is non-nil a publish span is recorded per successfully published
+// event, so the HTTP push path reports its broker round-trip time like the
+// mirror pipeline does (see package measure). A failed publish records nothing:
+// the span would measure the retry sleep, not the round trip. A nil spans
+// disables recording with zero overhead.
+func Run(ctx context.Context, src mirror.SourceAdapter, pub mirror.Publisher, logger *slog.Logger, spans measure.Recorder) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -41,6 +54,8 @@ func Run(ctx context.Context, src mirror.SourceAdapter, pub mirror.Publisher, lo
 		return err
 	}
 
+	sourceName := src.Name()
+
 	// Sources that gate state on checkpoint durability still have to be told,
 	// even though nothing here is durable. There is no resume point to stay
 	// behind — this loop restarts at the live tail — so every item is as
@@ -49,15 +64,28 @@ func Run(ctx context.Context, src mirror.SourceAdapter, pub mirror.Publisher, lo
 	cc, _ := src.(mirror.CheckpointConfirmer)
 
 	for it := range items {
-		if err := pub.Publish(ctx, it.Event); err != nil {
-			// A cancelled context means the adapter is shutting down, not that
-			// the subscriber failed — stop quietly instead of logging a spurious
-			// "publish failed" warning for every in-flight event.
-			if ctx.Err() != nil {
-				break
+		if !it.CheckpointOnly {
+			begin := time.Now()
+			err := pub.Publish(ctx, it.Event)
+			if err == nil && spans != nil {
+				spans.RecordSpan(measure.Span{
+					Name:       measure.SpanPublish,
+					Source:     sourceName,
+					CommitTime: it.Event.OccurredAt(),
+					Begin:      begin,
+					End:        time.Now(),
+				})
 			}
-			logger.Warn("eventing: publish failed, dropping event (fire-and-forget)",
-				"error", err, "sink", pub.Name())
+			if err != nil {
+				// A cancelled context means the adapter is shutting down, not that
+				// the subscriber failed — stop quietly instead of logging a spurious
+				// "publish failed" warning for every in-flight event.
+				if ctx.Err() != nil {
+					break
+				}
+				logger.Warn("eventing: publish failed, dropping event (fire-and-forget)",
+					"error", err, "sink", pub.Name())
+			}
 		}
 		if cc != nil {
 			cc.ConfirmCheckpoint(it.Checkpoint)
