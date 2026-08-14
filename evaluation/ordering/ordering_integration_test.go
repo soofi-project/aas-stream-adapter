@@ -41,9 +41,16 @@ func TestOrderingRun(t *testing.T) {
 		t.Fatalf("resolve probe submodel: %v", err)
 	}
 	cfg.SubmodelID = submodelID
-	if err := ensureProbeElement(api, cfg); err != nil {
-		t.Fatalf("prepare probe element: %v", err)
+	// The workload prepares what it writes to and may move the probe while doing
+	// it — the rename workload nests it inside a collection, the delete workload
+	// puts it in a submodel of its own — so this must happen before the topic is
+	// derived and before the ground truth resolves the probe. Both are named
+	// after cfg.SubmodelID / cfg.ElementPath.
+	workload, err := NewWorkload(cfg.Workload, api, &cfg)
+	if err != nil {
+		t.Fatalf("prepare workload: %v", err)
 	}
+	t.Logf("workload: %s", workload.Name())
 	// Only now can the BaSyx topic be named: the MQTT feature publishes one
 	// topic per element, so the topic contains the submodel that was just
 	// discovered. On PostgreSQL there is no BaSyx arm at all, so there is no
@@ -68,10 +75,10 @@ func TestOrderingRun(t *testing.T) {
 		Timestamp:   time.Now(),
 		Transport:   cfg.Transport,
 		Backend:     cfg.Backend,
+		Workload:    workload.Name(),
 		SubmodelID:  cfg.SubmodelID,
 		ElementPath: cfg.ElementPath,
 	}
-	writer := NewWriter(api, cfg.SubmodelID, cfg.ElementPath)
 	cursor := newCursor(truth, arms)
 
 	// Drain stragglers from the probe preparation: the probe element was
@@ -100,7 +107,7 @@ func TestOrderingRun(t *testing.T) {
 	// every counter in every arm must be zero. If it is not, the harness is
 	// measuring itself and no number from the sweep would mean anything —
 	// which is why this runs before the sweep and aborts it.
-	result.Gate = runCell(t, cfg, writer, cursor, 1, cfg.GateOps)
+	result.Gate = runCell(t, cfg, workload, cursor, 1, cfg.GateOps, CellGate)
 	logCell(t, "gate", result.Gate)
 	assertCellSound(t, result.Gate, cursor)
 	for _, arm := range result.Gate.Arms {
@@ -127,8 +134,16 @@ func TestOrderingRun(t *testing.T) {
 	}
 	t.Log("sanity gate passed: both arms clean at concurrency 1")
 
-	for _, n := range cfg.Concurrency {
-		cell := runCell(t, cfg, writer, cursor, n, cfg.Ops)
+	// The last sweep cell is the only place the delete workload may destroy
+	// what it writes to; every earlier cell must leave it in place, or its
+	// PATCHes would fail after the first delete. The rename workload fires its
+	// single rename in the first sweep cell, after the pure gate.
+	for i, n := range cfg.Concurrency {
+		kind := CellSweep
+		if i == len(cfg.Concurrency)-1 {
+			kind = CellSweepLast
+		}
+		cell := runCell(t, cfg, workload, cursor, n, cfg.Ops, kind)
 		logCell(t, fmt.Sprintf("N=%d", n), cell)
 		assertCellSound(t, cell, cursor)
 		result.Cells = append(result.Cells, cell)
@@ -285,10 +300,18 @@ func (c *cursor) take() (truthDelta []TruthEntry, armDeltas [][]RecordedMessage)
 }
 
 // runCell drives one concurrency level and scores both arms on it.
-func runCell(t *testing.T, cfg Config, writer *Writer, cur *cursor, concurrency, ops int) CellResult {
+//
+// kind tells the workload what role the cell plays (gate, ordinary sweep, or
+// the run's last sweep cell). It is propagated before Run so the workload can
+// place its single-shot or destructive step correctly.
+func runCell(t *testing.T, cfg Config, workload Workload, cur *cursor, concurrency, ops int, kind CellKind) CellResult {
 	t.Helper()
 
-	phase, err := writer.Run(concurrency, ops)
+	if ca, ok := workload.(CellAware); ok {
+		ca.SetCell(kind)
+	}
+
+	phase, err := workload.Run(concurrency, ops)
 	if err != nil {
 		t.Fatalf("write phase N=%d: %v", concurrency, err)
 	}
@@ -314,7 +337,7 @@ func runCell(t *testing.T, cfg Config, writer *Writer, cur *cursor, concurrency,
 		if err != nil {
 			t.Fatalf("arm %s N=%d: %v", a.arm, concurrency, err)
 		}
-		latency, err := MeasureLatency(own, a.schema, cfg.ElementPath, armDeltas[i])
+		latency, addressing, err := MeasureLatency(own, a.schema, cfg.ElementPath, armDeltas[i])
 		if err != nil {
 			t.Fatalf("arm %s N=%d latency: %v", a.arm, concurrency, err)
 		}
@@ -323,7 +346,7 @@ func runCell(t *testing.T, cfg Config, writer *Writer, cur *cursor, concurrency,
 			Topic:   a.recorder.Topic(),
 			Schema:  a.schema,
 			Skipped: skipped,
-			Defects: Analyze(ownValues, values),
+			Defects: Analyze(ownValues, values).withAddressing(addressing),
 			Latency: latency,
 		})
 	}
@@ -413,6 +436,11 @@ func logCell(t *testing.T, label string, cell CellResult) {
 		t.Logf("%-6s N=%-3d %-8s commits=%-5d events=%-5d inversions=%d/%d (%.4f%%) lost=%d stale=%d unexpected=%d skipped=%d",
 			label, cell.Concurrency, arm.Arm, cell.TruthEvents, d.ObservedEvents,
 			d.InvertedPairs, d.ComparablePairs, d.InversionRate*100, d.Lost, d.Stale, d.Unexpected, arm.Skipped)
+		// Separate line, and the unverifiable count is on it: an arm reporting
+		// "misaddressed=0" out of nothing checked has not passed the address
+		// comparison, it has not had one.
+		t.Logf("%-6s N=%-3d %-8s addressing misaddressed=%-5d checked=%-5d unverifiable=%d",
+			label, cell.Concurrency, arm.Arm, d.Misaddressed, d.AddressChecked, d.AddressUnverifiable)
 		l := arm.Latency
 		t.Logf("%-6s N=%-3d %-8s latency n=%-5d p50=%s p95=%s p99=%s min=%s max=%s negative=%d unmatched=%d readerlag_p50=%s",
 			label, cell.Concurrency, arm.Arm, l.Samples,
@@ -446,23 +474,3 @@ func resolveSubmodelID(cfg Config, api *matrix.BasyxAPI) (string, error) {
 	return id, nil
 }
 
-// ensureProbeElement makes sure the probe Property exists and is writable.
-//
-// A dedicated element with an integer valueType, created by the harness rather
-// than picked from the dataset: every session writes the same element on
-// purpose, and the encoded probe values must be lexically valid for its type.
-func ensureProbeElement(api *matrix.BasyxAPI, cfg Config) error {
-	if _, err := api.GetElement(cfg.SubmodelID, cfg.ElementPath); err == nil {
-		return api.PatchElementValue(cfg.SubmodelID, "0", cfg.ElementPath)
-	}
-	element := map[string]any{
-		"modelType": "Property",
-		"idShort":   cfg.ElementPath,
-		"valueType": "xs:long",
-		"value":     "0",
-	}
-	if err := api.CreateElement(cfg.SubmodelID, element); err != nil {
-		return fmt.Errorf("create probe element %s: %w", cfg.ElementPath, err)
-	}
-	return api.PatchElementValue(cfg.SubmodelID, "0", cfg.ElementPath)
-}

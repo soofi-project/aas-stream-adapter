@@ -161,6 +161,9 @@ func (t *Truth) consume(ctx context.Context) {
 			// probeValueFromDocument normalises. Decoding straight into a map
 			// would only push the same problem one level down.
 			FullDocument bson.D `bson:"fullDocument"`
+			// OperationType tells a delete from a lost post-image: a delete has
+			// no post-image by definition, while every other event should.
+			OperationType string `bson:"operationType"`
 			// WallTime is the server's own instant for the oplog entry
 			// (MongoDB 6.0+). It is a foreign clock — see TruthEntry — and is
 			// carried only to bound how far At lags the commit.
@@ -171,13 +174,20 @@ func (t *Truth) consume(ctx context.Context) {
 			return
 		}
 		if ev.FullDocument == nil {
-			// A delete, or a commit whose post-image the server could not
-			// supply. Either would break the one-entry-per-commit contract, so
-			// it is recorded as a failure rather than skipped.
-			t.fail(errors.New("ordering: change event carried no post-image — is changeStreamPreAndPostImages still enabled?"))
-			return
+			// A delete has no post-image by definition, and the delete
+			// workload's terminal submodel delete is the one such event this
+			// harness legitimately produces — it is not a probe-value commit,
+			// since every committed value has already been recorded. So it is
+			// skipped. Any other nil post-image — a commit whose image the
+			// server could not supply — would break the one-entry-per-commit
+			// contract and is recorded as a failure rather than skipped.
+			if ev.OperationType != "delete" {
+				t.fail(errors.New("ordering: change event carried no post-image — is changeStreamPreAndPostImages still enabled?"))
+				return
+			}
+			continue
 		}
-		value, ok, err := probeValueFromDocument(ev.FullDocument, t.elementPath)
+		probe, ok, err := probeFromDocument(ev.FullDocument, t.elementPath)
 		if err != nil {
 			t.fail(err)
 			return
@@ -186,7 +196,12 @@ func (t *Truth) consume(ctx context.Context) {
 			continue
 		}
 		t.mu.Lock()
-		t.entries = append(t.entries, TruthEntry{Value: value, At: at, DBTime: ev.WallTime})
+		t.entries = append(t.entries, TruthEntry{
+			Value:  probe.Value,
+			At:     at,
+			DBTime: ev.WallTime,
+			Path:   probe.Path,
+		})
 		t.mu.Unlock()
 	}
 	if err := t.stream.Err(); err != nil && ctx.Err() == nil {
@@ -234,14 +249,21 @@ func (t *Truth) Close(ctx context.Context) error {
 	return t.client.Disconnect(ctx)
 }
 
-// probeValueFromDocument reads the probe element's value out of a submodel
-// post-image. The stored shape is Spring Data's Java class image rather than
-// AAS JSON, but the element list and the idShort/value fields are the same, so
-// the IDTA payload reader applies once the BSON types are normalised.
-func probeValueFromDocument(doc any, elementPath string) (int64, bool, error) {
+// probeFromDocument reads the probe element's value, and the path it sat under,
+// out of a submodel post-image. The stored shape is Spring Data's Java class
+// image rather than AAS JSON, but the element list and the idShort/value fields
+// are the same, so the IDTA payload reader applies once the BSON types are
+// normalised.
+//
+// The path comes for free and is the reason this returns a Probe: the
+// post-image is the document as that commit left it, so where the element sat
+// *in it* is where it sat at that commit. Nothing is queried back, which is
+// what makes it usable as the yardstick for addressing — a re-read would answer
+// with the structure of now.
+func probeFromDocument(doc any, elementPath string) (Probe, bool, error) {
 	normalised, _ := normalizeBSON(doc).(map[string]any)
 	if normalised == nil {
-		return 0, false, fmt.Errorf("ordering: post-image is %T, not a document", doc)
+		return Probe{}, false, fmt.Errorf("ordering: post-image is %T, not a document", doc)
 	}
 	return extractIDTA(map[string]any{"payload": normalised}, elementPath)
 }

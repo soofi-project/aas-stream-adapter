@@ -87,6 +87,30 @@ const (
 	PreImagesOff PreImages = "off"
 )
 
+// IdentityIndex selects whether the PostgreSQL submodel source keeps its
+// identity index (IDENTITY_INDEX). Same shape as PreImages, and for the same
+// reason: both name a capture mechanism the source needs in order to describe a
+// change the way it was at commit time, and both can be turned off to measure
+// what happens without it.
+type IdentityIndex string
+
+const (
+	// IdentityIndexOn (default): maintain the index, so an element's owner and
+	// idShort path are resolved as of the commit being decoded.
+	IdentityIndexOn IdentityIndex = "on"
+	// IdentityIndexOff: do not open the index, degrading every identity lookup
+	// to the live query against the current database state. That query answers
+	// as of *now*, not as of the commit, so a change that was committed before
+	// a rename is published under the name the element carries by the time the
+	// backlog reaches it, and a change to an element that has since been
+	// deleted resolves to nothing and is dropped.
+	//
+	// This is a measurement mode, not an operating mode. It exists so the
+	// write-path evaluation can show that the index is what keeps events
+	// correctly addressed, by running the same workload with and without it.
+	IdentityIndexOff IdentityIndex = "off"
+)
+
 // DefaultIdentityIndexDir is where the PostgreSQL submodel source keeps its
 // identity index when IDENTITY_INDEX_DIR is unset. Relative on purpose: a local
 // run writes beside the binary, while the container image sets the variable to
@@ -152,6 +176,10 @@ type SourceConfig struct {
 	// in the change event itself, and by the PostgreSQL AAS and
 	// ConceptDescription sources, which have no surrogate keys to resolve.
 	IdentityIndexDir string
+	// IdentityIndex selects whether the PostgreSQL submodel source maintains
+	// that index at all (IDENTITY_INDEX). Defaults to IdentityIndexOn. Ignored
+	// by the same sources that ignore IdentityIndexDir.
+	IdentityIndex IdentityIndex
 }
 
 // SinkConfig configures the message-broker sink.
@@ -190,6 +218,7 @@ func Load() (*Config, error) {
 			PreImages:  PreImages(enumDefault("SOURCE_MONGO_PRE_IMAGES", string(PreImagesOn))),
 
 			IdentityIndexDir: trimmedDefault("IDENTITY_INDEX_DIR", DefaultIdentityIndexDir),
+			IdentityIndex:    IdentityIndex(enumDefault("IDENTITY_INDEX", string(IdentityIndexOn))),
 		},
 		Sink: SinkConfig{
 			Type:  SinkType(enum("SINK_TYPE")),
@@ -249,6 +278,11 @@ func (c *Config) validate() error {
 	case PreImagesOn, PreImagesOff:
 	default:
 		return fmt.Errorf("config: invalid SOURCE_MONGO_PRE_IMAGES %q (want on or off)", c.Source.PreImages)
+	}
+	switch c.Source.IdentityIndex {
+	case IdentityIndexOn, IdentityIndexOff:
+	default:
+		return fmt.Errorf("config: invalid IDENTITY_INDEX %q (want on or off)", c.Source.IdentityIndex)
 	}
 
 	if err := validateSinkType("SINK_TYPE", c.Sink.Type, true); err != nil {

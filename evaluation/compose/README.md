@@ -51,6 +51,7 @@ knob to toggle.
 | `docker-compose.writepath.dataset.yml` | all six, opt-in | Mounts `${WRITEPATH_DATASET_DIR}` as the AASX seed |
 | `docker-compose.ordering.kafka.yml` | ordering run | BaSyx Kafka eventing **and** the adapter, on separate topics |
 | `docker-compose.ordering.mqtt.yml` | ordering run | The same over MQTT |
+| `docker-compose.ordering.postgres-noindex.yml` | ordering run, degraded | `IDENTITY_INDEX=off` — the deliberately broken half of the PostgreSQL pair |
 
 `limits.yml` is shared rather than copied per arm on purpose: limits that
 differed between arms would confound the very quantity being measured.
@@ -452,9 +453,52 @@ evaluation/compose/run-ordering.sh mongo-kafka-c2b '<probe submodel id>'
 ```
 
 Arms: `mongo-kafka-c2a` / `mongo-kafka-c2b` (pre-images off / on),
-`mongo-mqtt-c2b`, `postgres-kafka`. `REPEATS` defaults to 5 and the report
-gives the median with a min–max range; a single run cannot separate a tail
-effect from run-to-run noise.
+`mongo-mqtt-c2b`, `postgres-kafka`, `postgres-kafka-noindex` (identity index
+off). `REPEATS` defaults to 5 and the report gives the median with a min–max
+range; a single run cannot separate a tail effect from run-to-run noise.
+
+### Addressing: workloads, the degraded arms, and what they are for
+
+An event can carry the right value and still deliver it under the wrong idShort
+path. The harness scores that as its own defect class, `Misaddressed`, counted
+against `Checked` and kept apart from `Unverifiable` — the BaSyx MQTT arm puts
+the element's address in the topic rather than the body, so its zero in that
+column means *not measured*, not *none found*.
+
+Reaching the defect needs a workload that touches identity at all. The default
+value sweep writes one element that is never renamed and never removed:
+
+```bash
+ORDERING_WORKLOAD=rename ./run-ordering.sh postgres-kafka '<probe submodel id>'
+ORDERING_WORKLOAD=delete ./run-ordering.sh postgres-kafka '<probe submodel id>'
+```
+
+`rename` writes into a collection and renames the collection under load;
+`delete` writes to a disposable submodel of its own and then deletes it. Both
+keep the run label distinct (`<arm>-<workload>`), because the aggregator groups
+on the label alone and two workloads sharing one label would merge into a
+single distribution.
+
+The degraded arms exist so the harness's *detection power* can be shown rather
+than assumed. Each pair differs in exactly one correctness mechanism:
+
+| Pair | Correct | Degraded |
+|---|---|---|
+| PostgreSQL, identity index | `postgres-kafka` | `postgres-kafka-noindex` |
+| MongoDB, change-stream pre-images | `mongo-kafka-c2b` | `mongo-kafka-c2a` |
+
+Run the same workload against both halves. With the mechanism on,
+`Misaddressed` must be zero; with it off, clearly non-zero. **A harness
+reporting the same numbers for both halves has not gained the sight this is
+about — and a green run alone would look identical.** Neither degraded
+configuration is an operating mode; the adapter logs a warning at startup when
+the identity index is off, so a result file can be traced back to what produced
+it.
+
+The sanity gate defaults to 1000 writes, not 100. At a defect rate around
+0.5 % a 100-write gate misses the defect about 61 % of the time, and it did —
+five consecutive gate runs passed over a live defect. `ORDERING_GATE_OPS` still
+overrides it for bring-up, where the question is only whether anything arrives.
 
 **MQTT figures are not comparable with Kafka ones.** The ordering overlay pins
 MQTT to QoS 0 to match what BaSyx Java publishes at, and QoS 0 returns on

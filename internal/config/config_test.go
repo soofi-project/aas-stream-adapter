@@ -162,6 +162,44 @@ func TestLoad_PreImagesOffAccepted(t *testing.T) {
 	}
 }
 
+// The index is on unless someone turns it off, and turning it off is a
+// measurement mode. Both halves are asserted: a typo in the env name would
+// otherwise leave the switch permanently on and the degraded arm of the
+// evaluation silently measuring the same thing twice.
+func TestLoad_IdentityIndexDefaultsToOn(t *testing.T) {
+	setRequired(t) // no IDENTITY_INDEX
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if cfg.Source.IdentityIndex != config.IdentityIndexOn {
+		t.Errorf("Source.IdentityIndex default = %q, want %q", cfg.Source.IdentityIndex, config.IdentityIndexOn)
+	}
+}
+
+func TestLoad_IdentityIndexOffAccepted(t *testing.T) {
+	setRequired(t)
+	t.Setenv("IDENTITY_INDEX", "  OFF ")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if cfg.Source.IdentityIndex != config.IdentityIndexOff {
+		t.Errorf("Source.IdentityIndex = %q, want %q (case-insensitive)", cfg.Source.IdentityIndex, config.IdentityIndexOff)
+	}
+}
+
+func TestLoad_RejectsUnknownIdentityIndex(t *testing.T) {
+	setRequired(t)
+	t.Setenv("IDENTITY_INDEX", "maybe")
+
+	if _, err := config.Load(); err == nil {
+		t.Fatal("Load() accepted IDENTITY_INDEX=maybe, want an error")
+	}
+}
+
 func TestLoad_CheckpointDefaultsToSink(t *testing.T) {
 	setRequired(t) // SINK_TYPE=nats, no CHECKPOINT_TYPE
 

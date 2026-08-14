@@ -141,6 +141,19 @@ type Config struct {
 	// several instances sharing a directory do not contend for bbolt's
 	// exclusive file lock.
 	IndexDir string
+	// DisableIndex makes New skip opening the identity index, leaving every
+	// identity lookup to the live query against current database state. That
+	// query answers as of now rather than as of the commit being decoded, so
+	// events for changes committed before a rename carry the new path, and
+	// changes to an element the database has since dropped resolve to nothing
+	// and are discarded.
+	//
+	// Same role as the MongoDB source's DisablePreImages, and named after it:
+	// both switch off the capture mechanism that lets the source describe a
+	// change the way it was at commit time, and both exist so the write-path
+	// evaluation can measure what the mechanism is worth by running the same
+	// workload without it. Not an operating mode.
+	DisableIndex bool
 	// WholeEntityEvents makes handleElementChanges emit whole-submodel
 	// SmUpdated events (one per distinct submodel touched by a transaction)
 	// instead of the default element-granular SmeCreated/SmeUpdated/
@@ -222,13 +235,25 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 
 	// After CreateSlot, because the seed decision compares the index against
 	// the slot's restart position and a slot that does not exist yet has none.
-	index, err := openIndex(ctx, streamer, cfg.IndexDir, slotName, logger)
-	if err != nil {
-		// Slot and publication are left standing, exactly as Close leaves them:
-		// the slot is what retains WAL, and dropping it here would discard every
-		// change made while a restart fixes whatever went wrong with the index.
-		streamer.Close()
-		return nil, fmt.Errorf("postgres/submodel: %w", err)
+	var index *identity.Store
+	if cfg.DisableIndex {
+		// Once, at startup, rather than per lookup: the per-lookup miss log is
+		// already there (noteIndexMiss) and would fire on every single event,
+		// which is how a warning stops being read. What matters is that the
+		// process is running degraded at all.
+		logger.Warn("identity index disabled: element identity is resolved by live query against current state, "+
+			"so events for changes committed before a rename carry the new path and changes to since-deleted "+
+			"elements are dropped — measurement mode, not an operating mode",
+			"slot", slotName)
+	} else {
+		index, err = openIndex(ctx, streamer, cfg.IndexDir, slotName, logger)
+		if err != nil {
+			// Slot and publication are left standing, exactly as Close leaves them:
+			// the slot is what retains WAL, and dropping it here would discard every
+			// change made while a restart fixes whatever went wrong with the index.
+			streamer.Close()
+			return nil, fmt.Errorf("postgres/submodel: %w", err)
+		}
 	}
 
 	a := &Adapter{

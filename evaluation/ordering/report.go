@@ -26,7 +26,8 @@ const (
 // gate's criterion: without concurrency there is no race to lose, so any
 // non-zero counter at one session means the harness is measuring itself.
 func (d Defects) Clean() bool {
-	return d.InvertedPairs == 0 && d.Lost == 0 && d.Stale == 0 && d.Unexpected == 0
+	return d.InvertedPairs == 0 && d.Lost == 0 && d.Stale == 0 && d.Unexpected == 0 &&
+		d.Misaddressed == 0
 }
 
 // ArmResult is one publisher's verdict for one cell.
@@ -75,9 +76,17 @@ type Result struct {
 	// Backend is the database the ground truth was read from, and with it how
 	// many arms the run had. Empty in files written before it was recorded,
 	// which were all MongoDB.
-	Backend     Backend `json:"backend,omitempty"`
-	SubmodelID  string  `json:"submodel_id"`
-	ElementPath string  `json:"element_path"`
+	Backend Backend `json:"backend,omitempty"`
+	// Workload names what drove the cells. Empty in files written before there
+	// was more than one, which were all the value sweep.
+	//
+	// It is on the run rather than on the cell because one run drives one
+	// workload: separating two workloads in the aggregated report is done by
+	// giving them distinct run labels, so this field documents the file rather
+	// than keying anything.
+	Workload    string `json:"workload,omitempty"`
+	SubmodelID  string `json:"submodel_id"`
+	ElementPath string `json:"element_path"`
 	// Gate is the single-session run that must show no defect at all before
 	// any sweep number is worth reading.
 	Gate  CellResult   `json:"gate"`
@@ -194,14 +203,22 @@ func RenderReport(results []Result) string {
 	sb.WriteString("to compare against, which is the same reason the write-path evaluation has no C1 ")
 	sb.WriteString("there. Such a run measures the adapter against the ground truth alone.\n\n")
 
-	sb.WriteString("Three defect classes, not one. The re-read means a value that lost the race is ")
+	sb.WriteString("Several defect classes, not one. The re-read means a value that lost the race is ")
 	sb.WriteString("never published while the winner's is published twice, so the damage is loss and ")
-	sb.WriteString("duplication as well as reordering.\n\n")
+	sb.WriteString("duplication as well as reordering — and an event can also arrive intact but at ")
+	sb.WriteString("the wrong address.\n\n")
 	sb.WriteString("| Defect | Definition |\n|---|---|\n")
 	sb.WriteString("| Inversion | broker order contradicts commit order, over pairs present in both |\n")
 	sb.WriteString("| Lost | a committed value that no event ever carried |\n")
 	sb.WriteString("| Stale | a value published more often than it was committed |\n")
+	sb.WriteString("| Misaddressed | an event delivering a committed value under a different idShort path than the one that commit wrote to |\n")
 	sb.WriteString("| Unexpected | an event carrying a value that was never committed — a leaking measurement, not a publisher defect |\n\n")
+
+	sb.WriteString("`Misaddressed` is counted against `Checked`, and `Unverifiable` is neither. ")
+	sb.WriteString("An arm whose payload format carries no address — BaSyx over MQTT publishes the ")
+	sb.WriteString("bare element and puts the address in the topic — has every matched event counted ")
+	sb.WriteString("as unverifiable, and its zero in the `Misaddr.` column means *not measured*, not ")
+	sb.WriteString("*none found*.\n\n")
 
 	sb.WriteString("Where a cell shows fewer **events** than **commits** on an MQTT run, part of the ")
 	sb.WriteString("gap is transport, not publisher: BaSyx' MQTT feature publishes at QoS 0, so the ")
@@ -316,14 +333,15 @@ func renderCells(cells []CellResult) string {
 
 func defectTable(cells []CellResult) string {
 	var sb strings.Builder
-	sb.WriteString("| N | Arm | Topic | Commits | Events | Inversion rate | Inverted/comparable | Lost | Stale | Unexpected |\n")
-	sb.WriteString("|---:|---|---|---:|---:|---:|---:|---:|---:|---:|\n")
+	sb.WriteString("| N | Arm | Topic | Commits | Events | Inversion rate | Inverted/comparable | Lost | Stale | Misaddr./checked | Unverif. | Unexpected |\n")
+	sb.WriteString("|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
 	for _, c := range cells {
 		for _, arm := range c.Arms {
 			d := arm.Defects
-			fmt.Fprintf(&sb, "| %d | %s | `%s` | %d | %d | %.4f%% | %d/%d | %d | %d | %d |\n",
+			fmt.Fprintf(&sb, "| %d | %s | `%s` | %d | %d | %.4f%% | %d/%d | %d | %d | %d/%d | %d | %d |\n",
 				c.Concurrency, arm.Arm, arm.Topic, c.TruthEvents, d.ObservedEvents,
-				d.InversionRate*100, d.InvertedPairs, d.ComparablePairs, d.Lost, d.Stale, d.Unexpected)
+				d.InversionRate*100, d.InvertedPairs, d.ComparablePairs, d.Lost, d.Stale,
+				d.Misaddressed, d.AddressChecked, d.AddressUnverifiable, d.Unexpected)
 		}
 	}
 	sb.WriteString("\n")

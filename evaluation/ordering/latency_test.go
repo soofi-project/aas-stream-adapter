@@ -43,7 +43,7 @@ func TestMeasureLatencyJoinsByValue(t *testing.T) {
 		msgAt(path, 1, 40*time.Millisecond),
 	}
 
-	lat, err := MeasureLatency(truth, SchemaIDTA, path, messages)
+	lat, _, err := MeasureLatency(truth, SchemaIDTA, path, messages)
 	if err != nil {
 		t.Fatalf("MeasureLatency: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestMeasureLatencyDropsRatherThanMispairs(t *testing.T) {
 		msgAt(path, 99, 140*time.Millisecond), // foreign: never committed here
 	}
 
-	lat, err := MeasureLatency(truth, SchemaIDTA, path, messages)
+	lat, _, err := MeasureLatency(truth, SchemaIDTA, path, messages)
 	if err != nil {
 		t.Fatalf("MeasureLatency: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestMeasureLatencyKeepsNegativeSamples(t *testing.T) {
 	truth := []TruthEntry{truthAt(1, 50*time.Millisecond)}
 	messages := []RecordedMessage{msgAt(path, 1, 30*time.Millisecond)}
 
-	lat, err := MeasureLatency(truth, SchemaIDTA, path, messages)
+	lat, _, err := MeasureLatency(truth, SchemaIDTA, path, messages)
 	if err != nil {
 		t.Fatalf("MeasureLatency: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestMeasureLatencySkipsEventsAboutOtherElements(t *testing.T) {
 		msgAt(path, 1, 20*time.Millisecond),
 	}
 
-	lat, err := MeasureLatency(truth, SchemaIDTA, path, messages)
+	lat, _, err := MeasureLatency(truth, SchemaIDTA, path, messages)
 	if err != nil {
 		t.Fatalf("MeasureLatency: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestMeasureLatencyRejectsUnreadableEvents(t *testing.T) {
 	truth := []TruthEntry{truthAt(1, 0)}
 	messages := []RecordedMessage{{Data: []byte("not json"), At: base}}
 
-	if _, err := MeasureLatency(truth, SchemaIDTA, path, messages); err == nil {
+	if _, _, err := MeasureLatency(truth, SchemaIDTA, path, messages); err == nil {
 		t.Fatal("MeasureLatency accepted an unparseable event; want an error")
 	}
 }

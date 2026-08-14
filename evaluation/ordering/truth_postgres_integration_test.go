@@ -138,6 +138,120 @@ func TestPostgresTruthRecordsCommitSequence(t *testing.T) {
 	t.Logf("concurrent phase: all %d commits recorded exactly once at 10 sessions", len(conc.Issued))
 }
 
+// TestPostgresTruthDatesPathsByTheirOwnCommit is the yardstick's second
+// self-test, and it is needed for the same reason as the first: the address
+// comparison is only worth anything if the left-hand side of it — the path a
+// commit wrote under — is itself correct. A ground truth that dated every
+// commit with the path the element ends up with would report the arms as clean
+// however wrong they were, and one that dated them all with the starting path
+// would report a wall of defects that is its own.
+//
+// The workload writes into a collection and renames it under load, so the
+// commit sequence genuinely spans two paths. What is asserted is that both
+// appear, that the leaf never moves, and that no commit is lost across the
+// rename — on BaSyx Go the rename is a DELETE + INSERT that re-creates the
+// probe under a new surrogate key, which is the case a reader pinned to one
+// element id would go blind on.
+//
+// Bring the stack up per ../compose/docker-compose.ordering.postgres.yml, then:
+//
+//	cd evaluation && \
+//	  ORDERING_BASYX_URL=http://localhost:8081 \
+//	  ORDERING_PG_QUERY_URI='postgres://…?sslmode=disable' \
+//	  ORDERING_PG_REPL_URI='postgres://…?sslmode=disable&replication=database' \
+//	  go test ./ordering/ -tags=integration \
+//	    -run TestPostgresTruthDatesPathsByTheirOwnCommit -v -timeout 0
+func TestPostgresTruthDatesPathsByTheirOwnCommit(t *testing.T) {
+	queryURI := os.Getenv("ORDERING_PG_QUERY_URI")
+	replURI := os.Getenv("ORDERING_PG_REPL_URI")
+	if queryURI == "" || replURI == "" {
+		t.Skip("ORDERING_PG_QUERY_URI / ORDERING_PG_REPL_URI unset — set both to run against a live PostgreSQL stack")
+	}
+
+	cfg, err := LoadConfig(os.Getenv)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	ctx := context.Background()
+
+	api := matrix.NewBasyxAPI(cfg.BasyxURL)
+	submodelID, err := resolveSubmodelID(cfg, api)
+	if err != nil {
+		t.Fatalf("resolve probe submodel: %v", err)
+	}
+	cfg.SubmodelID = submodelID
+
+	workload := NewRenameWorkload(api, cfg.SubmodelID)
+	if err := workload.Prepare(api, &cfg); err != nil {
+		t.Fatalf("prepare rename workload: %v", err)
+	}
+	pathBefore := workload.ElementPath()
+	t.Logf("probe element: %s / %s", cfg.SubmodelID, pathBefore)
+
+	truth, err := NewPostgresTruth(ctx, PostgresTruthConfig{
+		ReplURI:     replURI,
+		QueryURI:    queryURI,
+		SubmodelID:  cfg.SubmodelID,
+		ElementPath: pathBefore,
+		SlotName:    DefaultTruthSlotName + "_rename",
+		Publication: DefaultTruthPublication + "_rename",
+	})
+	if err != nil {
+		t.Fatalf("connect ground truth: %v", err)
+	}
+	defer func() {
+		if cerr := truth.Close(context.Background()); cerr != nil {
+			t.Logf("close ground truth: %v", cerr)
+		}
+	}()
+	if err := truth.Start(ctx); err != nil {
+		t.Fatalf("start ground truth: %v", err)
+	}
+
+	consumed := 0
+	phase, err := workload.Run(4, 200)
+	if err != nil {
+		t.Fatalf("rename write phase: %v", err)
+	}
+	pathAfter := workload.ElementPath()
+	if pathAfter == pathBefore {
+		t.Fatalf("the workload reports the same path before and after the rename (%q) — nothing was renamed",
+			pathBefore)
+	}
+	settle(t, truth, cfg, &consumed, len(phase.Issued))
+	if err := truth.Err(); err != nil {
+		t.Fatalf("ground truth failed: %v", err)
+	}
+
+	entries := truth.Entries()[consumed-len(phase.Issued):]
+	if len(entries) != len(phase.Issued) {
+		t.Fatalf("wrote %d values across a rename, the slot recorded %d — a reader pinned to one "+
+			"element id goes blind when the PUT replace re-creates the probe", len(phase.Issued), len(entries))
+	}
+
+	var before, after, other int
+	for _, e := range entries {
+		switch e.Path {
+		case pathBefore:
+			before++
+		case pathAfter:
+			after++
+		default:
+			other++
+			if other == 1 {
+				t.Errorf("a commit was dated with path %q, which is neither the pre-rename %q nor the "+
+					"post-rename %q", e.Path, pathBefore, pathAfter)
+			}
+		}
+	}
+	if before == 0 || after == 0 {
+		t.Fatalf("recorded %d commits under %q and %d under %q — the yardstick collapsed the rename "+
+			"onto one path and could not detect an arm doing the same",
+			before, pathBefore, after, pathAfter)
+	}
+	t.Logf("rename phase: %d commits under %q, %d under %q", before, pathBefore, after, pathAfter)
+}
+
 // settle waits until the slot has caught up with the writes just issued. A WAL
 // reader lags its writer by design, so reading the sequence immediately after
 // the load would report a shortfall that is latency, not loss.

@@ -30,16 +30,16 @@ func TestProbeValueFromDocument_ReadsADriverDecodedPostImage(t *testing.T) {
 		t.Fatalf("unmarshal: %v", err)
 	}
 
-	got, ok, err := probeValueFromDocument(doc, "OrderingProbe")
+	got, ok, err := probeFromDocument(doc, "OrderingProbe")
 
 	if err != nil {
-		t.Fatalf("probeValueFromDocument: %v", err)
+		t.Fatalf("probeFromDocument: %v", err)
 	}
 	if !ok {
 		t.Fatal("probe element not found in a driver-decoded post-image")
 	}
-	if got != 3000012 {
-		t.Errorf("value = %d, want 3000012", got)
+	if got.Value != 3000012 {
+		t.Errorf("value = %d, want 3000012", got.Value)
 	}
 }
 
@@ -59,26 +59,26 @@ var mongoSubmodelDoc = map[string]any{
 }
 
 func TestProbeValueFromDocument_ReadsThePostImageValue(t *testing.T) {
-	got, ok, err := probeValueFromDocument(mongoSubmodelDoc, "OrderingProbe")
+	got, ok, err := probeFromDocument(mongoSubmodelDoc, "OrderingProbe")
 
 	if err != nil {
-		t.Fatalf("probeValueFromDocument: %v", err)
+		t.Fatalf("probeFromDocument: %v", err)
 	}
 	if !ok {
 		t.Fatal("probe element not found in the post-image")
 	}
-	if got != 3000012 {
-		t.Errorf("value = %d, want 3000012", got)
+	if got.Value != 3000012 {
+		t.Errorf("value = %d, want 3000012", got.Value)
 	}
 }
 
 func TestProbeValueFromDocument_MissingProbeElementIsSkipped(t *testing.T) {
 	doc := map[string]any{"_id": "urn:submodel:probe", "submodelElements": []any{}}
 
-	_, ok, err := probeValueFromDocument(doc, "OrderingProbe")
+	_, ok, err := probeFromDocument(doc, "OrderingProbe")
 
 	if err != nil {
-		t.Fatalf("probeValueFromDocument: %v", err)
+		t.Fatalf("probeFromDocument: %v", err)
 	}
 	if ok {
 		t.Error("a document without the probe element yielded a value")
@@ -90,7 +90,7 @@ func TestProbeValueFromDocument_NonIntegerValueIsAnError(t *testing.T) {
 		map[string]any{"idShort": "OrderingProbe", "value": "55.0"},
 	}}
 
-	if _, _, err := probeValueFromDocument(doc, "OrderingProbe"); err == nil {
+	if _, _, err := probeFromDocument(doc, "OrderingProbe"); err == nil {
 		t.Fatal("expected an error for a non-integer probe value")
 	}
 }

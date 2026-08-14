@@ -1,0 +1,48 @@
+# Ordering evaluation — PostgreSQL with the identity index switched OFF.
+#
+# The degraded half of a pair. It is not a configuration anyone should deploy;
+# it exists so the same workload can be run twice and the difference reported.
+#
+# Without the index the source resolves an element's owning submodel and its
+# idShort path by querying the database at the moment it processes the event.
+# That query answers as of *now*. For any commit still in the backlog when a
+# rename or a delete lands, now is a different database than the one the commit
+# was made against, so:
+#
+#   * a change committed before a rename is published under the name the element
+#     carries by the time the source gets to it — right value, wrong address;
+#   * a change to an element the cascade of a submodel delete has removed
+#     resolves to nothing and the event is dropped outright.
+#
+# Both are invisible to a measurement that only compares values, which is why
+# this overlay and the address comparison arrived together. Run this arm against
+# the same workload as the indexed one; a harness that reports the same numbers
+# for both has not measured anything.
+#
+# The MongoDB counterpart of this pair needs no new overlay: pre-images off is
+# already an arm (docker-compose.writepath.mongo-c2a.yml), and the same
+# degradation shows there because the source falls back to a fetch-time
+# UpdateLookup.
+#
+# Layer on top of the ordinary PostgreSQL ordering stack, last (first file
+# first — Compose resolves relative bind mounts and build contexts against it):
+#
+#   -f deploy/compose/docker-compose.yml
+#   -f evaluation/compose/docker-compose.writepath.limits.yml
+#   -f evaluation/compose/docker-compose.writepath.postgres-c2.yml
+#   -f evaluation/compose/docker-compose.ordering.postgres.yml
+#   -f evaluation/compose/docker-compose.ordering.postgres-noindex.yml
+#
+# Bring-up goes through run-ordering.sh (arm `postgres-kafka-noindex`), never
+# raw `docker compose` — the wrapper owns the image-version SHA, the file list,
+# the profiles and the order the adapter is started in.
+
+name: aas-stream-adapter
+
+services:
+
+  adapter-submodel:
+    environment:
+      # The adapter logs one warning at startup when this is off, so a result
+      # file can always be traced back to the configuration that produced it.
+      IDENTITY_INDEX: "off"

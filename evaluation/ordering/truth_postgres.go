@@ -48,11 +48,16 @@ type PostgresTruth struct {
 	slotName    string
 	publication string
 
-	// elementID is the submodel_element.id of the probe Property, which is also
-	// the primary key of its property_element detail row. A value-only PATCH
-	// writes that row and nothing else, so the id is the whole filter this
-	// reader needs.
-	elementID int64
+	// submodelSurrogate is the probe submodel's `submodel.id`. The WAL speaks in
+	// surrogate keys, so an element row can only be attributed to the probe
+	// submodel by this number.
+	submodelSurrogate int64
+
+	// probeLeaf is the trailing idShort of the configured element path. It, not
+	// the whole path, is what identifies the probe across the run: renaming the
+	// containing collection moves the path without the element ceasing to be
+	// the probe.
+	probeLeaf string
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -62,6 +67,21 @@ type PostgresTruth struct {
 	// stream goroutine alone — written and read only in handle — so it needs no
 	// lock, unlike entries below.
 	txCommitTime time.Time
+
+	// paths maps submodel_element.id onto the idshort_path that element carries
+	// *at the point in the log currently being decoded*. Seeded from a scan
+	// before streaming starts and advanced by the submodel_element records as
+	// they arrive, so a property_element update is dated by the paths that were
+	// in force when it committed and not by the ones a later rename installed.
+	//
+	// This is the same invariant the adapter's identity index maintains, and it
+	// is rebuilt here rather than imported on purpose: a yardstick that borrows
+	// the mechanism under test cannot detect that mechanism failing. The two
+	// implementations agreeing is the measurement; the two implementations
+	// being one is a tautology.
+	//
+	// Owned by the stream goroutine alone, like txCommitTime.
+	paths map[int64]string
 
 	mu      sync.Mutex
 	entries []TruthEntry
@@ -88,12 +108,23 @@ const (
 	DefaultTruthSlotName    = "ordering_truth_slot"
 	DefaultTruthPublication = "ordering_truth_pub"
 
-	// truthTable is the only table this reader decodes. A Property $value PATCH
-	// touches exactly this one — BaSyx Go issues
+	// truthValueTable carries the probe's value. A Property $value PATCH touches
+	// exactly this one — BaSyx Go issues
 	// `UPDATE property_element SET value_text = …, … WHERE id = $1` and neither
 	// writes submodel_element nor touches submodel at all.
-	truthTable = "property_element"
+	truthValueTable = "property_element"
+
+	// truthIdentityTable carries the probe's address. It is decoded for the
+	// same reason the value table is: the path an element had at a commit is
+	// only knowable from the log, because by the time a run is scored the
+	// database holds whatever the last rename left. A reader that queried it
+	// back would answer every commit with the final path and could never
+	// report a misaddressing.
+	truthIdentityTable = "submodel_element"
 )
+
+// truthTables is the reader's publication set.
+var truthTables = []string{truthValueTable, truthIdentityTable}
 
 // NewPostgresTruth resolves the probe element, prepares the publication and
 // creates the replication slot. It does not start streaming — see Start.
@@ -105,7 +136,7 @@ func NewPostgresTruth(ctx context.Context, cfg PostgresTruthConfig) (*PostgresTr
 		cfg.Publication = DefaultTruthPublication
 	}
 
-	elementID, err := resolveProbeElementID(ctx, cfg)
+	submodelSurrogate, paths, err := resolveProbeElements(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -133,41 +164,78 @@ func NewPostgresTruth(ctx context.Context, cfg PostgresTruthConfig) (*PostgresTr
 	}
 
 	return &PostgresTruth{
-		replConn:    replConn,
-		queryURI:    cfg.QueryURI,
-		slotName:    cfg.SlotName,
-		publication: cfg.Publication,
-		elementID:   elementID,
-		done:        make(chan struct{}),
+		replConn:          replConn,
+		queryURI:          cfg.QueryURI,
+		slotName:          cfg.SlotName,
+		publication:       cfg.Publication,
+		submodelSurrogate: submodelSurrogate,
+		probeLeaf:         lastPathSegment(cfg.ElementPath),
+		paths:             paths,
+		done:              make(chan struct{}),
 	}, nil
 }
 
-// resolveProbeElementID maps the submodel identifier and idShort path onto the
-// surrogate key the WAL speaks in. The WAL carries no business identifiers on
-// the detail table, so this translation has to happen once, up front, while the
-// element is known to exist.
-func resolveProbeElementID(ctx context.Context, cfg PostgresTruthConfig) (int64, error) {
+// resolveProbeElements seeds the identity map: the probe submodel's surrogate
+// key, and every one of its elements' current idShort path. The WAL carries no
+// business identifiers on the detail tables, so this translation has to happen
+// once, up front, while the elements are known to exist.
+//
+// Every element of the submodel, not only the probe: BaSyx Go implements a PUT
+// replace as DELETE + INSERT inside one transaction, so the rename workload
+// destroys the probe's row and creates a new one under a new surrogate key. A
+// reader pinned to the id it resolved here would go blind at the first rename
+// and report an empty tail instead of the paths it was built to check. The map
+// is therefore keyed by whatever the log says exists, and the probe is
+// recognised by its trailing idShort.
+//
+// The configured path is still required to resolve: a run pointed at an element
+// that is not there must fail at startup rather than produce an empty yardstick
+// that looks like a broker delivering nothing.
+func resolveProbeElements(ctx context.Context, cfg PostgresTruthConfig) (int64, map[int64]string, error) {
 	conn, err := pgx.Connect(ctx, cfg.QueryURI)
 	if err != nil {
-		return 0, fmt.Errorf("ordering: postgres query connect: %w", err)
+		return 0, nil, fmt.Errorf("ordering: postgres query connect: %w", err)
 	}
 	defer func() { _ = conn.Close(ctx) }()
 
-	var id int64
-	err = conn.QueryRow(ctx, `
-		SELECT se.id
-		FROM submodel_element se
-		WHERE se.submodel_id = (SELECT id FROM submodel WHERE submodel_identifier = $1)
-		  AND se.idshort_path = $2
-	`, cfg.SubmodelID, cfg.ElementPath).Scan(&id)
+	var submodelSurrogate int64
+	err = conn.QueryRow(ctx,
+		`SELECT id FROM submodel WHERE submodel_identifier = $1`, cfg.SubmodelID).Scan(&submodelSurrogate)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, fmt.Errorf("ordering: probe element %s/%s not found in submodel_element",
-			cfg.SubmodelID, cfg.ElementPath)
+		return 0, nil, fmt.Errorf("ordering: probe submodel %s not found", cfg.SubmodelID)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("ordering: resolve probe element: %w", err)
+		return 0, nil, fmt.Errorf("ordering: resolve probe submodel: %w", err)
 	}
-	return id, nil
+
+	rows, err := conn.Query(ctx,
+		`SELECT id, idshort_path FROM submodel_element WHERE submodel_id = $1`, submodelSurrogate)
+	if err != nil {
+		return 0, nil, fmt.Errorf("ordering: resolve probe elements: %w", err)
+	}
+	defer rows.Close()
+
+	paths := make(map[int64]string)
+	found := false
+	for rows.Next() {
+		var id int64
+		var path string
+		if err := rows.Scan(&id, &path); err != nil {
+			return 0, nil, fmt.Errorf("ordering: resolve probe elements: %w", err)
+		}
+		paths[id] = path
+		if path == cfg.ElementPath {
+			found = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, nil, fmt.Errorf("ordering: resolve probe elements: %w", err)
+	}
+	if !found {
+		return 0, nil, fmt.Errorf("ordering: probe element %s/%s not found in submodel_element",
+			cfg.SubmodelID, cfg.ElementPath)
+	}
+	return submodelSurrogate, paths, nil
 }
 
 // ensureTruthPublication creates the reader's publication if it is absent and
@@ -185,13 +253,18 @@ func ensureTruthPublication(ctx context.Context, cfg PostgresTruthConfig) error 
 		cfg.Publication).Scan(&exists); err != nil {
 		return fmt.Errorf("ordering: check publication: %w", err)
 	}
-	stmt := fmt.Sprintf("CREATE PUBLICATION %s FOR TABLE %s", cfg.Publication, truthTable)
+	tables := strings.Join(truthTables, ", ")
+	stmt := fmt.Sprintf("CREATE PUBLICATION %s FOR TABLE %s", cfg.Publication, tables)
 	if exists {
 		// Reconcile rather than assume: an older run may have pinned a
 		// different table set, and a publication that does not include
 		// property_element yields a reader that connects cleanly and sees
-		// nothing.
-		stmt = fmt.Sprintf("ALTER PUBLICATION %s SET TABLE %s", cfg.Publication, truthTable)
+		// nothing. Since the identity table was added, an unreconciled
+		// publication left by an older build would be worse than that — it
+		// would deliver values with no renames to date them by, so every
+		// post-rename commit would be attributed to the pre-rename path and the
+		// yardstick itself would report the defect it exists to detect.
+		stmt = fmt.Sprintf("ALTER PUBLICATION %s SET TABLE %s", cfg.Publication, tables)
 	}
 	if _, err := conn.Exec(ctx, stmt); err != nil {
 		return fmt.Errorf("ordering: prepare publication %q: %w", cfg.Publication, err)
@@ -317,28 +390,95 @@ func (t *PostgresTruth) handle(msg pglogrepl.Message, at time.Time, relations ma
 		}
 		columns[m.RelationID] = names
 
+	case *pglogrepl.InsertMessage:
+		// Only the identity table. A property_element INSERT is deliberately
+		// ignored: BaSyx Go's PUT replace re-creates the element rows carrying
+		// whatever value they already held, so recording it would inject a
+		// second entry for a value the log has already reported — a duplicate in
+		// a sequence whose entries are required to be unique, which would
+		// corrupt the ordering analysis rather than enrich it. Values only ever
+		// enter this sequence through the UPDATE the writer's PATCH produces.
+		if relations[m.RelationID] != truthIdentityTable || m.Tuple == nil {
+			return
+		}
+		t.noteElementPath(tupleColumns(columns[m.RelationID], m.Tuple))
+
+	case *pglogrepl.DeleteMessage:
+		if relations[m.RelationID] != truthIdentityTable || m.OldTuple == nil {
+			return
+		}
+		// The old tuple carries the primary key under every replica identity
+		// worth having, and the key is all a removal needs. Elements leave the
+		// map both through a rename's DELETE half and through the cascade of a
+		// submodel delete.
+		row := tupleColumns(columns[m.RelationID], m.OldTuple)
+		if id, err := strconv.ParseInt(strings.TrimSpace(row["id"]), 10, 64); err == nil {
+			delete(t.paths, id)
+		}
+
 	case *pglogrepl.UpdateMessage:
-		if relations[m.RelationID] != truthTable || m.NewTuple == nil {
+		if m.NewTuple == nil {
 			return
 		}
 		row := tupleColumns(columns[m.RelationID], m.NewTuple)
-		if row["id"] != strconv.FormatInt(t.elementID, 10) {
-			return
+		switch relations[m.RelationID] {
+		case truthIdentityTable:
+			// A rename. Applied here, in log order, so a value update decoded
+			// after it is dated by the new path and one decoded before it by the
+			// old — which is the whole point of maintaining this from the log
+			// rather than querying it.
+			t.noteElementPath(row)
+		case truthValueTable:
+			t.noteProbeValue(row, at)
 		}
-		// The probe writes an integer; whether BaSyx Go lands it in value_text
-		// or value_num depends on the declared valueType, so accept either
-		// rather than assume one.
-		for _, col := range []string{"value_num", "value_text"} {
-			raw := strings.TrimSpace(row[col])
-			if raw == "" {
-				continue
-			}
-			if v, err := strconv.ParseInt(raw, 10, 64); err == nil {
-				t.mu.Lock()
-				t.entries = append(t.entries, TruthEntry{Value: v, At: at, DBTime: t.txCommitTime})
-				t.mu.Unlock()
-				return
-			}
+	}
+}
+
+// noteElementPath records an element's idShort path as of the record being
+// decoded. Rows of other submodels are ignored; at evaluation scale the
+// repository holds a great many of them.
+func (t *PostgresTruth) noteElementPath(row map[string]string) {
+	id, err := strconv.ParseInt(strings.TrimSpace(row["id"]), 10, 64)
+	if err != nil {
+		return
+	}
+	if strings.TrimSpace(row["submodel_id"]) != strconv.FormatInt(t.submodelSurrogate, 10) {
+		return
+	}
+	path := strings.TrimSpace(row["idshort_path"])
+	if path == "" {
+		// Unchanged-TOAST or null: the record says nothing about the path, so
+		// the previous answer stands. Overwriting it with the empty string
+		// would blank an address that never changed and read as a defect.
+		return
+	}
+	t.paths[id] = path
+}
+
+// noteProbeValue records one committed probe value together with the path its
+// element held at that commit.
+func (t *PostgresTruth) noteProbeValue(row map[string]string, at time.Time) {
+	id, err := strconv.ParseInt(strings.TrimSpace(row["id"]), 10, 64)
+	if err != nil {
+		return
+	}
+	path, known := t.paths[id]
+	if !known || lastPathSegment(path) != t.probeLeaf {
+		return
+	}
+	// The probe writes an integer; whether BaSyx Go lands it in value_text
+	// or value_num depends on the declared valueType, so accept either
+	// rather than assume one.
+	for _, col := range []string{"value_num", "value_text"} {
+		raw := strings.TrimSpace(row[col])
+		if raw == "" {
+			continue
+		}
+		if v, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			t.mu.Lock()
+			t.entries = append(t.entries, TruthEntry{Value: v, At: at, DBTime: t.txCommitTime, Path: path})
+			t.mu.Unlock()
+			return
 		}
 	}
 }
