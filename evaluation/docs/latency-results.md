@@ -22,7 +22,7 @@ Concretely: **broker arrival minus arrival at a minimal independent reader of th
 
 ### What is not measured
 
-The adapter's internal spans — log read, event built, publish acked — are not decomposed. The adapter carries no metrics, tracing or timing facility, so there is no in-flight timestamp to read. The figure here is end to end.
+The decomposition below is the adapter's own *pipeline* time — what a change costs once its log record is in hand — and it does not include the wait between the commit and the adapter pulling the record from the log. That wait is upstream of the spans (in the database log the source pulls from, which the adapter does not control), so the end-to-end figure above and the sum of the spans can differ by exactly that upstream delay. The spans are also host-clock time *inside the adapter container*; the end-to-end figures are host-clock time in the harness process, so the two are compared by shape, not subtracted.
 
 ## Run constants
 
@@ -33,7 +33,7 @@ The adapter's internal spans — log read, event built, publish acked — are no
 | Container limits | BaSyx 4 CPU / 4 GiB, database 4 CPU / 8 GiB, Kafka 2 CPU / 2 GiB, adapter 2 CPU / 1 GiB |
 | BaSyx Java | 2.0.0-milestone-10 |
 | BaSyx Go | 1.0.0-rc.6 |
-| Adapter commit | MongoDB arms b2e2f69; PostgreSQL arm 439ae9f (numeric lexical form + WAL value overlay; both PostgreSQL-only) |
+| Adapter commit | 55c149f (pipeline span instrumentation: commit-id join via the oplog clusterTime, spans collected from stderr) |
 
 ## mongo-kafka-c2a (mongodb, kafka)
 
@@ -41,10 +41,32 @@ The adapter's internal spans — log read, event built, publish acked — are no
 
 | N | Arm | k | Samples | p50 | p95 | p99 | Negative | Unmatched | Reader lag p50 |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | adapter | 5 | 2500 | 2.3 ms (2.0–3.3) | 3.7 ms (3.4–5.5) | 4.9 ms (4.4–8.1) | 4 | 0 | 4.4 ms (3.8–5.2) |
-| 1 | basyx | 5 | 2500 | 2.1 ms (1.4–2.7) | 3.4 ms (2.5–4.0) | 5.1 ms (3.2–6.5) | 5 | 0 | 4.4 ms (3.8–5.2) |
-| 10 | adapter | 5 | 113 | 9.7 ms (3.8–38.9) | 204.0 ms (26.7–305.8) | 204.0 ms (29.4–305.8) | 2 | 2387 | 12.9 ms (9.2–14.6) |
-| 10 | basyx | 5 | 724 | -7.9 ms (-9.6–-4.8) | -2.2 ms (-2.5–15.3) | 6.8 ms (1.1–31.2) | 676 | 1776 | 12.9 ms (9.2–14.6) |
+| 1 | adapter | 5 | 2500 | 1.9 ms (1.6–2.2) | 3.6 ms (3.0–3.7) | 5.8 ms (4.6–6.2) | 1 | 0 | 3.7 ms (3.6–4.3) |
+| 1 | basyx | 5 | 2500 | 1.2 ms (0.8–2.1) | 2.6 ms (2.1–3.4) | 4.7 ms (4.0–6.2) | 2 | 0 | 3.7 ms (3.6–4.3) |
+| 10 | adapter | 5 | 136 | 7.9 ms (3.7–17.3) | 78.4 ms (21.4–203.0) | 78.4 ms (31.1–203.0) | 5 | 2364 | 8.9 ms (8.3–9.7) |
+| 10 | basyx | 5 | 717 | -5.8 ms (-6.2–-4.9) | -2.2 ms (-2.6–43.7) | 1.7 ms (-1.0–52.4) | 694 | 1783 | 8.9 ms (8.3–9.7) |
+
+Adapter pipeline decomposition for N=1 (5 repeat(s)). Spans joined to commits by the database commit instant.
+
+| Phase | Commits | p50 | Share of pipeline time |
+|---|---:|---:|---:|
+| receive | 2500 | 0.0 ms (0.0–0.0) | 2.2% (2.1–2.3%) |
+| reconstruct | 2500 | 1.1 ms (1.0–1.3) | 57.7% (48.8–59.7%) |
+| handoff | 2500 | 0.0 ms (0.0–0.0) | 0.7% (0.6–0.8%) |
+| publish | 2500 | 0.4 ms (0.4–0.7) | 21.9% (20.7–28.2%) |
+| store | 2500 | 0.3 ms (0.3–0.5) | 17.4% (16.8–20.2%) |
+Matched commits 2500; unmatched 0; orphan spans 0.
+
+Adapter pipeline decomposition for N=10 (5 repeat(s)). Spans joined to commits by the database commit instant.
+
+| Phase | Commits | p50 | Share of pipeline time |
+|---|---:|---:|---:|
+| receive | 2500 | 0.0 ms (0.0–0.0) | 1.3% (1.2–1.4%) |
+| reconstruct | 2500 | 1.1 ms (1.0–1.6) | 53.6% (48.6–56.3%) |
+| handoff | 2500 | 0.0 ms (0.0–0.0) | 4.3% (2.7–6.4%) |
+| publish | 2500 | 0.5 ms (0.4–0.7) | 21.3% (20.8–22.5%) |
+| store | 2500 | 0.4 ms (0.4–0.7) | 19.6% (18.9–21.2%) |
+Matched commits 2500; unmatched 0; orphan spans 0.
 
 ## mongo-kafka-c2b (mongodb, kafka)
 
@@ -52,10 +74,32 @@ The adapter's internal spans — log read, event built, publish acked — are no
 
 | N | Arm | k | Samples | p50 | p95 | p99 | Negative | Unmatched | Reader lag p50 |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | adapter | 5 | 2500 | 1.7 ms (1.5–2.1) | 2.9 ms (2.6–3.5) | 4.1 ms (3.7–5.0) | 1 | 0 | 4.0 ms (3.8–4.7) |
-| 1 | basyx | 5 | 2500 | 1.3 ms (1.0–2.1) | 2.3 ms (1.7–4.0) | 3.7 ms (2.8–5.5) | 3 | 0 | 4.0 ms (3.8–4.7) |
-| 10 | adapter | 5 | 2500 | 103.7 ms (35.9–178.6) | 131.5 ms (93.1–242.8) | 133.7 ms (102.3–260.3) | 0 | 0 | 9.6 ms (9.3–11.9) |
-| 10 | basyx | 5 | 682 | -5.9 ms (-8.0–-4.7) | 0.0 ms (-3.2–29.2) | 28.8 ms (-2.1–36.7) | 651 | 1818 | 9.6 ms (9.3–11.9) |
+| 1 | adapter | 5 | 2500 | 1.8 ms (1.7–2.1) | 3.1 ms (2.8–3.3) | 4.2 ms (3.8–6.1) | 0 | 0 | 3.9 ms (3.9–4.1) |
+| 1 | basyx | 5 | 2500 | 1.3 ms (1.1–1.9) | 2.1 ms (2.0–3.1) | 3.7 ms (3.0–6.0) | 1 | 0 | 3.9 ms (3.9–4.1) |
+| 10 | adapter | 5 | 2500 | 147.9 ms (96.2–201.6) | 206.0 ms (114.3–243.1) | 209.9 ms (116.1–262.1) | 5 | 0 | 9.1 ms (8.9–10.2) |
+| 10 | basyx | 5 | 690 | -6.2 ms (-6.8–-5.2) | -2.6 ms (-3.2–34.8) | -1.3 ms (-2.0–57.4) | 667 | 1810 | 9.1 ms (8.9–10.2) |
+
+Adapter pipeline decomposition for N=1 (5 repeat(s)). Spans joined to commits by the database commit instant.
+
+| Phase | Commits | p50 | Share of pipeline time |
+|---|---:|---:|---:|
+| receive | 2500 | 0.0 ms (0.0–0.0) | 2.3% (2.3–2.4%) |
+| reconstruct | 2500 | 1.0 ms (1.0–1.1) | 57.5% (49.8–58.7%) |
+| handoff | 2500 | 0.0 ms (0.0–0.0) | 0.7% (0.6–0.8%) |
+| publish | 2500 | 0.4 ms (0.4–0.6) | 22.0% (21.5–27.2%) |
+| store | 2500 | 0.3 ms (0.3–0.4) | 17.4% (16.8–20.1%) |
+Matched commits 2500; unmatched 0; orphan spans 0.
+
+Adapter pipeline decomposition for N=10 (5 repeat(s)). Spans joined to commits by the database commit instant.
+
+| Phase | Commits | p50 | Share of pipeline time |
+|---|---:|---:|---:|
+| receive | 2500 | 0.0 ms (0.0–0.0) | 1.3% (1.2–1.4%) |
+| reconstruct | 2500 | 1.1 ms (1.1–1.6) | 53.9% (44.1–55.8%) |
+| handoff | 2500 | 0.0 ms (0.0–0.0) | 3.8% (3.0–9.4%) |
+| publish | 2500 | 0.5 ms (0.4–0.8) | 21.5% (21.1–23.6%) |
+| store | 2500 | 0.4 ms (0.4–0.8) | 19.5% (18.8–21.7%) |
+Matched commits 2500; unmatched 0; orphan spans 0.
 
 ## postgres-kafka (postgresql, kafka)
 
@@ -65,9 +109,31 @@ One arm only: BaSyx Go ships no in-request publisher to compare against. The ada
 
 | N | Arm | k | Samples | p50 | p95 | p99 | Negative | Unmatched | Reader lag p50 |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | adapter | 5 | 2500 | 1.5 ms (1.3–1.9) | 3.5 ms (2.9–4.0) | 4.7 ms (4.5–5.5) | 4 | 0 | 1.7 ms (1.7–1.8) |
-| 10 | adapter | 5 | 2500 | 1.7 ms (1.5–1.8) | 3.8 ms (2.4–6.6) | 6.1 ms (2.8–50.1) | 2 | 0 | 1.7 ms (1.5–1.7) |
+| 1 | adapter | 5 | 2500 | 140.6 ms (52.0–296.3) | 237.2 ms (96.1–501.1) | 239.3 ms (100.1–505.1) | 0 | 0 | 2.2 ms (2.1–2.4) |
+| 10 | adapter | 5 | 2500 | 779.2 ms (749.6–788.3) | 1132.7 ms (1073.5–1159.5) | 1161.8 ms (1098.8–1192.2) | 0 | 0 | 2.6 ms (2.4–2.7) |
+
+Adapter pipeline decomposition for N=1 (5 repeat(s)). Spans joined to commits by the database commit instant.
+
+| Phase | Commits | p50 | Share of pipeline time |
+|---|---:|---:|---:|
+| receive | 2500 | 0.0 ms (0.0–0.0) | 0.0% (0.0–0.0%) |
+| reconstruct | 2500 | 0.8 ms (0.7–0.9) | 13.5% (12.0–16.2%) |
+| handoff | 2500 | 4.3 ms (4.2–4.5) | 68.0% (66.6–70.0%) |
+| publish | 2500 | 0.6 ms (0.6–0.8) | 10.6% (10.2–12.1%) |
+| store | 2500 | 0.4 ms (0.3–0.5) | 6.6% (6.3–7.9%) |
+Matched commits 2500; unmatched 0; orphan spans 0.
+
+Adapter pipeline decomposition for N=10 (5 repeat(s)). Spans joined to commits by the database commit instant.
+
+| Phase | Commits | p50 | Share of pipeline time |
+|---|---:|---:|---:|
+| receive | 2500 | 0.0 ms (0.0–0.0) | 0.0% (0.0–0.0%) |
+| reconstruct | 2500 | 0.8 ms (0.7–0.8) | 13.6% (13.0–14.1%) |
+| handoff | 2500 | 4.5 ms (4.4–4.7) | 69.9% (67.5–71.3%) |
+| publish | 2500 | 0.6 ms (0.6–0.8) | 10.0% (9.3–11.7%) |
+| store | 2500 | 0.3 ms (0.3–0.5) | 6.2% (5.8–7.9%) |
+Matched commits 2500; unmatched 0; orphan spans 0.
 
 ## Notes
 
-500 ops per cell, 100-op sanity gate, 15 s settle, concurrency 1 and 10, REPEATS=5 via evaluation/compose/run-ordering.sh. The probe is a single element of a single submodel, so every event passes through one serial pipeline — the N=10 figures are a single-shard drain, not a per-event cost.
+All three arms re-run on 2026-08-14 with the pipeline span instrumentation in place; span decomposition added. Session replaces the 2026-08-13 numbers, which predate the instrumentation.
