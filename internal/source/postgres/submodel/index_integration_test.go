@@ -111,6 +111,72 @@ func TestPostgresSubmodel_BacklogIsAddressedAsOfItsOwnCommit(t *testing.T) {
 	}
 }
 
+// TestPostgresSubmodel_WithoutIndexBacklogIsAddressedAsOfNow is the same story
+// with the index switched off, and it asserts the opposite outcome on purpose.
+//
+// Without the counter-test the switch is untested in the only direction that
+// matters: a DisableIndex that quietly kept using the index would make the
+// degraded arm of the write-path evaluation measure the correct configuration
+// twice and report the defect as absent. So tx A — committed before the rename
+// — must here arrive under the *new* path, which is precisely the
+// misaddressing the index exists to prevent.
+func TestPostgresSubmodel_WithoutIndexBacklogIsAddressedAsOfNow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+
+	conns := itest.StartPostgres(ctx, t)
+	pool, err := pgxpool.New(ctx, conns.QueryURI)
+	if err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+	defer pool.Close()
+
+	setupMonitoredSchema(ctx, t, pool)
+
+	a, err := New(ctx, Config{
+		ReplURI:         conns.ReplURI,
+		QueryURI:        conns.QueryURI,
+		SlotName:        "no_index_itest_slot",
+		PublicationName: "no_index_itest_pub",
+		IndexDir:        t.TempDir(),
+		DisableIndex:    true,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { a.Close() })
+
+	if a.index != nil {
+		t.Fatal("DisableIndex left an index open — the degraded arm would measure the correct configuration")
+	}
+
+	if _, err := pool.Exec(ctx, `UPDATE property_element SET value_num = 99 WHERE id = 5`); err != nil {
+		t.Fatalf("tx A: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE submodel_element SET idshort_path = 'Renamed', id_short = 'Renamed' WHERE id = 5`); err != nil {
+		t.Fatalf("tx B: %v", err)
+	}
+
+	ch, err := a.Start(ctx, mirror.Checkpoint(nil))
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	first := awaitNonCheckpointItem(t, ch, 60*time.Second)
+	se, ok := first.Event.(*event.SubmodelEvent)
+	if !ok {
+		t.Fatalf("first event is %T, want *event.SubmodelEvent", first.Event)
+	}
+	if se.ElementIDShortPath != "Renamed" {
+		t.Errorf("tx A addressed as %q, want %q — without the index the live query answers as of now",
+			se.ElementIDShortPath, "Renamed")
+	}
+
+	if n := a.IndexMisses(); n == 0 {
+		t.Error("IndexMisses = 0, want > 0 — every lookup should have fallen back to a live query")
+	}
+}
+
 // A restart must resume the index, not rebuild it: persisting it is the entire
 // point of it being on disk, and a full scan per deployment would be its own
 // defect. Same directory, same slot, so the second New finds the file its

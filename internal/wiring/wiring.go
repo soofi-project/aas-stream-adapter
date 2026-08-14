@@ -62,6 +62,7 @@ func NewWholeEntitySubmodelSource(ctx context.Context, cfg config.SourceConfig, 
 			SlotName:          pgSubmodel.DefaultSlotName + "_maintainer",
 			PublicationName:   pgSubmodel.DefaultPublicationName + "_maintainer",
 			IndexDir:          cfg.IdentityIndexDir,
+			DisableIndex:      cfg.IdentityIndex == config.IdentityIndexOff,
 			Logger:            logger,
 			WholeEntityEvents: true,
 		})
@@ -118,9 +119,10 @@ func newPostgresSource(ctx context.Context, cfg config.SourceConfig, logger *slo
 		})
 	case config.EntitySubmodel:
 		return pgSubmodel.New(ctx, pgSubmodel.Config{
-			URI:      cfg.URI,
-			IndexDir: cfg.IdentityIndexDir,
-			Logger:   logger,
+			URI:          cfg.URI,
+			IndexDir:     cfg.IdentityIndexDir,
+			DisableIndex: cfg.IdentityIndex == config.IdentityIndexOff,
+			Logger:       logger,
 		})
 	case config.EntityConceptDescription:
 		return pgCD.New(ctx, pgCD.Config{
