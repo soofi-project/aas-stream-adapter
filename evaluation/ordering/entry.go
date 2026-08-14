@@ -28,6 +28,20 @@ type TruthEntry struct {
 	// DBTime is the database's own commit instant. Zero when the log record
 	// carried none.
 	DBTime time.Time
+	// Path is the idShort path the probe element carried *at this commit*.
+	//
+	// It is a separate fact from the path the element carries now, and keeping
+	// the two apart is the entire reason the field exists. A workload that
+	// renames the element mid-run gives every commit before the rename one path
+	// and every commit after it another; a source that resolves an element's
+	// address by asking the database at pickup time answers with the path of
+	// the moment it asked, which for any backlogged commit is the wrong one.
+	// Without the path recorded per commit that mistake is invisible — the
+	// value is right, and the value was all the harness used to compare.
+	//
+	// Read out of the log like Value is, never queried back: a re-read would
+	// reintroduce exactly the as-of-now error being measured.
+	Path string
 }
 
 // RecordedMessage is one broker message with the instant it arrived.
