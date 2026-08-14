@@ -27,10 +27,13 @@
 # change without colliding with anything.
 #
 # mode=1777 because the image runs as uid 10001 and a tmpfs mount is created
-# root-owned; size=512m is well over the observed index for 240,000 submodels
-# (a surrogate id and an idShort path per element, tens of MB) and tmpfs only
-# occupies the pages it actually uses. Both are verified against the adapter log
-# on the first run of this arm, not assumed.
+# root-owned. The size was a wrong guess on the first run: 512m looked generous
+# against "tens of MB", but the seed scan for the 14.4M-element synthetic
+# dataset ran out of space at 10.87M elements — the index is ~49 B/element, so
+# about 700 MB, not tens of MB. 2g leaves headroom for WAL growth during the
+# sweep. tmpfs only occupies the pages it actually uses, so the cap costs
+# nothing. Both are verified against the adapter log on the first run of this
+# arm, not assumed.
 #
 # Layer on top of the ordinary PostgreSQL ordering stack, last (first file
 # first — Compose resolves relative bind mounts and build contexts against it):
@@ -53,4 +56,4 @@ services:
     environment:
       IDENTITY_INDEX_DIR: /index-tmpfs
     tmpfs:
-      - /index-tmpfs:mode=1777,size=512m
+      - /index-tmpfs:mode=1777,size=2g

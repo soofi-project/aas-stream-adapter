@@ -213,6 +213,8 @@ Adapter environment variables (set in the overlay files):
 | `CHECKPOINT_TYPE`  | Checkpoint backend (defaults to `SINK_TYPE`; **not set for `http`** — eventing has no checkpoint) |
 | `CHECKPOINT_TOPIC` | Checkpoint topic/bucket prefix (broker default when empty) |
 | `LOG_LEVEL`        | Log verbosity: `debug`, `info`, `warn`, `error`  |
+| `IDENTITY_INDEX_DIR` | Directory for the PostgreSQL submodel source's identity index (a bbolt file, fsynced once per source transaction). Defaults to `data`; the image pins it to `/data` (uid 10001), which the adapter overlays mount as the `adapter-identity-postgres` volume. Point it at fast durable storage — the fsync is on the hot path |
+| `IDENTITY_INDEX`   | `on` (default) or `off`. `off` degrades every identity lookup to a live query as of *now*: a commit still in the backlog when a rename or delete lands is resolved against the wrong database, and a change to a deleted element is dropped. A deliberate correctness sacrifice, kept for the ordering evaluation's degraded arm — the adapter logs a warning when it is set |
 
 ## Bridge (BasicEventElement-driven)
 

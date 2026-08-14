@@ -33,7 +33,7 @@ The decomposition below is the adapter's own *pipeline* time — what a change c
 | Container limits | BaSyx 4 CPU / 4 GiB, database 4 CPU / 8 GiB, Kafka 2 CPU / 2 GiB, adapter 2 CPU / 1 GiB |
 | BaSyx Java | 2.0.0-milestone-10 |
 | BaSyx Go | 1.0.0-rc.6 |
-| Adapter commit | 75cb27d |
+| Adapter commit | a8062d9 |
 
 ## mongo-kafka-c2a (mongodb, kafka)
 
@@ -133,23 +133,23 @@ One arm only: BaSyx Go ships no in-request publisher to compare against. The ada
 
 | N | Arm | k | Samples | p50 | p95 | p99 | Negative | Unmatched | Reader lag p50 |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | adapter | 5 | 2500 | 323.9 ms (241.6–597.4) | 471.8 ms (369.0–697.1) | 473.8 ms (371.8–701.9) | 0 | 0 | 2.0 ms (1.8–2.0) |
-| 10 | adapter | 5 | 2500 | 757.9 ms (736.9–786.7) | 1009.8 ms (968.3–1042.4) | 1030.0 ms (985.0–1069.8) | 0 | 0 | 2.2 ms (2.1–2.4) |
+| 1 | adapter | 5 | 2500 | 229.8 ms (154.5–400.6) | 374.5 ms (288.1–780.2) | 382.4 ms (290.0–782.7) | 0 | 0 | 2.2 ms (2.1–2.3) |
+| 10 | adapter | 5 | 2500 | 819.9 ms (747.6–871.1) | 1066.9 ms (1037.8–1158.5) | 1084.1 ms (1064.7–1196.5) | 0 | 0 | 2.6 ms (2.6–2.8) |
 
 Adapter pipeline decomposition for N=1 (5 repeat(s)). Spans joined to commits by the backend's own commit id where it has one, by the commit instant otherwise.
 
 | Phase | Commits | p50 | Share of pipeline time |
 |---|---:|---:|---:|
 | receive | 2500 | 0.0 ms (0.0–0.0) | 0.0% (0.0–0.0%) |
-| reconstruct | 2500 | 0.6 ms (0.6–0.6) | 11.3% (11.1–12.6%) |
-| handoff | 2500 | 4.3 ms (4.3–4.5) | 76.2% (73.4–77.0%) |
-| publish | 2500 | 0.4 ms (0.3–0.5) | 6.8% (6.6–8.5%) |
-| store | 2500 | 0.3 ms (0.3–0.4) | 5.3% (5.1–7.0%) |
-| **pipeline** | 2500 | 5.7 ms (5.6–5.9) | 100% |
+| reconstruct | 2500 | 0.7 ms (0.7–0.8) | 13.2% (10.4–13.3%) |
+| handoff | 2500 | 4.3 ms (4.1–5.0) | 71.9% (70.0–73.0%) |
+| publish | 2500 | 0.5 ms (0.5–0.7) | 9.1% (8.8–10.1%) |
+| store | 2500 | 0.3 ms (0.3–0.4) | 6.1% (5.8–6.7%) |
+| **pipeline** | 2500 | 5.9 ms (5.7–6.8) | 100% |
 
 `handoff` is the source waiting for the pipeline to take the item, not work being done — its share is queue depth. The five phases are sequential *for one commit*, which is why they divide that commit's pipeline time between them; across commits they overlap, because a commit's handoff is spent on its predecessor's publish and store. The division is not exhaustive: a little in-memory work sits between the span boundaries and is counted in none of them, so the phases sum to slightly less than the pipeline span they are shares of.
 
-Pipeline p50 5.7 ms of end-to-end p50 323.9 ms — the decomposition accounts for about 2% of the measured latency; the remaining 318.2 ms is the wait before the adapter holds the log record (upstream of every span).
+Pipeline p50 5.9 ms of end-to-end p50 229.8 ms — the decomposition accounts for about 3% of the measured latency; the remaining 223.8 ms is the wait before the adapter holds the log record (upstream of every span).
 
 Matched commits 2500; unmatched 0; orphan spans 0; duplicate commit keys 0.
 
@@ -158,15 +158,15 @@ Adapter pipeline decomposition for N=10 (5 repeat(s)). Spans joined to commits b
 | Phase | Commits | p50 | Share of pipeline time |
 |---|---:|---:|---:|
 | receive | 2500 | 0.0 ms (0.0–0.0) | 0.0% (0.0–0.0%) |
-| reconstruct | 2500 | 0.6 ms (0.6–0.6) | 11.7% (11.5–12.2%) |
-| handoff | 2500 | 4.3 ms (4.1–4.8) | 75.7% (73.3–75.9%) |
-| publish | 2500 | 0.4 ms (0.3–0.5) | 7.4% (6.9–8.6%) |
-| store | 2500 | 0.3 ms (0.3–0.3) | 5.3% (5.1–6.6%) |
-| **pipeline** | 2500 | 5.8 ms (5.7–6.2) | 100% |
+| reconstruct | 2500 | 0.7 ms (0.7–0.8) | 12.7% (12.3–13.0%) |
+| handoff | 2500 | 4.5 ms (4.4–4.7) | 72.4% (69.4–74.1%) |
+| publish | 2500 | 0.5 ms (0.5–0.7) | 8.9% (8.3–11.1%) |
+| store | 2500 | 0.3 ms (0.3–0.4) | 5.8% (5.3–7.2%) |
+| **pipeline** | 2500 | 6.2 ms (6.1–6.8) | 100% |
 
 `handoff` is the source waiting for the pipeline to take the item, not work being done — its share is queue depth. The five phases are sequential *for one commit*, which is why they divide that commit's pipeline time between them; across commits they overlap, because a commit's handoff is spent on its predecessor's publish and store. The division is not exhaustive: a little in-memory work sits between the span boundaries and is counted in none of them, so the phases sum to slightly less than the pipeline span they are shares of.
 
-Pipeline p50 5.8 ms of end-to-end p50 757.9 ms — the decomposition accounts for about 1% of the measured latency; the remaining 752.1 ms is the wait before the adapter holds the log record (upstream of every span).
+Pipeline p50 6.2 ms of end-to-end p50 819.9 ms — the decomposition accounts for about 1% of the measured latency; the remaining 813.6 ms is the wait before the adapter holds the log record (upstream of every span).
 
 Matched commits 2500; unmatched 0; orphan spans 0; duplicate commit keys 0.
 
@@ -174,4 +174,4 @@ Matched commits 2500; unmatched 0; orphan spans 0; duplicate commit keys 0.
 
 500 ops per cell, 100-op sanity gate, 15 s settle, concurrency 1 and 10, REPEATS=5 via evaluation/compose/run-ordering.sh, each arm run on its own with no other stack on the host. The probe is a single element of a single submodel, so every event passes through one serial pipeline — the N=10 figures are a single-shard drain, not a per-event cost.
 
-The PostgreSQL arm's figures are set by a deliberately provoked condition and are not a general performance statement. Its source keeps an on-disk identity index whose write is made durable once per source transaction, on the pipeline's own goroutine; the sweep drives commits past the rate that fsync sustains, so the latency reported here is queue depth against that ceiling. Two things are visible in the decomposition below: handoff carries about three quarters of the pipeline time, and the pipeline sum stays near 5.7 ms per commit while the end-to-end p50 grows into the hundreds. A control run with the index disabled puts the same arm at 2.0 ms p50. The per-commit pipeline sum, not the latency p50, is the figure that describes the adapter; the latency p50 describes this workload against this storage path. The index directory is not volume-mounted in these runs, so the fsync lands on the container's overlay filesystem — a re-measurement on mounted storage is pending, and the two numbers are meant to be read together.
+The PostgreSQL figures are set by a deliberately provoked condition and are not a general performance statement. The source keeps an on-disk identity index whose write is made durable once per source transaction, on the pipeline's own goroutine; the sweep drives commits past the rate that fsync sustains, so the latency reported here is queue depth against that ceiling. In this run the index lives on a named volume (adapter-identity-postgres:/data), and the numbers are unchanged from the prior run with the index on the container's writable layer (handoff 4.3 ms p50 then and now): on this host the named volume and the overlay filesystem sit on the same virtual disk, so the fsync cost is the disk, not the filesystem layer. A tmpfs control run (index on, fsync effectively free) drops the same arm to ~1.4 ms p50 pipeline — bbolt's own work is the residual, not the storage path. The per-commit pipeline sum, not the latency p50, is the figure that describes the adapter; the latency p50 describes this workload against this storage path.

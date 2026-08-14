@@ -52,6 +52,7 @@ knob to toggle.
 | `docker-compose.ordering.kafka.yml` | ordering run | BaSyx Kafka eventing **and** the adapter, on separate topics |
 | `docker-compose.ordering.mqtt.yml` | ordering run | The same over MQTT |
 | `docker-compose.ordering.postgres-noindex.yml` | ordering run, degraded | `IDENTITY_INDEX=off` — the deliberately broken half of the PostgreSQL pair |
+| `docker-compose.ordering.postgres-tmpfs.yml` | ordering run, diagnostic | `IDENTITY_INDEX_DIR` on tmpfs — keeps the index but removes its storage cost, isolating the fsync from the disk |
 
 `limits.yml` is shared rather than copied per arm on purpose: limits that
 differed between arms would confound the very quantity being measured.
@@ -454,8 +455,11 @@ evaluation/compose/run-ordering.sh mongo-kafka-c2b '<probe submodel id>'
 
 Arms: `mongo-kafka-c2a` / `mongo-kafka-c2b` (pre-images off / on),
 `mongo-mqtt-c2b`, `postgres-kafka`, `postgres-kafka-noindex` (identity index
-off). `REPEATS` defaults to 5 and the report gives the median with a min–max
-range; a single run cannot separate a tail effect from run-to-run noise.
+off), `postgres-kafka-tmpfs` (identity index on, but on tmpfs — a diagnostic
+control, not an evaluation arm; it tells the fsync's own cost apart from the
+cost of the storage it lands on). `REPEATS` defaults to 5 and the report gives
+the median with a min–max range; a single run cannot separate a tail effect from
+run-to-run noise.
 
 ### Addressing: workloads, the degraded arms, and what they are for
 
@@ -494,6 +498,11 @@ about — and a green run alone would look identical.** Neither degraded
 configuration is an operating mode; the adapter logs a warning at startup when
 the identity index is off, so a result file can be traced back to what produced
 it.
+
+`postgres-kafka-tmpfs` is not a pair member: it keeps the index on and moves it
+to memory, so the identity index's own work can be told apart from the cost of
+the storage its fsync lands on. Run it once against the indexed and the
+index-off arms; the three numbers bracket the storage path.
 
 The sanity gate defaults to 1000 writes, not 100. At a defect rate around
 0.5 % a 100-write gate misses the defect about 61 % of the time, and it did —
