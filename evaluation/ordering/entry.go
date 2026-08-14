@@ -28,6 +28,13 @@ type TruthEntry struct {
 	// DBTime is the database's own commit instant. Zero when the log record
 	// carried none.
 	DBTime time.Time
+	// CommitID is the change's unique identifier in the database log, when the
+	// backend has one (MongoDB's oplog clusterTime). It makes the span join
+	// exact where the clock resolution would merge two commits in one instant
+	// (MongoDB wall time is millisecond-grained; concurrent writers land in
+	// one millisecond routinely). Empty on backends without one (PostgreSQL),
+	// which the join falls back to DBTime for.
+	CommitID string
 	// Path is the idShort path the probe element carried *at this commit*.
 	//
 	// It is a separate fact from the path the element carries now, and keeping

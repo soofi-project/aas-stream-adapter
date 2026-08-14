@@ -35,7 +35,8 @@ helm install aas-stream-adapter deploy/chart -f values.yaml
 `values.yaml`'s `config:` block mirrors the adapter's actual environment-variable
 surface (`internal/config/config.go`) 1:1 — see the comments in
 [`values.yaml`](values.yaml) for the full list (`SOURCE_*`, `SINK_*`,
-`CHECKPOINT_*`, `PAYLOAD_ENCODING`, `EVENT_PERSPECTIVE`, `LOG_LEVEL`). Once the
+`CHECKPOINT_*`, `PAYLOAD_ENCODING`, `EVENT_PERSPECTIVE`, `EVENT_METRICS`,
+`LOG_LEVEL`). Once the
 templates land, these values populate the Deployment's env vars / a ConfigMap.
 
 `config.source.uri` is sensitive (a database connection string) and will move

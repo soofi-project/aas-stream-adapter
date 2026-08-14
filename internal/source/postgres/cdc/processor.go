@@ -2,6 +2,7 @@ package cdc
 
 import (
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pglogrepl"
 )
@@ -45,6 +46,11 @@ func (p *MessageProcessor) Process(msg pglogrepl.Message) *TxGroup {
 		p.Current = nil
 		group.CommitLSN = m.CommitLSN
 		group.CommitTime = m.CommitTime
+		// The transaction is complete here and nowhere earlier: pgoutput streams
+		// it message by message, and only the commit makes it a unit the source
+		// can reconstruct. Stamping the host clock at that point gives the
+		// handler a real "record in hand" instant to time against.
+		group.ReceivedAt = time.Now()
 		return group
 
 	case *pglogrepl.InsertMessage:

@@ -68,6 +68,14 @@ type TxGroup struct {
 	XID        uint32
 	Changes    []Change
 	Tables     map[string]bool
+	// ReceivedAt is the host-clock instant this process finished reading the
+	// transaction off the replication stream — the commit message that closed
+	// the group. It is the start of the source's own turn and exists so a
+	// consumer can time the step from "record in hand" to "reconstruction
+	// started" against something it actually observed, rather than stamping
+	// both ends at the same moment and reporting a zero it never measured.
+	// Distinct from CommitTime, which is the database's clock.
+	ReceivedAt time.Time
 }
 
 type ChangeType byte

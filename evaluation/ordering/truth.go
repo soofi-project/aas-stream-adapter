@@ -147,6 +147,13 @@ func (t *Truth) Start(ctx context.Context) error {
 }
 
 // consume appends the probe value of every commit, in stream order.
+// commitID formats the oplog entry's unique clusterTime ({seconds, increment})
+// the same way the adapter does, so both sides of the span join agree on the
+// key.
+func commitID(ts bson.Timestamp) string {
+	return fmt.Sprintf("%d_%d", ts.T, ts.I)
+}
+
 func (t *Truth) consume(ctx context.Context) {
 	defer close(t.done)
 	for t.stream.Next(ctx) {
@@ -168,6 +175,11 @@ func (t *Truth) consume(ctx context.Context) {
 			// (MongoDB 6.0+). It is a foreign clock — see TruthEntry — and is
 			// carried only to bound how far At lags the commit.
 			WallTime time.Time `bson:"wallTime"`
+			// ClusterTime is the oplog entry's unique id ({seconds, increment}).
+			// It is the exact span-join key: two commits within one wall-time
+			// millisecond still differ in the increment, which is routine at
+			// sweep concurrency.
+			ClusterTime bson.Timestamp `bson:"clusterTime"`
 		}
 		if err := t.stream.Decode(&ev); err != nil {
 			t.fail(fmt.Errorf("ordering: decode change event: %w", err))
@@ -197,10 +209,11 @@ func (t *Truth) consume(ctx context.Context) {
 		}
 		t.mu.Lock()
 		t.entries = append(t.entries, TruthEntry{
-			Value:  probe.Value,
-			At:     at,
-			DBTime: ev.WallTime,
-			Path:   probe.Path,
+			Value:    probe.Value,
+			At:       at,
+			DBTime:   ev.WallTime,
+			CommitID: commitID(ev.ClusterTime),
+			Path:     probe.Path,
 		})
 		t.mu.Unlock()
 	}

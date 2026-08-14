@@ -409,7 +409,7 @@ func TestPostgresSubmodel_IndexNeverRunsAheadOfTheCheckpoint(t *testing.T) {
 	store := &crashCheckpointStore{failWhen: func() bool { return pub.saw("Renamed") }}
 
 	runCtx, runCancel := context.WithTimeout(ctx, 90*time.Second)
-	runErr := mirror.Run(runCtx, a, mirror.PassthroughRouter{}, pub, store)
+	runErr := mirror.Run(runCtx, a, mirror.PassthroughRouter{}, pub, store, nil)
 	runCancel()
 	if !errors.Is(runErr, errCrashStore) {
 		t.Fatalf("Run error = %v, want the failed checkpoint store", runErr)

@@ -44,6 +44,10 @@ type ArmResult struct {
 	// defect counters do not: taking publication off the request path is only
 	// worth having if what replaces it arrives in time.
 	Latency Latency `json:"latency"`
+	// Spans decomposes the adapter's own pipeline into its phases, joined to
+	// the cell's commits. Set for the adapter arm only — BaSyx' in-request
+	// publisher has no pipeline to decompose.
+	Spans *SpanStats `json:"spans,omitempty"`
 }
 
 // CellResult is one concurrency level, measured once and scored per arm
@@ -278,7 +282,93 @@ func renderLatency(cells []CellResult) string {
 		}
 	}
 	sb.WriteString("\n")
+
+	for _, c := range cells {
+		for _, arm := range c.Arms {
+			sb.WriteString(renderRunSpanCell(arm, c.Concurrency))
+		}
+	}
 	return sb.String()
+}
+
+// renderRunSpanCell renders one cell's adapter pipeline decomposition for the
+// run report. It is the per-run counterpart of the aggregated table in
+// latency_report.go; see renderSpanCell there for what the phases mean.
+func renderRunSpanCell(arm ArmResult, concurrency int) string {
+	var sb strings.Builder
+	if arm.Arm != ArmAdapter || arm.Spans == nil || !arm.Spans.Collected {
+		return sb.String()
+	}
+	sp := arm.Spans
+	fmt.Fprintf(&sb, "Adapter pipeline decomposition for N=%d. Spans joined to commits by the backend's own commit id where it has one, by the commit instant otherwise.\n\n",
+		concurrency)
+	sb.WriteString("| Phase | Commits | p50 | p95 | p99 | Share |\n")
+	sb.WriteString("|---|---:|---:|---:|---:|---:|\n")
+	for _, phase := range phaseOrder {
+		ps, ok := sp.Phases[phase]
+		if !ok {
+			continue
+		}
+		fmt.Fprintf(&sb, "| %s | %d | %s | %s | %s | %.1f%% |\n",
+			phase, ps.Samples, ms(ps.P50), ms(ps.P95), ms(ps.P99), ps.Share*100)
+	}
+	fmt.Fprintf(&sb, "| **pipeline** | %d | %s | %s | %s | 100%% |\n",
+		sp.Commits, ms(sp.Pipeline.P50), ms(sp.Pipeline.P95), ms(sp.Pipeline.P99))
+	sb.WriteString("\n")
+	sb.WriteString(renderSpanCoverage(sp.Pipeline.P50, arm.Latency.P50))
+	fmt.Fprintf(&sb, "Matched commits %d; unmatched %d; orphan spans %d; duplicate commit keys %d.%s\n\n",
+		sp.Commits, sp.UnmatchedCommits, sp.OrphanSpans, sp.DuplicateCommits,
+		unkeyableNote(sp.UnkeyableCommits))
+	return sb.String()
+}
+
+// renderSpanCoverage states how much of the cell's end-to-end latency the
+// decomposition accounts for.
+//
+// Without it the two tables sit under each other and invite the assumption that
+// the phases add up to the latency above them. They do not: the spans start
+// when the adapter has the log record, and everything before that — the wait in
+// the database log — is outside them. Naming the remainder turns "handoff is
+// 68% of the pipeline" into a statement a reader can size, and makes the case
+// where the pipeline explains almost none of the latency impossible to miss.
+//
+// Both figures are p50s of different populations, so the remainder is an
+// order-of-magnitude statement, not an exact decomposition — the wording says
+// so.
+//
+// That also means the two can straddle: the spans are host-clock time inside
+// the adapter container and the latency is host-clock time in the harness
+// process, so on a cell where the upstream wait is near zero the pipeline p50
+// can come out above the end-to-end p50. Subtracting then yields a negative
+// "remaining wait" and a share above 100%, which reads as a defect in the
+// measurement rather than as the two clocks it actually is. Such a cell gets a
+// sentence that says there is nothing left to attribute instead of a number
+// that cannot be true.
+func renderSpanCoverage(pipeline, endToEnd time.Duration) string {
+	if pipeline <= 0 || endToEnd <= 0 {
+		return ""
+	}
+	if pipeline >= endToEnd {
+		return fmt.Sprintf(
+			"Pipeline p50 %s of end-to-end p50 %s — the decomposition accounts for the whole measured latency; the two are within each other's resolution, so there is no upstream wait left to attribute. The figures come from two different clocks (spans inside the adapter container, latency in the harness process), which is why the pipeline sum can land marginally above the end-to-end figure.\n\n",
+			ms(pipeline), ms(endToEnd))
+	}
+	share := float64(pipeline) / float64(endToEnd) * 100
+	return fmt.Sprintf(
+		"Pipeline p50 %s of end-to-end p50 %s — the decomposition accounts for about %.0f%% of the measured latency; the remaining %s is the wait before the adapter holds the log record (upstream of every span).\n\n",
+		ms(pipeline), ms(endToEnd), share, ms(endToEnd-pipeline))
+}
+
+// unkeyableNote appends the unkeyable-entry count to the join-health line, and
+// only when there is one. On a healthy run the count is zero and a permanent
+// "unkeyable 0" would be four words of noise on every cell; when it is not
+// zero, the reader needs it to reconcile the matched-commit count against the
+// cell's op count.
+func unkeyableNote(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" %d ground-truth entries carried no join key and are in none of those counts.", n)
 }
 
 // ms renders a duration in milliseconds. Signed, and to one decimal: the

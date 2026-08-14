@@ -11,6 +11,7 @@ import (
 	"log/slog"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
+	"github.com/soofi-project/aas-stream-adapter/internal/measure"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	httpsink "github.com/soofi-project/aas-stream-adapter/internal/sink/http"
 	"github.com/soofi-project/aas-stream-adapter/internal/sink/kafka"
@@ -25,15 +26,40 @@ import (
 )
 
 // NewSource constructs the SourceAdapter selected by the configuration.
-func NewSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger) (mirror.SourceAdapter, error) {
+// spans is forwarded to adapters that support per-commit timing spans
+// (submodel sources); other adapters ignore it. Pass the recorder from
+// NewSpanRecorder, or nil to disable measurement.
+func NewSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger, spans measure.Recorder) (mirror.SourceAdapter, error) {
 	switch cfg.Type {
 	case config.SourceMongoDB:
-		return newMongoSource(ctx, cfg, logger)
+		return newMongoSource(ctx, cfg, logger, spans)
 	case config.SourcePostgreSQL:
-		return newPostgresSource(ctx, cfg, logger)
+		return newPostgresSource(ctx, cfg, logger, spans)
 	default:
 		return nil, fmt.Errorf("unknown source backend %q", cfg.Type)
 	}
+}
+
+// NewSpanRecorder constructs the span recorder selected by the configuration,
+// with a stop function the caller defers.
+//
+// EVENT_METRICS=off (the default) yields a nil recorder and a no-op stop, so
+// the unconfigured pipeline records nothing and keeps its previous timing
+// behaviour — the adapters guard on a nil recorder and skip every
+// timestamp/decode in the hot path.
+//
+// EVENT_METRICS=log yields the structured-log recorder the ordering harness
+// parses off the process stderr, wrapped in measure.AsyncRecorder so the log
+// write happens on its own goroutine. The wrapping is not optional: writing the
+// line inline puts the log driver inside the sequential pipeline and inflates
+// the latency being measured (see measure.AsyncRecorder). stop drains the queue
+// so the last commits' spans are not lost at shutdown.
+func NewSpanRecorder(cfg config.Config, logger *slog.Logger) (measure.Recorder, func()) {
+	if cfg.Metrics != config.MetricsLog {
+		return nil, func() {}
+	}
+	rec := measure.NewAsyncRecorder(measure.NewLogRecorder(logger), 0, logger)
+	return rec, rec.Close
 }
 
 // NewWholeEntitySubmodelSource builds the submodel source in whole-entity mode
@@ -43,7 +69,7 @@ func NewSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger
 // element-level event would leave the index stale. The configuration
 // must select the submodel entity (the bridge validates this); MongoDB and
 // PostgreSQL are both supported backends.
-func NewWholeEntitySubmodelSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger) (mirror.SourceAdapter, error) {
+func NewWholeEntitySubmodelSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger, spans measure.Recorder) (mirror.SourceAdapter, error) {
 	if cfg.Entity != config.EntitySubmodel {
 		return nil, fmt.Errorf("whole-entity source requires the submodel entity, got %s/%s", cfg.Type, cfg.Entity)
 	}
@@ -55,6 +81,7 @@ func NewWholeEntitySubmodelSource(ctx context.Context, cfg config.SourceConfig, 
 			CollectionName:    cfg.Collection,
 			Logger:            logger,
 			WholeEntityEvents: true,
+			Metrics:           spans,
 		})
 	case config.SourcePostgreSQL:
 		return pgSubmodel.New(ctx, pgSubmodel.Config{
@@ -65,6 +92,7 @@ func NewWholeEntitySubmodelSource(ctx context.Context, cfg config.SourceConfig, 
 			DisableIndex:      cfg.IdentityIndex == config.IdentityIndexOff,
 			Logger:            logger,
 			WholeEntityEvents: true,
+			Metrics:           spans,
 		})
 	default:
 		return nil, fmt.Errorf("whole-entity source: unsupported backend %q", cfg.Type)
@@ -77,7 +105,7 @@ func NewWholeEntitySubmodelSource(ctx context.Context, cfg config.SourceConfig, 
 // pre-images off on their collection, degrading them to whole-entity events.
 // The conceptdescription adapter has no differential expansion and so no
 // pre-images either way.
-func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger) (mirror.SourceAdapter, error) {
+func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger, spans measure.Recorder) (mirror.SourceAdapter, error) {
 	disablePreImages := cfg.PreImages == config.PreImagesOff
 	switch cfg.Entity {
 	case config.EntityAAS:
@@ -95,6 +123,7 @@ func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 			CollectionName:   cfg.Collection,
 			Logger:           logger,
 			DisablePreImages: disablePreImages,
+			Metrics:          spans,
 		})
 	case config.EntityConceptDescription:
 		return conceptdescription.New(ctx, conceptdescription.Config{
@@ -110,7 +139,7 @@ func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 
 // newPostgresSource selects the PostgreSQL source adapter for the configured
 // AAS entity.
-func newPostgresSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger) (mirror.SourceAdapter, error) {
+func newPostgresSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger, spans measure.Recorder) (mirror.SourceAdapter, error) {
 	switch cfg.Entity {
 	case config.EntityAAS:
 		return pgAAS.New(ctx, pgAAS.Config{
@@ -123,6 +152,7 @@ func newPostgresSource(ctx context.Context, cfg config.SourceConfig, logger *slo
 			IndexDir:     cfg.IdentityIndexDir,
 			DisableIndex: cfg.IdentityIndex == config.IdentityIndexOff,
 			Logger:       logger,
+			Metrics:      spans,
 		})
 	case config.EntityConceptDescription:
 		return pgCD.New(ctx, pgCD.Config{

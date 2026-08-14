@@ -53,6 +53,12 @@ type StreamItem struct {
 	// CheckpointOnly indicates this item exists only to persist the checkpoint;
 	// Event is the zero value and must not be routed or published.
 	CheckpointOnly bool
+
+	// CommitID is the change's unique identifier in the database log (MongoDB
+	// oplog clusterTime), carried so the pipeline can attribute its publish and
+	// store spans to the same commit the source's receive/reconstruct/handoff
+	// spans carry. Empty on backends without one (PostgreSQL).
+	CommitID string
 }
 
 // SourceAdapter watches an AAS backend database for changes and emits

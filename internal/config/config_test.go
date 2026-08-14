@@ -99,6 +99,9 @@ func TestLoad_Defaults(t *testing.T) {
 	if cfg.Perspective != config.PerspectiveChange {
 		t.Errorf("Perspective default = %q, want %q", cfg.Perspective, config.PerspectiveChange)
 	}
+	if cfg.Metrics != config.MetricsOff {
+		t.Errorf("Metrics default = %q, want %q (measurement off unless opted in)", cfg.Metrics, config.MetricsOff)
+	}
 }
 
 func TestLoad_ObservablePerspectiveAccepted(t *testing.T) {
@@ -111,6 +114,19 @@ func TestLoad_ObservablePerspectiveAccepted(t *testing.T) {
 	}
 	if cfg.Perspective != config.PerspectiveObservable {
 		t.Errorf("Perspective = %q, want %q (case-insensitive)", cfg.Perspective, config.PerspectiveObservable)
+	}
+}
+
+func TestLoad_MetricsLogAccepted(t *testing.T) {
+	setRequired(t)
+	t.Setenv("EVENT_METRICS", "  LOG ")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if cfg.Metrics != config.MetricsLog {
+		t.Errorf("Metrics = %q, want %q (case-insensitive)", cfg.Metrics, config.MetricsLog)
 	}
 }
 
@@ -292,6 +308,7 @@ func TestLoad_Errors(t *testing.T) {
 		{"checkpoint set for http sink", map[string]string{"SINK_TYPE": "http", "CHECKPOINT_TYPE": "kafka"}, "must not be set for the http sink"},
 		{"invalid encoding", map[string]string{"PAYLOAD_ENCODING": "xml"}, "invalid PAYLOAD_ENCODING"},
 		{"invalid perspective", map[string]string{"EVENT_PERSPECTIVE": "both"}, "invalid EVENT_PERSPECTIVE"},
+		{"invalid metrics", map[string]string{"EVENT_METRICS": "statsd"}, "invalid EVENT_METRICS"},
 		{"invalid pre-images", map[string]string{"SOURCE_MONGO_PRE_IMAGES": "yes"}, "invalid SOURCE_MONGO_PRE_IMAGES"},
 		{"invalid log level", map[string]string{"LOG_LEVEL": "verbose"}, "invalid LOG_LEVEL"},
 	}

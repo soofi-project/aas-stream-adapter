@@ -62,3 +62,6 @@ services:
   adapter-submodel:
     environment:
       SINK_TOPIC: ordering-adapter
+      # The pipeline decomposition the harness joins to its ground truth; see
+      # the Kafka ordering overlay. Off is the default everywhere else.
+      EVENT_METRICS: ${ORDERING_EVENT_METRICS:-log}

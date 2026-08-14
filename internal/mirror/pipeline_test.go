@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/measure"
 )
 
 // --- in-memory test doubles ---
@@ -102,7 +103,7 @@ func TestRunResumesSourceFromLoadedCheckpoint(t *testing.T) {
 	src := &scriptedSource{}
 	store := &memStore{initial: Checkpoint("cp-T4")}
 
-	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, store); !errors.Is(err, ErrSourceTerminated) {
+	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, store, nil); !errors.Is(err, ErrSourceTerminated) {
 		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 	if string(src.from) != "cp-T4" {
@@ -119,7 +120,7 @@ func TestRunPublishesInOrderThenCheckpointsAfterEach(t *testing.T) {
 	pub := &recordingPublisher{}
 	store := &memStore{}
 
-	if err := Run(context.Background(), src, PassthroughRouter{}, pub, store); !errors.Is(err, ErrSourceTerminated) {
+	if err := Run(context.Background(), src, PassthroughRouter{}, pub, store, nil); !errors.Is(err, ErrSourceTerminated) {
 		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 
@@ -141,7 +142,7 @@ func TestRunReturnsPublishError(t *testing.T) {
 	pub := &recordingPublisher{failAt: 2}
 	store := &memStore{}
 
-	err := Run(context.Background(), src, PassthroughRouter{}, pub, store)
+	err := Run(context.Background(), src, PassthroughRouter{}, pub, store, nil)
 	if !errors.Is(err, errPublish) {
 		t.Fatalf("Run error = %v, want errPublish", err)
 	}
@@ -156,7 +157,7 @@ func TestRunReturnsErrSourceTerminatedWhenStreamEndsUnexpectedly(t *testing.T) {
 	src := &scriptedSource{items: []StreamItem{
 		{Event: ev("AAS_CREATED"), Checkpoint: Checkpoint("cp-1")},
 	}}
-	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, &memStore{}); !errors.Is(err, ErrSourceTerminated) {
+	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, &memStore{}, nil); !errors.Is(err, ErrSourceTerminated) {
 		t.Errorf("Run error = %v, want ErrSourceTerminated", err)
 	}
 }
@@ -187,7 +188,7 @@ func TestRunCheckpointOnlyItemAdvancesCheckpointWithoutPublishing(t *testing.T) 
 	pub := &recordingPublisher{}
 	store := &memStore{}
 
-	if err := Run(context.Background(), src, PassthroughRouter{}, pub, store); !errors.Is(err, ErrSourceTerminated) {
+	if err := Run(context.Background(), src, PassthroughRouter{}, pub, store, nil); !errors.Is(err, ErrSourceTerminated) {
 		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 
@@ -220,7 +221,7 @@ func TestRunDroppedEventsStillAdvanceCheckpoint(t *testing.T) {
 	pub := &recordingPublisher{}
 	store := &memStore{}
 
-	if err := Run(context.Background(), src, droppingRouter{}, pub, store); !errors.Is(err, ErrSourceTerminated) {
+	if err := Run(context.Background(), src, droppingRouter{}, pub, store, nil); !errors.Is(err, ErrSourceTerminated) {
 		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 	if got := len(pub.published); got != 0 {
@@ -249,7 +250,7 @@ func TestRunExpandsEventsAndCheckpointsOnce(t *testing.T) {
 	pub := &recordingPublisher{}
 	store := &memStore{}
 
-	if err := Run(context.Background(), src, expandingRouter{}, pub, store); !errors.Is(err, ErrSourceTerminated) {
+	if err := Run(context.Background(), src, expandingRouter{}, pub, store, nil); !errors.Is(err, ErrSourceTerminated) {
 		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 	if got := len(pub.published); got != 2 {
@@ -286,7 +287,7 @@ func TestRunConfirmsEveryStoredCheckpoint(t *testing.T) {
 	}}}
 	store := &memStore{}
 
-	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, store); !errors.Is(err, ErrSourceTerminated) {
+	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, store, nil); !errors.Is(err, ErrSourceTerminated) {
 		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 	if got := cpStrings(src.confirmed); !equalStrings(got, []string{"cp-1", "cp-2"}) {
@@ -303,7 +304,7 @@ func TestRunDoesNotConfirmAFailedStore(t *testing.T) {
 	}}}
 	store := &crashStore{failStoreAt: 2}
 
-	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, store); !errors.Is(err, errStore) {
+	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, store, nil); !errors.Is(err, errStore) {
 		t.Fatalf("Run error = %v, want errStore", err)
 	}
 	if got := cpStrings(src.confirmed); !equalStrings(got, []string{"cp-1"}) {
@@ -319,7 +320,7 @@ func TestRunWithoutCheckpointConfirmer(t *testing.T) {
 	}}
 	store := &memStore{}
 
-	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, store); !errors.Is(err, ErrSourceTerminated) {
+	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, store, nil); !errors.Is(err, ErrSourceTerminated) {
 		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 	if got := cpStrings(store.stored); !equalStrings(got, []string{"cp-1"}) {
@@ -362,7 +363,7 @@ func TestRunUsesPublishToForTopicOverrides(t *testing.T) {
 	}}
 	pub := &recordingTopicPublisher{}
 
-	if err := Run(context.Background(), src, topicRouter{topic: "bee/topic"}, pub, &memStore{}); !errors.Is(err, ErrSourceTerminated) {
+	if err := Run(context.Background(), src, topicRouter{topic: "bee/topic"}, pub, &memStore{}, nil); !errors.Is(err, ErrSourceTerminated) {
 		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 	if !equalStrings(pub.topics, []string{"bee/topic"}) {
@@ -377,7 +378,7 @@ func TestRunUsesPublishForDefaultDestination(t *testing.T) {
 	}}
 	pub := &recordingTopicPublisher{}
 
-	if err := Run(context.Background(), src, PassthroughRouter{}, pub, &memStore{}); !errors.Is(err, ErrSourceTerminated) {
+	if err := Run(context.Background(), src, PassthroughRouter{}, pub, &memStore{}, nil); !errors.Is(err, ErrSourceTerminated) {
 		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 	if !equalStrings(pub.topics, []string{""}) {
@@ -393,10 +394,94 @@ func TestRunFallsBackToPublishWithoutTopicPublisher(t *testing.T) {
 	}}
 	pub := &recordingPublisher{}
 
-	if err := Run(context.Background(), src, topicRouter{topic: "bee/topic"}, pub, &memStore{}); !errors.Is(err, ErrSourceTerminated) {
+	if err := Run(context.Background(), src, topicRouter{topic: "bee/topic"}, pub, &memStore{}, nil); !errors.Is(err, ErrSourceTerminated) {
 		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
 	}
 	if got := changeTypes(pub.published); !equalStrings(got, []string{"SM_UPDATED"}) {
 		t.Errorf("published = %v, want [SM_UPDATED]", got)
+	}
+}
+
+// recordingSpans captures the spans mirror.Run hands to a Recorder.
+type recordingSpans struct {
+	spans []measure.Span
+}
+
+func (r *recordingSpans) RecordSpan(s measure.Span) { r.spans = append(r.spans, s) }
+
+// mirror.Run attributes publish and store spans to the commit that caused them:
+// one publish span per routed event and one store span per item, both carrying
+// the source name and the event's commit time as the harness join key.
+func TestRunRecordsPublishAndStoreSpans(t *testing.T) {
+	commit1 := time.Date(2026, 8, 14, 12, 0, 1, 0, time.UTC)
+	commit2 := time.Date(2026, 8, 14, 12, 0, 2, 0, time.UTC)
+	src := &scriptedSource{items: []StreamItem{
+		{Event: stubEvent{changeType: "SM_CREATED", occurredAt: commit1}, Checkpoint: Checkpoint("cp-1"), CommitID: "10_1"},
+		{Event: stubEvent{changeType: "SM_UPDATED", occurredAt: commit2}, Checkpoint: Checkpoint("cp-2"), CommitID: "10_2"},
+	}}
+	rec := &recordingSpans{}
+
+	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, &memStore{}, rec); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
+	}
+
+	if len(rec.spans) != 4 {
+		t.Fatalf("recorded %d spans, want 4 (publish+store per event)", len(rec.spans))
+	}
+	// Sequence: publish(cp-1), store(cp-1), publish(cp-2), store(cp-2).
+	pub1, store1, pub2, store2 := rec.spans[0], rec.spans[1], rec.spans[2], rec.spans[3]
+	if pub1.Name != measure.SpanPublish || store1.Name != measure.SpanStore ||
+		pub2.Name != measure.SpanPublish || store2.Name != measure.SpanStore {
+		t.Errorf("span names = [%s %s %s %s], want [publish store publish store]",
+			pub1.Name, store1.Name, pub2.Name, store2.Name)
+	}
+	for i, s := range rec.spans {
+		if s.Source != "scripted" {
+			t.Errorf("span %d source = %q, want %q", i, s.Source, "scripted")
+		}
+	}
+	if pub1.CommitTime != commit1 || store1.CommitTime != commit1 ||
+		pub2.CommitTime != commit2 || store2.CommitTime != commit2 {
+		t.Errorf("commit times = [%v %v %v %v], want [c1 c1 c2 c2]",
+			pub1.CommitTime, store1.CommitTime, pub2.CommitTime, store2.CommitTime)
+	}
+	// The pipeline must carry the source's commit id so the harness can join
+	// publish/store spans to the same commit as receive/reconstruct/handoff.
+	if pub1.CommitID != "10_1" || store1.CommitID != "10_1" ||
+		pub2.CommitID != "10_2" || store2.CommitID != "10_2" {
+		t.Errorf("commit ids = [%q %q %q %q], want [10_1 10_1 10_2 10_2]",
+			pub1.CommitID, store1.CommitID, pub2.CommitID, store2.CommitID)
+	}
+	for _, s := range rec.spans {
+		if d := s.Duration(); d < 0 {
+			t.Errorf("span %s has negative duration %v", s.Name, d)
+		}
+	}
+}
+
+// A checkpoint-only item (no event) still advances the checkpoint, so it gets a
+// store span — but no publish span and no commit time, since there is no event
+// to join the harness against.
+func TestRunRecordsStoreButNoPublishForCheckpointOnly(t *testing.T) {
+	commit := time.Date(2026, 8, 14, 12, 0, 3, 0, time.UTC)
+	src := &scriptedSource{items: []StreamItem{
+		{Event: stubEvent{changeType: "SM_CREATED", occurredAt: commit}, Checkpoint: Checkpoint("cp-1")},
+		{Checkpoint: Checkpoint("cp-2"), CheckpointOnly: true},
+	}}
+	rec := &recordingSpans{}
+
+	if err := Run(context.Background(), src, PassthroughRouter{}, &recordingPublisher{}, &memStore{}, rec); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
+	}
+
+	if len(rec.spans) != 3 {
+		t.Fatalf("recorded %d spans, want 3 (publish+store + store-only)", len(rec.spans))
+	}
+	last := rec.spans[2]
+	if last.Name != measure.SpanStore {
+		t.Errorf("last span = %q, want store (checkpoint-only items publish nothing)", last.Name)
+	}
+	if !last.CommitTime.IsZero() {
+		t.Errorf("checkpoint-only store span commit time = %v, want zero", last.CommitTime)
 	}
 }

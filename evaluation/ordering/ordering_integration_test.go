@@ -70,6 +70,12 @@ func TestOrderingRun(t *testing.T) {
 
 	arms := startRecorders(t, ctx, cfg)
 
+	// The span collector reads the adapter's own timing lines from its
+	// container log; each cell is attributed only the spans its commits
+	// produced. It is started here, before the gate, so the gate's spans are
+	// its own and the pre-gate drain does not bleed into the first cell.
+	spans := NewSpanCollector(cfg.AdapterContainer)
+
 	result := Result{
 		Config:      cfg.ConfigLabel,
 		Timestamp:   time.Now(),
@@ -79,7 +85,7 @@ func TestOrderingRun(t *testing.T) {
 		SubmodelID:  cfg.SubmodelID,
 		ElementPath: cfg.ElementPath,
 	}
-	cursor := newCursor(truth, arms)
+	cursor := newCursor(truth, arms, spans)
 
 	// Drain stragglers from the probe preparation: the probe element was
 	// created and reset before the ground truth and the recorders started,
@@ -97,6 +103,14 @@ func TestOrderingRun(t *testing.T) {
 	strayEvents := 0
 	for _, delta := range strayArms {
 		strayEvents += len(delta)
+	}
+	// The adapter's span log also covers the probe preparation: the collector
+	// starts at the container's log beginning, so its first read would return
+	// those spans and score them as gate orphans. Discard them here, on the
+	// same drain the truth and arms get.
+	_, straySpanErr := cursor.spans.New()
+	if straySpanErr != nil {
+		t.Logf("draining pre-gate adapter spans: %v", straySpanErr)
 	}
 	if len(strayTruth) > 0 || strayEvents > 0 {
 		t.Logf("drained %d pre-measurement truth commits and %d arm events before the gate",
@@ -269,14 +283,17 @@ func startRecorders(t *testing.T, ctx context.Context, cfg Config) []armRecorder
 type cursor struct {
 	truth TruthReader
 	arms  []armRecorder
+	// spans reads the adapter's timing lines incrementally, so a cell is
+	// attributed only the spans its own commits produced.
+	spans *SpanCollector
 	// consumed[i] is how many messages of arm i earlier cells accounted for;
 	// truthConsumed is the same for the commit sequence.
 	consumed      []int
 	truthConsumed int
 }
 
-func newCursor(truth TruthReader, arms []armRecorder) *cursor {
-	return &cursor{truth: truth, arms: arms, consumed: make([]int, len(arms))}
+func newCursor(truth TruthReader, arms []armRecorder, spans *SpanCollector) *cursor {
+	return &cursor{truth: truth, arms: arms, spans: spans, consumed: make([]int, len(arms))}
 }
 
 // take returns everything recorded since the previous call and advances.
@@ -324,6 +341,14 @@ func runCell(t *testing.T, cfg Config, workload Workload, cur *cursor, concurren
 	own, foreign := SplitTruthEntries(truthDelta, domain)
 	ownValues := truthValues(own)
 
+	// The adapter's timing lines for this cell, joined to its own commits.
+	// A collection failure is recorded, not fatal: it leaves the decomposition
+	// unavailable, but the arm's delivery verdict (defects, latency) stands.
+	newSpans, spanErr := cur.spans.New()
+	if spanErr != nil {
+		t.Logf("N=%d: adapter span stream unavailable: %v", concurrency, spanErr)
+	}
+
 	cell := CellResult{
 		Concurrency:    concurrency,
 		Ops:            len(phase.Issued),
@@ -341,16 +366,39 @@ func runCell(t *testing.T, cfg Config, workload Workload, cur *cursor, concurren
 		if err != nil {
 			t.Fatalf("arm %s N=%d latency: %v", a.arm, concurrency, err)
 		}
-		cell.Arms = append(cell.Arms, ArmResult{
+		arm := ArmResult{
 			Arm:     a.arm,
 			Topic:   a.recorder.Topic(),
 			Schema:  a.schema,
 			Skipped: skipped,
 			Defects: Analyze(ownValues, values).withAddressing(addressing),
 			Latency: latency,
-		})
+		}
+		if a.arm == ArmAdapter {
+			if spanErr != nil {
+				arm.Spans = &SpanStats{Collected: false, Err: spanErr.Error(), Phases: map[Phase]PhaseStats{}}
+			} else {
+				stats := DecomposeSpans(own, newSpans)
+				arm.Spans = &stats
+			}
+			reportSpanCoverage(t, concurrency, arm.Spans)
+		}
+		cell.Arms = append(cell.Arms, arm)
 	}
 	return cell
+}
+
+// reportSpanCoverage logs the join's health on the same line the delivery
+// verdicts are logged on, so a decomposition the join silently emptied is not
+// read as an empty pipeline.
+func reportSpanCoverage(t *testing.T, concurrency int, stats *SpanStats) {
+	t.Helper()
+	if stats == nil || !stats.Collected {
+		t.Logf("%-6s N=%-3d span decomposition unavailable", "spans", concurrency)
+		return
+	}
+	t.Logf("%-6s N=%-3d adapter span commits=%d unmatched=%d orphans=%d duplicates=%d",
+		"spans", concurrency, stats.Commits, stats.UnmatchedCommits, stats.OrphanSpans, stats.DuplicateCommits)
 }
 
 // waitQuiet blocks until neither the ground truth nor any arm has seen a new
@@ -473,4 +521,3 @@ func resolveSubmodelID(cfg Config, api *matrix.BasyxAPI) (string, error) {
 	}
 	return id, nil
 }
-

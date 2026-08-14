@@ -89,6 +89,8 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	// "_maintainer" suffix — internal wiring, no new env var.
 	var source mirror.SourceAdapter
 	var err error
+	spans, stopSpans := wiring.NewSpanRecorder(*cfg, logger)
+	defer stopSpans()
 	switch cfg.Source.Type {
 	case config.SourcePostgreSQL:
 		source, err = pgSubmodel.New(ctx, pgSubmodel.Config{
@@ -97,9 +99,10 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 			PublicationName: pgSubmodel.DefaultPublicationName + "_bridge",
 			IndexDir:        cfg.Source.IdentityIndexDir,
 			Logger:          logger,
+			Metrics:         spans,
 		})
 	default:
-		source, err = wiring.NewSource(ctx, cfg.Source, logger)
+		source, err = wiring.NewSource(ctx, cfg.Source, logger, spans)
 	}
 	if err != nil {
 		return fmt.Errorf("build source: %w", err)
@@ -114,7 +117,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	// pipeline's adapter instance (Start is one-shot per adapter). It runs in
 	// whole-entity mode: Index.Apply re-extracts registrations from the full
 	// submodel, so differential SME events would leave the index stale.
-	maintSource, err := wiring.NewWholeEntitySubmodelSource(ctx, cfg.Source, logger)
+	maintSource, err := wiring.NewWholeEntitySubmodelSource(ctx, cfg.Source, logger, nil)
 	if err != nil {
 		return fmt.Errorf("build maintainer source: %w", err)
 	}
@@ -230,7 +233,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	logger.Info("route index ready", "registrations", index.Size())
 
 	g.Go(func() error {
-		return mirror.Run(gctx, source, router, pipelinePublisher, store)
+		return mirror.Run(gctx, source, router, pipelinePublisher, store, spans)
 	})
 
 	err = g.Wait()

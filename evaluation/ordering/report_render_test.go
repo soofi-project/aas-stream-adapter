@@ -13,7 +13,10 @@ import (
 //	cd evaluation && \
 //	  ORDERING_REPORT_IN=../docs/latency-results \
 //	  ORDERING_REPORT_OUT=../docs/latency-results.md \
-//	  ORDERING_REPORT_DATASET="synthetic, 40000 shells (dataset seed 1)" \
+//	  ORDERING_REPORT_DATASET="synthetic, 40000 shells / 240000 submodels (seed-snapshot 'synthetic'), probe element OrderingProbe (xs:long) on urn:synthetic:writepath:submodel:000009:00" \
+//	  ORDERING_REPORT_SUBMODEL_BYTES="~8.8 kB p50 (generator default; the size axis is tracked separately)" \
+//	  ORDERING_REPORT_ADAPTER_COMMIT="$(git rev-parse --short HEAD)" \
+//	  ORDERING_REPORT_NOTES="500 ops per cell, 100-op sanity gate, 15 s settle, concurrency 1 and 10, REPEATS=5 via evaluation/compose/run-ordering.sh. ..." \
 //	  go test ./ordering/ -run TestRenderLatencyReport -v
 //
 // Paths are relative to the ordering package directory, where `go test` runs —
@@ -21,6 +24,12 @@ import (
 // than to evaluation/ordering/docs/. The run constants come from
 // the environment because they are not derivable from the result JSONs, and a
 // latency figure without the stack that produced it is not reproducible.
+//
+// Which is exactly why the invocation above lists *every* constant, not the
+// three it takes to produce output. An unset variable renders as "_not
+// recorded_" or, for the notes, as no section at all — the render still
+// succeeds, so a shortened command silently ships a report that has lost the
+// workload it belongs to. That has happened once. Copy the whole block.
 //
 // The report is generated, never hand-edited: a number corrected in the
 // Markdown and not in the results would survive the next render and be wrong

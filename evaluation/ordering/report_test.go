@@ -146,3 +146,33 @@ func TestRenderReport_NoResultsStillRenders(t *testing.T) {
 		t.Error("empty report rendered as an empty string")
 	}
 }
+
+// A pipeline sum above the end-to-end p50 is a legitimate outcome — the two
+// come from different clocks — and the sentence must not turn it into a
+// negative remaining wait and a share above 100%, which is how it shipped once.
+func TestRenderSpanCoverage_StraddlingClocksDoNotProduceANegativeRemainder(t *testing.T) {
+	got := renderSpanCoverage(1800*time.Microsecond, 1600*time.Microsecond)
+	if got == "" {
+		t.Fatal("no coverage sentence rendered")
+	}
+	if strings.Contains(got, "-0.2 ms") || strings.Contains(got, "114%") {
+		t.Errorf("negative remainder or impossible share in the coverage sentence: %q", got)
+	}
+	if strings.Contains(got, "%") {
+		t.Errorf("share rendered for a straddling cell (it would exceed 100%%): %q", got)
+	}
+	if !strings.Contains(got, "no upstream wait left to attribute") {
+		t.Errorf("straddling cell not named as such: %q", got)
+	}
+}
+
+// The unkeyable count is the one join loss that has no other counter to surface
+// it, so it must appear when non-zero — and stay out of the way when it is not.
+func TestUnkeyableNote_OnlyAppearsWhenThereIsSomethingToReport(t *testing.T) {
+	if note := unkeyableNote(0); note != "" {
+		t.Errorf("healthy run carries a note: %q", note)
+	}
+	if note := unkeyableNote(3); !strings.Contains(note, "3") {
+		t.Errorf("count missing from the note: %q", note)
+	}
+}

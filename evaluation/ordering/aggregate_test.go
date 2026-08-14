@@ -182,3 +182,105 @@ func TestWriteResultDoesNotOverwriteWithinTheSameSecond(t *testing.T) {
 		t.Errorf("loaded %d results, want 2", len(results))
 	}
 }
+
+// spanRun builds a one-cell result carrying an adapter pipeline decomposition,
+// for the fold tests below.
+func spanRun(publishP50 time.Duration, publishShare float64) Result {
+	stats := SpanStats{
+		Collected: true,
+		Commits:   100,
+		Phases: map[Phase]PhaseStats{
+			PhasePublish: {Samples: 100, P50: publishP50, Share: publishShare},
+		},
+	}
+	r := Result{Config: "mongo-kafka", Backend: BackendMongo, Transport: TransportKafka}
+	cell := CellResult{Concurrency: 10}
+	cell.Arms = append(cell.Arms, ArmResult{Arm: ArmAdapter, Latency: Latency{Samples: 100}, Spans: &stats})
+	r.Cells = append(r.Cells, cell)
+	return r
+}
+
+// TestAggregateSpanCellFoldsAcrossRepeats: the phase p50 is spread like every
+// other latency figure (median with range), while commit counts are summed.
+func TestAggregateSpanCellFoldsAcrossRepeats(t *testing.T) {
+	results := []Result{
+		spanRun(10*time.Millisecond, 0.6),
+		spanRun(20*time.Millisecond, 0.5),
+		spanRun(30*time.Millisecond, 0.7),
+	}
+
+	cell := AggregateLatency(results)[0].Cells[0]
+	if cell.Spans.Repeats != 3 || cell.Spans.Commits != 300 {
+		t.Errorf("spans repeats=%d commits=%d, want 3/300 (counts summed)", cell.Spans.Repeats, cell.Spans.Commits)
+	}
+	if cell.Spans.Phases[PhasePublish].P50.Median != 20*time.Millisecond {
+		t.Errorf("publish p50 median = %v, want 20ms", cell.Spans.Phases[PhasePublish].P50.Median)
+	}
+	if cell.Spans.Phases[PhasePublish].P50.Min != 10*time.Millisecond ||
+		cell.Spans.Phases[PhasePublish].P50.Max != 30*time.Millisecond {
+		t.Errorf("publish p50 range = %v–%v, want 10ms–30ms",
+			cell.Spans.Phases[PhasePublish].P50.Min, cell.Spans.Phases[PhasePublish].P50.Max)
+	}
+	share := cell.Spans.Phases[PhasePublish].Share
+	if share.Median != 0.6 {
+		t.Errorf("publish share median = %.3f, want 0.6", share.Median)
+	}
+}
+
+// TestAggregateSpanCellFlagsACollectionFailure: one repeat whose span stream
+// was unreadable marks the whole cell's decomposition as partial, even when the
+// other repeats are complete.
+func TestAggregateSpanCellFlagsACollectionFailure(t *testing.T) {
+	broken := spanRun(10*time.Millisecond, 0.6)
+	broken.Cells[0].Arms[0].Spans = &SpanStats{Collected: false, Err: "docker: no such container"}
+	results := []Result{spanRun(10*time.Millisecond, 0.6), broken}
+
+	cell := AggregateLatency(results)[0].Cells[0]
+	if cell.Spans.Collected {
+		t.Error("Collected = true although one repeat's span stream was unreadable")
+	}
+	// The readable repeat still contributes.
+	if cell.Spans.Repeats != 1 || cell.Spans.Commits != 100 {
+		t.Errorf("spans repeats=%d commits=%d, want 1/100", cell.Spans.Repeats, cell.Spans.Commits)
+	}
+}
+
+// TestAggregateSpanCellSkipsNonAdapterArms: the in-request arm never carries
+// span data. Its absence is not a collection failure — but it is not a
+// successful collection either. "Nothing was collected" must not be reported as
+// Collected, or an empty decomposition reads like a measured one; Repeats is
+// what separates the two, and Collected follows it.
+func TestAggregateSpanCellSkipsNonAdapterArms(t *testing.T) {
+	r := Result{Config: "mongo-kafka", Backend: BackendMongo, Transport: TransportKafka}
+	cell := CellResult{Concurrency: 10}
+	cell.Arms = append(cell.Arms, ArmResult{Arm: ArmBasyx, Latency: Latency{Samples: 100}})
+	r.Cells = append(r.Cells, cell)
+
+	agg := AggregateLatency([]Result{r})[0].Cells[0].Spans
+	if agg.Collected || agg.Repeats != 0 {
+		t.Errorf("spans = %+v, want not-collected with zero repeats (no adapter arm)", agg)
+	}
+}
+
+// A cell whose repeats all carried spans is collected, and the aggregate must
+// carry the join's own health numbers through — including the duplicate count,
+// which exists precisely to make a silently shrunk population visible.
+func TestAggregateSpanCellCarriesTheJoinHealth(t *testing.T) {
+	one := spanRun(10*time.Millisecond, 0.6)
+	one.Cells[0].Arms[0].Spans.DuplicateCommits = 7
+	one.Cells[0].Arms[0].Spans.Pipeline = PipelineStats{P50: 20 * time.Millisecond}
+	two := spanRun(10*time.Millisecond, 0.6)
+	two.Cells[0].Arms[0].Spans.DuplicateCommits = 5
+	two.Cells[0].Arms[0].Spans.Pipeline = PipelineStats{P50: 30 * time.Millisecond}
+
+	cell := AggregateLatency([]Result{one, two})[0].Cells[0].Spans
+	if !cell.Collected {
+		t.Error("Collected = false although both repeats carried spans")
+	}
+	if cell.DuplicateCommits != 12 {
+		t.Errorf("DuplicateCommits = %d, want 12 (summed across repeats)", cell.DuplicateCommits)
+	}
+	if cell.Pipeline.Min != 20*time.Millisecond || cell.Pipeline.Max != 30*time.Millisecond {
+		t.Errorf("Pipeline spread = %+v, want 20ms–30ms", cell.Pipeline)
+	}
+}

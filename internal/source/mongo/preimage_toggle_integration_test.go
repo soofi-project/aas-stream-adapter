@@ -313,7 +313,7 @@ func TestMongoPreImageToggle(t *testing.T) {
 					Database:   db,
 					Collection: tc.coll,
 					PreImages:  tc.preImages,
-				}, discardLogger())
+				}, discardLogger(), nil)
 				if err != nil {
 					t.Fatalf("wiring.NewSource: %v", err)
 				}

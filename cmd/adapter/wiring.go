@@ -20,7 +20,9 @@ import (
 // It returns the first construction or pipeline error so main can exit non-zero
 // and let the orchestrator restart the process from the last stored checkpoint.
 func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
-	source, err := wiring.NewSource(ctx, cfg.Source, logger)
+	spans, stopSpans := wiring.NewSpanRecorder(*cfg, logger)
+	defer stopSpans()
+	source, err := wiring.NewSource(ctx, cfg.Source, logger, spans)
 	if err != nil {
 		return fmt.Errorf("build source: %w", err)
 	}
@@ -48,7 +50,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 			"sink_type", string(cfg.Sink.Type),
 			"encoding", string(cfg.Encoding),
 		)
-		if err := eventing.Run(ctx, source, publisher, logger); err != nil {
+		if err := eventing.Run(ctx, source, publisher, logger, spans); err != nil {
 			logger.Error("adapter stopped with error", "error", err)
 			return err
 		}
@@ -73,7 +75,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		"encoding", string(cfg.Encoding),
 	)
 
-	err = mirror.Run(ctx, source, mirror.PassthroughRouter{}, publisher, store)
+	err = mirror.Run(ctx, source, mirror.PassthroughRouter{}, publisher, store, spans)
 	if err != nil {
 		logger.Error("adapter stopped with error", "error", err)
 		return err

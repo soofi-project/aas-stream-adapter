@@ -31,9 +31,25 @@ import (
 //
 // No undo journal is needed to achieve that, and no unbounded buffer either:
 // the pipeline is strictly sequential over an unbuffered channel, so at most
-// one transaction is unconfirmed at any time. A side effect is that the fsync
-// per source transaction leaves the hot loop — confirmed transactions are
-// written in one store transaction.
+// one transaction is unconfirmed at any time.
+//
+// That same sequentiality bounds the throughput. The flush below batches every
+// staged transaction up to the confirmed watermark into one store transaction,
+// but a batch can only form while more than one transaction is unconfirmed —
+// which the sequential pipeline never allows. In practice the batch is one
+// transaction, so the cost is one fsync per source transaction, paid on the
+// pipeline's own goroutine and waited out by the next transaction's handoff.
+// Measured on the ordering harness that ceiling is roughly 170 commits/s; the
+// span decomposition shows it as handoff, since the flush runs in
+// ConfirmCheckpoint, after the store span has ended.
+//
+// This is deliberate and not a defect to route around. Making the flush
+// asynchronous would buy throughput only under a commit rate that saturates
+// the pipeline, and would cost the invariant its simplicity: the replication
+// slot may not advance past an unflushed index, so a background flusher would
+// have to own ConfirmLSN, bound its own memory and re-order the error path.
+// Under sparse load each transaction pays its fsync with nothing queued behind
+// it, and no backlog forms.
 
 // op is one recorded index mutation. Staging records the calls the maintenance
 // code makes; the flush replays them verbatim against the store's Writer, so
@@ -177,8 +193,8 @@ func (p *pendingIndex) confirm(lsn pglogrepl.LSN, store *identity.Store) error {
 // The lock is held across the bbolt write rather than released for it. Entries
 // stay readable from the overlay until they are durable, so a lookup racing the
 // flush sees the same answer either way; the cost is that a concurrent lookup
-// waits out one fsync, which is what the batching removed from the hot loop in
-// the first place.
+// waits out one fsync. Note that the batch is one transaction in the steady
+// state — see the staging overview above for why, and why that is accepted.
 func (p *pendingIndex) flushLocked(store *identity.Store) error {
 	n := 0
 	for _, tx := range p.txs {

@@ -42,7 +42,14 @@ func mapChangeEvents(raw bson.Raw, log *slog.Logger, wholeEntity bool) ([]event.
 	if err != nil {
 		return nil, err
 	}
+	return mapDecodedChangeEvents(ce, log, wholeEntity)
+}
 
+// mapDecodedChangeEvents is mapChangeEvents on an already decoded change. The
+// pump decodes once and calls this, so the change is not decoded twice when it
+// also needs the commit time and cluster time for a timing span — measurement
+// that decodes a second time would report its own cost as pipeline time.
+func mapDecodedChangeEvents(ce cdc.ChangeEvent, log *slog.Logger, wholeEntity bool) ([]event.Event, error) {
 	ts := ce.Timestamp()
 
 	switch ce.OperationType {
