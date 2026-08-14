@@ -189,23 +189,29 @@ func (p *PhaseStats) fillMillis() {
 // backend has none (PostgreSQL) it falls back to the commit instant. The fall
 // back is exact there because pgoutput's microsecond resolution does not merge
 // distinct commits the way MongoDB's millisecond wall time does.
+//
+// The instant is held as UnixNano, not as time.Time: the two sides of the join
+// meet the same instant with different locations (the truth keeps the log's
+// host-local Time; the adapter's spans round-trip JSON and parse back as UTC),
+// and time.Time's == compares the location pointer, not the instant. int64
+// equality is the instant.
 type commitKey struct {
 	id string
-	t  time.Time
+	t  int64
 }
 
 func keyOfCommit(e TruthEntry) commitKey {
 	if e.CommitID != "" {
 		return commitKey{id: e.CommitID}
 	}
-	return commitKey{t: e.DBTime}
+	return commitKey{t: e.DBTime.UnixNano()}
 }
 
 func keyOfSpan(s spanLog) commitKey {
 	if s.CommitID != "" {
 		return commitKey{id: s.CommitID}
 	}
-	return commitKey{t: s.CommitTime}
+	return commitKey{t: s.CommitTime.UnixNano()}
 }
 
 // DecomposeSpans attributes each span to the ground-truth commit that carries

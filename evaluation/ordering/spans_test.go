@@ -8,6 +8,30 @@ import (
 	"time"
 )
 
+// The two sides of the join reach the same instant through different doors:
+// the truth keeps the log's host-local time (pglogrepl's time.Unix), while the
+// adapter's spans round-trip JSON and parse back as UTC. time.Time's ==
+// compares the location pointer, not the instant, so a naive map keyed on the
+// time.Time would orphan every PostgreSQL span. The join must see through the
+// representation and match on the instant.
+func TestDecomposeSpansJoinsAcrossLocationRepresentations(t *testing.T) {
+	instant := time.Date(2026, 8, 14, 12, 2, 51, 823333000, time.UTC)
+	truth := []TruthEntry{
+		{Value: 1, At: instant.Add(time.Second), DBTime: instant.In(time.Local)},
+	}
+	spans := []spanLog{
+		{Msg: "event span", Span: string(PhasePublish), CommitTime: instant, DurationMS: 2},
+	}
+	stats := DecomposeSpans(truth, spans)
+	if stats.Commits != 1 || stats.UnmatchedCommits != 0 || stats.OrphanSpans != 0 {
+		t.Fatalf("join across Local/UTC failed: commits=%d unmatched=%d orphans=%d",
+			stats.Commits, stats.UnmatchedCommits, stats.OrphanSpans)
+	}
+	if stats.Phases[PhasePublish].Samples != 1 {
+		t.Errorf("publish samples = %d, want 1", stats.Phases[PhasePublish].Samples)
+	}
+}
+
 // Two commits that share one millisecond of MongoDB wall time must not merge
 // into one joined commit: the oplog clusterTime (commit_id) separates them.
 // Without it this cell would report one commit with doubled durations and the
