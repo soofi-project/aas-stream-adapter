@@ -187,11 +187,12 @@ func (p *Publisher) Name() string { return SinkName + ":" + p.url }
 // response is retried with exponential backoff up to MaxAttempts; a non-429 4xx
 // is a permanent error and is not retried. A non-nil error means the event was
 // not accepted after all attempts — the eventing runner logs and drops it.
-func (p *Publisher) Publish(ctx context.Context, ev event.Event) error {
+func (p *Publisher) Publish(ctx context.Context, ev event.Event, commitID string) error {
 	payload, err := event.ToIDTAPayload(ev, p.sem)
 	if err != nil {
 		return fmt.Errorf("http: map event: %w", err)
 	}
+	payload.CommitID = commitID
 	body, err := p.enc(payload)
 	if err != nil {
 		return fmt.Errorf("http: encode payload: %w", err)
@@ -298,6 +299,7 @@ type blobEnvelope struct {
 	ObservableSemanticID string         `json:"observableSemanticId,omitempty"`
 	Topic                string         `json:"topic,omitempty"`
 	SubjectID            string         `json:"subjectId,omitempty"`
+	CommitID             string         `json:"commitId,omitempty"`
 	Timestamp            time.Time      `json:"timestamp"`
 	Payload              *blobField     `json:"payload,omitempty"`
 }
@@ -317,6 +319,7 @@ func jsonBlobEncoder(p event.IDTAEventPayload) ([]byte, error) {
 		ObservableSemanticID: p.ObservableSemanticID,
 		Topic:                p.Topic,
 		SubjectID:            p.SubjectID,
+		CommitID:             p.CommitID,
 		Timestamp:            p.Timestamp,
 	}
 	if p.Payload != nil {

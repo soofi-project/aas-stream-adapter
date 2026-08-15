@@ -16,6 +16,7 @@
           "type": "ModelReference"
         },
         "topic": "aas.events.submodel",
+        "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z",
         "payload": {
           "idShort": "Prop1",
@@ -33,8 +34,8 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 464,
-      "sha256": "6a89fb74930478141603a49c5524f25a09f8053df4cad64b86627605a2dc7c49"
+      "bytes": 490,
+      "sha256": "3c923b4c2637e1d39502591b13fbf13b9de202942ecb5958a01023c779f7721f"
     },
     {
       "fixture": "small-property",
@@ -51,6 +52,7 @@
           "type": "ModelReference"
         },
         "topic": "aas.events.submodel",
+        "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z",
         "payload": {
           "idShort": "Prop1",
@@ -68,8 +70,8 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 579,
-      "sha256": "1b55d9e0fae4c7b32b7f30a111b959ae73297d86a23884e4f5dbe975c4f65f55"
+      "bytes": 605,
+      "sha256": "436b4e2182afb66cf4db09786eb95f81069df68e57d3d2faacd8657ac5ea5e41"
     },
     {
       "fixture": "medium-submodel",
@@ -86,6 +88,7 @@
           "type": "ModelReference"
         },
         "topic": "aas.events.submodel",
+        "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z",
         "payload": {
           "administration": {
@@ -296,8 +299,8 @@
           ]
         }
       },
-      "bytes": 3115,
-      "sha256": "b51c89df4951d31929915c5f122745e73f393b0cce248fc7ce3951c90e469381"
+      "bytes": 3141,
+      "sha256": "16febca44edefcfc68e366520cb500d75cf8fee44b54d2123527d10ab1c1a452"
     },
     {
       "fixture": "medium-submodel",
@@ -314,6 +317,7 @@
           "type": "ModelReference"
         },
         "topic": "aas.events.submodel",
+        "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z",
         "payload": {
           "administration": {
@@ -524,8 +528,8 @@
           ]
         }
       },
-      "bytes": 4115,
-      "sha256": "b95fa3b52f75d5e5d15ac22f93b0e73e488d8f45f7c1e1a4bf7c3de13f86264c"
+      "bytes": 4141,
+      "sha256": "e3b5fa094c8cf4c2cac5ef90d993c69d5aab286f2e2b5f3dd32cf74738f99a1c"
     },
     {
       "fixture": "large-submodel",
@@ -542,6 +546,7 @@
           "type": "ModelReference"
         },
         "topic": "aas.events.submodel",
+        "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z",
         "payload": {
           "administration": {
@@ -2102,8 +2107,8 @@
           ]
         }
       },
-      "bytes": 21598,
-      "sha256": "a291d648edb5f6ee26be9e7dd24014c3dc3800b24d73905e55684e2eedcb0b9a"
+      "bytes": 21624,
+      "sha256": "501b1b54f37fdac8bb00fcda1983e0bc3abb91b3a467a32b8194b71b7874c529"
     },
     {
       "fixture": "large-submodel",
@@ -2120,6 +2125,7 @@
           "type": "ModelReference"
         },
         "topic": "aas.events.submodel",
+        "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z",
         "payload": {
           "administration": {
@@ -3680,8 +3686,8 @@
           ]
         }
       },
-      "bytes": 28759,
-      "sha256": "9759c11799d7e93d3f64f6de9f8d68a413634c7c9dc690d4495e4e9ce9ec3433"
+      "bytes": 28785,
+      "sha256": "26f09d8e0180e959b001bdb1a043a2942b1e01b1378a8064099f5a8248daa8a4"
     },
     {
       "fixture": "full-envelope",
@@ -3709,6 +3715,7 @@
         "observableSemanticId": "https://admin-shell.io/idta/nameplate/3/0/Nameplate",
         "topic": "aas.events.submodel",
         "subjectId": "urn:subject:bench:1",
+        "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z",
         "payload": {
           "idShort": "Prop1",
@@ -3726,8 +3733,8 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 672,
-      "sha256": "d6cb42085fcec979274f3d8baba67ae2b102e222d263d03d422079a0c346e95c"
+      "bytes": 698,
+      "sha256": "3e27c76381a968dc17352db0c1264f581718e142954568f16c4046853be393ef"
     },
     {
       "fixture": "full-envelope",
@@ -3755,6 +3762,7 @@
         "observableSemanticId": "https://admin-shell.io/idta/nameplate/3/0/Nameplate",
         "topic": "aas.events.submodel",
         "subjectId": "urn:subject:bench:1",
+        "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z",
         "payload": {
           "idShort": "Prop1",
@@ -3772,8 +3780,8 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 787,
-      "sha256": "379691adb0b4dce9ed3033afb7334c45891db0b2bba9766a56b8c7320f4310fa"
+      "bytes": 813,
+      "sha256": "004b91180a63dad9d0d87e8bcf1b7de3484273aba3100a4a58a4dcbdb3954676"
     },
     {
       "fixture": "delete-no-payload",
@@ -3801,10 +3809,11 @@
         "observableSemanticId": "https://admin-shell.io/idta/nameplate/3/0/Nameplate",
         "topic": "aas.events.submodel",
         "subjectId": "urn:subject:bench:1",
+        "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z"
       },
-      "bytes": 451,
-      "sha256": "c59f44d9f9657010a1695d1ccc1b37790c0c51fac78b45ef957c9e8c468a7c79"
+      "bytes": 477,
+      "sha256": "2d324f3db8c0fe2157b2f3d32e2b5905bacd84e10e0010e22e13f1c588c2dfa0"
     },
     {
       "fixture": "delete-no-payload",
@@ -3832,10 +3841,11 @@
         "observableSemanticId": "https://admin-shell.io/idta/nameplate/3/0/Nameplate",
         "topic": "aas.events.submodel",
         "subjectId": "urn:subject:bench:1",
+        "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z"
       },
-      "bytes": 451,
-      "sha256": "c59f44d9f9657010a1695d1ccc1b37790c0c51fac78b45ef957c9e8c468a7c79"
+      "bytes": 477,
+      "sha256": "2d324f3db8c0fe2157b2f3d32e2b5905bacd84e10e0010e22e13f1c588c2dfa0"
     }
   ]
 }

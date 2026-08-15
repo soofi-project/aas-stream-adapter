@@ -63,7 +63,7 @@ func TestPublishEncodesIDTAPayloadAsJSON(t *testing.T) {
 	fake := &fakeJSPublisher{}
 	p := testPublisher(fake)
 
-	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), "16B374D848"); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if len(fake.calls) != 1 {
@@ -78,6 +78,9 @@ func TestPublishEncodesIDTAPayloadAsJSON(t *testing.T) {
 	}
 	if got := event.ObservableReferenceID(got.ObservableReference); got != "urn:aas:1" {
 		t.Errorf("ObservableReference = %s, want urn:aas:1", got)
+	}
+	if got.CommitID != "16B374D848" {
+		t.Errorf("CommitID = %q, want %q", got.CommitID, "16B374D848")
 	}
 }
 
@@ -96,7 +99,7 @@ func TestPublishEncodesIDTAPayloadAsJSONBlob(t *testing.T) {
 		log: slog.Default(),
 	}
 
-	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), ""); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 
@@ -163,7 +166,7 @@ func TestPublishUsesConfiguredSubject(t *testing.T) {
 	fake := &fakeJSPublisher{}
 	p := testPublisher(fake)
 
-	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), ""); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if got := fake.calls[0].subj; got != "aas-events" {
@@ -175,7 +178,7 @@ func TestPublishReturnsPublisherError(t *testing.T) {
 	wantErr := errors.New("broker unavailable")
 	p := testPublisher(&fakeJSPublisher{err: wantErr})
 
-	err := p.Publish(context.Background(), sampleEvent())
+	err := p.Publish(context.Background(), sampleEvent(), "")
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Publish error = %v, want it to wrap %v", err, wantErr)
 	}
@@ -190,7 +193,7 @@ func TestJSONEncoderOmitsPayloadForDeletes(t *testing.T) {
 	fake := &fakeJSPublisher{}
 	p := testPublisher(fake)
 
-	if err := p.Publish(context.Background(), deleteEvent); err != nil {
+	if err := p.Publish(context.Background(), deleteEvent, ""); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 
@@ -223,7 +226,7 @@ func TestJSONBlobEncoderOmitsPayloadForDeletes(t *testing.T) {
 		log: slog.Default(),
 	}
 
-	if err := p.Publish(context.Background(), deleteEvent); err != nil {
+	if err := p.Publish(context.Background(), deleteEvent, ""); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 
@@ -266,7 +269,7 @@ func TestPublishToOverridesSubject(t *testing.T) {
 	fake := &fakeJSPublisher{}
 	p := testPublisher(fake)
 
-	if err := p.PublishTo(context.Background(), "bee.topic", sampleEvent()); err != nil {
+	if err := p.PublishTo(context.Background(), "bee.topic", sampleEvent(), ""); err != nil {
 		t.Fatalf("PublishTo: %v", err)
 	}
 	if got := fake.calls[0].subj; got != "bee.topic" {

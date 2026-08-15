@@ -68,7 +68,7 @@ type GoldenSubject struct {
 // not enough on their own, and the reason is worth stating because it is easy
 // to re-introduce.
 //
-// Five of the envelope's eight fields are `omitempty`, and the fixtures leave
+// Seven of the envelope's nine fields are `omitempty`, and the fixtures leave
 // three of them — Source, ObservableSemanticID, SubjectID — empty. An empty
 // omitempty field emits no key at all, so neither its JSON tag nor its position
 // among the struct fields reaches the wire. Renaming or moving any of those

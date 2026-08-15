@@ -10,8 +10,8 @@ import (
 // sizeRows builds the deterministic size table both entry points record.
 func sizeRows() []SizePoint {
 	return []SizePoint{
-		{Fixture: "small-property", Size: "small", Mode: "json", Bytes: 464},
-		{Fixture: "small-property", Size: "small", Mode: "json+blob", Bytes: 579, OverheadPct: 24.8},
+		{Fixture: "small-property", Size: "small", Mode: "json", Bytes: 490},
+		{Fixture: "small-property", Size: "small", Mode: "json+blob", Bytes: 605, OverheadPct: 23.5},
 	}
 }
 
@@ -202,7 +202,7 @@ func TestAggregate_DivergingSizesAreAnErrorNotAMedian(t *testing.T) {
 	if err == nil {
 		t.Fatal("Aggregate accepted diverging wire sizes; sizes are deterministic and must fail loudly")
 	}
-	if !strings.Contains(err.Error(), "464") || !strings.Contains(err.Error(), "999") {
+	if !strings.Contains(err.Error(), "490") || !strings.Contains(err.Error(), "999") {
 		t.Errorf("error does not name both sizes: %v", err)
 	}
 }

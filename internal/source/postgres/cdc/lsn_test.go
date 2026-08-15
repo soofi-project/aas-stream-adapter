@@ -33,3 +33,23 @@ func TestLSNToCheckpointLength(t *testing.T) {
 		t.Errorf("expected 8 bytes, got %d", len(cp))
 	}
 }
+
+func TestCommitIDFromLSN(t *testing.T) {
+	cases := []struct {
+		name string
+		lsn  pglogrepl.LSN
+		want string
+	}{
+		{name: "zero", lsn: 0, want: "0"},
+		{name: "small", lsn: 1, want: "1"},
+		{name: "typical", lsn: 0x16B374D848, want: "16B374D848"},
+		{name: "full width", lsn: 0x1234567890ABCDEF, want: "1234567890ABCDEF"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := CommitIDFromLSN(c.lsn); got != c.want {
+				t.Errorf("CommitIDFromLSN(%x) = %q, want %q", uint64(c.lsn), got, c.want)
+			}
+		})
+	}
+}

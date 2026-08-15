@@ -47,6 +47,16 @@ type IDTAEventPayload struct {
 	// SubjectID identifies the actor that triggered the change, if known.
 	SubjectID string `json:"subjectId,omitempty"`
 
+	// CommitID is the change's unique identifier in the database log (MongoDB
+	// clusterTime, PostgreSQL commit LSN), shared by every event a single
+	// commit produced. A consumer can group the events of one commit by this
+	// value and, because it is derived from the log position rather than
+	// generated at publication time, a re-processed transaction yields the
+	// same identifier (stable across a replay). Set by database sources for
+	// every event they publish; empty on paths without a commit (inbound
+	// mirror).
+	CommitID string `json:"commitId,omitempty"`
+
 	// Timestamp is the time the change was observed. JSON-encoded as
 	// RFC3339 (Go time.RFC3339Nano).
 	Timestamp time.Time `json:"timestamp"`

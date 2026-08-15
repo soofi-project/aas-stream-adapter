@@ -269,6 +269,9 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			continue
 		}
 
+		// The commit identifier travels on the published wire payload, so it
+		// is derived for every change (a clusterTime bson lookup).
+		commitID := cdc.CommitIDFromRaw(raw)
 		resumeToken := stream.ResumeToken()
 
 		// A change that maps to zero events gets a checkpoint-only item so the
@@ -278,6 +281,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			item := mirror.StreamItem{
 				Checkpoint:     mirror.Checkpoint(resumeToken),
 				CheckpointOnly: true,
+				CommitID:       commitID,
 			}
 			select {
 			case ch <- item:
@@ -303,6 +307,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			item := mirror.StreamItem{
 				Event:      ev,
 				Checkpoint: cp,
+				CommitID:   commitID,
 			}
 			select {
 			case ch <- item:

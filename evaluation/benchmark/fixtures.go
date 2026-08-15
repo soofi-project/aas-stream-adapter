@@ -46,8 +46,10 @@ type Fixture struct {
 }
 
 // Envelope wraps a fixture body into a realistic IDTAEventPayload, including
-// the change-type IRI, an observable reference, and a fixed timestamp. The
-// resulting Payload is what gets encoded/decoded by the benchmark loops.
+// the change-type IRI, an observable reference, the per-commit correlation
+// identifier (formatted like a MongoDB clusterTime commitID), and a fixed
+// timestamp. The resulting Payload is what gets encoded/decoded by the
+// benchmark loops.
 func (f Fixture) Envelope() Payload {
 	return Payload{
 		SourceSemanticID: "https://fai2.cos.dfki.de/aas/ChangeType/Created",
@@ -58,6 +60,7 @@ func (f Fixture) Envelope() Payload {
 			},
 		},
 		Topic:     "aas.events.submodel",
+		CommitID:  "1700000000_1",
 		Timestamp: time.Unix(1700000000, 0).UTC(),
 		Payload:   f.Body,
 	}

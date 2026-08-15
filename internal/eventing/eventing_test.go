@@ -56,7 +56,7 @@ var errPublish = errors.New("publish failed")
 
 func (p *fakePublisher) Name() string { return "fake" }
 
-func (p *fakePublisher) Publish(ctx context.Context, ev event.Event) error {
+func (p *fakePublisher) Publish(ctx context.Context, ev event.Event, _ string) error {
 	// A real publisher returns the context error on a cancelled context.
 	if err := ctx.Err(); err != nil {
 		return err

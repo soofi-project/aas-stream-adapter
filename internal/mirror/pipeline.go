@@ -71,13 +71,19 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 			if err != nil {
 				return err
 			}
-			for _, out := range routed {
+			for i := range routed {
+				out := &routed[i]
+				// Stamp the commit identifier after routing so every outgoing
+				// event of this change — including ones the Router synthesized
+				// from it — carries the same correlation identifier on the
+				// wire.
+				out.CommitID = it.CommitID
 				pubBegin := time.Now()
 				pubCtx, cancel := context.WithTimeout(ctx, defaultPublishTimeout)
 				if out.Topic != "" && tp != nil {
-					err = tp.PublishTo(pubCtx, out.Topic, out.Event)
+					err = tp.PublishTo(pubCtx, out.Topic, out.Event, out.CommitID)
 				} else {
-					err = pub.Publish(pubCtx, out.Event)
+					err = pub.Publish(pubCtx, out.Event, out.CommitID)
 				}
 				cancel()
 				if err != nil {

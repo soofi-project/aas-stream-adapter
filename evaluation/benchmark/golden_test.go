@@ -89,7 +89,7 @@ func TestWireGoldenCasesCoverEveryFixtureAndMode(t *testing.T) {
 // TestGoldenPinsEveryEnvelopeField is the test that makes the guard mean what
 // it says.
 //
-// Comparing digests only pins what actually reaches the wire, and five of the
+// Comparing digests only pins what actually reaches the wire, and seven of the
 // envelope's fields are `omitempty`: left empty, they emit no key, so their tag
 // and their position among the struct fields are invisible to the comparison.
 // A field that no recorded subject populates is therefore not guarded at all —

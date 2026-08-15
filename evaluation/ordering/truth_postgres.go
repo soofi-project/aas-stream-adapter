@@ -68,6 +68,13 @@ type PostgresTruth struct {
 	// lock, unlike entries below.
 	txCommitTime time.Time
 
+	// txCommitLSN is the commit LSN of the transaction currently being decoded,
+	// taken from the BEGIN message's final LSN. It becomes each entry's
+	// CommitID, the same identifier the adapter derives for its spans and the
+	// wire payload, so the two sides of the harness join on it. Owned by the
+	// stream goroutine alone, like txCommitTime.
+	txCommitLSN pglogrepl.LSN
+
 	// paths maps submodel_element.id onto the idshort_path that element carries
 	// *at the point in the log currently being decoded*. Seeded from a scan
 	// before streaming starts and advanced by the submodel_element records as
@@ -381,6 +388,7 @@ func (t *PostgresTruth) handle(msg pglogrepl.Message, at time.Time, relations ma
 	switch m := msg.(type) {
 	case *pglogrepl.BeginMessage:
 		t.txCommitTime = m.CommitTime
+		t.txCommitLSN = m.FinalLSN
 
 	case *pglogrepl.RelationMessage:
 		relations[m.RelationID] = m.RelationName
@@ -476,7 +484,7 @@ func (t *PostgresTruth) noteProbeValue(row map[string]string, at time.Time) {
 		}
 		if v, err := strconv.ParseInt(raw, 10, 64); err == nil {
 			t.mu.Lock()
-			t.entries = append(t.entries, TruthEntry{Value: v, At: at, DBTime: t.txCommitTime, Path: path})
+			t.entries = append(t.entries, TruthEntry{Value: v, At: at, DBTime: t.txCommitTime, CommitID: commitIDFromLSN(t.txCommitLSN), Path: path})
 			t.mu.Unlock()
 			return
 		}
@@ -522,6 +530,15 @@ func (t *PostgresTruth) Err() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.err
+}
+
+// commitIDFromLSN formats a commit LSN exactly as the adapter does, so the
+// truth's entries carry the same identifier that names the adapter's spans and
+// the wire payload. The format is deliberately independent of the adapter's
+// package: the yardstick must not import the mechanism under test, and the
+// format is two lines — a divergence here is what a failing join is for.
+func commitIDFromLSN(lsn pglogrepl.LSN) string {
+	return fmt.Sprintf("%X", uint64(lsn))
 }
 
 func (t *PostgresTruth) fail(err error) {

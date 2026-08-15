@@ -61,7 +61,7 @@ func TestPublisher_Integration_Encodings(t *testing.T) {
 		ch, unsub := itest.SubscribeMQTT(t, url, topic)
 		defer unsub()
 
-		if err := p.Publish(ctx, ev); err != nil {
+		if err := p.Publish(ctx, ev, ""); err != nil {
 			t.Fatalf("Publish: %v", err)
 		}
 
@@ -103,7 +103,7 @@ func TestPublisher_Integration_Encodings(t *testing.T) {
 		ch, unsub := itest.SubscribeMQTT(t, url, topic)
 		defer unsub()
 
-		if err := p.Publish(ctx, ev); err != nil {
+		if err := p.Publish(ctx, ev, ""); err != nil {
 			t.Fatalf("Publish: %v", err)
 		}
 
@@ -170,7 +170,7 @@ func TestPublisher_Integration_Encodings(t *testing.T) {
 		ch, unsub := itest.SubscribeMQTT(t, url, topic)
 		defer unsub()
 
-		if err := p.Publish(ctx, ev); err != nil {
+		if err := p.Publish(ctx, ev, ""); err != nil {
 			t.Fatalf("Publish: %v", err)
 		}
 
@@ -214,7 +214,7 @@ func TestPublisher_Integration_PublishTo(t *testing.T) {
 		AAS:       aastypes.NewAssetAdministrationShell("urn:aas:routed:1", aastypes.NewAssetInformation(aastypes.AssetKindInstance)),
 		Timestamp: time.Now().UTC(),
 	}
-	if err := p.PublishTo(ctx, "bee/routed", ev); err != nil {
+	if err := p.PublishTo(ctx, "bee/routed", ev, ""); err != nil {
 		t.Fatalf("PublishTo: %v", err)
 	}
 
