@@ -28,9 +28,14 @@ import (
 // CreatePublication needs them all to exist — see
 // internal/source/postgres/submodel/whole_entity_integration_test.go for the
 // same requirement), then seeds one submodel with two top-level Properties
-// (PropA, PropB) and two BasicEventElements (EventA observing PropA, EventB
-// observing PropB), both addressed at the SAME messageTopic: two distinct
-// BEEs sharing a destination must not collapse into one routed event.
+// (PropA, PropB) and two BasicEventElements addressed at the SAME
+// messageTopic: EventA observes PropA, EventB observes the whole Submodel, so
+// a change to PropA reaches both. Two distinct BEEs sharing a destination must
+// not collapse into one routed event.
+//
+// PropB carries no observer of its own; it is here so the submodel-scoped
+// EventB has a sibling it could over-match, and so the schema keeps more than
+// one element row.
 func setupBridgeSchema(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 
@@ -204,9 +209,12 @@ func setupBridgeSchema(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 		`INSERT INTO submodel_element
 			(id, submodel_id, root_sme_id, parent_sme_id, position, id_short, category, model_type, idshort_path)
 		 VALUES (21, 1, 21, NULL, 3, 'EventB', NULL, 20, 'EventB')`,
+		// EventB observes the whole Submodel, NOT a sibling Property: only an
+		// observer whose scope contains PropA shares an event with EventA, and
+		// a shared event is the precondition for the collapse this test guards.
 		`INSERT INTO basic_event_element (id, observed, direction, state, message_topic)
 		 VALUES (21,
-			'{"type":"ModelReference","keys":[{"type":"Submodel","value":"urn:sm:bridge-itest"},{"type":"Property","value":"PropB"}]}',
+			'{"type":"ModelReference","keys":[{"type":"Submodel","value":"urn:sm:bridge-itest"}]}',
 			1, 0, 'bee.itest.shared')`,
 	} {
 		if _, err := pool.Exec(ctx, stmt); err != nil {
@@ -308,19 +316,24 @@ func tryCollectNATSMessages(url, subject string, want int, perFetchTimeout time.
 // destination messageTopic but observe different targets must produce two
 // distinct routed events, not collapse into one.
 //
-// Only ONE mutation is issued (not one per observed Property): PostgreSQL's
-// per-element differential events (handleElementChange, Update/Insert) do not
-// set SubmodelEvent.ElementIDShortPath (unlike MongoDB's diff.go), so
-// BasicEventElementRouter.Route falls back to Index.LookupSubmodel for every
-// such change — matching ALL of a submodel's registered BasicEventElements
-// regardless of which specific element actually changed (see
-// internal/route/index.go's Lookup/LookupSubmodel docs, and
-// internal/route/router_perspective_test.go's
-// TestRoute_ChangeMode_TwoBEEsSameDestinationEmitDistinctSources, which
-// proves this exact fan-out at the router level with a path-less event). One
-// property mutation therefore already exercises the full collapse-vs-distinct
-// question this test is for; a second mutation of the other Property would
-// just repeat the same fan-out, not add new coverage.
+// The collapse question only arises when ONE event matches BOTH registrations:
+// emitChange deduplicates per (messageTopic, messageBroker, BEE path), so a
+// weakened dedup key can only be caught by an event whose fan-out contains two
+// distinct BEEs sharing a destination. The seed is built for exactly that —
+// EventA observes PropA, EventB observes the whole Submodel — so the single
+// PropA mutation below matches both (Index.Lookup walks the change path's
+// ancestors, and the empty path registered by a submodel-scoped observer is
+// the last of them; see internal/route/index.go's Lookup docs).
+//
+// The trap to avoid: PostgreSQL's per-element differential events do set
+// SubmodelEvent.ElementIDShortPath, so Route takes the path-scoped
+// Index.Lookup(submodelID, changePath) branch instead of falling back to
+// Index.LookupSubmodel. Two BEEs observing two *sibling* Properties therefore
+// never share an event — one mutation each would yield two messages that each
+// come from a single-registration fan-out, and this test would pass without
+// ever exercising the dedup it exists for. The router-level counterpart with a
+// path-less event is internal/route/router_perspective_test.go's
+// TestRoute_ChangeMode_TwoBEEsSameDestinationEmitDistinctSources.
 func TestBridgePostgresTwoBEEsSharedTopicProduceDistinctEvents(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -371,6 +384,9 @@ func TestBridgePostgresTwoBEEsSharedTopicProduceDistinctEvents(t *testing.T) {
 	// sufficient to guarantee the mutation below is captured.
 	awaitSlotExists(ctx, t, pool, pgSubmodel.DefaultSlotName+"_bridge", 60*time.Second)
 
+	// A single mutation of PropA (id 10, seeded in setupBridgeSchema): it must
+	// fan out to EventA (observing PropA) and EventB (observing the Submodel),
+	// which share one messageTopic.
 	if _, err := pool.Exec(ctx, `UPDATE property_element SET value_text = 'updated-a' WHERE id = 10`); err != nil {
 		t.Fatalf("update PropA: %v", err)
 	}

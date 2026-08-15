@@ -6,10 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
-	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
@@ -122,18 +122,44 @@ func connectColl(ctx context.Context, t *testing.T, uri string) *mongo.Collectio
 	return client.Database(itestDatabase).Collection(itestCollection)
 }
 
-// awaitStreamLive repeatedly upserts a valid warmup shell until its event shows
-// up on the topic, proving the change stream is open. The source live-tails
-// (no backfill), so an insert before the stream opens is missed; this replaces
-// a fixed sleep with a retry on a throwaway document whose distinct key keeps it
-// out of the per-entity assertions.
-func awaitStreamLive(ctx context.Context, t *testing.T, coll *mongo.Collection, brokers, eventTopic string) {
+// awaitStreamLive repeatedly inserts a throwaway warmup shell until its event
+// shows up on the topic, proving the change stream is open. The source
+// live-tails (no backfill), so an insert before the stream opens is missed;
+// this replaces a fixed sleep with a retry on documents whose distinct keys
+// keep them out of the per-entity assertions.
+//
+// Every attempt MUST write a *different* document. MongoDB writes no oplog
+// entry — and therefore emits no change event — for a write whose result
+// document is byte-identical to what is already stored, so re-upserting one
+// fixed warmup document makes every iteration after the first a silent no-op:
+// if the stream was not yet live when the first one landed, no event is ever
+// produced again and the loop burns its full timeout. Hence a fresh id per
+// attempt and InsertOne, which can never be a no-op.
+func awaitStreamLive(ctx context.Context, t *testing.T, p *pipeline, coll *mongo.Collection, brokers, eventTopic string) {
 	t.Helper()
-	const warmupID = "https://example.com/aas/warmup"
-	warmup := itest.AASShellDoc(t, warmupID)
 
+	attempt := 0
 	itest.Eventually(t, 90*time.Second, func() error {
-		if _, err := coll.ReplaceOne(ctx, bson.M{"_id": warmupID}, warmup, options.Replace().SetUpsert(true)); err != nil {
+		// A dead pipeline would otherwise cost the full timeout and report only
+		// "condition not met"; fail immediately with mirror.Run's own result
+		// instead. Any result means the pipeline is gone — a clean return is
+		// just as fatal here as an error, since nothing is left to produce the
+		// event this loop waits for. The value goes back into the buffered
+		// channel first (deferred, so it happens even on t.Fatalf's Goexit),
+		// keeping stop() off its 15 s timeout during cleanup.
+		select {
+		case err := <-p.errCh:
+			defer func() { p.errCh <- err }()
+			if err != nil && !errors.Is(err, context.Canceled) {
+				t.Fatalf("pipeline died while waiting for the change stream: %v", err)
+			}
+			t.Fatalf("pipeline stopped before the change stream went live: mirror.Run returned %v", err)
+		default:
+		}
+
+		attempt++
+		warmupID := fmt.Sprintf("https://example.com/aas/warmup-%d", attempt)
+		if _, err := coll.InsertOne(ctx, itest.AASShellDoc(t, warmupID)); err != nil {
 			return err
 		}
 		_, err := itest.TryReadOneKafkaMessage(brokers, eventTopic, time.Second)
@@ -158,7 +184,7 @@ func TestPipelineDeliversInsert(t *testing.T) {
 	coll := connectColl(ctx, t, mongoURI)
 
 	p := startPipeline(ctx, t, mongoURI, brokers, eventTopic, cpTopic)
-	awaitStreamLive(ctx, t, coll, brokers, eventTopic)
+	awaitStreamLive(ctx, t, p, coll, brokers, eventTopic)
 
 	// Insert the representative shell; the stream is now live so its insert
 	// event is captured.
@@ -230,7 +256,7 @@ func TestPipelineResumesAfterRestart(t *testing.T) {
 
 	// First run: deliver EV1 and EV2, then ensure their position is checkpointed.
 	p1 := startPipeline(ctx, t, mongoURI, brokers, eventTopic, cpTopic)
-	awaitStreamLive(ctx, t, coll, brokers, eventTopic)
+	awaitStreamLive(ctx, t, p1, coll, brokers, eventTopic)
 
 	if _, err := coll.InsertOne(ctx, itest.AASShellDoc(t, ev1ID)); err != nil {
 		t.Fatalf("insert EV1: %v", err)
