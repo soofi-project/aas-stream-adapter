@@ -59,7 +59,7 @@ type walKey struct {
 
 // walOverlay holds the detail-row values one transaction's own WAL tuples
 // carry. A nil overlay means "nothing to overlay" and every lookup misses,
-// which is what the whole-submodel and backfill paths pass.
+// which is what the whole-submodel path passes.
 //
 // Two shapes, because the tables have two shapes: rows for the single-row
 // detail tables, where the overlay is a column swap, and mlp for

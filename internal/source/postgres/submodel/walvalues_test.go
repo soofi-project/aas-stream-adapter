@@ -75,10 +75,12 @@ func TestOverlayBoolReadsPgoutputsEncoding(t *testing.T) {
 	}
 }
 
-// TestNewWalOverlayCollectsOnlyOverlayableTables. submodel_element and the
-// multi-row detail tables are deliberately not overlaid — see overlayTables —
-// and picking them up here would apply a column swap to rows whose values the
-// overlay cannot represent.
+// TestNewWalOverlayCollectsOnlyOverlayableTables. submodel_element is
+// deliberately not overlaid — see overlayTables — and picking it up here would
+// apply a column swap to rows whose values the overlay cannot represent. The
+// multi-row multilanguage_property_value is collected separately (as a set, not
+// a column swap); an MLP change without a wipe is deliberately left unclaimed
+// here, exactly as newWalOverlay does.
 func TestNewWalOverlayCollectsOnlyOverlayableTables(t *testing.T) {
 	overlay := newWalOverlay([]cdc.Change{
 		{Type: cdc.Update, Table: "property_element", Columns: map[string][]byte{"id": []byte("5"), "value_num": []byte("1")}},
@@ -122,8 +124,8 @@ func TestNewWalOverlayLastWriteWins(t *testing.T) {
 	}
 }
 
-// TestNilOverlayIsUsable: the whole-submodel and backfill paths pass nil, and a
-// nil map must simply miss rather than panic.
+// TestNilOverlayIsUsable: the whole-submodel path passes nil, and a nil map
+// must simply miss rather than panic.
 func TestNilOverlayIsUsable(t *testing.T) {
 	var overlay *walOverlay
 	if overlay.columns("property_element", 1) != nil {
