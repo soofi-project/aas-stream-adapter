@@ -4,6 +4,10 @@ Paper-input writeups produced by the evaluation runs, starting with the
 FINDINGS.md-style edge-case catalogue on element granularity and
 registration semantics.
 
+[`measurement-validity.md`](measurement-validity.md) is the ledger over every
+result set: which commit produced it and whether later adapter changes
+invalidate it.
+
 
 ## Payload-encoding benchmark
 
