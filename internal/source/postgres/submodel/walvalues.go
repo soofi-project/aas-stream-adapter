@@ -42,6 +42,14 @@ import (
 //     large text value set to NULL by this commit and away from NULL by a later
 //     one, which the read then reports. That residue is documented rather than
 //     guessed at.
+//
+// # Why multilanguage_property_value is a replacement, not an overlay
+//
+// The column swap works because property_element and range_element hold one row
+// per element. A MultiLanguageProperty's value is one row per language, so a
+// tuple on its own is a fragment, not a value — which is why that table was left
+// out of the first fix. It is handled now, but by taking the commit's whole row
+// set or nothing at all; see newWalOverlay.
 
 // walKey identifies one detail row of one table.
 type walKey struct {
@@ -49,25 +57,43 @@ type walKey struct {
 	id    int64
 }
 
-// walOverlay holds the detail-row column values one transaction's own WAL
-// tuples carry. A nil overlay means "nothing to overlay" and every lookup
-// misses, which is what the whole-submodel and backfill paths pass.
-type walOverlay map[walKey]map[string][]byte
+// walOverlay holds the detail-row values one transaction's own WAL tuples
+// carry. A nil overlay means "nothing to overlay" and every lookup misses,
+// which is what the whole-submodel and backfill paths pass.
+//
+// Two shapes, because the tables have two shapes: rows for the single-row
+// detail tables, where the overlay is a column swap, and mlp for
+// multilanguage_property_value, where one element's value is a whole set of
+// rows and the swap has to be a replacement.
+type walOverlay struct {
+	rows map[walKey]map[string][]byte
+	mlp  map[int64][]mlpValue
+	// mlpUnusable disables the multilanguage overlay for the whole transaction.
+	// See newWalOverlay for the one case that sets it.
+	mlpUnusable bool
+}
 
-// overlayTables are the detail tables whose values are taken from the WAL
-// rather than from the read-back.
+// mlpValue is one language entry of a MultiLanguageProperty.
+type mlpValue struct {
+	language string
+	text     string
+}
+
+// overlayTables are the single-row detail tables whose values are taken from
+// the WAL rather than from the read-back.
 //
 // Both are keyed by submodel_element.id and hold one row per element, which is
-// what makes the overlay a straight column swap. The multi-row detail tables
-// (multilanguage_property_value above all) would need the whole row set of the
-// commit to be reconstructed before they could be overlaid the same way, and a
-// partial overlay there would be worse than none — so they still re-read, and
-// still carry the race. Named here so the boundary is visible rather than
-// implied by which cases happen to be handled below.
+// what makes the overlay a straight column swap. multilanguage_property_value
+// is not among them because one element's value is several rows there; it is
+// overlaid too, but as a set — see newWalOverlay.
 var overlayTables = map[string]bool{
 	"property_element": true,
 	"range_element":    true,
 }
+
+// mlpTable is the multi-row detail table, keyed by submodel_element_id rather
+// than by submodel_element.id.
+const mlpTable = "multilanguage_property_value"
 
 // toastableColumns are the varlena columns of overlayTables: absence in a tuple
 // means NULL *or* unchanged for these, and NULL alone for every other column.
@@ -79,40 +105,130 @@ var toastableColumns = map[string]bool{
 
 // newWalOverlay collects the overlayable detail rows of one transaction.
 //
-// Deletes are skipped: the row is gone, there is no value to carry, and the
-// event for a deleted element carries no value either.
-func newWalOverlay(changes []cdc.Change) walOverlay {
-	var overlay walOverlay
+// For the single-row tables, deletes are skipped: the row is gone, there is no
+// value to carry, and the event for a deleted element carries no value either.
+//
+// # Why multilanguage_property_value needs the delete
+//
+// One element's value is several rows there, so a tuple on its own says
+// nothing — the commit may have touched one language out of five, and
+// publishing that one as the value would be worse than the read-back it
+// replaces. What makes the set knowable is how BaSyx Go writes it:
+// MultiLanguagePropertyHandler.UpdateValueOnly deletes *all* of the element's
+// rows and inserts the new set, in one transaction. So a delete attributed to
+// an element marks a clean slate, and the rows inserted after it are the
+// commit's whole value — including the empty set, which is a value reset.
+//
+// Without such a delete the set cannot be established (element creation, a
+// whole-submodel write) and the read-back stands, race and all. Same for a row
+// whose tuple does not carry language or text: both are varlena, so absence is
+// NULL or unchanged-TOAST, and neither can be reproduced. Completeness before
+// use — a partial set is worse than none.
+func newWalOverlay(changes []cdc.Change) *walOverlay {
+	overlay := &walOverlay{}
 	for _, c := range changes {
-		if !overlayTables[c.Table] || c.Type == cdc.Delete {
-			continue
+		switch {
+		case c.Table == mlpTable:
+			overlay.collectMLP(c)
+		case overlayTables[c.Table] && c.Type != cdc.Delete:
+			raw, ok := c.Columns["id"]
+			if !ok {
+				continue
+			}
+			id, err := strconv.ParseInt(string(raw), 10, 64)
+			if err != nil {
+				continue
+			}
+			if overlay.rows == nil {
+				overlay.rows = make(map[walKey]map[string][]byte)
+			}
+			// Last write of a transaction wins. A transaction that wrote the
+			// same row twice ends at the second value, which is what the commit
+			// leaves behind and therefore what the event must carry.
+			overlay.rows[walKey{table: c.Table, id: id}] = c.Columns
 		}
-		raw, ok := c.Columns["id"]
-		if !ok {
-			continue
-		}
-		id, err := strconv.ParseInt(string(raw), 10, 64)
-		if err != nil {
-			continue
-		}
-		if overlay == nil {
-			overlay = make(walOverlay)
-		}
-		// Last write of a transaction wins. A transaction that wrote the same
-		// row twice ends at the second value, which is what the commit leaves
-		// behind and therefore what the event must carry.
-		overlay[walKey{table: c.Table, id: id}] = c.Columns
 	}
 	return overlay
 }
 
-// columns returns the WAL tuple for one detail row, or nil if this commit did
-// not write it.
-func (o walOverlay) columns(table string, id int64) map[string][]byte {
+// collectMLP folds one multilanguage_property_value tuple into the overlay.
+func (o *walOverlay) collectMLP(c cdc.Change) {
+	id, ok := mlpElementID(c)
+	if !ok {
+		// A delete tuple that does not name its element is a wipe of unknown
+		// ownership — it may have hit an element whose inserts this commit also
+		// carries, which would make that element's set look complete when rows
+		// were removed behind it. Nothing in the transaction can be trusted
+		// then. (Inserts always carry the column, so in practice this is a
+		// delete written before REPLICA IDENTITY FULL took effect.)
+		if c.Type == cdc.Delete {
+			o.mlpUnusable = true
+		}
+		return
+	}
+	if o.mlp == nil {
+		o.mlp = make(map[int64][]mlpValue)
+	}
+	if c.Type == cdc.Delete {
+		// The wipe. Everything before it is gone; an entry that stays nil until
+		// the inserts arrive is the established empty set.
+		o.mlp[id] = []mlpValue{}
+		return
+	}
+	rows, wiped := o.mlp[id]
+	if !wiped {
+		// Inserts before any wipe say nothing about the rows left untouched.
+		return
+	}
+	lang, hasLang := c.Columns["language"]
+	text, hasText := c.Columns["text"]
+	if !hasLang || !hasText {
+		o.mlp[id] = nil
+		return
+	}
+	if rows == nil {
+		// A row of this set was already found unusable; one bad row spoils it.
+		return
+	}
+	o.mlp[id] = append(rows, mlpValue{language: string(lang), text: string(text)})
+}
+
+// mlpElementID reads the owning element out of a multilanguage_property_value
+// tuple. Delete tuples carry it only under REPLICA IDENTITY FULL, which the
+// adapter sets on this table at startup.
+func mlpElementID(c cdc.Change) (int64, bool) {
+	raw, ok := c.Columns["submodel_element_id"]
+	if !ok {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(string(raw), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return id, true
+}
+
+// columns returns the WAL tuple for one single-row detail row, or nil if this
+// commit did not write it.
+func (o *walOverlay) columns(table string, id int64) map[string][]byte {
 	if o == nil {
 		return nil
 	}
-	return o[walKey{table: table, id: id}]
+	return o.rows[walKey{table: table, id: id}]
+}
+
+// multiLanguageValues returns the commit's own language set for one element.
+// ok is false when the set could not be established, and the caller must then
+// read the element back as before.
+func (o *walOverlay) multiLanguageValues(elementID int64) ([]mlpValue, bool) {
+	if o == nil || o.mlpUnusable {
+		return nil, false
+	}
+	rows, ok := o.mlp[elementID]
+	if !ok || rows == nil {
+		return nil, false
+	}
+	return rows, true
 }
 
 // overlayValue resolves one column against the WAL tuple, falling back to what

@@ -125,9 +125,147 @@ func TestNewWalOverlayLastWriteWins(t *testing.T) {
 // TestNilOverlayIsUsable: the whole-submodel and backfill paths pass nil, and a
 // nil map must simply miss rather than panic.
 func TestNilOverlayIsUsable(t *testing.T) {
-	var overlay walOverlay
+	var overlay *walOverlay
 	if overlay.columns("property_element", 1) != nil {
 		t.Error("nil overlay returned columns")
+	}
+	if _, ok := overlay.multiLanguageValues(1); ok {
+		t.Error("nil overlay claimed a multilanguage value set")
+	}
+}
+
+// mlpChange builds one multilanguage_property_value tuple.
+func mlpChange(ct cdc.ChangeType, elementID, language, text string) cdc.Change {
+	cols := map[string][]byte{"submodel_element_id": []byte(elementID)}
+	if language != "" {
+		cols["language"] = []byte(language)
+	}
+	if text != "" {
+		cols["text"] = []byte(text)
+	}
+	return cdc.Change{Type: ct, Table: "multilanguage_property_value", Columns: cols}
+}
+
+// TestMultiLanguageValuesTakesTheCommitsOwnRows is the fix in one assertion.
+// BaSyx Go's MultiLanguagePropertyHandler.UpdateValueOnly wipes the element's
+// rows and re-inserts the new set in one transaction, so the wipe marks the set
+// as complete and the inserts after it *are* the commit's value. A read-back
+// would return whatever a later commit left behind.
+func TestMultiLanguageValuesTakesTheCommitsOwnRows(t *testing.T) {
+	overlay := newWalOverlay([]cdc.Change{
+		mlpChange(cdc.Delete, "8", "de", "alt"),
+		mlpChange(cdc.Insert, "8", "de", "neu"),
+		mlpChange(cdc.Insert, "8", "en", "new"),
+	})
+
+	values, ok := overlay.multiLanguageValues(8)
+	if !ok {
+		t.Fatal("the commit wiped and re-inserted the element's rows, so its set is complete")
+	}
+	want := []mlpValue{{language: "de", text: "neu"}, {language: "en", text: "new"}}
+	if len(values) != len(want) {
+		t.Fatalf("multiLanguageValues = %v, want %v", values, want)
+	}
+	for i := range want {
+		if values[i] != want[i] {
+			t.Errorf("value %d = %v, want %v — WAL order is insertion order, "+
+				"which is the read-back's ORDER BY id", i, values[i], want[i])
+		}
+	}
+}
+
+// TestMultiLanguageValuesRepresentsAClearedValue: a reset to an empty list is a
+// wipe with no inserts following it. That is an established set — an empty one —
+// and not "nothing to say"; falling back to the read-back there would resurrect
+// values this commit cleared.
+func TestMultiLanguageValuesRepresentsAClearedValue(t *testing.T) {
+	overlay := newWalOverlay([]cdc.Change{mlpChange(cdc.Delete, "8", "de", "alt")})
+
+	values, ok := overlay.multiLanguageValues(8)
+	if !ok {
+		t.Fatal("a wipe without inserts is an established empty set")
+	}
+	if len(values) != 0 {
+		t.Errorf("multiLanguageValues = %v, want empty", values)
+	}
+}
+
+// TestMultiLanguageValuesIgnoresRowsBeforeTheLastWipe: a transaction that
+// updates the same element twice ends at the second set. Rows from before the
+// later wipe are gone by the time the commit lands.
+func TestMultiLanguageValuesIgnoresRowsBeforeTheLastWipe(t *testing.T) {
+	overlay := newWalOverlay([]cdc.Change{
+		mlpChange(cdc.Delete, "8", "de", "erst"),
+		mlpChange(cdc.Insert, "8", "de", "zwischen"),
+		mlpChange(cdc.Delete, "8", "de", "zwischen"),
+		mlpChange(cdc.Insert, "8", "de", "zuletzt"),
+	})
+
+	values, ok := overlay.multiLanguageValues(8)
+	if !ok {
+		t.Fatal("set not established")
+	}
+	if len(values) != 1 || values[0].text != "zuletzt" {
+		t.Errorf("multiLanguageValues = %v, want only the rows after the last wipe", values)
+	}
+}
+
+// TestMultiLanguageValuesFallsBackWithoutAWipe: inserts alone — element
+// creation, or a whole-submodel write — say nothing about the rows the commit
+// did not touch. A partial set would be worse than the read-back, so the set is
+// not established and the read-back stands.
+func TestMultiLanguageValuesFallsBackWithoutAWipe(t *testing.T) {
+	overlay := newWalOverlay([]cdc.Change{mlpChange(cdc.Insert, "8", "de", "neu")})
+
+	if values, ok := overlay.multiLanguageValues(8); ok {
+		t.Errorf("multiLanguageValues = %v, ok — inserts without a wipe cannot be known to be the whole set", values)
+	}
+}
+
+// TestMultiLanguageValuesFallsBackOnAnIncompleteRow: language and text are
+// varlena, so a column missing from a tuple means NULL *or* unchanged-TOAST.
+// Either way the row cannot be reproduced, and one unusable row makes the whole
+// set unusable — the rule is completeness before use.
+func TestMultiLanguageValuesFallsBackOnAnIncompleteRow(t *testing.T) {
+	overlay := newWalOverlay([]cdc.Change{
+		mlpChange(cdc.Delete, "8", "de", "alt"),
+		mlpChange(cdc.Insert, "8", "de", "neu"),
+		mlpChange(cdc.Insert, "8", "en", ""), // text absent from the tuple
+	})
+
+	if values, ok := overlay.multiLanguageValues(8); ok {
+		t.Errorf("multiLanguageValues = %v, ok — a row whose text the tuple does not carry breaks the set", values)
+	}
+}
+
+// TestMultiLanguageValuesFallsBackOnAnUnattributableWipe: without REPLICA
+// IDENTITY FULL a delete tuple carries only the row's own PK, so the wipe cannot
+// be attributed to an element. It may well have hit an element whose inserts
+// this commit also carries, which would make that element's set look complete
+// when it is not — so an unattributable wipe disables the overlay for the whole
+// transaction rather than for nothing.
+func TestMultiLanguageValuesFallsBackOnAnUnattributableWipe(t *testing.T) {
+	overlay := newWalOverlay([]cdc.Change{
+		{Type: cdc.Delete, Table: "multilanguage_property_value", Columns: map[string][]byte{"id": []byte("3")}},
+		mlpChange(cdc.Delete, "8", "de", "alt"),
+		mlpChange(cdc.Insert, "8", "de", "neu"),
+	})
+
+	if values, ok := overlay.multiLanguageValues(8); ok {
+		t.Errorf("multiLanguageValues = %v, ok — a wipe of unknown ownership makes every set in the commit suspect", values)
+	}
+}
+
+// TestMultiLanguageValuesIsPerElement: one element's wipe says nothing about
+// another's, and the untouched element must still fall back.
+func TestMultiLanguageValuesIsPerElement(t *testing.T) {
+	overlay := newWalOverlay([]cdc.Change{
+		mlpChange(cdc.Delete, "8", "de", "alt"),
+		mlpChange(cdc.Insert, "8", "de", "neu"),
+	})
+
+	if _, ok := overlay.multiLanguageValues(9); ok {
+		t.Error("element 9 was not written by this commit, yet its set was claimed established")
 	}
 }
 
