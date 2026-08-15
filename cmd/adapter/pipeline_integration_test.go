@@ -140,15 +140,20 @@ func awaitStreamLive(ctx context.Context, t *testing.T, p *pipeline, coll *mongo
 
 	attempt := 0
 	itest.Eventually(t, 90*time.Second, func() error {
-		// A dead pipeline would otherwise cost the full timeout and report
-		// only "condition not met"; surface mirror.Run's real error instead.
+		// A dead pipeline would otherwise cost the full timeout and report only
+		// "condition not met"; fail immediately with mirror.Run's own result
+		// instead. Any result means the pipeline is gone — a clean return is
+		// just as fatal here as an error, since nothing is left to produce the
+		// event this loop waits for. The value goes back into the buffered
+		// channel first (deferred, so it happens even on t.Fatalf's Goexit),
+		// keeping stop() off its 15 s timeout during cleanup.
 		select {
 		case err := <-p.errCh:
+			defer func() { p.errCh <- err }()
 			if err != nil && !errors.Is(err, context.Canceled) {
 				t.Fatalf("pipeline died while waiting for the change stream: %v", err)
 			}
-			// Put it back so stop() still finds mirror.Run's result.
-			p.errCh <- err
+			t.Fatalf("pipeline stopped before the change stream went live: mirror.Run returned %v", err)
 		default:
 		}
 
