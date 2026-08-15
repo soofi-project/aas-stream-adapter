@@ -1,4 +1,4 @@
-# Ordering run — recorded constants (mongo-kafka + mongo-mqtt, 2026-08-10)
+# Ordering run — recorded constants
 
 Recorded alongside the numbers so the run is reproducible, the way the
 write-path results do it (`../../docs/writepath-results.md`). `README.md` in
@@ -6,10 +6,42 @@ this directory is re-rendered on every run; this file is hand-maintained.
 
 ## Result files
 
-| File | Run |
-|---|---|
-| `mongo-kafka_20260810T091905Z.json` | Kafka arm, first successful sweep |
-| `mongo-mqtt_20260810T122152Z.json` | MQTT arm, first successful sweep |
+| File / directory | Run | Adapter commit |
+|---|---|---|
+| `mongo-kafka_20260810T091905Z.json` | Kafka arm, first successful sweep (2026-08-10) | `e39737e` — main at `6fc851f` plus two local fixes (see below) |
+| `mongo-mqtt_20260810T122152Z.json` | MQTT arm, first successful sweep (2026-08-10) | `e39737e` — same image tag as the Kafka arm |
+| `mongo-kafka-c2b_20260813T073652Z/` | pre-image arm, defect-count sweeps, latency pass superseded by 2026-08-14 (2026-08-13) | `b2e2f69` |
+| `mongo-kafka-c2a_20260813T074459Z/` | no-pre-image arm, defect-count sweeps, latency pass superseded by 2026-08-14 (2026-08-13) | `b2e2f69` |
+| `mongo-kafka-c2b_20260814T130737Z/` | pre-image arm, latency runs (2026-08-14) | `8a32e7d` |
+| `mongo-kafka-c2a_20260814T131559Z/` | no-pre-image arm, latency runs (2026-08-14) | `8a32e7d` |
+| `postgres-kafka_20260814T185550Z/` | PostgreSQL arm, latency runs (2026-08-14) | `a8062d9` |
+
+The 2026-08-14 c2a/c2b and PostgreSQL runs are the curated set the commit-to-
+broker latency report (`../../docs/latency-results.md`) renders from; their
+result files are copied into `../../docs/latency-results/`. The report's single
+"Adapter commit" constant records `a8062d9`, the PostgreSQL run's commit —
+between `8a32e7d` (c2a/c2b) and `a8062d9` the only adapter change that affects
+what the arms publish is the PostgreSQL identity-index storage move; the
+event-pipeline span recorder also changed in that window, but that is
+measurement instrumentation, not event content.
+
+Three further PostgreSQL runs exist and are **not** in the curated set:
+`postgres-kafka_20260813T080533Z/` and `postgres-kafka_20260813T082928Z/` were
+taken mid-session while the numeric and value fixes were landing and were
+superseded, and `postgres-kafka_20260814T125512Z/` ran with the identity index
+on the container's writable layer — the volume-mounted re-measure at
+`a8062d9` replaced it, and the report cites that earlier run as its "prior
+run" while the curated set holds only the replacement. See
+`../../docs/measurement-validity.md` for which adapter changes followed each
+curated run and why the figures still hold.
+
+The sections below describe the 2026-08-10 mongo-kafka / mongo-mqtt runs in
+detail. The later c2a/c2b and PostgreSQL runs reuse the same overlays, limits,
+dataset and the restore-then-start sequence (see the *ordering run* section of
+`../../compose/README.md`); the PostgreSQL arm swaps MongoDB for PostgreSQL and
+BaSyx Java for BaSyx Go, and probes `OrderingProbe` on
+`urn:synthetic:writepath:submodel:000009:00` rather than `…:000000:00` (the
+latency report's run constants are the authoritative record for it).
 
 ## Stack constants
 

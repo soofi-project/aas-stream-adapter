@@ -24,6 +24,16 @@ Both mechanisms run simultaneously so that each case is the *same* mutation
 seen by both observers; comparing across two runs would confound the difference
 with run-to-run variation.
 
+## Validity
+
+Still holds as of the adapter's event-content and identity changes. The harness
+writes only `xs:string` probe values (initial / out-of-band / changed), so the
+later change to emit numeric property values in their exact lexical form (which
+matters only above ~10^6) never touched a value this run compared. The value
+and identity changes alter what the *adapter* publishes; this measurement
+compares whether each mechanism *fires* for a given mutation, which is
+orthogonal. No re-run — see `measurement-validity.md`.
+
 ## Regenerate
 
 ```bash

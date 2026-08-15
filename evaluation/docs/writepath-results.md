@@ -134,6 +134,19 @@ contain. The synthetic dataset is used because a reviewer can regenerate it
 from this repository and re-run every number here, which a machine-local
 folder of industrial files does not allow.
 
+## Validity
+
+Measured at adapter commit `2ea1fcf`, which predates the identity index and
+the event-content fixes. The figures still hold: this evaluation measures
+client-observed REST latency, and adapter-internal work reaches it only through
+CPU or storage contention on the shared Docker VM, where both changes are small
+against the request pipeline the harness drives. The MongoDB arms (C0 / C1 /
+C2a / C2b) are untouched by PostgreSQL-path-only changes; the PostgreSQL arms
+(C0 / C2) sit on the logical-decoding cost, which lives on the client path
+regardless of how the adapter resolves identity or takes changed values from
+the log. The run constant above names the commit measured, not the current one,
+so the software under test stays identifiable.
+
 ## MongoDB / BaSyx Java
 
 ### Latency and throughput

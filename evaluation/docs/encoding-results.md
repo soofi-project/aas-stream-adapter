@@ -151,3 +151,11 @@ across all three fixtures, with every range entirely above 1.0. Together with
 the +24.8 / +32.1 / +33.2 % wire-size overhead, that is where the Blob mapping
 is actually paid for.
 
+## Validity
+
+Measured at repo commit `cadaa63` (the run constant names it). The figures
+still hold: the benchmark encodes the wire payload of *pre-built* events and
+measures producer-to-broker publish latency, so the adapter's change-stream
+reconstruction — the code the event-content and identity changes touched — is
+never on its path.
+
