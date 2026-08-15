@@ -31,10 +31,12 @@ func (s *scriptedSource) Start(ctx context.Context, from Checkpoint) (<-chan Str
 	return ch, nil
 }
 
-// recordingPublisher records every published event in order. If failAt is set
-// (1-based), Publish returns errPublish on that call without recording it.
+// recordingPublisher records every published event and commit id in order. If
+// failAt is set (1-based), Publish returns errPublish on that call without
+// recording it.
 type recordingPublisher struct {
 	published []event.Event
+	commitIDs []string
 	failAt    int
 	calls     int
 }
@@ -43,12 +45,13 @@ var errPublish = errors.New("publish failed")
 
 func (p *recordingPublisher) Name() string { return "recording" }
 
-func (p *recordingPublisher) Publish(ctx context.Context, ev event.Event) error {
+func (p *recordingPublisher) Publish(ctx context.Context, ev event.Event, commitID string) error {
 	p.calls++
 	if p.failAt != 0 && p.calls == p.failAt {
 		return errPublish
 	}
 	p.published = append(p.published, ev)
+	p.commitIDs = append(p.commitIDs, commitID)
 	return nil
 }
 
@@ -344,14 +347,14 @@ type recordingTopicPublisher struct {
 	topics []string
 }
 
-func (p *recordingTopicPublisher) Publish(ctx context.Context, ev event.Event) error {
+func (p *recordingTopicPublisher) Publish(ctx context.Context, ev event.Event, commitID string) error {
 	p.topics = append(p.topics, "")
-	return p.recordingPublisher.Publish(ctx, ev)
+	return p.recordingPublisher.Publish(ctx, ev, commitID)
 }
 
-func (p *recordingTopicPublisher) PublishTo(ctx context.Context, topic string, ev event.Event) error {
+func (p *recordingTopicPublisher) PublishTo(ctx context.Context, topic string, ev event.Event, commitID string) error {
 	p.topics = append(p.topics, topic)
-	return p.recordingPublisher.Publish(ctx, ev)
+	return p.recordingPublisher.Publish(ctx, ev, commitID)
 }
 
 var _ TopicPublisher = (*recordingTopicPublisher)(nil)
@@ -456,6 +459,23 @@ func TestRunRecordsPublishAndStoreSpans(t *testing.T) {
 		if d := s.Duration(); d < 0 {
 			t.Errorf("span %s has negative duration %v", s.Name, d)
 		}
+	}
+}
+
+// The pipeline hands each item's commit id to the publisher unchanged, so the
+// wire payload carries the same correlation identifier the source derived.
+func TestRunForwardsCommitIDToPublisher(t *testing.T) {
+	src := &scriptedSource{items: []StreamItem{
+		{Event: ev("SM_CREATED"), Checkpoint: Checkpoint("cp-1"), CommitID: "1700000000_1"},
+		{Event: ev("SM_UPDATED"), Checkpoint: Checkpoint("cp-2"), CommitID: "16B374D848"},
+	}}
+	pub := &recordingPublisher{}
+
+	if err := Run(context.Background(), src, PassthroughRouter{}, pub, &memStore{}, nil); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
+	}
+	if !equalStrings(pub.commitIDs, []string{"1700000000_1", "16B374D848"}) {
+		t.Errorf("publish commit ids = %v, want [1700000000_1 16B374D848]", pub.commitIDs)
 	}
 }
 

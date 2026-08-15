@@ -215,10 +215,14 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			continue
 		}
 
+		// The commit identifier travels on the published wire payload, so it
+		// is derived for every change (a clusterTime bson lookup).
+		commitID := cdc.CommitIDFromRaw(raw)
 		resumeToken := stream.ResumeToken()
 		item := mirror.StreamItem{
 			Event:      ev,
 			Checkpoint: mirror.Checkpoint(resumeToken),
+			CommitID:   commitID,
 		}
 		select {
 		case ch <- item:

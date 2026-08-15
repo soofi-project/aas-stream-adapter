@@ -360,7 +360,7 @@ func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan
 		// second — so a small value here is a measurement, not a definition.
 		// A TxGroup without a receipt stamp (hand-built in a test) records
 		// nothing rather than a fabricated zero.
-		a.recordSpan(measure.SpanReceive, tg.CommitTime, "", tg.ReceivedAt, time.Now())
+		a.recordSpan(measure.SpanReceive, tg.CommitTime, cdc.CommitIDFromLSN(tg.CommitLSN), tg.ReceivedAt, time.Now())
 	}
 	if err := a.emitTransaction(ctx, tg, ch, lastSent); err != nil {
 		return err
@@ -442,11 +442,12 @@ func (a *Adapter) emitTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<-
 		// item so the durable checkpoint advances. Reconstruction found
 		// nothing to build; the span is still recorded (zero or near-zero)
 		// so the harness sees every transaction, not only the eventful ones.
-		a.recordSpanFrom(measure.SpanReconstruct, tg.CommitTime, reconstructStart)
+		a.recordSpanFrom(measure.SpanReconstruct, tg.CommitTime, cdc.CommitIDFromLSN(tg.CommitLSN), reconstructStart)
 		handoff := time.Now()
 		item := mirror.StreamItem{
 			Checkpoint:     cdc.LSNToCheckpoint(tg.CommitLSN),
 			CheckpointOnly: true,
+			CommitID:       cdc.CommitIDFromLSN(tg.CommitLSN),
 		}
 		select {
 		case ch <- item:
@@ -454,15 +455,16 @@ func (a *Adapter) emitTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<-
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		a.recordSpanFrom(measure.SpanHandoff, tg.CommitTime, handoff)
+		a.recordSpanFrom(measure.SpanHandoff, tg.CommitTime, cdc.CommitIDFromLSN(tg.CommitLSN), handoff)
 		return nil
 	}
 
-	a.recordSpanFrom(measure.SpanReconstruct, tg.CommitTime, reconstructStart)
+	a.recordSpanFrom(measure.SpanReconstruct, tg.CommitTime, cdc.CommitIDFromLSN(tg.CommitLSN), reconstructStart)
 	handoff := time.Now()
 	item := mirror.StreamItem{
 		Event:      ev,
 		Checkpoint: cdc.LSNToCheckpoint(tg.CommitLSN),
+		CommitID:   cdc.CommitIDFromLSN(tg.CommitLSN),
 	}
 	select {
 	case ch <- item:
@@ -470,15 +472,16 @@ func (a *Adapter) emitTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<-
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	a.recordSpanFrom(measure.SpanHandoff, tg.CommitTime, handoff)
+	a.recordSpanFrom(measure.SpanHandoff, tg.CommitTime, cdc.CommitIDFromLSN(tg.CommitLSN), handoff)
 	return nil
 }
 
 // recordSpan records one completed span when metrics are enabled. It is a
 // no-op in the default configuration (a.metrics nil), which is how the hot path
-// stays free of timestamp bookkeeping. PostgreSQL has no unique per-commit
-// identifier on the wire, so commitID is always empty here and the harness
-// joins on commitTime alone — its microsecond resolution keeps that exact.
+// stays free of timestamp bookkeeping. The spans join the harness's ground
+// truth on the commit's LSN-derived identifier (the same one that travels on
+// the wire payload), which is why every postgres span now carries it; the
+// microsecond-exact commitTime remains in the span as the join's fallback.
 func (a *Adapter) recordSpan(name measure.SpanName, commitTime time.Time, commitID string, begin, end time.Time) {
 	if a.metrics == nil {
 		return
@@ -494,12 +497,14 @@ func (a *Adapter) recordSpan(name measure.SpanName, commitTime time.Time, commit
 }
 
 // recordSpanFrom is recordSpan with End stamped now; used right after the phase
-// being timed completed.
-func (a *Adapter) recordSpanFrom(name measure.SpanName, commitTime, begin time.Time) {
+// being timed completed. commitID is the LSN-derived correlation identifier,
+// kept in the span so the harness's commit key matches the pipeline spans that
+// carry the same item's identifier (both are grouped under the commit LSN).
+func (a *Adapter) recordSpanFrom(name measure.SpanName, commitTime time.Time, commitID string, begin time.Time) {
 	if a.metrics == nil {
 		return
 	}
-	a.recordSpan(name, commitTime, "", begin, time.Now())
+	a.recordSpan(name, commitTime, commitID, begin, time.Now())
 }
 
 func (a *Adapter) handleInsert(ctx context.Context, c cdc.Change, ts time.Time, overlay *walOverlay) event.Event {
@@ -618,11 +623,12 @@ func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch c
 	// advances. Reconstruction found nothing to build; the span is still
 	// recorded so the harness sees every transaction.
 	if len(events) == 0 {
-		a.recordSpanFrom(measure.SpanReconstruct, tg.CommitTime, reconstructStart)
+		a.recordSpanFrom(measure.SpanReconstruct, tg.CommitTime, cdc.CommitIDFromLSN(tg.CommitLSN), reconstructStart)
 		handoff := time.Now()
 		item := mirror.StreamItem{
 			Checkpoint:     cdc.LSNToCheckpoint(tg.CommitLSN),
 			CheckpointOnly: true,
+			CommitID:       cdc.CommitIDFromLSN(tg.CommitLSN),
 		}
 		select {
 		case ch <- item:
@@ -630,7 +636,7 @@ func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch c
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		a.recordSpanFrom(measure.SpanHandoff, tg.CommitTime, handoff)
+		a.recordSpanFrom(measure.SpanHandoff, tg.CommitTime, cdc.CommitIDFromLSN(tg.CommitLSN), handoff)
 		return nil
 	}
 
@@ -641,7 +647,7 @@ func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch c
 	// permanently drop the remaining events. Earlier items carry the previous
 	// item's checkpoint instead; a crash mid-commit then replays the whole
 	// commit, and duplicates are fine under the at-least-once contract.
-	a.recordSpanFrom(measure.SpanReconstruct, tg.CommitTime, reconstructStart)
+	a.recordSpanFrom(measure.SpanReconstruct, tg.CommitTime, cdc.CommitIDFromLSN(tg.CommitLSN), reconstructStart)
 	handoff := time.Now()
 	prevLSN := *lastSent
 	for i, ev := range events {
@@ -652,6 +658,7 @@ func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch c
 		item := mirror.StreamItem{
 			Event:      ev,
 			Checkpoint: cdc.LSNToCheckpoint(cpLSN),
+			CommitID:   cdc.CommitIDFromLSN(tg.CommitLSN),
 		}
 		select {
 		case ch <- item:
@@ -660,7 +667,7 @@ func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch c
 			return ctx.Err()
 		}
 	}
-	a.recordSpanFrom(measure.SpanHandoff, tg.CommitTime, handoff)
+	a.recordSpanFrom(measure.SpanHandoff, tg.CommitTime, cdc.CommitIDFromLSN(tg.CommitLSN), handoff)
 	return nil
 }
 

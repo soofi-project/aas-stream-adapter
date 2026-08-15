@@ -321,16 +321,17 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			continue
 		}
 
-		// CommitTime is the change's own oplog wall time, CommitID its unique
-		// clusterTime; both are the join keys the ordering harness matches its
-		// ground truth against. Reading them is free — the decode above already
-		// happened — but the formatting is not, so it stays behind the guard.
+		// CommitID is the change's unique clusterTime and the join key the
+		// ordering harness matches its ground truth against; it also travels
+		// on the published wire payload, so it is derived unconditionally —
+		// the formatting is a cheap Sprintf of two integers. CommitTime is the
+		// change's own oplog wall time; it feeds the measurement spans only,
+		// so it stays behind the metrics guard.
+		commitID := cdc.CommitIDFromClusterTime(ce.ClusterTime)
 		var commitTime time.Time
-		var commitID string
 		var reconstructStart time.Time
 		if a.metrics != nil {
 			commitTime = ce.Timestamp()
-			commitID = fmt.Sprintf("%d_%d", ce.ClusterTime.T, ce.ClusterTime.I)
 			reconstructStart = time.Now()
 			// receive: change-stream record in hand → reconstruction starts.
 			// That is the decode above and nothing else, so the span is small

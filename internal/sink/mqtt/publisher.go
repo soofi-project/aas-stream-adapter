@@ -226,23 +226,24 @@ func (p *Publisher) Name() string { return SinkName + ":" + p.topic }
 // acknowledged (QoS >= 1) or until the packet has been handed off (QoS 0),
 // honoring ctx cancellation. A non-nil error means the event was not accepted
 // and the caller must not advance the checkpoint.
-func (p *Publisher) Publish(ctx context.Context, ev event.Event) error {
-	return p.publish(ctx, p.topic, ev)
+func (p *Publisher) Publish(ctx context.Context, ev event.Event, commitID string) error {
+	return p.publish(ctx, p.topic, ev, commitID)
 }
 
 // PublishTo implements mirror.TopicPublisher: like Publish, but to topic
 // instead of the configured default topic. MQTT topics are created implicitly
 // on first publish, so routed topics need no provisioning.
-func (p *Publisher) PublishTo(ctx context.Context, topic string, ev event.Event) error {
-	return p.publish(ctx, topic, ev)
+func (p *Publisher) PublishTo(ctx context.Context, topic string, ev event.Event, commitID string) error {
+	return p.publish(ctx, topic, ev, commitID)
 }
 
 // publish is the shared encode-and-publish path of Publish and PublishTo.
-func (p *Publisher) publish(ctx context.Context, topic string, ev event.Event) error {
+func (p *Publisher) publish(ctx context.Context, topic string, ev event.Event, commitID string) error {
 	payload, err := event.ToIDTAPayload(ev, p.sem)
 	if err != nil {
 		return fmt.Errorf("mqtt: map event: %w", err)
 	}
+	payload.CommitID = commitID
 	data, err := p.enc(payload)
 	if err != nil {
 		return fmt.Errorf("mqtt: encode payload: %w", err)
@@ -307,6 +308,7 @@ type blobEnvelope struct {
 	ObservableSemanticID string         `json:"observableSemanticId,omitempty"`
 	Topic                string         `json:"topic,omitempty"`
 	SubjectID            string         `json:"subjectId,omitempty"`
+	CommitID             string         `json:"commitId,omitempty"`
 	Timestamp            time.Time      `json:"timestamp"`
 	Payload              *blobField     `json:"payload,omitempty"`
 }
@@ -326,6 +328,7 @@ func jsonBlobEncoder(p event.IDTAEventPayload) ([]byte, error) {
 		ObservableSemanticID: p.ObservableSemanticID,
 		Topic:                p.Topic,
 		SubjectID:            p.SubjectID,
+		CommitID:             p.CommitID,
 		Timestamp:            p.Timestamp,
 	}
 	if p.Payload != nil {

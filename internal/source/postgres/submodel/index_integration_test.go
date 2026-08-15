@@ -308,7 +308,7 @@ type crashPublisher struct {
 
 func (p *crashPublisher) Name() string { return "crash-itest" }
 
-func (p *crashPublisher) Publish(_ context.Context, e event.Event) error {
+func (p *crashPublisher) Publish(_ context.Context, e event.Event, _ string) error {
 	se, ok := e.(*event.SubmodelEvent)
 	if !ok {
 		return nil

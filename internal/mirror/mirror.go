@@ -55,9 +55,12 @@ type StreamItem struct {
 	CheckpointOnly bool
 
 	// CommitID is the change's unique identifier in the database log (MongoDB
-	// oplog clusterTime), carried so the pipeline can attribute its publish and
-	// store spans to the same commit the source's receive/reconstruct/handoff
-	// spans carry. Empty on backends without one (PostgreSQL).
+	// oplog clusterTime, PostgreSQL commit LSN), carried for two purposes: so
+	// the pipeline can attribute its publish and store spans to the same commit
+	// the source's receive/reconstruct/handoff spans carry, and so the sinks
+	// can stamp the wire payload's commitId correlation field. Empty only on
+	// inbound paths (Kafka/NATS) where there is no database commit behind the
+	// change.
 	CommitID string
 }
 
@@ -118,7 +121,13 @@ type Publisher interface {
 	// Publish serialises ev and publishes it, returning only after the broker
 	// has acknowledged. A non-nil error means the event was not durably
 	// accepted; the caller must not advance the checkpoint.
-	Publish(ctx context.Context, ev event.Event) error
+	//
+	// commitID is the change's unique identifier in the database log (see
+	// StreamItem.CommitID), carried through to the wire payload so every event
+	// of one commit can be correlated by a consumer. The sink is responsible
+	// for placing it on the wire; a sink that maps ev to a payload with a
+	// CommitID field copies it there.
+	Publish(ctx context.Context, ev event.Event, commitID string) error
 
 	// Close releases the publisher's broker resources.
 	Close() error
@@ -133,14 +142,20 @@ type TopicPublisher interface {
 	Publisher
 
 	// PublishTo behaves like Publish but publishes to topic instead of the
-	// sink's configured default topic.
-	PublishTo(ctx context.Context, topic string, ev event.Event) error
+	// sink's configured default topic. See Publisher.Publish for commitID.
+	PublishTo(ctx context.Context, topic string, ev event.Event, commitID string) error
 }
 
 // RoutedEvent is one outgoing event produced by a Router, together with its
 // resolved destination.
 type RoutedEvent struct {
 	Event event.Event
+
+	// CommitID is the commit correlation identifier the pipeline stamps from
+	// the source's StreamItem after routing, so every event of one commit —
+	// including events the Router synthesized — carries it on the wire. See
+	// StreamItem.CommitID.
+	CommitID string
 
 	// Topic overrides the sink's configured default topic; "" keeps the
 	// default. Resolved from the subscribing BasicEventElement's messageTopic

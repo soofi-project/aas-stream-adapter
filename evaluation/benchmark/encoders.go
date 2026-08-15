@@ -52,6 +52,7 @@ type Payload struct {
 	ObservableSemanticID string         `json:"observableSemanticId,omitempty"`
 	Topic                string         `json:"topic,omitempty"`
 	SubjectID            string         `json:"subjectId,omitempty"`
+	CommitID             string         `json:"commitId,omitempty"`
 	Timestamp            time.Time      `json:"timestamp"`
 	// Payload is the JSON-able representation of the affected AAS object.
 	// Kept untyped (rather than pre-marshaled []byte) so the json encoder
@@ -70,6 +71,7 @@ type blobEnvelope struct {
 	ObservableSemanticID string         `json:"observableSemanticId,omitempty"`
 	Topic                string         `json:"topic,omitempty"`
 	SubjectID            string         `json:"subjectId,omitempty"`
+	CommitID             string         `json:"commitId,omitempty"`
 	Timestamp            time.Time      `json:"timestamp"`
 	Payload              *blobField     `json:"payload,omitempty"`
 }
@@ -92,6 +94,7 @@ func Encode(mode Mode, p Payload) ([]byte, error) {
 			ObservableSemanticID: p.ObservableSemanticID,
 			Topic:                p.Topic,
 			SubjectID:            p.SubjectID,
+			CommitID:             p.CommitID,
 			Timestamp:            p.Timestamp,
 		}
 		if p.Payload != nil {

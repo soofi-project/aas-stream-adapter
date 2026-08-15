@@ -101,7 +101,7 @@ func TestPublishEncodesIDTAPayloadAsJSON(t *testing.T) {
 	fake := &fakePublisher{}
 	p := testPublisher(fake, jsonEncoder, 1)
 
-	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), "16B374D848"); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if len(fake.calls) != 1 {
@@ -117,13 +117,16 @@ func TestPublishEncodesIDTAPayloadAsJSON(t *testing.T) {
 	if got := event.ObservableReferenceID(got.ObservableReference); got != "urn:aas:1" {
 		t.Errorf("ObservableReference = %s, want urn:aas:1", got)
 	}
+	if got.CommitID != "16B374D848" {
+		t.Errorf("CommitID = %q, want %q", got.CommitID, "16B374D848")
+	}
 }
 
 func TestPublishEncodesIDTAPayloadAsJSONBlob(t *testing.T) {
 	fake := &fakePublisher{}
 	p := testPublisher(fake, jsonBlobEncoder, 1)
 
-	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), ""); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 
@@ -170,7 +173,7 @@ func TestPublishUsesConfiguredTopicAndQoS(t *testing.T) {
 	fake := &fakePublisher{}
 	p := testPublisher(fake, jsonEncoder, 2)
 
-	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), ""); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if got := fake.calls[0].topic; got != "aas/events" {
@@ -193,7 +196,7 @@ func TestPublishReturnsTokenError(t *testing.T) {
 
 	p := testPublisher(fake, jsonEncoder, 1)
 
-	err := p.Publish(context.Background(), sampleEvent())
+	err := p.Publish(context.Background(), sampleEvent(), "")
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Publish error = %v, want it to wrap %v", err, wantErr)
 	}
@@ -212,7 +215,7 @@ func TestPublishHonorsContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // already cancelled → Publish must return immediately
 
-	err := p.Publish(ctx, sampleEvent())
+	err := p.Publish(ctx, sampleEvent(), "")
 	if err == nil {
 		t.Fatal("Publish returned nil error, want a context-cancelled error")
 	}
@@ -230,7 +233,7 @@ func TestJSONEncoderOmitsPayloadForDeletes(t *testing.T) {
 	fake := &fakePublisher{}
 	p := testPublisher(fake, jsonEncoder, 1)
 
-	if err := p.Publish(context.Background(), deleteEvent); err != nil {
+	if err := p.Publish(context.Background(), deleteEvent, ""); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 
@@ -252,7 +255,7 @@ func TestJSONBlobEncoderOmitsPayloadForDeletes(t *testing.T) {
 	fake := &fakePublisher{}
 	p := testPublisher(fake, jsonBlobEncoder, 1)
 
-	if err := p.Publish(context.Background(), deleteEvent); err != nil {
+	if err := p.Publish(context.Background(), deleteEvent, ""); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 
@@ -348,7 +351,7 @@ func TestPublishToOverridesTopic(t *testing.T) {
 	fake := &fakePublisher{}
 	p := testPublisher(fake, jsonEncoder, 1)
 
-	if err := p.PublishTo(context.Background(), "bee/topic", sampleEvent()); err != nil {
+	if err := p.PublishTo(context.Background(), "bee/topic", sampleEvent(), ""); err != nil {
 		t.Fatalf("PublishTo: %v", err)
 	}
 	if got := fake.calls[0].topic; got != "bee/topic" {

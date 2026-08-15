@@ -68,7 +68,7 @@ func TestPublishPostsIDTAPayloadAsJSON(t *testing.T) {
 	p := testPublisher(t, srv.URL, EncodingJSON, 1)
 	defer p.Close()
 
-	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), "16B374D848"); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if got.method != http.MethodPost {
@@ -87,6 +87,9 @@ func TestPublishPostsIDTAPayloadAsJSON(t *testing.T) {
 	if got := event.ObservableReferenceID(payload.ObservableReference); got != "urn:aas:1" {
 		t.Errorf("ObservableReference = %s, want urn:aas:1", got)
 	}
+	if payload.CommitID != "16B374D848" {
+		t.Errorf("CommitID = %q, want %q", payload.CommitID, "16B374D848")
+	}
 }
 
 func TestPublishPostsIDTAPayloadAsJSONBlob(t *testing.T) {
@@ -100,7 +103,7 @@ func TestPublishPostsIDTAPayloadAsJSONBlob(t *testing.T) {
 	p := testPublisher(t, srv.URL, EncodingJSONBlob, 1)
 	defer p.Close()
 
-	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), ""); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 
@@ -149,7 +152,7 @@ func TestPublishRetriesOn5xxThenSucceeds(t *testing.T) {
 	p := testPublisher(t, srv.URL, EncodingJSON, 4)
 	defer p.Close()
 
-	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), ""); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if n := atomic.LoadInt32(&calls); n != 3 {
@@ -171,7 +174,7 @@ func TestPublishRetriesOn429(t *testing.T) {
 	p := testPublisher(t, srv.URL, EncodingJSON, 3)
 	defer p.Close()
 
-	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), ""); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if n := atomic.LoadInt32(&calls); n != 2 {
@@ -190,7 +193,7 @@ func TestPublishDoesNotRetryOn4xx(t *testing.T) {
 	p := testPublisher(t, srv.URL, EncodingJSON, 4)
 	defer p.Close()
 
-	err := p.Publish(context.Background(), sampleEvent())
+	err := p.Publish(context.Background(), sampleEvent(), "")
 	if err == nil {
 		t.Fatal("Publish returned nil, want a non-retryable error")
 	}
@@ -213,7 +216,7 @@ func TestPublishExhaustsRetries(t *testing.T) {
 	p := testPublisher(t, srv.URL, EncodingJSON, 3)
 	defer p.Close()
 
-	err := p.Publish(context.Background(), sampleEvent())
+	err := p.Publish(context.Background(), sampleEvent(), "")
 	if err == nil {
 		t.Fatal("Publish returned nil, want an exhausted-attempts error")
 	}
@@ -245,7 +248,7 @@ func TestPublishRetriesOnTransportError(t *testing.T) {
 	p.backoffBase = time.Millisecond
 	p.backoffMax = time.Millisecond
 
-	if err := p.Publish(context.Background(), sampleEvent()); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), ""); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if n := atomic.LoadInt32(&calls); n != 2 {
@@ -272,7 +275,7 @@ func TestPublishAbortsBackoffOnContextCancel(t *testing.T) {
 	p.backoffBase = time.Hour
 	p.backoffMax = time.Hour
 
-	err = p.Publish(ctx, sampleEvent())
+	err = p.Publish(ctx, sampleEvent(), "")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Publish error = %v, want it to wrap context.Canceled", err)
 	}
@@ -297,7 +300,7 @@ func TestPublishJSONBlobOmitsPayloadForDeletes(t *testing.T) {
 		AAS:       aastypes.NewAssetAdministrationShell("urn:aas:1", nil),
 		Timestamp: time.Unix(1700000000, 0).UTC(),
 	}
-	if err := p.Publish(context.Background(), deleteEvent); err != nil {
+	if err := p.Publish(context.Background(), deleteEvent, ""); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	var raw map[string]json.RawMessage
@@ -323,7 +326,7 @@ func TestPublishHonorsContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // already cancelled → Publish must abort without contacting the server
 
-	err := p.Publish(ctx, sampleEvent())
+	err := p.Publish(ctx, sampleEvent(), "")
 	if err == nil {
 		t.Fatal("Publish returned nil, want a context-cancelled error")
 	}
@@ -351,7 +354,7 @@ func TestPublishJSONOmitsPayloadForDeletes(t *testing.T) {
 		AAS:       aastypes.NewAssetAdministrationShell("urn:aas:1", nil),
 		Timestamp: time.Unix(1700000000, 0).UTC(),
 	}
-	if err := p.Publish(context.Background(), deleteEvent); err != nil {
+	if err := p.Publish(context.Background(), deleteEvent, ""); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	var raw map[string]json.RawMessage

@@ -97,10 +97,10 @@ func TestRenderReport_SingleRepeatPrintsBareValueNotAZeroWidthRange(t *testing.T
 
 func TestRenderReport_SizesAreExactAndCarryTheOverhead(t *testing.T) {
 	out := renderFixture(t, []Result{latencyRun(1000, 1100)})
-	if !strings.Contains(out, "| small-property | json | 464 | — | 1 |") {
+	if !strings.Contains(out, "| small-property | json | 490 | — | 1 |") {
 		t.Errorf("json size row missing or not exact:\n%s", out)
 	}
-	if !strings.Contains(out, "| small-property | json+blob | 579 | +24.8% | 1 |") {
+	if !strings.Contains(out, "| small-property | json+blob | 605 | +23.5% | 1 |") {
 		t.Errorf("json+blob size row missing its overhead:\n%s", out)
 	}
 }

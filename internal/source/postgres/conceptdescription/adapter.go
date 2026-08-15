@@ -156,6 +156,7 @@ func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan
 		item := mirror.StreamItem{
 			Checkpoint:     cdc.LSNToCheckpoint(tg.CommitLSN),
 			CheckpointOnly: true,
+			CommitID:       cdc.CommitIDFromLSN(tg.CommitLSN),
 		}
 		select {
 		case ch <- item:
@@ -170,6 +171,7 @@ func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan
 	item := mirror.StreamItem{
 		Event:      ev,
 		Checkpoint: cdc.LSNToCheckpoint(tg.CommitLSN),
+		CommitID:   cdc.CommitIDFromLSN(tg.CommitLSN),
 	}
 	select {
 	case ch <- item:

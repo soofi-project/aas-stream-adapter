@@ -80,6 +80,28 @@ func (ce ChangeEvent) Timestamp() time.Time {
 	return time.Unix(int64(ce.ClusterTime.T), 0).UTC()
 }
 
+// CommitIDFromClusterTime formats a change-stream clusterTime as the commit
+// correlation identifier "<seconds>_<increment>". It is the same join key the
+// ordering harness matches its ground truth against, and it is derived from
+// the log position rather than generated at publication time, so a
+// re-processed change yields the same identifier (stable across a replay).
+func CommitIDFromClusterTime(ct bson.Timestamp) string {
+	return fmt.Sprintf("%d_%d", ct.T, ct.I)
+}
+
+// CommitIDFromRaw extracts the commit identifier from a raw change-stream
+// document for the adapters that map the raw bson directly (aas,
+// conceptdescription). Every change-stream document carries a clusterTime;
+// when it is missing (a malformed record), an empty identifier is returned so
+// the event is still published without a correlation group.
+func CommitIDFromRaw(raw bson.Raw) string {
+	t, i, ok := raw.Lookup("clusterTime").TimestampOK()
+	if !ok {
+		return ""
+	}
+	return CommitIDFromClusterTime(bson.Timestamp{T: t, I: i})
+}
+
 // reservedKeys are document fields the persistence layer adds that are not part
 // of the AAS JSON model and that the AAS Go SDK jsonization helpers reject as
 // unexpected properties. "_id" is MongoDB's mandatory primary key (always

@@ -151,6 +151,8 @@ func (c *Consumer) pump(ctx context.Context, r *kafkago.Reader, ch chan<- mirror
 		item := mirror.StreamItem{
 			Event:      &event.IngestedEvent{Payload: payload},
 			Checkpoint: cp,
+			// No CommitID: this is the inbound path, whose only consumer is the
+			// REST Applier and which has no database commit behind the change.
 		}
 
 		select {

@@ -142,9 +142,9 @@ Headline size comparison (deterministic; one-decimal figures from
 
 | fixture         | json bytes | json+blob bytes | overhead |
 |-----------------|-----------:|----------------:|---------:|
-| small Property  |        464 |             579 |    24.8% |
-| medium Submodel |      3'115 |           4'115 |    32.1% |
-| large Submodel  |     21'598 |          28'759 |    33.2% |
+| small Property  |        490 |             605 |    23.5% |
+| medium Submodel |      3'141 |           4'141 |    31.8% |
+| large Submodel  |     21'624 |          28'785 |    33.1% |
 
 The overhead approaches the theoretical base64 ratio (~33.3%) as payloads
 grow; on tiny messages the fixed Blob envelope framing eats a relatively

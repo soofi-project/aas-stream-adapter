@@ -66,7 +66,7 @@ func Run(ctx context.Context, src mirror.SourceAdapter, pub mirror.Publisher, lo
 	for it := range items {
 		if !it.CheckpointOnly {
 			begin := time.Now()
-			err := pub.Publish(ctx, it.Event)
+			err := pub.Publish(ctx, it.Event, it.CommitID)
 			if err == nil && spans != nil {
 				spans.RecordSpan(measure.Span{
 					Name:       measure.SpanPublish,
