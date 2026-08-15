@@ -12,11 +12,13 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	kafkago "github.com/segmentio/kafka-go"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/network"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -316,6 +318,166 @@ func (p *inPipeline) stop() {
 }
 
 // ---------------------------------------------------------------------------
+// Broker order recorder
+// ---------------------------------------------------------------------------
+
+// brokerOrderRecorder records the event topic's partition-0 messages that
+// arrive after a start position, in offset order. It is the transport-side
+// measurement for the ordering assertion: Kafka orders within a partition
+// only, and the event topic is created with a single partition, so offset
+// order IS the order the adapter published in.
+type brokerOrderRecorder struct {
+	reader *kafkago.Reader
+	cancel context.CancelFunc
+	done   chan struct{}
+
+	mu       sync.Mutex
+	messages []kafkago.Message
+	err      error
+}
+
+// startBrokerOrderRecorder positions a reader at the topic's live end and
+// records every subsequent message in offset order. The end offset is
+// resolved from the broker before the recorder returns, not via
+// kafka.LastOffset: that sentinel is resolved lazily on the first read and
+// would skip any message published in the meantime.
+func startBrokerOrderRecorder(ctx context.Context, brokers, topic string) (*brokerOrderRecorder, error) {
+	leader, err := kafkago.DialLeader(ctx, "tcp", firstBroker(brokers), topic, 0)
+	if err != nil {
+		return nil, fmt.Errorf("broker order recorder: dial leader of %q: %w", topic, err)
+	}
+	defer leader.Close()
+
+	// Offset order is Kafka's only ordering guarantee, so it only means
+	// something on a single-partition topic. Assert the partition count
+	// rather than trusting the caller.
+	parts, err := leader.ReadPartitions(topic)
+	if err != nil {
+		return nil, fmt.Errorf("broker order recorder: read partitions of %q: %w", topic, err)
+	}
+	if len(parts) != 1 {
+		return nil, fmt.Errorf("broker order recorder: topic %q has %d partitions — Kafka orders within a partition only",
+			topic, len(parts))
+	}
+
+	end, err := leader.ReadLastOffset()
+	if err != nil {
+		return nil, fmt.Errorf("broker order recorder: read end offset of %q: %w", topic, err)
+	}
+
+	r := kafkago.NewReader(kafkago.ReaderConfig{
+		Brokers:   splitBrokers(brokers),
+		Topic:     topic,
+		Partition: 0,
+		MinBytes:  1,
+		MaxBytes:  1 << 20,
+		MaxWait:   200 * time.Millisecond,
+	})
+	if err := r.SetOffset(end); err != nil {
+		_ = r.Close()
+		return nil, fmt.Errorf("broker order recorder: seek to offset %d: %w", end, err)
+	}
+
+	rec := &brokerOrderRecorder{reader: r, done: make(chan struct{})}
+	readCtx, cancel := context.WithCancel(ctx)
+	rec.cancel = cancel
+	go rec.consume(readCtx)
+	return rec, nil
+}
+
+// consume reads messages in offset order into messages until the context is
+// cancelled; the first read failure is retained for Err.
+func (r *brokerOrderRecorder) consume(ctx context.Context) {
+	defer close(r.done)
+	for {
+		msg, err := r.reader.ReadMessage(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				r.mu.Lock()
+				if r.err == nil {
+					r.err = err
+				}
+				r.mu.Unlock()
+			}
+			return
+		}
+		r.mu.Lock()
+		r.messages = append(r.messages, msg)
+		r.mu.Unlock()
+	}
+}
+
+// Messages returns the recorded messages in offset order.
+func (r *brokerOrderRecorder) Messages() []kafkago.Message {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]kafkago.Message(nil), r.messages...)
+}
+
+// Err returns the first read failure, if any.
+func (r *brokerOrderRecorder) Err() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.err
+}
+
+// Close stops the reader and releases it.
+func (r *brokerOrderRecorder) Close() error {
+	if r.cancel != nil {
+		r.cancel()
+		<-r.done
+	}
+	if r.reader != nil {
+		return r.reader.Close()
+	}
+	return nil
+}
+
+// evalShellSeq extracts the creation sequence from an eval shell's id
+// (https://example.com/aas/eval-shell-<seq>), which the publisher uses as the
+// Kafka message key.
+func evalShellSeq(key string) (int, error) {
+	const marker = "eval-shell-"
+	idx := strings.LastIndex(key, marker)
+	if idx < 0 {
+		return 0, fmt.Errorf("key %q is not an eval shell id", key)
+	}
+	return strconv.Atoi(key[idx+len(marker):])
+}
+
+// shellKeys projects recorded messages onto their keys for diagnostics.
+func shellKeys(msgs []kafkago.Message) []string {
+	keys := make([]string, len(msgs))
+	for i, m := range msgs {
+		keys[i] = string(m.Key)
+	}
+	return keys
+}
+
+// firstBroker returns the first address of a comma-separated broker list.
+func firstBroker(brokers string) string {
+	for _, b := range strings.Split(brokers, ",") {
+		if b = strings.TrimSpace(b); b != "" {
+			return b
+		}
+	}
+	return brokers
+}
+
+// splitBrokers splits a comma-separated broker list into trimmed, non-empty
+// addresses.
+func splitBrokers(brokers string) []string {
+	parts := strings.Split(brokers, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// ---------------------------------------------------------------------------
 // Round-trip warmup
 // ---------------------------------------------------------------------------
 
@@ -538,6 +700,19 @@ func TestRoundtripEvaluationHarness(t *testing.T) {
 
 	warmupRoundTrip(ctx, t, sourceURL, targetURL, brokers, eventTopic, out, in)
 
+	// Position a broker order recorder at the live end of the event topic
+	// before the creates begin, so the messages it records are exactly the
+	// creates, in the order the adapter published them.
+	rec, err := startBrokerOrderRecorder(ctx, brokers, eventTopic)
+	if err != nil {
+		t.Fatalf("start broker order recorder: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := rec.Close(); err != nil {
+			t.Logf("close broker order recorder: %v", err)
+		}
+	})
+
 	// Create N shells sequentially, recording creation timestamps.
 	measurements := make([]measurement, numShells)
 	for i := range numShells {
@@ -653,13 +828,52 @@ func TestRoundtripEvaluationHarness(t *testing.T) {
 	elapsed := lastArrivedAt.Sub(firstCreated)
 	throughput := float64(len(arrived)) / elapsed.Seconds()
 
-	// Ordering: shells must arrive in Kafka-partition order (by seq), so
-	// arrivalIdx must equal seq (when all arrive). With partial arrival the
-	// correct invariant is that arrivalIdx is monotonic with seq.
-	var outOfOrder int
-	for _, m := range arrived {
-		if m.arrivalIdx != m.seq {
-			outOfOrder++
+	// Ordering is measured at the broker, not through the target's REST API:
+	// concurrent polling of an eventually-consistent HTTP endpoint observes
+	// goroutine scheduling, not delivery order, so the arrival sequence is
+	// informational only. The adapter's ordering guarantee is the offset order
+	// of the event topic's single partition, which the broker order recorder
+	// captured between the warmup and the creates.
+	var recorded []kafkago.Message
+	itest.Eventually(t, 120*time.Second, func() error {
+		msgs := rec.Messages()
+		if len(msgs) > numShells {
+			t.Fatalf("broker order recorder overshoot: %d messages, want %d (keys: %v)",
+				len(msgs), numShells, shellKeys(msgs))
+		}
+		if len(msgs) < numShells {
+			return fmt.Errorf("broker order recorder has %d of %d messages", len(msgs), numShells)
+		}
+		// Complete capture: a read error after the last message was already
+		// recorded cannot invalidate the ordering data.
+		if err := rec.Err(); err != nil {
+			t.Logf("broker order recorder read error after complete capture: %v", err)
+		}
+		recorded = msgs
+		return nil
+	})
+
+	// The publisher keys each message by the changed entity's id; the eval
+	// shells are eval-shell-<seq>, so the key's trailing integer is the
+	// creation sequence. In offset order it must read 0..N-1.
+	brokerOrder := make([]int, len(recorded))
+	var brokerOutOfOrder int
+	for i, m := range recorded {
+		seq, err := evalShellSeq(string(m.Key))
+		if err != nil {
+			t.Fatalf("parse broker-ordered key %q: %v", m.Key, err)
+		}
+		brokerOrder[i] = seq
+		if seq != i {
+			brokerOutOfOrder++
+		}
+	}
+
+	// Target-side observation order (first-seen sequence), kept for the log.
+	observedOrder := make([]int, arrivalCount)
+	for _, m := range measurements {
+		if m.arrivalIdx >= 0 {
+			observedOrder[m.arrivalIdx] = m.seq
 		}
 	}
 
@@ -673,9 +887,11 @@ func TestRoundtripEvaluationHarness(t *testing.T) {
 	t.Logf("Latency P99: %v", p99)
 	t.Logf("Max latency: %v", maxDelay)
 	t.Logf("Total latency sum: %v", totalDelay)
-	t.Logf("Out-of-order arrivals: %d", outOfOrder)
-	if outOfOrder > 0 {
-		t.Errorf("detected %d out-of-order arrivals — Kafka partition ordering broken", outOfOrder)
+	t.Logf("Broker offset order: %v", brokerOrder)
+	t.Logf("Target observation order (informational): %v", observedOrder)
+	t.Logf("Out-of-order broker arrivals: %d", brokerOutOfOrder)
+	if brokerOutOfOrder > 0 {
+		t.Errorf("detected %d out-of-order broker arrivals — Kafka partition ordering broken", brokerOutOfOrder)
 	}
 
 	// Dump raw latencies for external plotting.
