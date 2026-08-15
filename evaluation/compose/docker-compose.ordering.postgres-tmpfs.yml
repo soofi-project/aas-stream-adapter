@@ -1,0 +1,59 @@
+# Ordering evaluation — PostgreSQL with the identity index on tmpfs.
+#
+# A diagnostic control, not an evaluation arm. Nobody should deploy an index
+# whose whole purpose is to survive a restart onto memory that does not; this
+# exists so one number in the decomposition can be attributed.
+#
+# What it is for. The PostgreSQL `handoff` figure is the pipeline waiting for
+# one bbolt fsync per source transaction, and an fsync costs whatever the
+# storage under it costs. Three configurations bracket that cost with the code
+# held constant:
+#
+#   index off      (docker-compose.ordering.postgres-noindex.yml) — no index work
+#   index on tmpfs (this file)                                    — index work, fsync ~free
+#   index on a volume (the ordinary arm)                          — index work, real fsync
+#
+# `off` -> `tmpfs` is bbolt's own work; `tmpfs` -> `volume` is the storage path.
+# Without the tmpfs rung a volume that fails to beat the container layer reads
+# as a null result, when what it actually shows is that the cost is the VM's
+# virtual disk rather than the overlay filesystem — a finding, and only
+# separable with a rung that has no storage cost at all.
+#
+# A directory of its own, not /data. The ordinary arm mounts a named volume on
+# /data (docker-compose.writepath.postgres-c2.yml); two mounts on one path is
+# not something Compose should be asked to resolve. IDENTITY_INDEX_DIR moves
+# the index instead and the volume simply goes unused in this arm. The index
+# file name is derived from the replication slot, so the directory is free to
+# change without colliding with anything.
+#
+# mode=1777 because the image runs as uid 10001 and a tmpfs mount is created
+# root-owned. The size was a wrong guess on the first run: 512m looked generous
+# against "tens of MB", but the seed scan for the 14.4M-element synthetic
+# dataset ran out of space at 10.87M elements — the index is ~49 B/element, so
+# about 700 MB, not tens of MB. 2g leaves headroom for WAL growth during the
+# sweep. tmpfs only occupies the pages it actually uses, so the cap costs
+# nothing. Both are verified against the adapter log on the first run of this
+# arm, not assumed.
+#
+# Layer on top of the ordinary PostgreSQL ordering stack, last (first file
+# first — Compose resolves relative bind mounts and build contexts against it):
+#
+#   -f deploy/compose/docker-compose.yml
+#   -f evaluation/compose/docker-compose.writepath.limits.yml
+#   -f evaluation/compose/docker-compose.writepath.postgres-c2.yml
+#   -f evaluation/compose/docker-compose.ordering.postgres.yml
+#   -f evaluation/compose/docker-compose.ordering.postgres-tmpfs.yml
+#
+# Bring-up goes through run-ordering.sh (arm `postgres-kafka-tmpfs`), never raw
+# `docker compose` — the wrapper owns the image-version SHA, the file list, the
+# profiles and the order the adapter is started in.
+
+name: aas-stream-adapter
+
+services:
+
+  adapter-submodel:
+    environment:
+      IDENTITY_INDEX_DIR: /index-tmpfs
+    tmpfs:
+      - /index-tmpfs:mode=1777,size=2g
