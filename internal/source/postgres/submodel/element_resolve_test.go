@@ -45,11 +45,11 @@ func newTestAdapterWithIndex(t *testing.T, index *identity.Store) *Adapter {
 			t.Error("unexpected queryIdent call")
 			return "", errors.New("unexpected queryIdent call")
 		},
-		readElement: func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
+		readElement: func(context.Context, string, *walOverlay) (aastypes.ISubmodelElement, error) {
 			t.Error("unexpected readElement call")
 			return nil, errors.New("unexpected readElement call")
 		},
-		readFullSubmodel: func(context.Context, string, walOverlay) (aastypes.ISubmodel, error) {
+		readFullSubmodel: func(context.Context, string, *walOverlay) (aastypes.ISubmodel, error) {
 			t.Error("unexpected readFullSubmodel call")
 			return nil, errors.New("unexpected readFullSubmodel call")
 		},
@@ -665,7 +665,7 @@ func TestHandleElementChange_InsertBuildsSmeCreated(t *testing.T) {
 	idShort := "temperature"
 	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
 	prop.SetIDShort(&idShort)
-	a.readElement = func(_ context.Context, rootID string, _ walOverlay) (aastypes.ISubmodelElement, error) {
+	a.readElement = func(_ context.Context, rootID string, _ *walOverlay) (aastypes.ISubmodelElement, error) {
 		if rootID != "10" {
 			t.Errorf("readElement called with rootID %q, want 10", rootID)
 		}
@@ -699,7 +699,7 @@ func TestHandleElementChange_InsertBuildsSmeCreated(t *testing.T) {
 func TestHandleElementChange_UpdateBuildsSmeUpdated(t *testing.T) {
 	a := newTestAdapter(t)
 	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
-	a.readElement = func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
+	a.readElement = func(context.Context, string, *walOverlay) (aastypes.ISubmodelElement, error) {
 		return prop, nil
 	}
 
@@ -744,7 +744,7 @@ func TestHandleElementChange_SetsElementIDShortPath(t *testing.T) {
 			idShort := "Container"
 			prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
 			prop.SetIDShort(&idShort)
-			a.readElement = func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
+			a.readElement = func(context.Context, string, *walOverlay) (aastypes.ISubmodelElement, error) {
 				return prop, nil
 			}
 
@@ -776,7 +776,7 @@ func TestHandleElementChange_PrefersWALIDShortPath(t *testing.T) {
 	idShort := "Reconstructed"
 	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
 	prop.SetIDShort(&idShort)
-	a.readElement = func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
+	a.readElement = func(context.Context, string, *walOverlay) (aastypes.ISubmodelElement, error) {
 		return prop, nil
 	}
 
@@ -801,7 +801,7 @@ func TestHandleElementChange_EmptyPathIsWarnedNotDropped(t *testing.T) {
 	var logged bytes.Buffer
 	a := newTestAdapter(t)
 	a.log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	a.readElement = func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
+	a.readElement = func(context.Context, string, *walOverlay) (aastypes.ISubmodelElement, error) {
 		return aastypes.NewProperty(aastypes.DataTypeDefXSDString), nil // no idShort
 	}
 
@@ -846,7 +846,7 @@ func TestResolveTouchedRoots_CarriesIDShortPathForUpdates(t *testing.T) {
 // at-least-once — there is no minimal-element fallback to degrade to.
 func TestHandleElementChange_ReadFailureReturnsError(t *testing.T) {
 	a := newTestAdapter(t)
-	a.readElement = func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
+	a.readElement = func(context.Context, string, *walOverlay) (aastypes.ISubmodelElement, error) {
 		return nil, errors.New("row gone")
 	}
 
@@ -895,7 +895,7 @@ func TestHandleElementChange_DeleteBuildsSmeDeletedWithPath(t *testing.T) {
 func TestHandleElementChanges_ReadFailureAbortsAndReplays(t *testing.T) {
 	a := newTestAdapter(t)
 	putSubmodel(t, a, 100, "https://example.com/sm/1")
-	a.readElement = func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
+	a.readElement = func(context.Context, string, *walOverlay) (aastypes.ISubmodelElement, error) {
 		return nil, errors.New("db unavailable")
 	}
 

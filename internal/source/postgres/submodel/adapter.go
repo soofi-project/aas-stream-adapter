@@ -117,8 +117,8 @@ type Adapter struct {
 	// to the reconstruct.go queries, tests stub them.
 	queryOwner       func(ctx context.Context, smeID string) (smID, rootID string, err error)
 	queryIdent       func(ctx context.Context, surrogateID string) (string, error)
-	readElement      func(ctx context.Context, rootID string, overlay walOverlay) (aastypes.ISubmodelElement, error)
-	readFullSubmodel func(ctx context.Context, smID string, overlay walOverlay) (aastypes.ISubmodel, error)
+	readElement      func(ctx context.Context, rootID string, overlay *walOverlay) (aastypes.ISubmodelElement, error)
+	readFullSubmodel func(ctx context.Context, smID string, overlay *walOverlay) (aastypes.ISubmodel, error)
 
 	// wholeEntity, when true, makes handleElementChanges emit one whole-entity
 	// SmUpdated per distinct submodel touched by a transaction instead of
@@ -280,10 +280,10 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	a.queryIdent = func(ctx context.Context, surrogateID string) (string, error) {
 		return querySubmodelIdentifier(ctx, streamer.QueryPool(), surrogateID)
 	}
-	a.readElement = func(ctx context.Context, rootID string, overlay walOverlay) (aastypes.ISubmodelElement, error) {
+	a.readElement = func(ctx context.Context, rootID string, overlay *walOverlay) (aastypes.ISubmodelElement, error) {
 		return readSubmodelElement(ctx, streamer.QueryPool(), rootID, overlay)
 	}
-	a.readFullSubmodel = func(ctx context.Context, smID string, overlay walOverlay) (aastypes.ISubmodel, error) {
+	a.readFullSubmodel = func(ctx context.Context, smID string, overlay *walOverlay) (aastypes.ISubmodel, error) {
 		return readFullSubmodel(ctx, streamer.QueryPool(), smID, overlay)
 	}
 	return a, nil
@@ -502,7 +502,7 @@ func (a *Adapter) recordSpanFrom(name measure.SpanName, commitTime, begin time.T
 	a.recordSpan(name, commitTime, "", begin, time.Now())
 }
 
-func (a *Adapter) handleInsert(ctx context.Context, c cdc.Change, ts time.Time, overlay walOverlay) event.Event {
+func (a *Adapter) handleInsert(ctx context.Context, c cdc.Change, ts time.Time, overlay *walOverlay) event.Event {
 	smID := string(c.Columns["submodel_identifier"])
 
 	sm, err := readFullSubmodel(ctx, a.streamer.QueryPool(), smID, overlay)
@@ -513,7 +513,7 @@ func (a *Adapter) handleInsert(ctx context.Context, c cdc.Change, ts time.Time, 
 	return &event.SubmodelEvent{Type: event.SmCreated, Submodel: sm, Timestamp: ts}
 }
 
-func (a *Adapter) handleUpdate(ctx context.Context, c cdc.Change, ts time.Time, overlay walOverlay) event.Event {
+func (a *Adapter) handleUpdate(ctx context.Context, c cdc.Change, ts time.Time, overlay *walOverlay) event.Event {
 	smID := string(c.Columns["submodel_identifier"])
 
 	sm, err := readFullSubmodel(ctx, a.streamer.QueryPool(), smID, overlay)
@@ -575,7 +575,7 @@ type smeRowInfo struct {
 // row for an element-only write) and emits one
 // SmeCreated/SmeUpdated/SmeDeleted event per distinct root element touched in
 // the transaction.
-func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN, overlay walOverlay) error {
+func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN, overlay *walOverlay) error {
 	var reconstructStart time.Time
 	if a.metrics != nil {
 		reconstructStart = time.Now()
@@ -815,7 +815,7 @@ func (a *Adapter) submodelIdentifier(ctx context.Context, surrogateID string) (s
 // half-built element — there is no meaningful minimal-element fallback, so
 // handleElementChanges aborts the stream and replays the whole commit on
 // restart (at-least-once) instead of silently dropping the event.
-func (a *Adapter) handleElementChange(ctx context.Context, re resolvedElement, ts time.Time, overlay walOverlay) (event.Event, error) {
+func (a *Adapter) handleElementChange(ctx context.Context, re resolvedElement, ts time.Time, overlay *walOverlay) (event.Event, error) {
 	if re.typ == cdc.Delete {
 		return &event.SubmodelEvent{
 			Type:               event.SmeDeleted,
@@ -894,7 +894,7 @@ func (a *Adapter) handleElementChange(ctx context.Context, re resolvedElement, t
 // exists for). Submodels are read in first-seen order among roots, deduped by
 // smID, so a commit touching several submodels emits one event per submodel
 // rather than depending on iteration order of a map.
-func (a *Adapter) buildWholeEntityEvents(ctx context.Context, roots []resolvedElement, ts time.Time, overlay walOverlay) ([]event.Event, error) {
+func (a *Adapter) buildWholeEntityEvents(ctx context.Context, roots []resolvedElement, ts time.Time, overlay *walOverlay) ([]event.Event, error) {
 	var order []string
 	seen := make(map[string]bool)
 	for _, re := range roots {

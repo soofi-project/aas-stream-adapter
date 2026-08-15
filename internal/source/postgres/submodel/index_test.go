@@ -40,7 +40,7 @@ func TestHandleTransaction_RenameAfterCommitDoesNotReaddressEarlierEvent(t *test
 	renamed := "renamed"
 	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
 	prop.SetIDShort(&renamed)
-	a.readElement = func(context.Context, string, walOverlay) (aastypes.ISubmodelElement, error) {
+	a.readElement = func(context.Context, string, *walOverlay) (aastypes.ISubmodelElement, error) {
 		return prop, nil
 	}
 
