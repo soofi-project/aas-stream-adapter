@@ -308,19 +308,17 @@ func tryCollectNATSMessages(url, subject string, want int, perFetchTimeout time.
 // destination messageTopic but observe different targets must produce two
 // distinct routed events, not collapse into one.
 //
-// Only ONE mutation is issued (not one per observed Property): PostgreSQL's
-// per-element differential events (handleElementChange, Update/Insert) do not
-// set SubmodelEvent.ElementIDShortPath (unlike MongoDB's diff.go), so
-// BasicEventElementRouter.Route falls back to Index.LookupSubmodel for every
-// such change — matching ALL of a submodel's registered BasicEventElements
-// regardless of which specific element actually changed (see
-// internal/route/index.go's Lookup/LookupSubmodel docs, and
+// One mutation per observed Property is required. PostgreSQL's per-element
+// differential events (handleElementChange, Update/Insert) do set
+// SubmodelEvent.ElementIDShortPath, so BasicEventElementRouter.Route takes the
+// path-scoped Index.Lookup(submodelID, changePath) branch rather than falling
+// back to Index.LookupSubmodel (see internal/route/index.go's
+// Lookup/LookupSubmodel docs). Each BEE therefore matches only changes to the
+// element it actually observes: mutating PropA alone would yield exactly one
+// message and never exercise the shared-topic fan-out. The router-level
+// counterpart with a path-less event is
 // internal/route/router_perspective_test.go's
-// TestRoute_ChangeMode_TwoBEEsSameDestinationEmitDistinctSources, which
-// proves this exact fan-out at the router level with a path-less event). One
-// property mutation therefore already exercises the full collapse-vs-distinct
-// question this test is for; a second mutation of the other Property would
-// just repeat the same fan-out, not add new coverage.
+// TestRoute_ChangeMode_TwoBEEsSameDestinationEmitDistinctSources.
 func TestBridgePostgresTwoBEEsSharedTopicProduceDistinctEvents(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -371,8 +369,13 @@ func TestBridgePostgresTwoBEEsSharedTopicProduceDistinctEvents(t *testing.T) {
 	// sufficient to guarantee the mutation below is captured.
 	awaitSlotExists(ctx, t, pool, pgSubmodel.DefaultSlotName+"_bridge", 60*time.Second)
 
+	// One mutation per observed Property — id 10 is PropA (observed by EventA),
+	// id 11 is PropB (observed by EventB); both are seeded in setupBridgeSchema.
 	if _, err := pool.Exec(ctx, `UPDATE property_element SET value_text = 'updated-a' WHERE id = 10`); err != nil {
 		t.Fatalf("update PropA: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE property_element SET value_text = 'updated-b' WHERE id = 11`); err != nil {
+		t.Fatalf("update PropB: %v", err)
 	}
 
 	msgs := collectNATSMessages(t, natsURL, sharedTopic, 2, 90*time.Second)
