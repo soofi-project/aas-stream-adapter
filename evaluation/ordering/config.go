@@ -179,13 +179,19 @@ type Config struct {
 	// ElementPath is the probe element's idShort path (ORDERING_ELEMENT).
 	ElementPath string
 	// Workload selects what the cells drive (ORDERING_WORKLOAD): the value
-	// sweep, the rename-under-load workload or the delete-under-load workload.
-	// Defaults to the value sweep.
+	// sweep, the rename-under-load workload, the delete-under-load workload or
+	// the nested workload. Defaults to the value sweep.
 	//
-	// Note that the rename and delete workloads *move* the probe as part of
-	// preparing themselves, so SubmodelID and ElementPath above are what the
-	// run started from, not necessarily what it ended up writing to.
+	// Note that the rename, delete and nested workloads *move* the probe as
+	// part of preparing themselves, so SubmodelID and ElementPath above are
+	// what the run started from, not necessarily what it ended up writing to.
 	Workload WorkloadKind
+	// SubmodelBytes is the dataset's target size in bytes for one submodel
+	// (ORDERING_SUBMODEL_BYTES). It is the axis the submodel-size stage of the
+	// commit-to-broker measurement varies; recorded so the aggregated report
+	// can lay a size sweep out against the probe placement. Zero when the run
+	// does not state one.
+	SubmodelBytes int
 	// Concurrency is the sweep's session counts (ORDERING_CONCURRENCY,
 	// comma-separated).
 	Concurrency []int
@@ -234,12 +240,13 @@ func envString(getenv func(string) string, key, def string) string {
 }
 
 // transportFromLabel reads the transport off the run label, which by
-// convention ends in the transport name (mongo-kafka, mongo-mqtt). It keeps
-// the documented one-variable invocation honest: a run cannot be labelled
-// "mqtt" while measuring Kafka unless someone says so explicitly via
-// ORDERING_TRANSPORT.
+// convention carries the transport name as a dash-separated token
+// (mongo-kafka, mongo-mqtt, optionally followed by workload and size
+// suffixes). It keeps the documented one-variable invocation honest: a run
+// cannot be labelled "mqtt" while measuring Kafka unless someone says so
+// explicitly via ORDERING_TRANSPORT.
 func transportFromLabel(label string) string {
-	if strings.HasSuffix(strings.ToLower(label), "-"+string(TransportMQTT)) {
+	if strings.Contains(strings.ToLower(label), "-"+string(TransportMQTT)) {
 		return string(TransportMQTT)
 	}
 	return string(TransportKafka)
@@ -279,6 +286,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	if cfg.Workload, err = ParseWorkload(getenv("ORDERING_WORKLOAD")); err != nil {
+		return Config{}, err
+	}
+	if cfg.SubmodelBytes, err = envInt(getenv, "ORDERING_SUBMODEL_BYTES", 0, 0); err != nil {
 		return Config{}, err
 	}
 	if err := cfg.checkTopicsDistinct(); err != nil {

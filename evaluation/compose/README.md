@@ -274,7 +274,9 @@ cd evaluation
 DATASET_SHELLS=40000 go test ./dataset/ -tags=integration -v -timeout 0
 ```
 
-The synthetic path needs no compose overlay of its own —
+`DATASET_TARGET_SUBMODEL_BYTES` overrides the default ~8.8 kB target size — this
+is what the submodel-size axis varies. The synthetic path needs no compose
+overlay of its own —
 `docker-compose.writepath.dataset.yml` is still in every arm's `-f` list, but
 pointed at an empty directory so no file seed competes with the snapshot.
 
@@ -420,7 +422,8 @@ optional: `ORDERING_BASYX_URL`, `ORDERING_MONGODB_URI`, `ORDERING_SUBMODEL_ID`
 (required at dataset scale — discovery pages `GET /submodels`, which BaSyx Java
 cannot serve over a large repository), `ORDERING_ELEMENT`,
 `ORDERING_CONCURRENCY`, `ORDERING_OPS`, `ORDERING_GATE_OPS`, `ORDERING_SETTLE`,
-`ORDERING_BASYX_TOPIC`, `ORDERING_ADAPTER_TOPIC`, `ORDERING_OUT`.
+`ORDERING_BASYX_TOPIC`, `ORDERING_ADAPTER_TOPIC`, `ORDERING_WORKLOAD`,
+`ORDERING_SUBMODEL_BYTES`, `ORDERING_OUT`.
 
 The harness creates its own probe Property (`OrderingProbe`, `xs:long`) on the
 target submodel and has every session write *that one element*: contention is
@@ -503,6 +506,70 @@ it.
 to memory, so the identity index's own work can be told apart from the cost of
 the storage its fsync lands on. Run it once against the indexed and the
 index-off arms; the three numbers bracket the storage path.
+
+### The submodel-size axis
+
+Stage 1 of the commit-to-broker measurement ran one submodel size (~8.8 kB).
+This stage varies it, because the percentages drawn from a single size rest on
+that one fixture and their generality is unknown. The dataset generator grows a
+submodel with filler elements nested under a `Payload` collection
+(`dataset.Params.TargetSubmodelBytes`); the ordering harness writes its probe
+as a top-level Property, which is what makes the naive version of this
+experiment a trap:
+
+| Probe placement | What reconstructing the changed element reads | Size relevant? |
+|---|---|---|
+| MongoDB, either placement | the whole document (BaSyx Java rewrites it per PATCH) | yes, always |
+| PostgreSQL, top-level probe | one row | no, by construction |
+| PostgreSQL, nested probe (inside `Payload`) | the whole root-element subtree | yes |
+
+So both placements are measured — the existing value sweep (top-level probe) and
+`ORDERING_WORKLOAD=nested`, whose probe lives inside the dataset's `Payload`
+container (`Payload.OrderingProbe`). Only measuring both can separate "the cost
+scales with the root element" (PostgreSQL) from "the cost scales with the whole
+submodel wherever the element sits" (MongoDB); one placement alone would report
+the fixture's behaviour as a backend property.
+
+**One snapshot and stack rebuild per size.** The run is seeded once per target
+size and the database restored from that size's snapshot, so the size sweep is
+one invocation of `run-ordering.sh` per size, each against its own
+`SNAPSHOT_NAME` and with its own `SIZE_BYTES` (the byte count the seed was
+generated at, passed on as `ORDERING_SUBMODEL_BYTES`) and `SIZE_LABEL` (the
+run-label suffix, so the aggregator keeps the sizes apart):
+
+```bash
+# seed once per size (dataset seeding as in "Seeding the synthetic dataset",
+# but with DATASET_TARGET_SUBMODEL_BYTES set), then snapshot each size:
+evaluation/compose/seed-snapshot.sh wait
+evaluation/compose/seed-snapshot.sh snapshot mongo synthetic-50k
+# ... and per size, per arm:
+SNAPSHOT_NAME=synthetic-50k SIZE_BYTES=50000 SIZE_LABEL=50k \
+  evaluation/compose/run-ordering.sh mongo-kafka-c2b '<probe submodel id>'
+SNAPSHOT_NAME=synthetic-50k SIZE_BYTES=50000 SIZE_LABEL=50k \
+  ORDERING_WORKLOAD=nested \
+  evaluation/compose/run-ordering.sh mongo-kafka-c2b '<probe submodel id>'
+```
+
+The report's *Submodel-size axis* table then lays the adapter arm's N=1 and N=10
+p50 out per backend, transport and placement, with each row's ratio over the
+smallest size of its group — the Stage-1 ~8.8 kB baseline when that run is
+present. Groups are kept apart by transport, so an MQTT figure is never folded
+into a Kafka ratio base. Sizes are recommended at ~8.8 kB (the generator
+default, so a snapshot named `synthetic` serves as the baseline), ~50 kB and
+~200 kB.
+
+**Rule out the loopback artefact first.** The encoding benchmark showed a
+`large-submodel` publish p50 of ~44 ms, suspected Nagle/delayed-ACK on the
+loopback — at the large sizes that would masquerade as adapter cost. Before
+reading any size effect, publish one small probe and one large one through the
+ordering path and confirm the large one is not 44 ms slower for a reason that
+reproduces with the encode-only benchmark. See `evaluation/docs/README.md`.
+
+**Settle the repeat count against the observed dispersion.** Stage 1 saw the
+MongoDB N=10 p50 vary 35.9–178.6 ms over five identical repeats. A size
+comparison across that spread needs more than the default k=5, or it measures
+noise; raise `REPEATS` for the size-axis runs and confirm the range of the
+baseline size is small relative to the size deltas before reading the axis.
 
 The sanity gate defaults to 1000 writes, not 100. At a defect rate around
 0.5 % a 100-write gate misses the defect about 61 % of the time, and it did —

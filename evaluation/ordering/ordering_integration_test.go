@@ -84,6 +84,9 @@ func TestOrderingRun(t *testing.T) {
 		Workload:    workload.Name(),
 		SubmodelID:  cfg.SubmodelID,
 		ElementPath: cfg.ElementPath,
+		// The dataset size the run was seeded at, so the aggregated report can
+		// lay the size sweep out. Zero for runs that do not state one.
+		SubmodelBytes: cfg.SubmodelBytes,
 	}
 	cursor := newCursor(truth, arms, spans)
 

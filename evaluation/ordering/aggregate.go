@@ -144,7 +144,15 @@ type LatencyAggregate struct {
 	Config    string
 	Backend   Backend
 	Transport Transport
-	Repeats   int
+	// Workload is the workload every run of the label drove, taken from the
+	// first contributing run. Empty for files written before it was recorded —
+	// they were all the value sweep.
+	Workload string
+	// SubmodelBytes is the dataset size the label ran at, taken from the first
+	// contributing run that stated one. Zero when no contributing run did; the
+	// size axis renders only aggregates that carry it.
+	SubmodelBytes int
+	Repeats       int
 	// GateClean is false if the single-session sanity gate of *any* repeat
 	// reported a defect. It is carried here because it decides whether the
 	// latency figures may be read at all: a harness that cannot get concurrency
@@ -192,6 +200,12 @@ func aggregateLatencyLabel(label string, runs []Result) LatencyAggregate {
 		}
 		if agg.Transport == "" {
 			agg.Transport = r.Transport
+		}
+		if agg.Workload == "" {
+			agg.Workload = r.Workload
+		}
+		if agg.SubmodelBytes == 0 {
+			agg.SubmodelBytes = r.SubmodelBytes
 		}
 		for _, arm := range r.Gate.Arms {
 			if !arm.Defects.Clean() {

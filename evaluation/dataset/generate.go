@@ -21,11 +21,14 @@ const (
 	DefaultTargetSubmodelBytes = 8800
 )
 
-// payloadContainer is the idShort of the SubmodelElementCollection holding the
+// PayloadContainer is the idShort of the SubmodelElementCollection holding the
 // filler elements that grow a submodel to its target size. Nesting them keeps
 // them out of writepath.DiscoverWorkingSet, which only looks at top-level
 // Properties — so document size and working-set size stay independent knobs.
-const payloadContainer = "Payload"
+// It is exported so the ordering harness can place its probe *inside* this
+// container: the commit-to-broker size axis wants to change an element whose
+// document-spanning read cost scales with the whole submodel.
+const PayloadContainer = "Payload"
 
 // renderableValueTypes are the Property value types the write-path load
 // generator can render fresh values for (writepath.renderable). Top-level
@@ -202,7 +205,7 @@ func generateSubmodel(p Params, shellIdx, smIdx int) map[string]any {
 	if len(filler) > 0 {
 		sm["submodelElements"] = append(elements, map[string]any{
 			"modelType": "SubmodelElementCollection",
-			"idShort":   payloadContainer,
+			"idShort":   PayloadContainer,
 			"value":     filler,
 		})
 	}
@@ -222,7 +225,7 @@ func growPayload(sm map[string]any, elements []map[string]any, targetBytes int, 
 	// already carries it.
 	container := map[string]any{
 		"modelType": "SubmodelElementCollection",
-		"idShort":   payloadContainer,
+		"idShort":   PayloadContainer,
 		"value":     filler,
 	}
 	probe := make(map[string]any, len(sm))

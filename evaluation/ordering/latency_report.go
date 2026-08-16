@@ -2,6 +2,7 @@ package ordering
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -102,6 +103,7 @@ func RenderLatencyReport(results []Result, c LatencyConstants) string {
 	for _, agg := range aggs {
 		sb.WriteString(renderLatencyAggregate(agg))
 	}
+	sb.WriteString(renderSizeAxis(aggs))
 	if c.Notes != "" {
 		sb.WriteString("## Notes\n\n")
 		sb.WriteString(c.Notes)
@@ -249,4 +251,143 @@ func renderLagSpread(cell LatencyCell) string {
 // a range where the unit is already on the median.
 func msBare(d time.Duration) string {
 	return fmt.Sprintf("%.1f", float64(d)/float64(time.Millisecond))
+}
+
+// renderSizeAxis lays the commit-to-broker p50 out over the dataset size, one
+// table per backend and probe placement, when at least one run recorded a size.
+//
+// It exists for the submodel-size stage of the commit-to-broker measurement:
+// Stage 1 measured one size and the abstract's percentages rest on it, so the
+// size dependence of the two backends has to be shown rather than assumed. The
+// two placements are the ticket's trap table — a probe whose *root* is one row
+// (top-level on PostgreSQL) versus a probe whose root is the whole submodel
+// subtree (nested inside the dataset's Payload container). Measuring both keeps
+// "the cost scales with the root element" from being read as "the cost scales
+// with the backend".
+func renderSizeAxis(aggs []LatencyAggregate) string {
+	type groupKey struct {
+		backend   Backend
+		transport Transport
+		placement string
+	}
+	type row struct {
+		size int
+		n1   Spread
+		n10  Spread
+	}
+
+	groups := map[groupKey][]row{}
+	keys := make([]groupKey, 0, len(aggs))
+	for _, agg := range aggs {
+		if agg.SubmodelBytes <= 0 {
+			continue
+		}
+		placement, ok := placementName(agg.Workload)
+		if !ok {
+			continue
+		}
+		backend := agg.Backend
+		if backend == "" {
+			backend = BackendMongo
+		}
+		key := groupKey{backend: backend, transport: agg.Transport, placement: placement}
+		if _, seen := groups[key]; !seen {
+			keys = append(keys, key)
+		}
+		groups[key] = append(groups[key], row{
+			size: agg.SubmodelBytes,
+			n1:   sizeAxisCell(agg, 1),
+			n10:  sizeAxisCell(agg, 10),
+		})
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	slices.SortFunc(keys, func(a, b groupKey) int {
+		if c := strings.Compare(string(a.backend), string(b.backend)); c != 0 {
+			return c
+		}
+		if c := strings.Compare(string(a.transport), string(b.transport)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.placement, b.placement)
+	})
+
+	var sb strings.Builder
+	sb.WriteString("## Submodel-size axis\n\n")
+	sb.WriteString("The commit-to-broker p50 of the adapter arm at the measured dataset sizes, one snapshot and ")
+	sb.WriteString("stack rebuild per size. Only the adapter arm is shown: at N=10 the in-request arm's ")
+	sb.WriteString("distribution is over survivors (see above) and its figure is not interpretable. ")
+	sb.WriteString("`vs. smallest` is the row's p50 over the smallest size of its group — the Stage-1 ")
+	sb.WriteString("~8.8 kB baseline when it is present, whose ratio is 1.0 by definition. Groups are kept apart ")
+	sb.WriteString("by transport as well as backend and placement: a Kafka figure and an MQTT figure are not ")
+	sb.WriteString("the same quantity, so mixing them into one ratio base would be the same defect the main ")
+	sb.WriteString("table warns about.\n\n")
+	sb.WriteString("The two placements are the ticket's trap table. A **top-level** probe's root is one ")
+	sb.WriteString("row, so on PostgreSQL the document size never reaches the publish path; a probe ")
+	sb.WriteString("**nested inside the dataset's Payload container** has the whole submodel as its root, ")
+	sb.WriteString("so on PostgreSQL the cost scales with the submodel like it already does on MongoDB — ")
+	sb.WriteString("where every PATCH rewrites and re-emits the whole document regardless of placement. ")
+	sb.WriteString("A flat PostgreSQL/nested column would therefore be an artefact of the probe's position, ")
+	sb.WriteString("and measuring only one placement could not tell that apart from a backend property.\n\n")
+	sb.WriteString("| Backend | Transport | Placement | Submodel | N=1 p50 | N=10 p50 | N=1 vs. smallest | N=10 vs. smallest |\n")
+	sb.WriteString("|---|---|---|---:|---:|---:|---:|---:|\n")
+	for _, key := range keys {
+		rows := groups[key]
+		slices.SortFunc(rows, func(a, b row) int { return a.size - b.size })
+		baseN1, baseN10 := rows[0].n1, rows[0].n10
+		for _, r := range rows {
+			fmt.Fprintf(&sb, "| %s | %s | %s | %d B | %s | %s | %s | %s |\n",
+				key.backend, key.transport, key.placement, r.size,
+				renderSizeP50(r.n1), renderSizeP50(r.n10),
+				renderSizeRatio(r.n1, baseN1), renderSizeRatio(r.n10, baseN10))
+		}
+	}
+	sb.WriteString("\n")
+	return sb.String()
+}
+
+// placementName maps a workload onto its probe placement on the size axis. The
+// value sweep (and the empty default of files written before workloads were
+// recorded) probes a top-level element; the nested workload probes inside the
+// dataset's Payload container. The rename and delete workloads probe structures
+// of their own that the size axis does not measure, and are reported as off it.
+func placementName(workload string) (string, bool) {
+	switch workload {
+	case "", string(WorkloadValueSweep):
+		return "top-level", true
+	case string(WorkloadNested):
+		return "nested", true
+	default:
+		return "", false
+	}
+}
+
+// sizeAxisCell returns the adapter arm's p50 spread at the given concurrency
+// level, or the zero Spread when the run did not measure it.
+func sizeAxisCell(agg LatencyAggregate, concurrency int) Spread {
+	for _, cell := range agg.Cells {
+		if cell.Concurrency == concurrency && cell.Arm == ArmAdapter {
+			return cell.P50
+		}
+	}
+	return Spread{}
+}
+
+// renderSizeP50 renders a size-axis cell, or says it is absent. The zero Spread
+// is how a missing cell reads; "0.0 ms" would suggest a measurement.
+func renderSizeP50(s Spread) string {
+	if s.Min == 0 && s.Max == 0 {
+		return "n/a"
+	}
+	return renderSpread(s)
+}
+
+// renderSizeRatio renders a cell's p50 over the group's smallest size, or says
+// the reference is missing.
+func renderSizeRatio(cell, base Spread) string {
+	if base.Median == 0 {
+		return "n/a"
+	}
+	return fmt.Sprintf("%.2f×", float64(cell.Median)/float64(base.Median))
 }
