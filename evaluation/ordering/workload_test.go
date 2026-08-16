@@ -1,6 +1,10 @@
 package ordering
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/soofi-project/aas-stream-adapter/evaluation/dataset"
+)
 
 func TestParseWorkload(t *testing.T) {
 	for _, tc := range []struct {
@@ -11,6 +15,7 @@ func TestParseWorkload(t *testing.T) {
 		{"value-sweep", WorkloadValueSweep},
 		{"  Rename ", WorkloadRename},
 		{"DELETE", WorkloadDelete},
+		{"NESTED", WorkloadNested},
 	} {
 		got, err := ParseWorkload(tc.in)
 		if err != nil {
@@ -64,5 +69,100 @@ func TestRenameWorkload_ElementPathFollowsTheCollection(t *testing.T) {
 		t.Errorf("the leaf idShort changed from %q to %q — renaming the probe itself would change "+
 			"the handle the harness identifies it by, which is why the *container* is renamed",
 			lastPathSegment(before), lastPathSegment(after))
+	}
+}
+
+// The nested workload's probe must live inside the dataset's Payload container:
+// that placement is the whole point of the workload, so a path that left the
+// container would silently measure a top-level probe and report the ticket's
+// trap-table artifact as a backend property.
+func TestNestedWorkload_ElementPathLivesInThePayloadContainer(t *testing.T) {
+	w := NewNestedWorkload(nil, "urn:sm:probe")
+	if got := w.ElementPath(); got != dataset.PayloadContainer+"."+NestedProbeIDShort {
+		t.Fatalf("element path = %q, want %q", got, dataset.PayloadContainer+"."+NestedProbeIDShort)
+	}
+	if lastPathSegment(w.ElementPath()) != NestedProbeIDShort {
+		t.Errorf("leaf = %q, want %q — the extractors identify the probe by its trailing idShort",
+			lastPathSegment(w.ElementPath()), NestedProbeIDShort)
+	}
+}
+
+// The nested probe must never replace the filler: the container's filler is
+// what makes the placement worth measuring, and a probe that displaced it would
+// shrink the submodel instead of nesting inside it. This is guaranteed by
+// Prepare only ever *appending* to the container's child list.
+func TestAppendProbeToCollection_AppendsWhenAbsent(t *testing.T) {
+	probe := probeProperty("OrderingProbe")
+	children := []any{
+		map[string]any{"modelType": "Property", "idShort": "Filler_0000", "valueType": "xs:string", "value": "x"},
+	}
+	out, appended, err := appendProbeToCollection(children, probe)
+	if err != nil {
+		t.Fatalf("appendProbeToCollection: %v", err)
+	}
+	if !appended {
+		t.Error("appended = false although the probe was absent")
+	}
+	if len(out) != len(children)+1 {
+		t.Fatalf("child list length = %d, want %d", len(out), len(children)+1)
+	}
+	last, ok := out[len(out)-1].(map[string]any)
+	if !ok || last["idShort"] != "OrderingProbe" {
+		t.Errorf("the probe was not appended at the end: %v", out[len(out)-1])
+	}
+}
+
+// The append must be idempotent: a Prepare re-run after a partially failed
+// nested create would otherwise duplicate the probe, and every PATCH would then
+// land on whichever element the ground truth picks first — a silent second
+// writer on the run's own element.
+func TestAppendProbeToCollection_DoesNotDuplicateAnExistingProbe(t *testing.T) {
+	probe := probeProperty("OrderingProbe")
+	children := []any{
+		map[string]any{"modelType": "Property", "idShort": "Filler_0000", "valueType": "xs:string", "value": "x"},
+		probe,
+	}
+	out, appended, err := appendProbeToCollection(children, probe)
+	if err != nil {
+		t.Fatalf("appendProbeToCollection: %v", err)
+	}
+	if appended {
+		t.Error("appended = true although the probe was already present")
+	}
+	if len(out) != len(children) {
+		t.Errorf("child list length = %d, want %d (unchanged)", len(out), len(children))
+	}
+}
+
+// A collection whose child list is not an array is a corrupt repository, and
+// the probe cannot be placed — the failure must say so rather than silently
+// proceeding with a probe that was never created.
+func TestAppendProbeToCollection_RejectsANonArrayChildList(t *testing.T) {
+	_, _, err := appendProbeToCollection(map[string]any{"not": "a list"}, probeProperty("OrderingProbe"))
+	if err == nil {
+		t.Fatal("appendProbeToCollection accepted a non-array child list")
+	}
+}
+
+// placementName is what the size-axis renderer keys on: the value sweep (and
+// the empty default of files written before workloads were recorded) is a
+// top-level probe, the nested workload is a nested one, and the identity
+// workloads measure nothing the size axis is about.
+func TestPlacementName(t *testing.T) {
+	for _, tc := range []struct {
+		workload string
+		want     string
+		wantOK   bool
+	}{
+		{"", "top-level", true},
+		{string(WorkloadValueSweep), "top-level", true},
+		{string(WorkloadNested), "nested", true},
+		{string(WorkloadRename), "", false},
+		{string(WorkloadDelete), "", false},
+	} {
+		got, ok := placementName(tc.workload)
+		if ok != tc.wantOK || (ok && got != tc.want) {
+			t.Errorf("placementName(%q) = %q, %v; want %q, %v", tc.workload, got, ok, tc.want, tc.wantOK)
+		}
 	}
 }

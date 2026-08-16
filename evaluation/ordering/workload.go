@@ -2,11 +2,13 @@ package ordering
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/soofi-project/aas-stream-adapter/evaluation/dataset"
 	"github.com/soofi-project/aas-stream-adapter/evaluation/matrix"
 )
 
@@ -18,6 +20,12 @@ import (
 // in its easy case. Two of the three defects that reached production lived on
 // the other branches, and no amount of extra concurrency on a value sweep would
 // have reached them.
+//
+// The nested workload is a different motivation in the same seam: the identity
+// path *is* its easy case, but it writes an element whose root — the dataset's
+// Payload container — is a subtree as large as the whole submodel. That turns
+// the read cost a publish path pays into something that scales with the
+// document, which is the question the submodel-size axis is built to answer.
 //
 // Every workload owes the harness the same contract as the value sweep, because
 // everything downstream is built on it: probe values must be globally unique
@@ -39,6 +47,7 @@ var (
 	_ Workload  = (*Writer)(nil)
 	_ Workload  = (*RenameWorkload)(nil)
 	_ Workload  = (*DeleteWorkload)(nil)
+	_ Workload  = (*NestedWorkload)(nil)
 	_ CellAware = (*RenameWorkload)(nil)
 	_ CellAware = (*DeleteWorkload)(nil)
 )
@@ -84,6 +93,10 @@ const (
 	WorkloadRename WorkloadKind = "rename"
 	// WorkloadDelete writes to a disposable submodel and deletes it.
 	WorkloadDelete WorkloadKind = "delete"
+	// WorkloadNested writes probe values to an element nested inside the
+	// dataset's own Payload container, so the changed element's *root* is the
+	// container whose subtree is the whole submodel.
+	WorkloadNested WorkloadKind = "nested"
 )
 
 // ParseWorkload maps a configuration string onto a WorkloadKind.
@@ -95,18 +108,21 @@ func ParseWorkload(s string) (WorkloadKind, error) {
 		return WorkloadRename, nil
 	case WorkloadDelete:
 		return WorkloadDelete, nil
+	case WorkloadNested:
+		return WorkloadNested, nil
 	default:
-		return "", fmt.Errorf("ordering: unknown workload %q (want %q, %q or %q)",
-			s, WorkloadValueSweep, WorkloadRename, WorkloadDelete)
+		return "", fmt.Errorf("ordering: unknown workload %q (want %q, %q, %q or %q)",
+			s, WorkloadValueSweep, WorkloadRename, WorkloadDelete, WorkloadNested)
 	}
 }
 
 // NewWorkload builds the selected workload and prepares it.
 //
 // cfg is taken by pointer because preparation is allowed to move the probe: the
-// rename workload nests it inside a collection and the delete workload puts it
-// in a submodel of its own, and everything downstream — the ground-truth
-// readers, the extractors, the MQTT topic — is named after cfg.SubmodelID and
+// rename workload nests it inside a collection, the delete workload puts it in
+// a submodel of its own, and the nested workload drops it into the dataset's
+// Payload container — and everything downstream — the ground-truth readers, the
+// extractors, the MQTT topic — is named after cfg.SubmodelID and
 // cfg.ElementPath. Returning a workload without updating them would point the
 // yardstick at an element nothing writes to.
 func NewWorkload(kind WorkloadKind, api *matrix.BasyxAPI, cfg *Config) (Workload, error) {
@@ -116,6 +132,8 @@ func NewWorkload(kind WorkloadKind, api *matrix.BasyxAPI, cfg *Config) (Workload
 		w = NewRenameWorkload(api, cfg.SubmodelID)
 	case WorkloadDelete:
 		w = NewDeleteWorkload(api, DeleteSubmodelID)
+	case WorkloadNested:
+		w = NewNestedWorkload(api, cfg.SubmodelID)
 	default:
 		w = NewWriter(api, cfg.SubmodelID, cfg.ElementPath)
 	}
@@ -540,4 +558,151 @@ func (w *DeleteWorkload) Run(sessions, ops int) (PhaseResult, error) {
 		w.deletedAt = time.Now()
 	}
 	return phase, nil
+}
+
+// NestedWorkload writes probe values to an element nested inside the dataset's
+// own Payload container.
+//
+// It exists for the submodel-size axis of the commit-to-broker measurement
+// (see NestedProbeIDShort): the value sweep's probe is a top-level element, so
+// a publish path that resolves an element's address by reading its *root*
+// subtree never pays for the document's size. Nested inside the Payload
+// container — the collection that grows the submodel to its target size — the
+// probe's root *is* the container, and reconstructing the changed element
+// requires reading that whole subtree. On PostgreSQL the cost then scales with
+// the submodel wherever the changed element sits; on MongoDB the change stream
+// carries the whole document regardless of placement, so the two placements at
+// one size separate "costs the element" from "costs the document".
+type NestedWorkload struct {
+	api        *matrix.BasyxAPI
+	submodelID string
+	leaf       string
+
+	nextSession int
+}
+
+// NestedProbeIDShort is the probe Property's idShort inside the Payload
+// container. The container itself is the dataset's own (dataset.PayloadContainer)
+// — never renamed and never replaced, because the whole point of the placement
+// is that the probe's root is the dataset's, not the harness's.
+const NestedProbeIDShort = "OrderingProbe"
+
+// NewNestedWorkload returns a workload whose probe lives at
+// Payload.OrderingProbe in the given submodel.
+func NewNestedWorkload(api *matrix.BasyxAPI, submodelID string) *NestedWorkload {
+	return &NestedWorkload{api: api, submodelID: submodelID, leaf: NestedProbeIDShort}
+}
+
+func (w *NestedWorkload) Name() string { return string(WorkloadNested) }
+
+// ElementPath is the probe's address: the dataset's Payload container plus the
+// probe's own idShort.
+func (w *NestedWorkload) ElementPath() string {
+	return dataset.PayloadContainer + "." + w.leaf
+}
+
+// Prepare makes sure the probe exists inside the dataset's Payload container,
+// reads zero, and points cfg.ElementPath at it so the ground truth, the
+// extractors and the MQTT topic resolve the nested element.
+func (w *NestedWorkload) Prepare(api *matrix.BasyxAPI, cfg *Config) error {
+	if err := ensureNestedProbe(api, *cfg); err != nil {
+		return err
+	}
+	cfg.ElementPath = w.ElementPath()
+	return nil
+}
+
+// Run drives the same value sweep as the writer, against the nested element.
+func (w *NestedWorkload) Run(sessions, ops int) (PhaseResult, error) {
+	writer := &Writer{
+		api:         w.api,
+		submodelID:  w.submodelID,
+		elementPath: w.ElementPath(),
+		nextSession: w.nextSession,
+	}
+	phase, err := writer.Run(sessions, ops)
+	if err != nil {
+		return PhaseResult{}, err
+	}
+	w.nextSession = writer.nextSession
+	return phase, nil
+}
+
+// ensureNestedProbe makes sure the probe Property exists inside the dataset's
+// Payload container and reads zero. The probe is always NestedProbeIDShort —
+// the placement's leaf is part of the workload's contract, not of
+// ORDERING_ELEMENT, which names the top-level probe and has no meaning here.
+//
+// The dataset always grows a Payload container to reach its target size (see
+// dataset/generate.go), so on a properly seeded repository the probe is
+// created as a child of the existing container — never as a replacement of it,
+// which would shrink the submodel instead of nesting inside it. A repository
+// whose base submodel already met its size target may carry no container at
+// all; one is then created holding the probe alone, so the placement degrades
+// to "a collection with one child" rather than failing the run.
+func ensureNestedProbe(api *matrix.BasyxAPI, cfg Config) error {
+	container := dataset.PayloadContainer
+	leaf := NestedProbeIDShort
+	probe := probeProperty(leaf)
+
+	// Fast path: a previous run left the probe in place. Reset it and go.
+	if _, err := api.GetElement(cfg.SubmodelID, container, leaf); err == nil {
+		return api.PatchElementValue(cfg.SubmodelID, "0", container, leaf)
+	}
+	// Direct nested create. Support differs between the runtimes, so failure
+	// falls back to a read-modify-write of the container below. The error is
+	// kept: if the fallback also fails it may be the truer diagnosis (the
+	// container may well exist — see the "create payload container" error).
+	var createErr error
+	if err := api.CreateElement(cfg.SubmodelID, probe, container); err == nil {
+		return api.PatchElementValue(cfg.SubmodelID, "0", container, leaf)
+	} else {
+		createErr = err
+	}
+
+	coll, err := api.GetElement(cfg.SubmodelID, container)
+	if err != nil {
+		// No container: create one with the probe inside.
+		collection := map[string]any{
+			"modelType": "SubmodelElementCollection",
+			"idShort":   container,
+			"value":     []any{probe},
+		}
+		if err := api.CreateElement(cfg.SubmodelID, collection); err != nil {
+			return fmt.Errorf("ordering: create payload container %s: %w (nested create had failed: %v)", container, err, createErr)
+		}
+		return api.PatchElementValue(cfg.SubmodelID, "0", container, leaf)
+	}
+	value, appended, err := appendProbeToCollection(coll["value"], probe)
+	if err != nil {
+		return fmt.Errorf("ordering: append probe to %s: %w (nested create had failed: %v)", container, err, createErr)
+	}
+	if appended {
+		coll["value"] = value
+		if err := api.PutElement(cfg.SubmodelID, coll, container); err != nil {
+			return fmt.Errorf("ordering: write %s with the probe appended: %w (nested create had failed: %v)", container, err, createErr)
+		}
+	}
+	return api.PatchElementValue(cfg.SubmodelID, "0", container, leaf)
+}
+
+// appendProbeToCollection returns the container's child list with probe present
+// exactly once, and whether it had to be appended. Idempotent: a child already
+// carrying the probe's idShort is left alone, so a Prepare re-run after a
+// partially failed nested create cannot duplicate the probe.
+func appendProbeToCollection(value any, probe map[string]any) ([]any, bool, error) {
+	children, ok := value.([]any)
+	if !ok {
+		return nil, false, fmt.Errorf("ordering: collection child list is %T, want []any", value)
+	}
+	leaf, _ := probe["idShort"].(string)
+	for _, child := range children {
+		if m, ok := child.(map[string]any); ok && m["idShort"] == leaf {
+			return children, false, nil
+		}
+	}
+	// Cloned so the append cannot write past children's length into a backing
+	// array the caller still owns — the function promises to return a new list,
+	// not to touch the caller's.
+	return append(slices.Clone(children), probe), true, nil
 }

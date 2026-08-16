@@ -145,8 +145,8 @@ func TestFillerIsNestedSoItIsNotADiscoveredTarget(t *testing.T) {
 	if payload == nil {
 		t.Fatal("no Payload container although the target requires filler")
 	}
-	if got := payload["idShort"]; got != payloadContainer {
-		t.Errorf("container idShort = %v, want %q", got, payloadContainer)
+	if got := payload["idShort"]; got != PayloadContainer {
+		t.Errorf("container idShort = %v, want %q", got, PayloadContainer)
 	}
 	if n := len(payload["value"].([]map[string]any)); n == 0 {
 		t.Error("Payload container is empty although the target requires filler")

@@ -14,7 +14,7 @@ import (
 //	  ORDERING_REPORT_IN=../docs/latency-results \
 //	  ORDERING_REPORT_OUT=../docs/latency-results.md \
 //	  ORDERING_REPORT_DATASET="synthetic, 40000 shells / 240000 submodels (seed-snapshot 'synthetic'), probe element OrderingProbe (xs:long) on urn:synthetic:writepath:submodel:000009:00" \
-//	  ORDERING_REPORT_SUBMODEL_BYTES="~8.8 kB p50 (generator default; the size axis is tracked separately)" \
+//	  ORDERING_REPORT_SUBMODEL_BYTES="~8.8 kB p50 (generator default; the per-run sizes of a sweep are recorded in each result file and rendered by the size-axis table)" \
 //	  ORDERING_REPORT_ADAPTER_COMMIT="$(git rev-parse --short HEAD)" \
 //	  ORDERING_REPORT_NOTES="500 ops per cell, 100-op sanity gate, 15 s settle, concurrency 1 and 10, REPEATS=5 via evaluation/compose/run-ordering.sh. ..." \
 //	  go test ./ordering/ -run TestRenderLatencyReport -v

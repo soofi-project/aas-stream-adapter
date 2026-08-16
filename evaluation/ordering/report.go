@@ -91,6 +91,12 @@ type Result struct {
 	Workload    string `json:"workload,omitempty"`
 	SubmodelID  string `json:"submodel_id"`
 	ElementPath string `json:"element_path"`
+	// SubmodelBytes is the dataset's target size in bytes for one submodel,
+	// the axis the submodel-size stage of the commit-to-broker measurement
+	// varies. It is on the run rather than on the cell because one run is
+	// seeded at one size. Omitted for files written before the size stage
+	// recorded it.
+	SubmodelBytes int `json:"submodel_bytes,omitempty"`
 	// Gate is the single-session run that must show no defect at all before
 	// any sweep number is worth reading.
 	Gate  CellResult   `json:"gate"`

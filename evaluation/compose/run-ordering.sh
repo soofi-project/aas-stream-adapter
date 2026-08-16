@@ -50,11 +50,25 @@
 # Sequence: down -v, bring the arm up without the adapter, restore the seed
 # snapshot, start the adapter, then measure REPEATS runs.
 #
+# Submodel-size axis (Stage 2 of the commit-to-broker measurement): the run is
+# seeded once per dataset size and the stack rebuilt from that size's snapshot,
+# so a size sweep is one invocation of this script per size, each with its own
+# SNAPSHOT_NAME and SIZE_BYTES. The run label must then carry the size, or the
+# aggregator would merge two sizes into one distribution — see SIZE_LABEL.
+#
 # Environment:
 #   REPEATS         measured runs per arm (default 5)
 #   SNAPSHOT_NAME   snapshot to restore (default "synthetic")
 #   SEED_DIR        host folder mounted as the AASX seed (default: an empty dir)
 #   WARMUP          set to 1 to run one discarded sweep first
+#   SIZE_BYTES      the dataset's target size in bytes for one submodel,
+#                   passed on as ORDERING_SUBMODEL_BYTES. Must match the size
+#                   the restored snapshot was seeded at.
+#   SIZE_LABEL      suffix naming the size on the run label (default: SIZE_BYTES
+#                   verbatim). Each size of a sweep needs its own label; the
+#                   aggregator groups on the label alone. Use the byte value or
+#                   a short form like 8.8k / 50k / 200k — anything that sorts
+#                   and reads like a size.
 #   ORDERING_OUT    where the measured repeats go. Default is a fresh
 #                   ordering/results/<arm>_<UTC timestamp>/ per invocation: the
 #                   aggregator groups on the run label alone, so a leftover file
@@ -195,6 +209,10 @@ common=(
 # the degraded arms are only meaningful under rename or delete.
 [[ -n "${ORDERING_WORKLOAD:-}" ]] && common+=(ORDERING_WORKLOAD="$ORDERING_WORKLOAD")
 [[ -n "$submodel_id" ]] && common+=(ORDERING_SUBMODEL_ID="$submodel_id")
+# The dataset size the run is seeded at. It is recorded in every result file so
+# the aggregated report can lay the size sweep out; it must match the snapshot
+# that was just restored.
+[[ -n "${SIZE_BYTES:-}" ]] && common+=(ORDERING_SUBMODEL_BYTES="$SIZE_BYTES")
 
 case "$backend" in
   mongo)
@@ -219,15 +237,22 @@ if [[ "${WARMUP:-0}" == "1" ]]; then
     go test ./ordering/ -tags=integration -run TestOrderingRun -timeout 0 >/dev/null
 fi
 
-# The run label carries the workload when it is not the default. The aggregator
-# groups on the label alone, so two workloads driven against the same arm would
-# otherwise be merged into one distribution — and the whole point of the rename
-# and delete workloads is that they do not behave like the value sweep.
+# The run label carries the workload when it is not the default, and the size
+# when the run is part of a size sweep. The aggregator groups on the label
+# alone, so two workloads driven against the same arm would otherwise be merged
+# into one distribution — and the whole point of the rename and delete workloads
+# is that they do not behave like the value sweep. A size sweep needs the size
+# on the label for the same reason: two sizes sharing one label would fold into
+# a single "dispersion".
 label="$arm"
 case "${ORDERING_WORKLOAD:-}" in
   ""|value-sweep) ;;
   *) label="${arm}-${ORDERING_WORKLOAD}" ;;
 esac
+size_label="${SIZE_LABEL:-${SIZE_BYTES:-}}"
+if [[ -n "$size_label" ]]; then
+  label="${label}-${size_label}"
+fi
 
 run_out="${ORDERING_OUT:-${repo_root}/evaluation/ordering/results/${label}_${run_id}}"
 mkdir -p "$run_out"
