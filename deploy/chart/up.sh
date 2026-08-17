@@ -53,7 +53,7 @@ Sinks (choose one):
 Options:
   --name NAME       Helm release name (default: aas-stream-adapter)
   --namespace NS    Kubernetes namespace (default: default)
-  --dev             Enable dev tools (AKHQ, NUI, Adminer UIs)
+  --dev             Enable dev tools (Kafka UI, NUI)
   --dry-run         Render templates only, do not install
   -h, --help        Show this help
 
@@ -127,11 +127,11 @@ if [ -z "$SINK" ]; then
   echo "Error: --sink is required" >&2
   usage
 fi
-if [ -z "$SOURCE_URI" ]; then
+if [ -z "${SOURCE_URI:-}" ]; then
   echo "Error: SOURCE_URI not set. Set it in .env.local or export before running." >&2
   exit 1
 fi
-if [ -z "$SINK_URL" ]; then
+if [ -z "${SINK_URL:-}" ]; then
   echo "Error: SINK_URL not set. Set it in .env.local or export before running." >&2
   exit 1
 fi
@@ -154,7 +154,7 @@ echo "  Source:   $SOURCE"
 echo "  Sink:     $SINK"
 echo "  Release:  $RELEASE_NAME"
 echo "  Namespace: $NAMESPACE"
-[ -n "$DEV" ] && echo "  Dev tools: enabled (AKHQ, NUI, Adminer)"
+[ -n "$DEV" ] && echo "  Dev tools: enabled (Kafka UI, NUI)"
 echo ""
 
 set -x

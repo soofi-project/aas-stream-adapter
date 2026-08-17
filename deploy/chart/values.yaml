@@ -109,17 +109,16 @@ nats:
 # Dev tools — UIs for inspecting brokers and databases.
 # Disabled by default in values.yaml; enabled in values-dev.yaml.
 devTools:
-  # AKHQ — Kafka UI
-  akhq:
+  # Kafka UI — web UI for inspecting Kafka topics/messages
+  kafkaUi:
     enabled: false
-    connections:
-      my-cluster:
-        bootstrapServers: "kafka:9092"
+    yamlApplicationConfig:
+      kafka:
+        clusters:
+          - name: local
+            bootstrapServers: "kafka:9092"
   # NUI — NATS UI
   nui:
-    enabled: false
-  # Adminer — Database UI (supports MongoDB, PostgreSQL, etc.)
-  adminer:
     enabled: false
     # adminer.login: "admin"
     # adminer.password: "admin"

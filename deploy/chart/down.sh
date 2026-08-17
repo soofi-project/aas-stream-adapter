@@ -15,6 +15,41 @@ fi
 RELEASE_NAME="${RELEASE_NAME:-aas-stream-adapter}"
 NAMESPACE="${NAMESPACE:-default}"
 
+usage() {
+  cat <<EOF
+Usage: ${0##*/} [--name NAME] [--namespace NS]
+
+Uninstall aas-stream-adapter Helm release.
+
+Options:
+  --name NAME       Helm release name (default: aas-stream-adapter)
+  --namespace NS    Kubernetes namespace (default: default)
+  -h, --help        Show this help
+EOF
+  exit 1
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --name)
+      shift
+      RELEASE_NAME="$1"
+      ;;
+    --namespace)
+      shift
+      NAMESPACE="$1"
+      ;;
+    -h|--help)
+      usage
+      ;;
+    *)
+      echo "Error: unknown argument '$1'" >&2
+      usage
+      ;;
+  esac
+  shift
+done
+
 echo "Uninstalling aas-stream-adapter..."
 echo "  Release:   $RELEASE_NAME"
 echo "  Namespace: $NAMESPACE"

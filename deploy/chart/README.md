@@ -23,7 +23,7 @@ cp deploy/chart/.env deploy/chart/.env.local
 cd deploy/chart
 ./up.sh --source mongo --sink nats
 
-# deploy with dev tools (AKHQ, NUI, Adminer UIs)
+# deploy with dev tools (Kafka UI, NUI)
 ./up.sh --source mongo --sink nats --dev
 
 # check status
@@ -46,7 +46,7 @@ Values are split into composable files — combine one source + one sink:
 | `values-kafka.yaml` | Sink: Kafka (Strimzi) |
 | `values-mqtt.yaml` | Sink: MQTT |
 | `values-http.yaml` | Sink: HTTP REST (eventing) |
-| `values-dev.yaml` | Dev tools: AKHQ, NUI, Adminer UIs |
+| `values-dev.yaml` | Dev tools: Kafka UI, NUI |
 
 The `up.sh` script combines these automatically:
 

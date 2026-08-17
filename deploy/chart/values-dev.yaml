@@ -2,10 +2,7 @@
 # Use: helm install adapter deploy/chart -f values-dev.yaml ...
 
 devTools:
-  enabled: true
-  akhq:
+  kafkaUi:
     enabled: true
   nui:
-    enabled: true
-  adminer:
     enabled: true
