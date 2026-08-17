@@ -16,12 +16,54 @@ Deploys `aas-stream-adapter` / `aas-stream-bridge` into Kubernetes.
 # bumping their versions in Chart.yaml)
 helm dependency update deploy/chart
 
-# render/verify without installing
-helm lint deploy/chart
-helm template deploy/chart -f values.yaml
+# create your local config (sensitive values, not committed)
+cp deploy/chart/.env deploy/chart/.env.local
+# edit .env.local with your SOURCE_URI and SINK_URL
 
-# install (source.uri and sink.url are required)
-helm install aas-stream-adapter deploy/chart \
+# deploy (mongo + nats)
+cd deploy/chart
+./up.sh --source mongo --sink nats
+
+# check status
+kubectl get pods -n default -l app.kubernetes.io/instance=aas-stream-adapter
+
+# teardown
+./down.sh
+```
+
+## Configuration Files
+
+Values are split into composable files — combine one source + one sink:
+
+| File | Purpose |
+|------|---------|
+| `values.yaml` | Base defaults (image, probes, resources) |
+| `values-mongo.yaml` | Source: MongoDB + BaSyx Java V2 |
+| `values-postgres.yaml` | Source: PostgreSQL + BaSyx Go |
+| `values-nats.yaml` | Sink: NATS |
+| `values-kafka.yaml` | Sink: Kafka (Strimzi) |
+| `values-mqtt.yaml` | Sink: MQTT |
+| `values-http.yaml` | Sink: HTTP REST (eventing) |
+
+The `up.sh` script combines these automatically:
+
+```sh
+# MongoDB → NATS
+./up.sh --source mongo --sink nats
+
+# PostgreSQL → Kafka
+./up.sh --source postgres --sink kafka
+
+# dry-run (render only)
+./up.sh --source mongo --sink nats --dry-run
+```
+
+Or combine manually:
+
+```sh
+helm upgrade --install adapter deploy/chart \
+  -f deploy/chart/values-mongo.yaml \
+  -f deploy/chart/values-nats.yaml \
   --set config.source.uri="mongodb://db:27017" \
   --set config.sink.url="nats://broker:4222"
 ```
@@ -33,16 +75,8 @@ You have two options:
 
 ### Option 1: Managed Secret (default)
 
-Set `config.source.uri` and `config.sink.url` in `values.yaml` (or via
-`--set`). The chart creates a Secret with base64-encoded values:
-
-```yaml
-config:
-  source:
-    uri: "mongodb://user:pass@db:27017"
-  sink:
-    url: "nats://user:pass@broker:4222"
-```
+Set `config.source.uri` and `config.sink.url` via `--set`. The chart creates
+a Secret with base64-encoded values.
 
 ### Option 2: Existing Secret
 
@@ -56,14 +90,18 @@ secret:
 The Secret must contain keys `SOURCE_URI` and `SINK_URL` (or override the
 key names via `secret.sourceUriKey` / `secret.sinkUrlKey`).
 
-## Configuration
+## Environment Variables
 
-`values.yaml`'s `config:` block mirrors the adapter's actual environment-variable
-surface (`internal/config/config.go`) 1:1 — see the comments in
-[`values.yaml`](values.yaml) for the full list (`SOURCE_*`, `SINK_*`,
-`CHECKPOINT_*`, `PAYLOAD_ENCODING`, `EVENT_PERSPECTIVE`, `EVENT_METRICS`,
-`LOG_LEVEL`). These values populate a ConfigMap that is mounted as environment
-variables in the Deployment.
+Create `.env.local` from `.env` and fill in your values:
+
+```sh
+SOURCE_URI="mongodb://user:pass@db:27017"
+SINK_URL="nats://user:pass@broker:4222"
+RELEASE_NAME="aas-stream-adapter"
+NAMESPACE="default"
+```
+
+The `.env.local` file is git-ignored. Never commit real credentials.
 
 ## Optional in-cluster brokers (quick-start / dev)
 
@@ -74,10 +112,10 @@ via the bundled official subcharts:
 
 ```sh
 # in-cluster Kafka via the Strimzi Kafka Operator
-helm install aas-stream-adapter deploy/chart -f values.yaml --set kafka.enabled=true
+./up.sh --source mongo --sink kafka --set kafka.enabled=true
 
 # in-cluster NATS via the official NATS chart
-helm install aas-stream-adapter deploy/chart -f values.yaml --set nats.enabled=true
+./up.sh --source mongo --sink nats --set nats.enabled=true
 ```
 
 Note that `kafka.enabled=true` only deploys the **Strimzi operator** — it does

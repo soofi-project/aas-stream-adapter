@@ -1,0 +1,9 @@
+# Source: MongoDB (BaSyx Java V2)
+# Usage: helm install adapter deploy/chart -f values-mongo.yaml --set config.source.uri="mongodb://..." --set config.sink.url="nats://..."
+
+config:
+  source:
+    type: mongodb
+    entity: aas
+    # uri is set via --set or .env (sensitive)
+    mongoPreImages: "on"

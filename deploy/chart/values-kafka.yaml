@@ -1,0 +1,8 @@
+# Sink: Kafka (Strimzi)
+# Usage: helm install adapter deploy/chart -f values-kafka.yaml --set config.source.uri="..." --set config.sink.url="kafka://..."
+
+config:
+  sink:
+    type: kafka
+    # url is set via --set or .env (sensitive)
+    # topic: "aas-events"  # optional, sink default if empty

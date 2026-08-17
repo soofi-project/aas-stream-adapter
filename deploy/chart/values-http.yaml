@@ -1,0 +1,9 @@
+# Sink: HTTP REST (eventing, fire-and-forget)
+# Usage: helm install adapter deploy/chart -f values-http.yaml --set config.source.uri="..." --set config.sink.url="http://..."
+
+config:
+  sink:
+    type: http
+    # url is set via --set or .env (sensitive)
+    # httpTimeout: "30"  # optional, seconds
+    # httpMaxAttempts: "3"  # optional

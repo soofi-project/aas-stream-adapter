@@ -19,3 +19,13 @@
 .idea/
 *.tmproj
 .vscode/
+
+# Environment files (sensitive)
+.env
+.env.*
+# Deployment scripts
+up.sh
+down.sh
+# Source/sink value overrides (used by up.sh, not packed into chart)
+values-*.yaml
+README.md
