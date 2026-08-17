@@ -232,6 +232,6 @@ if [ -z "$DRY_RUN" ]; then
   [ -n "$DEV" ] && echo "  NUI:              http://${INGRESS_HOST}/nui"
   echo ""
   echo "Port-forward (alternative to Ingress):"
-  [ -n "$DEV" ] && echo "  kubectl port-forward -n $NAMESPACE svc/${RELEASE_NAME}-kafka-ui 8080:8080"
-  [ -n "$DEV" ] && echo "  kubectl port-forward -n $NAMESPACE svc/${RELEASE_NAME}-nui 3000:3000"
+  [ -n "$DEV" ] && echo "  kubectl port-forward -n $NAMESPACE svc/${RELEASE_NAME}-kafka-ui 8080:80"
+  [ -n "$DEV" ] && echo "  kubectl port-forward -n $NAMESPACE svc/${RELEASE_NAME}-nui 31311:31311"
 fi

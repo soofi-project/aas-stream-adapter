@@ -34,7 +34,7 @@ spec:
               service:
                 name: {{ .Release.Name }}-kafka-ui
                 port:
-                  number: 8080
+                  number: 80
           {{- end }}
           {{- if .Values.devTools.nui.enabled }}
           - path: /nui
@@ -43,6 +43,6 @@ spec:
               service:
                 name: {{ .Release.Name }}-nui
                 port:
-                  number: 3000
+                  number: 31311
           {{- end }}
 {{- end }}
