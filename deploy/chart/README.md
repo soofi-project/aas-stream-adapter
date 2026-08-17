@@ -2,12 +2,6 @@
 
 Deploys `aas-stream-adapter` / `aas-stream-bridge` into Kubernetes.
 
-> **Status:** structure only. `Chart.yaml` and `values.yaml` are in place, but
-> `templates/` is still empty — the Deployment/ConfigMap templates that
-> actually render a workload, Secret handling and `NOTES.txt` are still
-> missing. Until then `helm install`/`helm template` render nothing beyond the
-> optional subcharts below.
-
 ## Prerequisites
 
 - Helm 3
@@ -26,9 +20,41 @@ helm dependency update deploy/chart
 helm lint deploy/chart
 helm template deploy/chart -f values.yaml
 
-# install
-helm install aas-stream-adapter deploy/chart -f values.yaml
+# install (source.uri and sink.url are required)
+helm install aas-stream-adapter deploy/chart \
+  --set config.source.uri="mongodb://db:27017" \
+  --set config.sink.url="nats://broker:4222"
 ```
+
+## Secrets
+
+Sensitive values (`SOURCE_URI`, `SINK_URL`) are stored in a Kubernetes Secret.
+You have two options:
+
+### Option 1: Managed Secret (default)
+
+Set `config.source.uri` and `config.sink.url` in `values.yaml` (or via
+`--set`). The chart creates a Secret with base64-encoded values:
+
+```yaml
+config:
+  source:
+    uri: "mongodb://user:pass@db:27017"
+  sink:
+    url: "nats://user:pass@broker:4222"
+```
+
+### Option 2: Existing Secret
+
+Reference a pre-existing Secret via `secret.existingSecret`:
+
+```yaml
+secret:
+  existingSecret: "my-adapter-secrets"
+```
+
+The Secret must contain keys `SOURCE_URI` and `SINK_URL` (or override the
+key names via `secret.sourceUriKey` / `secret.sinkUrlKey`).
 
 ## Configuration
 
@@ -36,12 +62,8 @@ helm install aas-stream-adapter deploy/chart -f values.yaml
 surface (`internal/config/config.go`) 1:1 — see the comments in
 [`values.yaml`](values.yaml) for the full list (`SOURCE_*`, `SINK_*`,
 `CHECKPOINT_*`, `PAYLOAD_ENCODING`, `EVENT_PERSPECTIVE`, `EVENT_METRICS`,
-`LOG_LEVEL`). Once the
-templates land, these values populate the Deployment's env vars / a ConfigMap.
-
-`config.source.uri` is sensitive (a database connection string) and will move
-into a Kubernetes Secret — until then, avoid committing real credentials
-into a values file that gets checked in.
+`LOG_LEVEL`). These values populate a ConfigMap that is mounted as environment
+variables in the Deployment.
 
 ## Optional in-cluster brokers (quick-start / dev)
 
