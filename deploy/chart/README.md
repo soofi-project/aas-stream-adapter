@@ -12,8 +12,7 @@ Deploys `aas-stream-adapter` / `aas-stream-bridge` into Kubernetes.
 ## Quick Start
 
 ```sh
-# fetch the Strimzi/NATS subchart dependencies (only needed once, or after
-# bumping their versions in Chart.yaml)
+# fetch all dependencies (Strimzi, NATS, dev tools)
 helm dependency update deploy/chart
 
 # create your local config (sensitive values, not committed)
@@ -23,6 +22,9 @@ cp deploy/chart/.env deploy/chart/.env.local
 # deploy (mongo + nats)
 cd deploy/chart
 ./up.sh --source mongo --sink nats
+
+# deploy with dev tools (AKHQ, NUI, Adminer UIs)
+./up.sh --source mongo --sink nats --dev
 
 # check status
 kubectl get pods -n default -l app.kubernetes.io/instance=aas-stream-adapter
@@ -44,6 +46,7 @@ Values are split into composable files — combine one source + one sink:
 | `values-kafka.yaml` | Sink: Kafka (Strimzi) |
 | `values-mqtt.yaml` | Sink: MQTT |
 | `values-http.yaml` | Sink: HTTP REST (eventing) |
+| `values-dev.yaml` | Dev tools: AKHQ, NUI, Adminer UIs |
 
 The `up.sh` script combines these automatically:
 
@@ -51,8 +54,8 @@ The `up.sh` script combines these automatically:
 # MongoDB → NATS
 ./up.sh --source mongo --sink nats
 
-# PostgreSQL → Kafka
-./up.sh --source postgres --sink kafka
+# PostgreSQL → Kafka with dev tools
+./up.sh --source postgres --sink kafka --dev
 
 # dry-run (render only)
 ./up.sh --source mongo --sink nats --dry-run
@@ -64,6 +67,7 @@ Or combine manually:
 helm upgrade --install adapter deploy/chart \
   -f deploy/chart/values-mongo.yaml \
   -f deploy/chart/values-nats.yaml \
+  -f deploy/chart/values-dev.yaml \
   --set config.source.uri="mongodb://db:27017" \
   --set config.sink.url="nats://broker:4222"
 ```
@@ -154,7 +158,10 @@ still requires an externally managed broker.
 
 ## Dependencies
 
-| Chart                     | Repository                                       | Version | Condition       |
-|----------------------------|--------------------------------------------------|---------|------------------|
-| `strimzi-kafka-operator`   | https://strimzi.io/charts                        | 1.1.0   | `kafka.enabled`  |
-| `nats`                     | https://nats-io.github.io/k8s/helm/charts        | 2.14.2  | `nats.enabled`   |
+| Chart                     | Repository                                       | Version | Condition            |
+|----------------------------|--------------------------------------------------|---------|----------------------|
+| `strimzi-kafka-operator`   | https://strimzi.io/charts                        | 1.1.0   | `kafka.enabled`      |
+| `nats`                     | https://nats-io.github.io/k8s/helm/charts        | 2.14.2  | `nats.enabled`       |
+| `akhq`                     | https://tchiotludo.github.io/helm-charts/        | 0.28.0  | `devTools.akhq.enabled` |
+| `nui`                      | https://nats-nui.github.io/k8s/helm/charts       | 0.1.6   | `devTools.nui.enabled` |
+| `adminer`                  | https://charts.bitnami.com/bitnami               | 14.0.0  | `devTools.adminer.enabled` |

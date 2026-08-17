@@ -26,6 +26,12 @@
 # Deployment scripts
 up.sh
 down.sh
-# Source/sink value overrides (used by up.sh, not packed into chart)
-values-*.yaml
+# Source/sink/dev value overrides (used by up.sh, not packed into chart)
+values-mongo.yaml
+values-postgres.yaml
+values-nats.yaml
+values-kafka.yaml
+values-mqtt.yaml
+values-http.yaml
+values-dev.yaml
 README.md

@@ -105,3 +105,21 @@ kafka:
 # quick-start/dev NATS deployment. Disabled by default, same reasoning as kafka.
 nats:
   enabled: false
+
+# Dev tools — UIs for inspecting brokers and databases.
+# Disabled by default in values.yaml; enabled in values-dev.yaml.
+devTools:
+  # AKHQ — Kafka UI
+  akhq:
+    enabled: false
+    connections:
+      my-cluster:
+        bootstrapServers: "kafka:9092"
+  # NUI — NATS UI
+  nui:
+    enabled: false
+  # Adminer — Database UI (supports MongoDB, PostgreSQL, etc.)
+  adminer:
+    enabled: false
+    # adminer.login: "admin"
+    # adminer.password: "admin"

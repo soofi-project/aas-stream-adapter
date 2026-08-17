@@ -36,7 +36,7 @@ resolve_sink() {
 # ── Usage ────────────────────────────────────────────────────────────────
 usage() {
   cat <<EOF
-Usage: ${0##*/} [--source SOURCE] --sink SINK
+Usage: ${0##*/} [--source SOURCE] --sink SINK [--dev]
 
 Deploy aas-stream-adapter via Helm.
 
@@ -53,6 +53,7 @@ Sinks (choose one):
 Options:
   --name NAME       Helm release name (default: aas-stream-adapter)
   --namespace NS    Kubernetes namespace (default: default)
+  --dev             Enable dev tools (AKHQ, NUI, Adminer UIs)
   --dry-run         Render templates only, do not install
   -h, --help        Show this help
 
@@ -62,7 +63,7 @@ Environment (set in .env.local or export before running):
 
 Examples:
   ${0##*/} --source mongo --sink nats
-  ${0##*/} --source postgres --sink kafka
+  ${0##*/} --source postgres --sink kafka --dev
   ${0##*/} --source mongo --sink mqtt --dry-run
 EOF
   exit 1
@@ -71,6 +72,7 @@ EOF
 # ── Parse arguments ──────────────────────────────────────────────────────
 SOURCE=""
 SINK=""
+DEV=""
 DRY_RUN=""
 
 while [ $# -gt 0 ]; do
@@ -99,6 +101,9 @@ while [ $# -gt 0 ]; do
     --namespace)
       shift
       NAMESPACE="$1"
+      ;;
+    --dev)
+      DEV="true"
       ;;
     --dry-run)
       DRY_RUN="--dry-run"
@@ -149,12 +154,14 @@ echo "  Source:   $SOURCE"
 echo "  Sink:     $SINK"
 echo "  Release:  $RELEASE_NAME"
 echo "  Namespace: $NAMESPACE"
+[ -n "$DEV" ] && echo "  Dev tools: enabled (AKHQ, NUI, Adminer)"
 echo ""
 
 set -x
 helm upgrade --install "$RELEASE_NAME" "$CHART_DIR" \
   -f "$VALUES_SOURCE" \
   -f "$VALUES_SINK" \
+  ${DEV:+-f "$CHART_DIR/values-dev.yaml"} \
   --set config.source.uri="$SOURCE_URI" \
   --set config.sink.url="$SINK_URL" \
   --namespace "$NAMESPACE" \

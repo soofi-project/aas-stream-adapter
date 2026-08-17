@@ -17,3 +17,16 @@ dependencies:
     version: "2.14.2"
     repository: https://nats-io.github.io/k8s/helm/charts
     condition: nats.enabled
+  # Dev tools — enabled by default in values-dev.yaml
+  - name: akhq
+    version: "0.28.0"
+    repository: https://tchiotludo.github.io/helm-charts/
+    condition: devTools.akhq.enabled
+  - name: nui
+    version: "0.1.6"
+    repository: https://nats-nui.github.io/k8s/helm/charts
+    condition: devTools.nui.enabled
+  - name: adminer
+    version: "14.0.0"
+    repository: https://charts.bitnami.com/bitnami
+    condition: devTools.adminer.enabled
