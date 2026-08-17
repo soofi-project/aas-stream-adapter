@@ -3,6 +3,8 @@
 
 ingress:
   enabled: true
+  controller:
+    enabled: true
 
 devTools:
   kafkaUi:

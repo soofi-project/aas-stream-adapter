@@ -14,5 +14,8 @@ dependencies:
 - name: nui
   repository: https://nats-nui.github.io/k8s/helm/charts
   version: 0.1.6
-digest: sha256:d078a80f0515a8a5a00bdbf397e3c6af53f715553ef469acd4b3d8d198b02aed
-generated: "2026-08-17T11:29:56.0287714+02:00"
+- name: ingress-nginx
+  repository: https://kubernetes.github.io/ingress-nginx
+  version: 4.12.3
+digest: sha256:af12458ebc0b0c3c4f83e8915cc1d71a1bd961e0628529f86763ddc51a49cb82
+generated: "2026-08-17T12:36:40.3812305+02:00"
