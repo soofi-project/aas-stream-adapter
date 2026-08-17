@@ -230,8 +230,4 @@ if [ -z "$DRY_RUN" ]; then
   [ -n "$DEPLOY_KAFKA" ] && echo "  Kafka:            kafka://${RELEASE_NAME}-kafka-kafka-bootstrap.${NAMESPACE}.svc.cluster.local:9092"
   [ -n "$DEV" ] && echo "  Kafka UI:         http://${INGRESS_HOST}/kafka-ui"
   [ -n "$DEV" ] && echo "  NUI:              http://${INGRESS_HOST}/nui"
-  echo ""
-  echo "Port-forward (alternative to Ingress):"
-  [ -n "$DEV" ] && echo "  kubectl port-forward -n $NAMESPACE svc/${RELEASE_NAME}-kafka-ui 8080:80"
-  [ -n "$DEV" ] && echo "  kubectl port-forward -n $NAMESPACE svc/${RELEASE_NAME}-nui 31311:31311"
 fi
