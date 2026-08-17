@@ -12,19 +12,22 @@ Deploys `aas-stream-adapter` / `aas-stream-bridge` into Kubernetes.
 ## Quick Start
 
 ```sh
-# fetch all dependencies (Strimzi, NATS, dev tools)
+# fetch all dependencies (PostgreSQL, NATS, Strimzi, dev tools)
 helm dependency update deploy/chart
 
 # create your local config (sensitive values, not committed)
 cp deploy/chart/.env deploy/chart/.env.local
 # edit .env.local with your SOURCE_URI and SINK_URL
 
-# deploy (mongo + nats)
+# deploy (external DB/broker — production)
 cd deploy/chart
 ./up.sh --source mongo --sink nats
 
-# deploy with dev tools (Kafka UI, NUI)
-./up.sh --source mongo --sink nats --dev
+# deploy with in-cluster infra (testing)
+./up.sh --source postgres --sink nats --infra
+
+# deploy with in-cluster infra + dev tools (full test stack)
+./up.sh --source postgres --sink kafka --infra --dev
 
 # check status
 kubectl get pods -n default -l app.kubernetes.io/instance=aas-stream-adapter
@@ -46,16 +49,22 @@ Values are split into composable files — combine one source + one sink:
 | `values-kafka.yaml` | Sink: Kafka (Strimzi) |
 | `values-mqtt.yaml` | Sink: MQTT |
 | `values-http.yaml` | Sink: HTTP REST (eventing) |
+| `values-postgres-db.yaml` | Infra: PostgreSQL database (Bitnami) |
+| `values-nats-broker.yaml` | Infra: NATS broker |
+| `values-kafka-broker.yaml` | Infra: Kafka broker (Strimzi) |
 | `values-dev.yaml` | Dev tools: Kafka UI, NUI |
 
 The `up.sh` script combines these automatically:
 
 ```sh
-# MongoDB → NATS
+# External DB/broker (production)
 ./up.sh --source mongo --sink nats
 
-# PostgreSQL → Kafka with dev tools
-./up.sh --source postgres --sink kafka --dev
+# In-cluster infra (testing) — auto-sets SOURCE_URI/SINK_URL
+./up.sh --source postgres --sink nats --infra
+
+# Full test stack (infra + dev tools)
+./up.sh --source postgres --sink kafka --infra --dev
 
 # dry-run (render only)
 ./up.sh --source mongo --sink nats --dry-run
@@ -67,7 +76,8 @@ Or combine manually:
 helm upgrade --install adapter deploy/chart \
   -f deploy/chart/values-mongo.yaml \
   -f deploy/chart/values-nats.yaml \
-  -f deploy/chart/values-dev.yaml \
+  -f deploy/chart/values-postgres-db.yaml \
+  -f deploy/chart/values-nats-broker.yaml \
   --set config.source.uri="mongodb://db:27017" \
   --set config.sink.url="nats://broker:4222"
 ```
@@ -160,8 +170,8 @@ still requires an externally managed broker.
 
 | Chart                     | Repository                                       | Version | Condition            |
 |----------------------------|--------------------------------------------------|---------|----------------------|
+| `postgresql`               | https://charts.bitnami.com/bitnami               | 18.8.9  | `postgresql.enabled` |
+| `nats`                     | https://nats-io.github.io/k8s/helm/charts        | 2.14.4  | `nats.enabled`       |
 | `strimzi-kafka-operator`   | https://strimzi.io/charts                        | 1.1.0   | `kafka.enabled`      |
-| `nats`                     | https://nats-io.github.io/k8s/helm/charts        | 2.14.2  | `nats.enabled`       |
-| `akhq`                     | https://tchiotludo.github.io/helm-charts/        | 0.28.0  | `devTools.akhq.enabled` |
+| `kafka-ui`                 | https://provectus.github.io/kafka-ui-charts      | 0.7.6   | `devTools.kafkaUi.enabled` |
 | `nui`                      | https://nats-nui.github.io/k8s/helm/charts       | 0.1.6   | `devTools.nui.enabled` |
-| `adminer`                  | https://charts.bitnami.com/bitnami               | 14.0.0  | `devTools.adminer.enabled` |
