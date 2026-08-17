@@ -4,6 +4,13 @@
 ingress:
   enabled: true
 
+# Dev image — use local build instead of published image.
+# Build: docker build --load -t localhost:5000/aas-stream-adapter:dev . && docker push localhost:5000/aas-stream-adapter:dev
+image:
+  repository: localhost:5000/aas-stream-adapter
+  tag: dev
+  pullPolicy: Always
+
 devTools:
   kafkaUi:
     enabled: true
