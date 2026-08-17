@@ -5,7 +5,6 @@ package matrix
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 )
@@ -187,100 +186,13 @@ var adapterPostgresExpectations = map[string]adapterExpectation{
 	"S9": {changeType: "Updated", keySuffix: "/UnwatchedProp", elementIDShort: "UnwatchedProp"},
 }
 
-// runAdapterPostgresScenario mirrors runAdapterMongoScenario (adapter_mongo_integration_test.go)
-// but has no noEvent branch: unlike MongoDB, every PostgreSQL scenario in
-// adapterPostgresExpectations (including S7, per the hypothesis above) is
-// expected to produce an event, so the barrier-drain no-op path from the
-// Mongo cell doesn't apply here. Should S7 ever stop emitting an event,
-// restore that branch (copy it from runAdapterMongoScenario) instead
-// of deleting this comment.
+// runAdapterPostgresScenario drives one scenario through the PostgreSQL cell.
+// The per-scenario work lives in the shared runAdapterScenario; this wrapper
+// only binds the cell's expectation table and id namespace. The noEvent branch
+// of the shared runner is dormant here — every PostgreSQL scenario
+// (including S7, per the hypothesis documented on
+// adapterPostgresExpectations) is expected to produce an event.
 func runAdapterPostgresScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p *adapterProc, in pgInfra, eventTopic string, sc MatrixScenario) {
 	t.Helper()
-
-	exp, ok := adapterPostgresExpectations[sc.ID]
-	if !ok {
-		t.Fatalf("no adapter expectation for %s", sc.ID)
-	}
-
-	ids := ScenarioIDs{
-		SubmodelID: fmt.Sprintf("https://example.com/sm/matrix-pg-%s-%d", sc.ID, time.Now().UnixNano()),
-	}
-
-	if err := sc.Seed(api, ids); err != nil {
-		t.Fatalf("%s: seed: %v", sc.ID, err)
-	}
-	if sc.ID != "S5" {
-		findKafkaMsgByKey(ctx, t, in.brokers, eventTopic, ids.SubmodelID, 30*time.Second)
-	}
-
-	if err := sc.Mutate(api, ids); err != nil {
-		t.Fatalf("%s: mutate: %v", sc.ID, err)
-	}
-
-	key := ids.SubmodelID + exp.keySuffix
-	wantCount := 1
-	if exp.keySuffix == "" && sc.ID != "S5" {
-		wantCount = 2 // S8: seed SmCreated + mutate SmDeleted, both bare-smID keyed
-	}
-	msg := pickNthEventByKey(ctx, t, in.brokers, eventTopic, key, wantCount, 30*time.Second)
-
-	msgs := drainKafkaMessages(ctx, in.brokers, eventTopic, 1*time.Second)
-	if n := countKey(msgs, key); n != wantCount {
-		t.Errorf("%s: events with key %s = %d, want exactly %d", sc.ID, key, n, wantCount)
-	}
-
-	payload := decodePayload(t, msg)
-
-	if !strings.HasSuffix(payload.SourceSemanticID, "/"+exp.changeType) {
-		t.Errorf("%s: SourceSemanticID = %q, want suffix /%s", sc.ID, payload.SourceSemanticID, exp.changeType)
-	}
-
-	keys := observableKeys(payload.Observable)
-	if len(keys) == 0 {
-		t.Fatalf("%s: empty ObservableReference", sc.ID)
-	}
-	if keys[0].Type != "Submodel" || keys[0].Value != ids.SubmodelID {
-		t.Errorf("%s: ObservableReference[0] = %s:%s, want Submodel:%s", sc.ID, keys[0].Type, keys[0].Value, ids.SubmodelID)
-	}
-	switch {
-	case exp.elementIDShort != "":
-		if len(keys) != 2 {
-			t.Errorf("%s: ObservableReference len = %d, want 2 (Submodel + SubmodelElement)", sc.ID, len(keys))
-		} else if keys[1].Type != "SubmodelElement" || keys[1].Value != exp.elementIDShort {
-			t.Errorf("%s: ObservableReference[1] = %s:%s, want SubmodelElement:%s",
-				sc.ID, keys[1].Type, keys[1].Value, exp.elementIDShort)
-		}
-	default:
-		if len(keys) != 1 {
-			t.Errorf("%s: ObservableReference len = %d, want 1 (Submodel only for a whole-submodel event)", sc.ID, len(keys))
-		}
-	}
-
-	if exp.changeType == "Deleted" {
-		// SmDeleted events carry no payload body (the adapter never
-		// re-queries a deleted row); see the S8 comment on
-		// adapterPostgresExpectations for why S8 lands here.
-		if payload.Payload != nil {
-			t.Errorf("%s: payload = %v, want nil for a Deleted event", sc.ID, payload.Payload)
-		}
-		return
-	}
-
-	body, ok := payload.Payload.(map[string]any)
-	if !ok {
-		t.Fatalf("%s: payload is %T, want map[string]any", sc.ID, payload.Payload)
-	}
-	switch {
-	case exp.elementIDShort != "":
-		if idShort, _ := body["idShort"].(string); idShort != exp.elementIDShort {
-			t.Errorf("%s: payload idShort = %v, want %s", sc.ID, body["idShort"], exp.elementIDShort)
-		}
-		if _, leaked := body["submodelElements"]; leaked {
-			t.Errorf("%s: element-granular payload unexpectedly carries submodelElements (whole-submodel fallback?)", sc.ID)
-		}
-	default:
-		if _, missing := body["submodelElements"]; !missing {
-			t.Errorf("%s: whole-submodel payload missing submodelElements", sc.ID)
-		}
-	}
+	runAdapterScenario(ctx, t, api, p, in.brokers, eventTopic, "matrix-pg", adapterPostgresExpectations, sc)
 }
