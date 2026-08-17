@@ -1,6 +1,9 @@
 # Development tools — UIs for inspecting brokers and databases.
 # Use: helm install adapter deploy/chart -f values-dev.yaml ...
 
+ingress:
+  enabled: true
+
 devTools:
   kafkaUi:
     enabled: true

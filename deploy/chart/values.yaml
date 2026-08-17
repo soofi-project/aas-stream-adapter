@@ -141,3 +141,12 @@ devTools:
   # NUI — NATS UI
   nui:
     enabled: false
+
+# Ingress — exposes services via HTTP.
+# Enabled automatically when devTools or infra is deployed.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: localhost
+  tls: []

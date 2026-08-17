@@ -19,15 +19,18 @@ helm dependency update deploy/chart
 cp deploy/chart/.env deploy/chart/.env.local
 # edit .env.local with your SOURCE_URI and SINK_URL
 
-# deploy (external DB/broker — production)
+# deploy (infra auto-deployed when env vars not set)
 cd deploy/chart
 ./up.sh --source mongo --sink nats
 
-# deploy with in-cluster infra (testing)
-./up.sh --source postgres --sink nats --infra
+# deploy with dev tools (Kafka UI, NUI)
+./up.sh --source mongo --sink nats --dev
 
-# deploy with in-cluster infra + dev tools (full test stack)
-./up.sh --source postgres --sink kafka --infra --dev
+# deploy PostgreSQL + Kafka + Kafka UI (full test stack)
+./up.sh --source postgres --sink kafka --dev
+
+# deploy with external DB/broker (production)
+SOURCE_URI=... SINK_URL=... ./up.sh --source mongo --sink nats
 
 # check status
 kubectl get pods -n default -l app.kubernetes.io/instance=aas-stream-adapter
@@ -60,11 +63,11 @@ The `up.sh` script combines these automatically:
 # External DB/broker (production)
 ./up.sh --source mongo --sink nats
 
-# In-cluster infra (testing) — auto-sets SOURCE_URI/SINK_URL
-./up.sh --source postgres --sink nats --infra
+# In-cluster infra (auto-deployed when env vars not set)
+./up.sh --source postgres --sink nats
 
 # Full test stack (infra + dev tools)
-./up.sh --source postgres --sink kafka --infra --dev
+./up.sh --source postgres --sink kafka --dev
 
 # dry-run (render only)
 ./up.sh --source mongo --sink nats --dry-run
