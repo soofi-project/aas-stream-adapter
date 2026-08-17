@@ -36,7 +36,7 @@ resolve_sink() {
 # ── Usage ────────────────────────────────────────────────────────────────
 usage() {
   cat <<EOF
-Usage: ${0##*/} [--source SOURCE] --sink SINK [--dev] [--infra]
+Usage: ${0##*/} [--source SOURCE] --sink SINK [--dev]
 
 Deploy aas-stream-adapter via Helm.
 
@@ -53,25 +53,19 @@ Sinks (choose one):
 Options:
   --name NAME       Helm release name (default: aas-stream-adapter)
   --namespace NS    Kubernetes namespace (default: default)
-  --infra           Deploy infrastructure (PostgreSQL/NATS/Kafka) as subcharts.
-                    Auto-sets SOURCE_URI/SINK_URL if not provided.
   --dev             Enable dev tools (Kafka UI, NUI)
   --dry-run         Render templates only, do not install
   -h, --help        Show this help
 
-Environment (set in .env.local or export before running):
-  SOURCE_URI        Database connection string (sensitive, optional with --infra)
-  SINK_URL          Broker connection string (sensitive, optional with --infra)
+Infra: If SOURCE_URI / SINK_URL are not set, the matching database/broker
+is deployed automatically as a Helm subchart. Set the env vars to use an
+external instance instead.
 
 Examples:
-  # External DB/broker (production)
-  ${0##*/} --source mongo --sink nats
-
-  # In-cluster infra (testing)
-  ${0##*/} --source postgres --sink nats --infra
-
-  # Full test stack (infra + dev tools)
-  ${0##*/} --source postgres --sink kafka --infra --dev
+  ${0##*/} --source postgres --sink nats            # deploys PG + NATS + adapter
+  ${0##*/} --source postgres --sink kafka --dev     # + Kafka UI, NUI
+  ${0##*/} --source mongo --sink nats               # deploys MongoDB + NATS + adapter
+  SOURCE_URI=... SINK_URL=... ${0##*/} --source mongo --sink nats  # external
 EOF
   exit 1
 }
@@ -80,7 +74,6 @@ EOF
 SOURCE=""
 SINK=""
 DEV=""
-INFRA=""
 DRY_RUN=""
 
 while [ $# -gt 0 ]; do
@@ -113,9 +106,6 @@ while [ $# -gt 0 ]; do
     --dev)
       DEV="true"
       ;;
-    --infra)
-      INFRA="true"
-      ;;
     --dry-run)
       DRY_RUN="--dry-run"
       ;;
@@ -139,30 +129,42 @@ if [ -z "$SINK" ]; then
   usage
 fi
 
-# ── Auto-configure SOURCE_URI/SINK_URL when using --infra ────────────────
-if [ -n "$INFRA" ]; then
-  # PostgreSQL infra → auto-set SOURCE_URI
-  if [ "$SOURCE" = "postgres" ] && [ -z "${SOURCE_URI:-}" ]; then
-    SOURCE_URI="postgresql://postgres:postgresPassword@${RELEASE_NAME}-postgresql.${NAMESPACE}.svc.cluster.local:5432/aas-env"
-  fi
-  # NATS infra → auto-set SINK_URL
-  if [ "$SINK" = "nats" ] && [ -z "${SINK_URL:-}" ]; then
-    SINK_URL="nats://${RELEASE_NAME}-nats.${NAMESPACE}.svc.cluster.local:4222"
-  fi
-  # Kafka infra → auto-set SINK_URL (Strimzi default cluster name)
-  if [ "$SINK" = "kafka" ] && [ -z "${SINK_URL:-}" ]; then
-    SINK_URL="kafka://${RELEASE_NAME}-kafka-kafka-bootstrap.${NAMESPACE}.svc.cluster.local:9092"
-  fi
+# ── Auto-configure: deploy infra if env vars are not set ──────────────────
+DEPLOY_POSTGRES=""
+DEPLOY_NATS=""
+DEPLOY_KAFKA=""
+
+# PostgreSQL → deploy if SOURCE_URI not set
+if [ "$SOURCE" = "postgres" ] && [ -z "${SOURCE_URI:-}" ]; then
+  DEPLOY_POSTGRES="true"
+  SOURCE_URI="postgresql://postgres:postgresPassword@${RELEASE_NAME}-postgresql.${NAMESPACE}.svc.cluster.local:5432/aas-env"
 fi
 
-# Validate required values
-if [ -z "${SOURCE_URI:-}" ]; then
-  echo "Error: SOURCE_URI not set. Set it in .env.local, export, or use --infra." >&2
+# MongoDB → deploy if SOURCE_URI not set (placeholder — no MongoDB subchart yet)
+if [ "$SOURCE" = "mongo" ] && [ -z "${SOURCE_URI:-}" ]; then
+  echo "Error: MongoDB infra not yet available as subchart. Set SOURCE_URI manually." >&2
+  echo "  Example: SOURCE_URI=mongodb://mongoAdmin:mongoPassword@mongo:27017/aas-env?authSource=admin" >&2
   exit 1
 fi
-if [ -z "${SINK_URL:-}" ]; then
-  echo "Error: SINK_URL not set. Set it in .env.local, export, or use --infra." >&2
-  exit 1
+
+# NATS → deploy if SINK_URL not set
+if [ "$SINK" = "nats" ] && [ -z "${SINK_URL:-}" ]; then
+  DEPLOY_NATS="true"
+  SINK_URL="nats://${RELEASE_NAME}-nats.${NAMESPACE}.svc.cluster.local:4222"
+fi
+
+# Kafka → deploy if SINK_URL not set
+if [ "$SINK" = "kafka" ] && [ -z "${SINK_URL:-}" ]; then
+  DEPLOY_KAFKA="true"
+  SINK_URL="kafka://${RELEASE_NAME}-kafka-kafka-bootstrap.${NAMESPACE}.svc.cluster.local:9092"
+fi
+
+# HTTP/MQTT → require SINK_URL (no infra subchart)
+if [ "$SINK" = "http" ] || [ "$SINK" = "mqtt" ]; then
+  if [ -z "${SINK_URL:-}" ]; then
+    echo "Error: SINK_URL not set. No infra subchart for $SINK — set it manually." >&2
+    exit 1
+  fi
 fi
 
 # ── Resolve values files ─────────────────────────────────────────────────
@@ -183,8 +185,10 @@ echo "  Source:   $SOURCE"
 echo "  Sink:     $SINK"
 echo "  Release:  $RELEASE_NAME"
 echo "  Namespace: $NAMESPACE"
-[ -n "$INFRA" ] && echo "  Infra:    enabled (in-cluster DB/broker)"
-[ -n "$DEV" ] && echo "  Dev tools: enabled (Kafka UI, NUI)"
+[ -n "$DEPLOY_POSTGRES" ] && echo "  PostgreSQL: deploying"
+[ -n "$DEPLOY_NATS" ] && echo "  NATS:       deploying"
+[ -n "$DEPLOY_KAFKA" ] && echo "  Kafka:      deploying"
+[ -n "$DEV" ] && echo "  Dev tools:  enabled (Kafka UI, NUI)"
 echo ""
 
 # ── Build helm install command ───────────────────────────────────────────
@@ -199,27 +203,15 @@ HELM_ARGS=(
 )
 
 # Add infra values files
-if [ -n "$INFRA" ]; then
-  if [ "$SOURCE" = "postgres" ]; then
-    HELM_ARGS+=(-f "$CHART_DIR/values-postgres-db.yaml")
-  fi
-  if [ "$SINK" = "nats" ]; then
-    HELM_ARGS+=(-f "$CHART_DIR/values-nats-broker.yaml")
-  fi
-  if [ "$SINK" = "kafka" ]; then
-    HELM_ARGS+=(-f "$CHART_DIR/values-kafka-broker.yaml")
-  fi
-fi
+[ -n "$DEPLOY_POSTGRES" ] && HELM_ARGS+=(-f "$CHART_DIR/values-postgres-db.yaml")
+[ -n "$DEPLOY_NATS" ] && HELM_ARGS+=(-f "$CHART_DIR/values-nats-broker.yaml")
+[ -n "$DEPLOY_KAFKA" ] && HELM_ARGS+=(-f "$CHART_DIR/values-kafka-broker.yaml")
 
 # Add dev tools values
-if [ -n "$DEV" ]; then
-  HELM_ARGS+=(-f "$CHART_DIR/values-dev.yaml")
-fi
+[ -n "$DEV" ] && HELM_ARGS+=(-f "$CHART_DIR/values-dev.yaml")
 
 # Add dry-run
-if [ -n "$DRY_RUN" ]; then
-  HELM_ARGS+=("$DRY_RUN")
-fi
+[ -n "$DRY_RUN" ] && HELM_ARGS+=("$DRY_RUN")
 
 set -x
 helm "${HELM_ARGS[@]}"
