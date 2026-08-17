@@ -1,0 +1,20 @@
+# PostgreSQL database (Bitnami) for BaSyx Go Components
+# Deploys a standalone PostgreSQL instance with the aas-env database.
+# The adapter's SOURCE_URI is auto-configured to point at this instance.
+
+postgresql:
+  enabled: true
+  auth:
+    postgresPassword: "postgresPassword"
+    password: "postgresPassword"
+    database: "aas-env"
+  primary:
+    persistence:
+      size: 2Gi
+
+# Adapter config: point source at the in-cluster PostgreSQL
+config:
+  source:
+    type: postgresql
+    entity: aas
+    identityIndex: "on"

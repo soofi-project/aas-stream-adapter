@@ -1,15 +1,18 @@
 dependencies:
+- name: postgresql
+  repository: https://charts.bitnami.com/bitnami
+  version: 18.8.9
+- name: nats
+  repository: https://nats-io.github.io/k8s/helm/charts
+  version: 2.14.4
 - name: strimzi-kafka-operator
   repository: https://strimzi.io/charts
   version: 1.1.0
-- name: nats
-  repository: https://nats-io.github.io/k8s/helm/charts
-  version: 2.14.2
 - name: kafka-ui
   repository: https://provectus.github.io/kafka-ui-charts
   version: 0.7.6
 - name: nui
   repository: https://nats-nui.github.io/k8s/helm/charts
   version: 0.1.6
-digest: sha256:a2f066c41e94f36ebec17ef3162e2e0b5b37552dd77d6e1c9681186e012a28b1
-generated: "2026-08-17T11:02:06.8237159+02:00"
+digest: sha256:d078a80f0515a8a5a00bdbf397e3c6af53f715553ef469acd4b3d8d198b02aed
+generated: "2026-08-17T11:29:56.0287714+02:00"

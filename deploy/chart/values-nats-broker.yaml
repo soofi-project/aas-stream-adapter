@@ -1,0 +1,14 @@
+# NATS message broker (official NATS Helm chart)
+# Deploys a single-node NATS with JetStream enabled.
+# The adapter's SINK_URL is auto-configured to point at this instance.
+
+nats:
+  enabled: true
+  config:
+    jetstream:
+      enabled: true
+
+# Adapter config: point sink at the in-cluster NATS
+config:
+  sink:
+    type: nats

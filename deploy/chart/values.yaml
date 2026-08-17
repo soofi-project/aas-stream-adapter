@@ -98,12 +98,33 @@ secret:
   sourceUriKey: "SOURCE_URI"
   sinkUrlKey: "SINK_URL"
 
-kafka:
-  enabled: false
+# Infrastructure — optional subcharts for in-cluster dev/test.
+# All disabled by default. Enable via values-*.yaml or --set.
+# When infra.nats is enabled, the adapter's SINK_URL should point at
+# <release>-nats:4222; when infra.kafka is enabled, at <release>-kafka:9092.
+# When infra.postgresql is enabled, BaSyx Go connects to
+# <release>-postgresql:5432.
 
-# nats toggles the bundled official NATS subchart for an in-cluster
-# quick-start/dev NATS deployment. Disabled by default, same reasoning as kafka.
+# PostgreSQL (Bitnami) — database for BaSyx Go Components
+postgresql:
+  enabled: false
+  auth:
+    postgresPassword: "postgresPassword"
+    password: "postgresPassword"
+    database: "aas-env"
+  primary:
+    persistence:
+      size: 2Gi
+
+# NATS — message broker (also serves as the adapter's sink when enabled)
 nats:
+  enabled: false
+  config:
+    jetstream:
+      enabled: true
+
+# Strimzi Kafka Operator — message broker (also serves as the adapter's sink)
+kafka:
   enabled: false
 
 # Dev tools — UIs for inspecting brokers and databases.
@@ -120,5 +141,3 @@ devTools:
   # NUI — NATS UI
   nui:
     enabled: false
-    # adminer.login: "admin"
-    # adminer.password: "admin"

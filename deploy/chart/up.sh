@@ -36,7 +36,7 @@ resolve_sink() {
 # ── Usage ────────────────────────────────────────────────────────────────
 usage() {
   cat <<EOF
-Usage: ${0##*/} [--source SOURCE] --sink SINK [--dev]
+Usage: ${0##*/} [--source SOURCE] --sink SINK [--dev] [--infra]
 
 Deploy aas-stream-adapter via Helm.
 
@@ -53,18 +53,25 @@ Sinks (choose one):
 Options:
   --name NAME       Helm release name (default: aas-stream-adapter)
   --namespace NS    Kubernetes namespace (default: default)
+  --infra           Deploy infrastructure (PostgreSQL/NATS/Kafka) as subcharts.
+                    Auto-sets SOURCE_URI/SINK_URL if not provided.
   --dev             Enable dev tools (Kafka UI, NUI)
   --dry-run         Render templates only, do not install
   -h, --help        Show this help
 
 Environment (set in .env.local or export before running):
-  SOURCE_URI        Database connection string (sensitive)
-  SINK_URL          Broker connection string (sensitive)
+  SOURCE_URI        Database connection string (sensitive, optional with --infra)
+  SINK_URL          Broker connection string (sensitive, optional with --infra)
 
 Examples:
+  # External DB/broker (production)
   ${0##*/} --source mongo --sink nats
-  ${0##*/} --source postgres --sink kafka --dev
-  ${0##*/} --source mongo --sink mqtt --dry-run
+
+  # In-cluster infra (testing)
+  ${0##*/} --source postgres --sink nats --infra
+
+  # Full test stack (infra + dev tools)
+  ${0##*/} --source postgres --sink kafka --infra --dev
 EOF
   exit 1
 }
@@ -73,6 +80,7 @@ EOF
 SOURCE=""
 SINK=""
 DEV=""
+INFRA=""
 DRY_RUN=""
 
 while [ $# -gt 0 ]; do
@@ -105,6 +113,9 @@ while [ $# -gt 0 ]; do
     --dev)
       DEV="true"
       ;;
+    --infra)
+      INFRA="true"
+      ;;
     --dry-run)
       DRY_RUN="--dry-run"
       ;;
@@ -127,12 +138,30 @@ if [ -z "$SINK" ]; then
   echo "Error: --sink is required" >&2
   usage
 fi
+
+# ── Auto-configure SOURCE_URI/SINK_URL when using --infra ────────────────
+if [ -n "$INFRA" ]; then
+  # PostgreSQL infra → auto-set SOURCE_URI
+  if [ "$SOURCE" = "postgres" ] && [ -z "${SOURCE_URI:-}" ]; then
+    SOURCE_URI="postgresql://postgres:postgresPassword@${RELEASE_NAME}-postgresql.${NAMESPACE}.svc.cluster.local:5432/aas-env"
+  fi
+  # NATS infra → auto-set SINK_URL
+  if [ "$SINK" = "nats" ] && [ -z "${SINK_URL:-}" ]; then
+    SINK_URL="nats://${RELEASE_NAME}-nats.${NAMESPACE}.svc.cluster.local:4222"
+  fi
+  # Kafka infra → auto-set SINK_URL (Strimzi default cluster name)
+  if [ "$SINK" = "kafka" ] && [ -z "${SINK_URL:-}" ]; then
+    SINK_URL="kafka://${RELEASE_NAME}-kafka-kafka-bootstrap.${NAMESPACE}.svc.cluster.local:9092"
+  fi
+fi
+
+# Validate required values
 if [ -z "${SOURCE_URI:-}" ]; then
-  echo "Error: SOURCE_URI not set. Set it in .env.local or export before running." >&2
+  echo "Error: SOURCE_URI not set. Set it in .env.local, export, or use --infra." >&2
   exit 1
 fi
 if [ -z "${SINK_URL:-}" ]; then
-  echo "Error: SINK_URL not set. Set it in .env.local or export before running." >&2
+  echo "Error: SINK_URL not set. Set it in .env.local, export, or use --infra." >&2
   exit 1
 fi
 
@@ -154,19 +183,46 @@ echo "  Source:   $SOURCE"
 echo "  Sink:     $SINK"
 echo "  Release:  $RELEASE_NAME"
 echo "  Namespace: $NAMESPACE"
+[ -n "$INFRA" ] && echo "  Infra:    enabled (in-cluster DB/broker)"
 [ -n "$DEV" ] && echo "  Dev tools: enabled (Kafka UI, NUI)"
 echo ""
 
+# ── Build helm install command ───────────────────────────────────────────
+HELM_ARGS=(
+  upgrade --install "$RELEASE_NAME" "$CHART_DIR"
+  -f "$VALUES_SOURCE"
+  -f "$VALUES_SINK"
+  --set "config.source.uri=$SOURCE_URI"
+  --set "config.sink.url=$SINK_URL"
+  --namespace "$NAMESPACE"
+  --create-namespace
+)
+
+# Add infra values files
+if [ -n "$INFRA" ]; then
+  if [ "$SOURCE" = "postgres" ]; then
+    HELM_ARGS+=(-f "$CHART_DIR/values-postgres-db.yaml")
+  fi
+  if [ "$SINK" = "nats" ]; then
+    HELM_ARGS+=(-f "$CHART_DIR/values-nats-broker.yaml")
+  fi
+  if [ "$SINK" = "kafka" ]; then
+    HELM_ARGS+=(-f "$CHART_DIR/values-kafka-broker.yaml")
+  fi
+fi
+
+# Add dev tools values
+if [ -n "$DEV" ]; then
+  HELM_ARGS+=(-f "$CHART_DIR/values-dev.yaml")
+fi
+
+# Add dry-run
+if [ -n "$DRY_RUN" ]; then
+  HELM_ARGS+=("$DRY_RUN")
+fi
+
 set -x
-helm upgrade --install "$RELEASE_NAME" "$CHART_DIR" \
-  -f "$VALUES_SOURCE" \
-  -f "$VALUES_SINK" \
-  ${DEV:+-f "$CHART_DIR/values-dev.yaml"} \
-  --set config.source.uri="$SOURCE_URI" \
-  --set config.sink.url="$SINK_URL" \
-  --namespace "$NAMESPACE" \
-  --create-namespace \
-  $DRY_RUN
+helm "${HELM_ARGS[@]}"
 set +x
 
 if [ -z "$DRY_RUN" ]; then
