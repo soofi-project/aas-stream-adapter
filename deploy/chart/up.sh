@@ -200,6 +200,7 @@ HELM_ARGS=(
   --set "config.sink.url=$SINK_URL"
   --namespace "$NAMESPACE"
   --create-namespace
+  --wait
 )
 
 # Add infra values files
