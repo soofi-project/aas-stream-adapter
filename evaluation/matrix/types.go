@@ -55,12 +55,11 @@ type ScenarioIDs struct {
 // ExpectedEvent describes what a single registration should observe (or not
 // observe) after a scenario's Mutate step runs.
 type ExpectedEvent struct {
-	Present                   bool
-	Key                       string
-	Match                     MatchKind
-	Granularity               Granularity
-	MinCount                  int
-	AbsenceRequiresPriorEvent bool
+	Present     bool
+	Key         string
+	Match       MatchKind
+	Granularity Granularity
+	MinCount    int
 }
 
 // RegistrationExpectation pairs a registration level with what it should

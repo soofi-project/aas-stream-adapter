@@ -6,13 +6,12 @@ func noEvent() ExpectedEvent {
 	return ExpectedEvent{Present: false, Match: MatchNone, Granularity: GranularityNone}
 }
 
-func eventAt(match MatchKind, granularity Granularity, requiresPrior bool) ExpectedEvent {
+func eventAt(match MatchKind, granularity Granularity) ExpectedEvent {
 	return ExpectedEvent{
-		Present:                   true,
-		Match:                     match,
-		Granularity:               granularity,
-		MinCount:                  1,
-		AbsenceRequiresPriorEvent: requiresPrior,
+		Present:     true,
+		Match:       match,
+		Granularity: granularity,
+		MinCount:    1,
 	}
 }
 
@@ -28,6 +27,22 @@ func regs(r1, r2, r3, r4, r5 ExpectedEvent) []RegistrationExpectation {
 
 // Scenarios is the S1-S9 change-scenario catalogue. Each scenario carries its
 // own rationale in the Description field below.
+//
+// The Registrations table encodes the expected bridge semantics per
+// registration level (R1-R5) for the change perspective against a backend that
+// diffs at the shape the scenario describes — effectively the MongoDB
+// baseline. It is the canonical statement of each scenario's *shape*: the
+// Seed/Mutate pair is what every cell executes, and the per-level expectations
+// are what the unit tests and scenario-table guards pin.
+//
+// The integration cells do NOT assert straight against this table. Backends
+// settle granularity and presence empirically — e.g. the PostgreSQL bridge
+// emits on S7 (NoOpWrite) while this catalogue predicts silence — so each cell
+// carries its own expectation table (adapterMongoExpectations,
+// adapterPostgresExpectations, bridgeMongoExpectations,
+// bridgePostgresExpectations, bridgeObservableExpectations) and documents
+// exactly where and why it diverges from the catalogue. The divergence is the
+// measurement; the catalogue is what it is measured against.
 var Scenarios = []MatrixScenario{
 	{
 		ID:          "S1",
@@ -47,10 +62,10 @@ var Scenarios = []MatrixScenario{
 			return api.PatchElementValue(ids.SubmodelID, "after", "Prop1")
 		},
 		Registrations: regs(
-			eventAt(MatchExact, GranularityNative, false),
+			eventAt(MatchExact, GranularityNative),
 			noEvent(),
 			noEvent(),
-			eventAt(MatchAncestor, GranularityNative, false),
+			eventAt(MatchAncestor, GranularityNative),
 			noEvent(),
 		),
 	},
@@ -79,9 +94,9 @@ var Scenarios = []MatrixScenario{
 		},
 		Registrations: regs(
 			noEvent(),
-			eventAt(MatchDescendant, GranularityContainer, false),
-			eventAt(MatchAncestor, GranularityContainer, false),
-			eventAt(MatchAncestor, GranularityContainer, false),
+			eventAt(MatchDescendant, GranularityContainer),
+			eventAt(MatchAncestor, GranularityContainer),
+			eventAt(MatchAncestor, GranularityContainer),
 			noEvent(),
 		),
 	},
@@ -117,9 +132,9 @@ var Scenarios = []MatrixScenario{
 		},
 		Registrations: regs(
 			noEvent(),
-			eventAt(MatchDescendant, GranularityContainer, false),
-			eventAt(MatchExact, GranularityContainer, false),
-			eventAt(MatchAncestor, GranularityContainer, false),
+			eventAt(MatchDescendant, GranularityContainer),
+			eventAt(MatchExact, GranularityContainer),
+			eventAt(MatchAncestor, GranularityContainer),
 			noEvent(),
 		),
 	},
@@ -147,10 +162,10 @@ var Scenarios = []MatrixScenario{
 			}, "Container")
 		},
 		Registrations: regs(
-			eventAt(MatchExact, GranularityNative, false),
-			eventAt(MatchDescendant, GranularityContainer, false),
-			eventAt(MatchAncestor, GranularityContainer, false),
-			eventAt(MatchAncestor, GranularityContainer, false),
+			eventAt(MatchExact, GranularityNative),
+			eventAt(MatchDescendant, GranularityContainer),
+			eventAt(MatchAncestor, GranularityContainer),
+			eventAt(MatchAncestor, GranularityContainer),
 			noEvent(),
 		),
 	},
@@ -204,9 +219,9 @@ var Scenarios = []MatrixScenario{
 		},
 		Registrations: regs(
 			noEvent(),
-			eventAt(MatchDescendant, GranularityContainer, false),
-			eventAt(MatchAncestor, GranularityContainer, false),
-			eventAt(MatchAncestor, GranularityContainer, false),
+			eventAt(MatchDescendant, GranularityContainer),
+			eventAt(MatchAncestor, GranularityContainer),
+			eventAt(MatchAncestor, GranularityContainer),
 			noEvent(),
 		),
 	},
@@ -228,10 +243,10 @@ var Scenarios = []MatrixScenario{
 			return api.PatchElementValue(ids.SubmodelID, "same", "Prop1")
 		},
 		Registrations: regs(
-			ExpectedEvent{Present: false, Match: MatchNone, Granularity: GranularityNone, AbsenceRequiresPriorEvent: true},
-			ExpectedEvent{Present: false, Match: MatchNone, Granularity: GranularityNone, AbsenceRequiresPriorEvent: true},
-			ExpectedEvent{Present: false, Match: MatchNone, Granularity: GranularityNone, AbsenceRequiresPriorEvent: true},
-			ExpectedEvent{Present: false, Match: MatchNone, Granularity: GranularityNone, AbsenceRequiresPriorEvent: true},
+			noEvent(),
+			noEvent(),
+			noEvent(),
+			noEvent(),
 			noEvent(),
 		),
 	},
@@ -260,10 +275,10 @@ var Scenarios = []MatrixScenario{
 			})
 		},
 		Registrations: regs(
-			ExpectedEvent{Present: false, Match: MatchNone, Granularity: GranularityNone, AbsenceRequiresPriorEvent: true},
-			ExpectedEvent{Present: false, Match: MatchNone, Granularity: GranularityNone, AbsenceRequiresPriorEvent: true},
-			ExpectedEvent{Present: false, Match: MatchNone, Granularity: GranularityNone, AbsenceRequiresPriorEvent: true},
-			ExpectedEvent{Present: false, Match: MatchNone, Granularity: GranularityNone, AbsenceRequiresPriorEvent: true},
+			noEvent(),
+			noEvent(),
+			noEvent(),
+			noEvent(),
 			noEvent(),
 		),
 	},
@@ -285,10 +300,10 @@ var Scenarios = []MatrixScenario{
 			return api.PatchElementValue(ids.SubmodelID, "after", "UnwatchedProp")
 		},
 		Registrations: regs(
-			ExpectedEvent{Present: false, Match: MatchNone, Granularity: GranularityNone, AbsenceRequiresPriorEvent: true},
-			ExpectedEvent{Present: false, Match: MatchNone, Granularity: GranularityNone, AbsenceRequiresPriorEvent: true},
-			ExpectedEvent{Present: false, Match: MatchNone, Granularity: GranularityNone, AbsenceRequiresPriorEvent: true},
-			ExpectedEvent{Present: false, Match: MatchNone, Granularity: GranularityNone, AbsenceRequiresPriorEvent: true},
+			noEvent(),
+			noEvent(),
+			noEvent(),
+			noEvent(),
 			noEvent(),
 		),
 	},
