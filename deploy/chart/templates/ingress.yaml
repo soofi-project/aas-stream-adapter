@@ -1,33 +1,31 @@
-{{- if or .Values.devTools.kafkaUi.enabled .Values.devTools.nui.enabled }}
+{{- if .Values.devTools.kafkaUi.enabled }}
+apiVersion: traefik.containo.us/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ include "aas-stream-adapter.fullname" . }}-kafka-ui-strip
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aas-stream-adapter.labels" . | nindent 4 }}
+spec:
+  stripPrefix:
+    prefixes:
+      - /kafka-ui
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ include "aas-stream-adapter.fullname" . }}-ui
+  name: {{ include "aas-stream-adapter.fullname" . }}-kafka-ui
+  namespace: {{ .Release.Namespace }}
   labels:
     {{- include "aas-stream-adapter.labels" . | nindent 4 }}
-  {{- with .Values.ingress.annotations }}
   annotations:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
+    traefik.ingress.kubernetes.io/router.middlewares: {{ .Release.Namespace }}-{{ include "aas-stream-adapter.fullname" . }}-kafka-ui-strip@kubernetescrd
 spec:
-  {{- if .Values.ingress.className }}
-  ingressClassName: {{ .Values.ingress.className }}
-  {{- end }}
-  {{- if .Values.ingress.tls }}
-  tls:
-    {{- range .Values.ingress.tls }}
-    - hosts:
-        {{- range .hosts }}
-        - {{ . | quote }}
-        {{- end }}
-      secretName: {{ .secretName }}
-    {{- end }}
-  {{- end }}
+  ingressClassName: {{ .Values.ingress.className | default "traefik" }}
   rules:
     - host: {{ .Values.ingress.host | default "localhost" }}
       http:
         paths:
-          {{- if .Values.devTools.kafkaUi.enabled }}
           - path: /kafka-ui
             pathType: Prefix
             backend:
@@ -35,8 +33,35 @@ spec:
                 name: {{ .Release.Name }}-kafka-ui
                 port:
                   number: 80
-          {{- end }}
-          {{- if .Values.devTools.nui.enabled }}
+{{- end }}
+{{- if .Values.devTools.nui.enabled }}
+apiVersion: traefik.containo.us/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ include "aas-stream-adapter.fullname" . }}-nui-strip
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aas-stream-adapter.labels" . | nindent 4 }}
+spec:
+  stripPrefix:
+    prefixes:
+      - /nui
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "aas-stream-adapter.fullname" . }}-nui
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aas-stream-adapter.labels" . | nindent 4 }}
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: {{ .Release.Namespace }}-{{ include "aas-stream-adapter.fullname" . }}-nui-strip@kubernetescrd
+spec:
+  ingressClassName: {{ .Values.ingress.className | default "traefik" }}
+  rules:
+    - host: {{ .Values.ingress.host | default "localhost" }}
+      http:
+        paths:
           - path: /nui
             pathType: Prefix
             backend:
@@ -44,5 +69,4 @@ spec:
                 name: {{ .Release.Name }}-nui
                 port:
                   number: 31311
-          {{- end }}
 {{- end }}

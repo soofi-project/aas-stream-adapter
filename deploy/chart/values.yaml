@@ -150,11 +150,3 @@ ingress:
   annotations: {}
   host: localhost
   tls: []
-  # Ingress controller (ingress-nginx)
-  controller:
-    enabled: false
-    service:
-      type: NodePort
-      nodePorts:
-        http: 30080
-        https: 30443
