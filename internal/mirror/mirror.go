@@ -188,6 +188,21 @@ type Router interface {
 	Route(ctx context.Context, ev event.Event) ([]RoutedEvent, error)
 }
 
+// EventBarrier is an optional extension of Router for routers that must wait
+// for an out-of-band condition before Route is safe to call — e.g. the
+// BasicEventElement router waiting for the route index maintainer to have
+// applied the same commit, closing the Maintainer/Pipeline race (issue
+// #178). Run checks for it once per source, like CheckpointConfirmer, and
+// calls Await immediately before Route for every non-CheckpointOnly item.
+type EventBarrier interface {
+	// Await blocks until it is safe to route ev (whose commit is commitID),
+	// or ctx is cancelled. A non-nil error aborts Run, exactly like an error
+	// from Route; an implementation that only wants to bound its own wait
+	// must swallow its own timeout internally and return nil so the pipeline
+	// proceeds rather than stalling forever.
+	Await(ctx context.Context, ev event.Event, commitID string) error
+}
+
 // CheckpointStore persists the last successfully published stream position, in
 // the broker itself (Kafka compacted topic, NATS JetStream KV, MQTT retained
 // message), so the adapter pod stays stateless across restarts.

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	scanners "github.com/soofi-project/aas-stream-adapter/internal/scanner"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 )
 
 func TestNew_NilContext(t *testing.T) {
@@ -146,4 +147,19 @@ func TestRowToDiscovered(t *testing.T) {
 
 func strPtr(s string) *string {
 	return &s
+}
+
+func TestPostgresScanner_LastScanCommitID_EmptyBeforeScan(t *testing.T) {
+	s := &postgresScanner{}
+	if got := s.LastScanCommitID(); got != "" {
+		t.Errorf("LastScanCommitID before any Scan = %q, want empty (see scanner.CommitIDCapturer)", got)
+	}
+}
+
+func TestPostgresScanner_LastScanCommitID_ReflectsCapturedLSN(t *testing.T) {
+	s := &postgresScanner{}
+	s.lastScanCommitID = cdc.CommitIDFromLSN(0x16B374D848)
+	if got, want := s.LastScanCommitID(), "16B374D848"; got != want {
+		t.Errorf("LastScanCommitID = %q, want %q", got, want)
+	}
 }

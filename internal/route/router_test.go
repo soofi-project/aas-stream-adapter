@@ -76,6 +76,46 @@ func TestRouteNoRegistrationDrops(t *testing.T) {
 	}
 }
 
+// Ordinary unsubscribed traffic (most submodels in a real deployment carry no
+// BasicEventElement at all) must stay Debug-only and must NOT count towards
+// DroppedAfterBarrierCount — that counter is reserved for the bug signature
+// this fix targets (a submodel that DOES declare a BEE the Index still
+// missed). Without this distinction every unsubscribed submodel's updates
+// would Warn on every change (issue #178 code review finding).
+func TestRouteNoBEEInSubmodel_IsOrdinaryTrafficNotABarrierGap(t *testing.T) {
+	r := &BasicEventElementRouter{Index: NewIndex()}
+	// smEvent builds an SmUpdated whose Submodel document has no elements at
+	// all — no BasicEventElement declared, so the Index having nothing for
+	// it is expected, not a gap.
+	if out := routeDests(t, r, smEvent("urn:sm:no-bee")); len(out) != 0 {
+		t.Errorf("Route = %v, want drop (empty)", out)
+	}
+	if got := r.DroppedAfterBarrierCount(); got != 0 {
+		t.Errorf("DroppedAfterBarrierCount = %d, want 0 (submodel declares no BEE)", got)
+	}
+}
+
+// A create/update whose submodel DOES declare a BasicEventElement, but the
+// Index still has zero registrations for it, is the bug signature this fix
+// targets (a real gap, a misconfiguration, or — with no Barrier configured —
+// the race this fix closes) and must be counted.
+func TestRouteBEEInSubmodelButIndexEmpty_CountsAsBarrierGap(t *testing.T) {
+	r := &BasicEventElementRouter{Index: NewIndex()}
+	// submodelWithBEE's submodel DOES declare a BasicEventElement, but this
+	// router's Index was never told about it (simulating the Maintainer not
+	// having applied the registration yet).
+	ev := &event.SubmodelEvent{
+		Type:     event.SmCreated,
+		Submodel: submodelWithBEE("urn:sm:gap", "Prop_A", "t1"),
+	}
+	if out := routeDests(t, r, ev); len(out) != 0 {
+		t.Errorf("Route = %v, want drop (empty)", out)
+	}
+	if got := r.DroppedAfterBarrierCount(); got != 1 {
+		t.Errorf("DroppedAfterBarrierCount = %d, want 1 (submodel declares a BEE the Index missed)", got)
+	}
+}
+
 func TestRouteDropsNonSubmodelEvents(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(mkElem("urn:sm:1", "", "t1"))}
 	if out := routeDests(t, r, &event.AasEvent{Timestamp: time.Now()}); len(out) != 0 {

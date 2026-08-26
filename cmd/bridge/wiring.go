@@ -7,7 +7,9 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -16,7 +18,9 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/route"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
+	mongocdc "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 	mongoscanner "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/scanner"
+	pgcdc "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 	pgscanner "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/scanner"
 	pgSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
 	"github.com/soofi-project/aas-stream-adapter/internal/wiring"
@@ -35,6 +39,38 @@ func loadIndexCheckpointPath() string {
 		return p
 	}
 	return defaultIndexCheckpointPath
+}
+
+// loadBarrierTimeout reads ROUTE_INDEX_BARRIER_TIMEOUT (whole seconds).
+// Zero (unset, blank, or invalid) lets route.BasicEventElementRouter apply
+// its own default rather than duplicating that constant here.
+func loadBarrierTimeout(logger *slog.Logger) time.Duration {
+	raw := strings.TrimSpace(os.Getenv("ROUTE_INDEX_BARRIER_TIMEOUT"))
+	if raw == "" {
+		return 0
+	}
+	secs, err := strconv.Atoi(raw)
+	if err != nil || secs <= 0 {
+		logger.Warn("bridge: ignoring invalid ROUTE_INDEX_BARRIER_TIMEOUT, using default", "value", raw)
+		return 0
+	}
+	return time.Duration(secs) * time.Second
+}
+
+// commitIDComparator selects the CompareCommitID function matching the
+// commit ID format the configured source's CDC layer produces (see
+// mongo/cdc.CommitIDFromClusterTime, postgres/cdc.CommitIDFromLSN — neither
+// format is lexically sortable, so the right comparator must be picked per
+// backend rather than compared as plain strings).
+func commitIDComparator(sourceType config.SourceType) (func(a, b string) int, error) {
+	switch sourceType {
+	case config.SourceMongoDB:
+		return mongocdc.CompareCommitID, nil
+	case config.SourcePostgreSQL:
+		return pgcdc.CompareCommitID, nil
+	default:
+		return nil, fmt.Errorf("bridge: unsupported SOURCE_TYPE %q for commit ID comparison", sourceType)
+	}
 }
 
 // validateBridgeConfig checks the constraints the bridge adds on top of the
@@ -152,12 +188,25 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		return fmt.Errorf("build index checkpoint store: %w", err)
 	}
 
+	// Watermark closes the Maintainer/Pipeline race (issue #178): the
+	// Maintainer advances it with every commit it applies to the Index, and
+	// the Pipeline's router blocks a SmCreated/SmUpdated event on it having
+	// passed that event's commit before routing, instead of racing an
+	// unsynchronized Index lookup.
+	compareCommitID, err := commitIDComparator(cfg.Source.Type)
+	if err != nil {
+		return err
+	}
+	watermark := route.NewWatermark(compareCommitID)
+	barrierTimeout := loadBarrierTimeout(logger)
+
 	index := route.NewIndex()
 	maintainer, err := route.NewMaintainer(route.MaintainerConfig{
 		Scanner: beeScanner,
 		Source:  maintSource,
 		Store:   indexStore,
 		Index:   index,
+		Applied: watermark,
 		Logger:  logger,
 	})
 	if err != nil {
@@ -195,9 +244,11 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	)
 
 	router := &route.BasicEventElementRouter{
-		Index:       index,
-		Log:         logger,
-		Perspective: route.Perspective(cfg.Perspective),
+		Index:          index,
+		Log:            logger,
+		Perspective:    route.Perspective(cfg.Perspective),
+		Barrier:        watermark,
+		BarrierTimeout: barrierTimeout,
 	}
 	// Evict a submodel's SME-expansion snapshot once its last
 	// BasicEventElement registration disappears. Wired before the

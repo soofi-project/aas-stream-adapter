@@ -53,3 +53,44 @@ func TestCommitIDFromLSN(t *testing.T) {
 		})
 	}
 }
+
+func TestCompareCommitID(t *testing.T) {
+	cases := []struct {
+		name string
+		a, b string
+		want int
+	}{
+		{name: "equal", a: "16B374D848", b: "16B374D848", want: 0},
+		{name: "increasing", a: "16B374D848", b: "16B374D849", want: -1},
+		{name: "decreasing", a: "16B374D849", b: "16B374D848", want: 1},
+		{
+			// The precise case CompareCommitID exists for: unpadded hex
+			// string comparison would put "9" ("9") before "A" is fine, but
+			// "F" before "10" is not — "F" < "10" numerically but ">" lexically.
+			name: "not lexically sortable", a: "F", b: "10", want: -1,
+		},
+		{name: "malformed a compares before well-formed b", a: "not-hex", b: "10", want: -1},
+		{name: "well-formed a compares after malformed b", a: "10", b: "not-hex", want: 1},
+		{name: "both malformed compare equal", a: "not-hex", b: "also-not-hex", want: 0},
+		{name: "empty a compares before well-formed b", a: "", b: "10", want: -1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := CompareCommitID(c.a, c.b)
+			if lsnSign(got) != lsnSign(c.want) {
+				t.Errorf("CompareCommitID(%q, %q) = %d, want sign %d", c.a, c.b, got, c.want)
+			}
+		})
+	}
+}
+
+func lsnSign(n int) int {
+	switch {
+	case n < 0:
+		return -1
+	case n > 0:
+		return 1
+	default:
+		return 0
+	}
+}

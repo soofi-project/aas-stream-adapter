@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -41,10 +42,45 @@ type mongoScanner struct {
 	db     *mongo.Database
 	coll   *mongo.Collection
 	log    *slog.Logger
+
+	mu               sync.Mutex
+	lastScanCommitID string
 }
 
-// compile-time assertion
+// compile-time assertions
 var _ scanner.BasicEventElementScanner = (*mongoScanner)(nil)
+var _ scanner.CommitIDCapturer = (*mongoScanner)(nil)
+
+// LastScanCommitID implements scanner.CommitIDCapturer: the server
+// clusterTime captured just before Scan's token-capturing change stream was
+// opened (see currentClusterTime), formatted like StreamItem.CommitID for a
+// MongoDB source (cdc.CommitIDFromClusterTime). "" before the first Scan, or
+// if the server did not report a $clusterTime (e.g. standalone deployment
+// without replication) — the caller must not treat the watermark as seeded
+// in that case.
+func (s *mongoScanner) LastScanCommitID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastScanCommitID
+}
+
+// currentClusterTime returns the server's current clusterTime via the
+// standard $clusterTime field every MongoDB command reply carries since 3.6
+// (here obtained from a cheap "ping"), or false if the deployment does not
+// report one. Deliberately not derived from the change-stream resume token
+// itself: a resume token's _data is an internal, undocumented encoding not
+// meant to be parsed by drivers.
+func currentClusterTime(ctx context.Context, db *mongo.Database) (bson.Timestamp, bool) {
+	raw, err := db.RunCommand(ctx, bson.D{{Key: "ping", Value: 1}}).Raw()
+	if err != nil {
+		return bson.Timestamp{}, false
+	}
+	t, i, ok := raw.Lookup("$clusterTime", "clusterTime").TimestampOK()
+	if !ok {
+		return bson.Timestamp{}, false
+	}
+	return bson.Timestamp{T: t, I: i}, true
+}
 
 // New connects to MongoDB, pings it, and returns a mongoScanner.
 func New(ctx context.Context, cfg Config) (*mongoScanner, error) {
@@ -97,6 +133,22 @@ func New(ctx context.Context, cfg Config) (*mongoScanner, error) {
 // source adapter produces as mirror.Checkpoint and accepts in Start
 // (ResumeAfter), so the scan result can directly seed the change stream.
 func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventElement, scanner.ResumeToken, error) {
+	// Capture the server's current clusterTime BEFORE the token-capturing
+	// change stream below is even opened, so it is a safe (possibly
+	// conservative) lower bound of the scan's position: any commit at or
+	// before it is guaranteed to have been committed before the change
+	// stream opened, and therefore reflected in the Find() below. Best
+	// effort — a deployment that does not report $clusterTime (e.g. no
+	// replication) just means LastScanCommitID stays "", so callers must
+	// not treat the watermark as seeded (see scanner.CommitIDCapturer).
+	if ts, ok := currentClusterTime(ctx, s.db); ok {
+		s.mu.Lock()
+		s.lastScanCommitID = cdc.CommitIDFromClusterTime(ts)
+		s.mu.Unlock()
+	} else {
+		s.log.Warn("mongo/scanner: could not capture $clusterTime, route index barrier will not have a scan seed")
+	}
+
 	// Open a short-lived change stream purely to capture the current
 	// position, BEFORE the find runs: replaying from this token re-delivers
 	// at most changes the scan below already saw (harmless for idempotent

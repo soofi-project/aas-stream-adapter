@@ -12,15 +12,35 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
 
-// fakeScanner returns canned scan results.
+// fakeScanner returns canned scan results. It also implements
+// scanner.CommitIDCapturer via seedCommitID, so tests can exercise
+// Maintainer.Run's watermark-seeding path (issue #178) — see plainScanner
+// for the control case of a scanner that does NOT implement it.
 type fakeScanner struct {
-	elems []scanner.DiscoveredEventElement
-	token scanner.ResumeToken
-	err   error
+	elems        []scanner.DiscoveredEventElement
+	token        scanner.ResumeToken
+	err          error
+	seedCommitID string
 }
 
 func (f *fakeScanner) Scan(context.Context) ([]scanner.DiscoveredEventElement, scanner.ResumeToken, error) {
 	return f.elems, f.token, f.err
+}
+
+// LastScanCommitID implements scanner.CommitIDCapturer.
+func (f *fakeScanner) LastScanCommitID() string { return f.seedCommitID }
+
+var _ scanner.CommitIDCapturer = (*fakeScanner)(nil)
+
+// plainScanner is a scanner.BasicEventElementScanner that deliberately does
+// NOT implement scanner.CommitIDCapturer, to pin Maintainer.Run's silent
+// fallback (no watermark seed) when the type assertion in Run fails.
+type plainScanner struct {
+	token scanner.ResumeToken
+}
+
+func (f *plainScanner) Scan(context.Context) ([]scanner.DiscoveredEventElement, scanner.ResumeToken, error) {
+	return nil, f.token, nil
 }
 
 // fakeSource records the checkpoints Start is called with and serves items
@@ -396,4 +416,121 @@ func TestRun_ReturnsErrorWhenStreamEnds(t *testing.T) {
 	if err := awaitErr(t, errCh); !errors.Is(err, ErrStreamEnded) {
 		t.Fatalf("Run = %v, want ErrStreamEnded", err)
 	}
+}
+
+// TestRun_SeedsAppliedWatermarkFromScan pins the cold-start fix (issue
+// #178): without a seed, a Pipeline event whose commit predates the scan
+// would block until the Maintainer's own stream replays that exact commit —
+// which never happens on a quiet collection, since no stream item is fed
+// here at all. Deterministic: no stream item, no sleep beyond the bounded
+// Await itself.
+func TestRun_SeedsAppliedWatermarkFromScan(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token"), seedCommitID: "100"}
+	src := newFakeSource()
+	applied := NewWatermark(numericCompare)
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: &memStore{}, Index: NewIndex(), Applied: applied,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	awaitCtx, awaitCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer awaitCancel()
+	if err := applied.Await(awaitCtx, "100", 50*time.Millisecond); err != nil {
+		t.Errorf("Await(100) after Ready = %v, want nil (scan seed should have advanced the watermark)", err)
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_ScannerWithoutCommitIDCapturer_LeavesWatermarkUnseeded is the
+// control for TestRun_SeedsAppliedWatermarkFromScan: a scanner that does not
+// implement scanner.CommitIDCapturer must leave the watermark unseeded (Run
+// falls back silently, exactly as it did before seeding existed), not panic
+// or seed a zero value that would satisfy every Await.
+func TestRun_ScannerWithoutCommitIDCapturer_LeavesWatermarkUnseeded(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &plainScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	applied := NewWatermark(numericCompare)
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: &memStore{}, Index: NewIndex(), Applied: applied,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	if err := applied.Await(context.Background(), "100", 50*time.Millisecond); !errors.Is(err, ErrWatermarkTimeout) {
+		t.Errorf("Await(100) = %v, want ErrWatermarkTimeout (no seed was applied)", err)
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_AdvancesAppliedWatermarkPerStreamItem pins the steady-state half
+// of the watermark fix (issue #178): the scan seed alone only covers commits
+// at or before the scan position, so the loop must also advance the
+// watermark for every consumed stream item — this is what lets the barrier
+// eventually release for activity that happens AFTER the scan. The seed is
+// deliberately strictly lower than the item's CommitID (100 < 200) so a
+// passing Await("200") can only be explained by the loop's own Advance
+// call, not by the seed alone.
+func TestRun_AdvancesAppliedWatermarkPerStreamItem(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token"), seedCommitID: "100"}
+	src := newFakeSource()
+	st := &memStore{}
+	applied := NewWatermark(numericCompare)
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(), Applied: applied,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	// Not yet satisfied: only the scan seed (100) has been applied.
+	if err := applied.Await(context.Background(), "200", 50*time.Millisecond); !errors.Is(err, ErrWatermarkTimeout) {
+		t.Fatalf("Await(200) before the item = %v, want ErrWatermarkTimeout", err)
+	}
+
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithBEE("urn:sm:1", "P", "t")},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+		CommitID:   "200",
+	}
+
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 1", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	if err := applied.Await(context.Background(), "200", 2*time.Second); err != nil {
+		t.Errorf("Await(200) after the item = %v, want nil (the loop's Advance must have run)", err)
+	}
+
+	cancel()
+	awaitErr(t, errCh)
 }

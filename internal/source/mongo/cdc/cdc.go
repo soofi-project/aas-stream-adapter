@@ -11,6 +11,7 @@ package cdc
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -87,6 +88,61 @@ func (ce ChangeEvent) Timestamp() time.Time {
 // re-processed change yields the same identifier (stable across a replay).
 func CommitIDFromClusterTime(ct bson.Timestamp) string {
 	return fmt.Sprintf("%d_%d", ct.T, ct.I)
+}
+
+// CompareCommitID orders two commit IDs produced by CommitIDFromClusterTime,
+// returning a negative number if a is earlier than b, zero if equal, and a
+// positive number if a is later than b.
+//
+// The commit ID format ("<seconds>_<increment>") is not lexically sortable
+// (unpadded integers: "1700000000_10" sorts before "1700000000_9" as
+// strings), so callers that need to order commits (e.g. a watermark barrier)
+// must use this instead of comparing the strings directly. A malformed ID
+// (one that doesn't parse) compares as always-earlier than a well-formed one,
+// so a watermark wait against it degrades to its timeout instead of
+// panicking; two malformed IDs compare equal.
+func CompareCommitID(a, b string) int {
+	aT, aI, aOK := parseCommitID(a)
+	bT, bI, bOK := parseCommitID(b)
+	if !aOK && !bOK {
+		return 0
+	}
+	if !aOK {
+		return -1
+	}
+	if !bOK {
+		return 1
+	}
+	if aT != bT {
+		if aT < bT {
+			return -1
+		}
+		return 1
+	}
+	if aI != bI {
+		if aI < bI {
+			return -1
+		}
+		return 1
+	}
+	return 0
+}
+
+func parseCommitID(id string) (t, i uint32, ok bool) {
+	sep := strings.IndexByte(id, '_')
+	if sep < 0 {
+		return 0, 0, false
+	}
+	tPart, iPart := id[:sep], id[sep+1:]
+	tVal, err := strconv.ParseUint(tPart, 10, 32)
+	if err != nil {
+		return 0, 0, false
+	}
+	iVal, err := strconv.ParseUint(iPart, 10, 32)
+	if err != nil {
+		return 0, 0, false
+	}
+	return uint32(tVal), uint32(iVal), true
 }
 
 // CommitIDFromRaw extracts the commit identifier from a raw change-stream

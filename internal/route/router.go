@@ -3,11 +3,14 @@ package route
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
@@ -16,6 +19,11 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
+
+// defaultBarrierTimeout bounds how long BasicEventElementRouter.Await blocks
+// on the Barrier before giving up and letting the pipeline proceed, used
+// when BarrierTimeout is zero.
+const defaultBarrierTimeout = 5 * time.Second
 
 // BasicEventElementRouter is the routing policy of the bridge (cmd/bridge):
 // an observed change is published only if a BasicEventElement in the Index
@@ -51,9 +59,38 @@ type BasicEventElementRouter struct {
 	// registered observable's lifecycle. See perspective.go.
 	Perspective Perspective
 
+	// Barrier, when set, gates SmCreated/SmUpdated events on the route index
+	// Maintainer's watermark having applied the same commit (issue #178):
+	// Await blocks until the Maintainer's Applied watermark has passed the
+	// commit, so Route never races the Maintainer's own Index.Apply for a
+	// commit that could still be in flight. nil preserves today's behavior
+	// (no barrier, Await is a no-op).
+	Barrier *Watermark
+	// BarrierTimeout bounds how long Await blocks on Barrier before
+	// proceeding anyway (logged as a barrier_timeout warning). Zero uses
+	// defaultBarrierTimeout.
+	BarrierTimeout time.Duration
+
 	// warnedBrokers gates the unmapped-messageBroker warning to once per
 	// distinct reference, so a hot submodel does not flood the log.
 	warnedBrokers sync.Map
+
+	// barrierTimedOut carries the outcome of the immediately preceding Await
+	// call into the following Route call, so routeToDestinations' zero-match
+	// log can tell a barrier timeout (already warned about in Await) apart
+	// from a real registration gap. Safe without extra synchronization
+	// because mirror.Run calls Await then Route back-to-back for the same
+	// item on its single pipeline goroutine — no other caller drives this
+	// router's Await/Route.
+	barrierTimedOut atomic.Bool
+
+	// droppedAfterBarrier counts zero-match SmCreated/SmUpdated events seen
+	// after the barrier was satisfied (or no barrier configured) — the bug
+	// signature this fix targets. barrierTimeouts counts Await calls that
+	// gave up on Barrier.Await before it was satisfied. Both are exported via
+	// accessor methods for tests/ops to poll.
+	droppedAfterBarrier int64
+	barrierTimeouts     int64
 
 	// submodelCache stores the last-known JSON-serialised submodel elements
 	// per submodel ID for change detection (SME expansion). Only
@@ -87,6 +124,11 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 		log = slog.Default()
 	}
 
+	// Consume the outcome of the Await call mirror.Run made immediately
+	// before this Route call (see EventBarrier), unconditionally, so it never
+	// leaks into some later, unrelated Route call.
+	barrierTimedOut := r.barrierTimedOut.Swap(false)
+
 	sme, ok := ev.(*event.SubmodelEvent)
 	if !ok || sme == nil {
 		log.DebugContext(ctx, "route: dropping non-submodel event",
@@ -94,10 +136,7 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 		return nil, nil
 	}
 
-	submodelID := sme.SubmodelID
-	if submodelID == "" && sme.Submodel != nil {
-		submodelID = sme.Submodel.ID()
-	}
+	submodelID := submodelIDOf(sme)
 	if submodelID == "" {
 		log.WarnContext(ctx, "route: dropping submodel event without submodel id",
 			"change_type", sme.ChangeType())
@@ -119,15 +158,92 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 	r.maintainCache(sme, submodelID)
 
 	// Fallback: submodel-granular routing.
-	return finishRouted(r.routeToDestinations(ctx, sme, submodelID, sme.ElementIDShortPath, log)), nil
+	return finishRouted(r.routeToDestinations(ctx, sme, submodelID, sme.ElementIDShortPath, barrierTimedOut, log)), nil
+}
+
+// submodelIDOf extracts the submodel id from a SubmodelEvent: SME-level
+// events populate SubmodelID directly, while SM-level events carry it only
+// via the (possibly id-only synthesised) Submodel.
+func submodelIDOf(sme *event.SubmodelEvent) string {
+	if sme.SubmodelID != "" {
+		return sme.SubmodelID
+	}
+	if sme.Submodel != nil {
+		return sme.Submodel.ID()
+	}
+	return ""
+}
+
+// Await implements mirror.EventBarrier: it blocks SmCreated/SmUpdated events
+// on Barrier having applied the same commit, closing the Maintainer/Pipeline
+// race (issue #178). Every other event type (including SME-level events, and
+// SmDeleted — the mirror-image race is out of scope, see the finding doc) is
+// a no-op: mirror.Run is strictly single-threaded and in-order, so once a
+// submodel's create/update commit has cleared the barrier, every later
+// SME-level event on that submodel is guaranteed to see the already-applied
+// registrations.
+//
+// A nil Barrier is also a no-op — the router behaves exactly as it did
+// before this field existed.
+func (r *BasicEventElementRouter) Await(ctx context.Context, ev event.Event, commitID string) error {
+	if r.Barrier == nil {
+		return nil
+	}
+	sme, ok := ev.(*event.SubmodelEvent)
+	if !ok || sme == nil {
+		return nil
+	}
+	if sme.Type != event.SmCreated && sme.Type != event.SmUpdated {
+		return nil
+	}
+
+	timeout := r.BarrierTimeout
+	if timeout <= 0 {
+		timeout = defaultBarrierTimeout
+	}
+	err := r.Barrier.Await(ctx, commitID, timeout)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrWatermarkTimeout) {
+		atomic.AddInt64(&r.barrierTimeouts, 1)
+		r.barrierTimedOut.Store(true)
+		log := r.Log
+		if log == nil {
+			log = slog.Default()
+		}
+		log.WarnContext(ctx, "route: barrier wait timed out, proceeding without confirmed registrations",
+			"submodel_id", submodelIDOf(sme), "commit_id", commitID, "reason", "barrier_timeout")
+		return nil
+	}
+	// ctx cancellation: propagate so mirror.Run treats it as shutdown.
+	return err
+}
+
+// DroppedAfterBarrierCount returns the number of zero-match SmCreated/
+// SmUpdated events observed after the barrier was satisfied (or no barrier
+// was configured) — the bug signature this fix targets. For tests and ops
+// polling only.
+func (r *BasicEventElementRouter) DroppedAfterBarrierCount() int64 {
+	return atomic.LoadInt64(&r.droppedAfterBarrier)
+}
+
+// BarrierTimeoutCount returns the number of Await calls that gave up on
+// Barrier.Await before it was satisfied. For tests and ops polling only.
+func (r *BasicEventElementRouter) BarrierTimeoutCount() int64 {
+	return atomic.LoadInt64(&r.barrierTimeouts)
 }
 
 // routeToDestinations looks up registrations matching the submodel event and
 // dispatches to the configured perspective's emit stage. changePath is the
-// event's path within the submodel ("" for submodel-level events). The
-// returned events carry their ordering keys and are still unordered — the
-// caller sorts the complete fan-out of one DB event via finishRouted.
-func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *event.SubmodelEvent, submodelID, changePath string, log *slog.Logger) []routedEvent {
+// event's path within the submodel ("" for submodel-level events).
+// barrierTimedOut is the outcome of the Await call mirror.Run made for this
+// commit before Route (always false for the per-element calls trySMEExpansion
+// makes, since only the original SmCreated/SmUpdated event is ever gated on
+// the barrier). The returned events carry their ordering keys and are still
+// unordered — the caller sorts the complete fan-out of one DB event via
+// finishRouted.
+func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *event.SubmodelEvent, submodelID, changePath string, barrierTimedOut bool, log *slog.Logger) []routedEvent {
 	var regs []scanner.DiscoveredEventElement
 	if changePath == "" {
 		regs = r.Index.LookupSubmodel(submodelID)
@@ -135,8 +251,39 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 		regs = r.Index.Lookup(submodelID, changePath)
 	}
 	if len(regs) == 0 {
-		log.DebugContext(ctx, "route: no subscription, dropping submodel event",
-			"submodel_id", submodelID, "change_type", sme.ChangeType(), "observed_path", changePath)
+		// A create/update with zero matches is only the bug signature this
+		// fix targets when the submodel document itself declares at least
+		// one BasicEventElement — i.e. the Maintainer's scan/Apply SHOULD
+		// have produced a registration for it. Most submodels in a real
+		// deployment carry no BasicEventElement at all, so an SmUpdated with
+		// no BEE in the document is ordinary unsubscribed traffic, not a
+		// gap: without this check every unsubscribed submodel's updates
+		// would Warn on every change, exactly the flood this split exists
+		// to avoid.
+		declaresBEE := sme.Submodel != nil && len(DiscoverFromSubmodel(sme.Submodel)) > 0
+		isCreateOrUpdate := (sme.Type == event.SmCreated || sme.Type == event.SmUpdated) && declaresBEE
+		switch {
+		case isCreateOrUpdate && barrierTimedOut:
+			// Already warned about in Await (reason=barrier_timeout); do not
+			// double-log the same drop under a second reason.
+			log.DebugContext(ctx, "route: no subscription, dropping submodel event",
+				"submodel_id", submodelID, "change_type", sme.ChangeType(), "observed_path", changePath, "reason", "barrier_timeout")
+		case isCreateOrUpdate:
+			// The barrier was satisfied (or no barrier configured), the
+			// submodel document declares a BasicEventElement, and the index
+			// still has no registration for it — the bug signature this fix
+			// targets: a real gap, a misconfiguration, or (if no Barrier is
+			// configured) the race this fix closes.
+			atomic.AddInt64(&r.droppedAfterBarrier, 1)
+			log.WarnContext(ctx, "route: no subscription found for create/update after barrier, possible registration gap",
+				"submodel_id", submodelID, "change_type", sme.ChangeType(), "observed_path", changePath, "reason", "registration_missing_after_barrier")
+		default:
+			// Ordinary unsubscribed SME/submodel traffic — the whole
+			// unsubscribed stream passes through here, high frequency by
+			// design.
+			log.DebugContext(ctx, "route: no subscription, dropping submodel event",
+				"submodel_id", submodelID, "change_type", sme.ChangeType(), "observed_path", changePath, "reason", "no_subscription")
+		}
 		return nil
 	}
 	log.DebugContext(ctx, "route: matched submodel event",
@@ -463,7 +610,7 @@ func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *even
 		if smEvent.Element == nil {
 			smEvent.Type = event.SmeDeleted
 		}
-		routed := r.routeToDestinations(ctx, smEvent, submodelID, idShort, log)
+		routed := r.routeToDestinations(ctx, smEvent, submodelID, idShort, false, log)
 		out = append(out, routed...)
 	}
 	return out
@@ -471,3 +618,7 @@ func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *even
 
 // Compile-time assertion that BasicEventElementRouter satisfies mirror.Router.
 var _ mirror.Router = (*BasicEventElementRouter)(nil)
+
+// Compile-time assertion that BasicEventElementRouter also satisfies
+// mirror.EventBarrier (issue #178).
+var _ mirror.EventBarrier = (*BasicEventElementRouter)(nil)
