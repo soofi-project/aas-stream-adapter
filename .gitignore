@@ -35,3 +35,6 @@ local-tools.sh
 
 # Helm dependency chart archives fetched by `helm dependency update` (Chart.lock is committed)
 /deploy/chart/charts/
+
+# Local git worktrees created for isolated feature work
+/.worktrees/
