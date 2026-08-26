@@ -25,6 +25,23 @@ type BasicEventElementScanner interface {
 	Scan(ctx context.Context) ([]DiscoveredEventElement, ResumeToken, error)
 }
 
+// CommitIDCapturer is an optional extension of BasicEventElementScanner for
+// scanners that can report the commit position their most recent Scan
+// reflects, in the same commit ID format as the matching source's
+// StreamItem.CommitID (see mongo/cdc, postgres/cdc CommitIDFromClusterTime /
+// CommitIDFromLSN).
+//
+// route.Maintainer uses it to seed its Applied watermark right after a scan
+// completes: without a seed, a Pipeline event whose commit predates the scan
+// would otherwise block until the Maintainer's own stream replays that exact
+// commit, which it never will on an idle collection — the scan already
+// reflects it. LastScanCommitID returns "" when no scan has completed yet or
+// the backend cannot determine the position, in which case the caller must
+// not treat the watermark as seeded.
+type CommitIDCapturer interface {
+	LastScanCommitID() string
+}
+
 // DiscoveredEventElement carries the relevant fields of a BasicEventElement
 // that the router needs to make subscription decisions.
 type DiscoveredEventElement struct {

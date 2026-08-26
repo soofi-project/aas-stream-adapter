@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"github.com/jackc/pglogrepl"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -43,9 +44,22 @@ type postgresScanner struct {
 	pool *pgxpool.Pool
 	cfg  Config
 	log  *slog.Logger
+
+	mu               sync.Mutex
+	lastScanCommitID string
 }
 
 var _ scanner.BasicEventElementScanner = (*postgresScanner)(nil)
+var _ scanner.CommitIDCapturer = (*postgresScanner)(nil)
+
+// LastScanCommitID implements scanner.CommitIDCapturer: the LSN Scan
+// captured, in the same commit ID format as StreamItem.CommitID for a
+// PostgreSQL source (cdc.CommitIDFromLSN). "" before the first Scan.
+func (s *postgresScanner) LastScanCommitID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastScanCommitID
+}
 
 // New connects to PostgreSQL, pings it, and returns a postgresScanner.
 func New(ctx context.Context, cfg Config) (*postgresScanner, error) {
@@ -119,6 +133,9 @@ func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEl
 	if err := s.pool.QueryRow(ctx, "SELECT pg_current_wal_lsn()").Scan(&lsn); err != nil {
 		return nil, nil, fmt.Errorf("postgres/scanner: read LSN: %w", err)
 	}
+	s.mu.Lock()
+	s.lastScanCommitID = cdc.CommitIDFromLSN(lsn)
+	s.mu.Unlock()
 
 	query := fmt.Sprintf(`
 		SELECT

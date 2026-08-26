@@ -3,12 +3,31 @@ package scanner
 import (
 	"context"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 )
 
 func TestNew_RequiresURI(t *testing.T) {
 	_, err := New(context.Background(), Config{URI: ""})
 	if err == nil {
 		t.Fatal("expected error for empty URI, got nil")
+	}
+}
+
+func TestMongoScanner_LastScanCommitID_EmptyBeforeScan(t *testing.T) {
+	s := &mongoScanner{}
+	if got := s.LastScanCommitID(); got != "" {
+		t.Errorf("LastScanCommitID before any Scan = %q, want empty (see scanner.CommitIDCapturer)", got)
+	}
+}
+
+func TestMongoScanner_LastScanCommitID_ReflectsCapturedClusterTime(t *testing.T) {
+	s := &mongoScanner{}
+	s.lastScanCommitID = cdc.CommitIDFromClusterTime(bson.Timestamp{T: 1700000000, I: 1})
+	if got, want := s.LastScanCommitID(), "1700000000_1"; got != want {
+		t.Errorf("LastScanCommitID = %q, want %q", got, want)
 	}
 }
 

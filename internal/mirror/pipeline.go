@@ -54,6 +54,11 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 	// source that does not care about durability simply gets no callback.
 	cc, _ := src.(CheckpointConfirmer)
 
+	// Likewise resolved once: a router that does not need an out-of-band
+	// happens-before signal (e.g. the passthrough mirror) simply gets no
+	// barrier check, at zero cost.
+	eb, _ := router.(EventBarrier)
+
 	sourceName := src.Name()
 
 	for it := range items {
@@ -66,6 +71,12 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 		commitTime := time.Time{}
 		if !it.CheckpointOnly {
 			commitTime = it.Event.OccurredAt()
+
+			if eb != nil {
+				if err := eb.Await(ctx, it.Event, it.CommitID); err != nil {
+					return err
+				}
+			}
 
 			routed, err := router.Route(ctx, it.Event)
 			if err != nil {

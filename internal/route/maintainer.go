@@ -30,6 +30,14 @@ type MaintainerConfig struct {
 	Store mirror.CheckpointStore
 	// Index is the routing table to build and maintain.
 	Index *Index
+	// Applied, when set, is advanced with every consumed stream item's
+	// CommitID (after Index.Apply, before the checkpoint Store call) — the
+	// happens-before signal a BasicEventElementRouter.Barrier waits on to
+	// close the Maintainer/Pipeline race (issue #178). It is advanced
+	// unconditionally, including for items whose Event is nil, so a quiet
+	// period of unrelated changes never stalls a waiter on some other
+	// submodel. nil disables the barrier: no behavior change.
+	Applied *Watermark
 	// Logger defaults to slog.Default() when nil.
 	Logger *slog.Logger
 }
@@ -100,6 +108,22 @@ func (m *Maintainer) Run(ctx context.Context) error {
 		"registrations", m.cfg.Index.Size(),
 	)
 
+	// Seed the Applied watermark with the position the scan itself already
+	// reflects (issue #178): without this, a Pipeline event whose commit
+	// predates the scan would block until the Maintainer's own stream
+	// replays that exact commit, which it never will on a quiet collection
+	// — the just-built index already accounts for it. A scanner that cannot
+	// report a seed (scanner.CommitIDCapturer unimplemented, or "" result)
+	// leaves the watermark unseeded — the barrier then only relies on the
+	// stream loop below, same as before this seeding existed.
+	if m.cfg.Applied != nil {
+		if capturer, ok := m.cfg.Scanner.(scanner.CommitIDCapturer); ok {
+			if seed := capturer.LastScanCommitID(); seed != "" {
+				m.cfg.Applied.Advance(seed)
+			}
+		}
+	}
+
 	persisted, err := m.cfg.Store.Load(ctx)
 	if err != nil {
 		return fmt.Errorf("route: load checkpoint: %w", err)
@@ -136,9 +160,15 @@ func (m *Maintainer) Run(ctx context.Context) error {
 	for item := range items {
 		if item.Event == nil {
 			log.Warn("route: stream item with nil event, skipping")
+			if m.cfg.Applied != nil {
+				m.cfg.Applied.Advance(item.CommitID)
+			}
 			continue
 		}
 		m.cfg.Index.Apply(item.Event)
+		if m.cfg.Applied != nil {
+			m.cfg.Applied.Advance(item.CommitID)
+		}
 		if err := m.cfg.Store.Store(ctx, item.Checkpoint); err != nil {
 			return fmt.Errorf("route: store checkpoint: %w", err)
 		}
