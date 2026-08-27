@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
+	"time"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
@@ -15,6 +18,15 @@ import (
 // treat this as a crash and restart the maintainer, which rescans and
 // rebuilds the index (in-process stream resumption is deferred).
 var ErrStreamEnded = errors.New("route: source stream ended")
+
+// defaultDeleteBarrierTimeout bounds how long Maintainer.Run defers a
+// SmDeleted item's Index.Apply on PipelineRouted before giving up and
+// removing the registrations anyway, used when DeleteBarrierTimeout is zero.
+// A distinct constant from defaultBarrierTimeout (router.go) so the two
+// directions of the race can be tuned independently — a sustained Pipeline
+// lag should not silently inherit whatever the create/update timeout happens
+// to be tuned to.
+const defaultDeleteBarrierTimeout = 5 * time.Second
 
 // MaintainerConfig wires the collaborators of a Maintainer. All fields except
 // Logger are required.
@@ -32,12 +44,25 @@ type MaintainerConfig struct {
 	Index *Index
 	// Applied, when set, is advanced with every consumed stream item's
 	// CommitID (after Index.Apply, before the checkpoint Store call) — the
-	// happens-before signal a BasicEventElementRouter.Barrier waits on to
-	// close the Maintainer/Pipeline race (issue #178). It is advanced
-	// unconditionally, including for items whose Event is nil, so a quiet
-	// period of unrelated changes never stalls a waiter on some other
+	// happens-before signal a BasicEventElementRouter.Barrier waits on,
+	// closing the create/update direction of the Maintainer/Pipeline race. It
+	// is advanced unconditionally, including for items whose Event is nil, so
+	// a quiet period of unrelated changes never stalls a waiter on some other
 	// submodel. nil disables the barrier: no behavior change.
 	Applied *Watermark
+	// PipelineRouted, when set, is awaited before Index.Apply removes a
+	// deleted submodel's registrations (SmDeleted): the removal is deferred
+	// until PipelineRouted proves the pipeline has already routed this same
+	// commit, so a Route call racing the removal always still finds the
+	// registrations — closing the delete direction of the Maintainer/Pipeline
+	// race. Bounded by DeleteBarrierTimeout; on timeout the removal proceeds
+	// anyway (logged, counted) rather than blocking forever — the same
+	// proceed-on-timeout policy as the create/update barrier. nil disables
+	// this: today's unsynchronized RemoveSubmodel behavior.
+	PipelineRouted *Watermark
+	// DeleteBarrierTimeout bounds PipelineRouted waits. Zero uses
+	// defaultDeleteBarrierTimeout.
+	DeleteBarrierTimeout time.Duration
 	// Logger defaults to slog.Default() when nil.
 	Logger *slog.Logger
 }
@@ -60,6 +85,14 @@ type MaintainerConfig struct {
 type Maintainer struct {
 	cfg   MaintainerConfig
 	ready chan struct{}
+
+	// deleteBarrierTimeouts counts PipelineRouted.Await calls that gave up
+	// before it was satisfied — the actionable observability signal for this
+	// fix: because deferral guarantees the registrations are present for a
+	// delete's Route call whenever the wait actually succeeds, a nonzero
+	// count is the only case where the original race could still have bitten
+	// (sustained Pipeline backpressure beyond the timeout).
+	deleteBarrierTimeouts int64
 }
 
 // NewMaintainer validates cfg and returns a Maintainer. Run must be called
@@ -87,6 +120,12 @@ func NewMaintainer(cfg MaintainerConfig) (*Maintainer, error) {
 // stream is open — from then on lookups reflect at least the scanned state.
 func (m *Maintainer) Ready() <-chan struct{} { return m.ready }
 
+// DeleteBarrierTimeoutCount returns the number of PipelineRouted.Await calls
+// that gave up before it was satisfied. For tests and ops polling only.
+func (m *Maintainer) DeleteBarrierTimeoutCount() int64 {
+	return atomic.LoadInt64(&m.deleteBarrierTimeouts)
+}
+
 // Run executes the scan-then-stream sequence and blocks until ctx is
 // cancelled (returns ctx.Err()) or the maintainer fails. It never returns
 // nil: a closed stream without cancellation yields ErrStreamEnded so the
@@ -109,7 +148,7 @@ func (m *Maintainer) Run(ctx context.Context) error {
 	)
 
 	// Seed the Applied watermark with the position the scan itself already
-	// reflects (issue #178): without this, a Pipeline event whose commit
+	// reflects: without this, a Pipeline event whose commit
 	// predates the scan would block until the Maintainer's own stream
 	// replays that exact commit, which it never will on a quiet collection
 	// — the just-built index already accounts for it. A scanner that cannot
@@ -165,6 +204,9 @@ func (m *Maintainer) Run(ctx context.Context) error {
 			}
 			continue
 		}
+		if err := m.awaitPipelineRoutedForDelete(ctx, item.Event, item.CommitID, log); err != nil {
+			return err
+		}
 		m.cfg.Index.Apply(item.Event)
 		if m.cfg.Applied != nil {
 			m.cfg.Applied.Advance(item.CommitID)
@@ -180,6 +222,44 @@ func (m *Maintainer) Run(ctx context.Context) error {
 		return ctx.Err()
 	}
 	return ErrStreamEnded
+}
+
+// awaitPipelineRoutedForDelete defers a SmDeleted event's Index.Apply (which
+// would otherwise call Index.RemoveSubmodel immediately) until PipelineRouted
+// proves the pipeline has already routed this same commit — closing the
+// delete direction of the Maintainer/Pipeline race: without this, the
+// Pipeline's Route call for the delete could find zero registrations if it
+// runs after this removal but was scheduled to route the same commit.
+//
+// Every other event type is a no-op, and so is a nil PipelineRouted (today's
+// unsynchronized behavior). On ctx cancellation the error propagates so Run
+// exits; on ErrWatermarkTimeout the removal proceeds anyway after logging a
+// warning and incrementing deleteBarrierTimeouts, mirroring
+// BasicEventElementRouter.Await's own proceed-on-timeout policy.
+func (m *Maintainer) awaitPipelineRoutedForDelete(ctx context.Context, ev event.Event, commitID string, log *slog.Logger) error {
+	if m.cfg.PipelineRouted == nil {
+		return nil
+	}
+	sme, ok := ev.(*event.SubmodelEvent)
+	if !ok || sme == nil || sme.Type != event.SmDeleted {
+		return nil
+	}
+
+	timeout := m.cfg.DeleteBarrierTimeout
+	if timeout <= 0 {
+		timeout = defaultDeleteBarrierTimeout
+	}
+	err := m.cfg.PipelineRouted.Await(ctx, commitID, timeout)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrWatermarkTimeout) {
+		atomic.AddInt64(&m.deleteBarrierTimeouts, 1)
+		log.Warn("route: delete barrier wait timed out, removing registrations without confirmed pipeline routing",
+			"commit_id", commitID, "reason", "delete_barrier_timeout")
+		return nil
+	}
+	return err
 }
 
 // checkpointFromToken converts a scanner resume token into the source's

@@ -81,7 +81,7 @@ func TestRouteNoRegistrationDrops(t *testing.T) {
 // DroppedAfterBarrierCount — that counter is reserved for the bug signature
 // this fix targets (a submodel that DOES declare a BEE the Index still
 // missed). Without this distinction every unsubscribed submodel's updates
-// would Warn on every change (issue #178 code review finding).
+// would Warn on every change.
 func TestRouteNoBEEInSubmodel_IsOrdinaryTrafficNotABarrierGap(t *testing.T) {
 	r := &BasicEventElementRouter{Index: NewIndex()}
 	// smEvent builds an SmUpdated whose Submodel document has no elements at
@@ -114,6 +114,29 @@ func TestRouteBEEInSubmodelButIndexEmpty_CountsAsBarrierGap(t *testing.T) {
 	if got := r.DroppedAfterBarrierCount(); got != 1 {
 		t.Errorf("DroppedAfterBarrierCount = %d, want 1 (submodel declares a BEE the Index missed)", got)
 	}
+}
+
+// A BasicEventElementRouter with Routed set forwards ConfirmRouted calls to
+// the Watermark, so the route index Maintainer's deferred delete removal
+// (which awaits this same Watermark) is released once the pipeline has
+// finished with the commit — closing the delete direction of the
+// Maintainer/Pipeline race.
+func TestConfirmRouted_AdvancesRoutedWatermark(t *testing.T) {
+	watermark := NewWatermark(numericCompare)
+	r := &BasicEventElementRouter{Index: NewIndex(), Routed: watermark}
+
+	r.ConfirmRouted("200")
+
+	if err := watermark.Await(context.Background(), "200", 50*time.Millisecond); err != nil {
+		t.Errorf("Await(200) after ConfirmRouted = %v, want nil", err)
+	}
+}
+
+// A nil Routed field must not panic: it means no downstream waiter is
+// configured, exactly as a nil Barrier is a no-op for Await.
+func TestConfirmRouted_NilRoutedIsNoOp(t *testing.T) {
+	r := &BasicEventElementRouter{Index: NewIndex()}
+	r.ConfirmRouted("200")
 }
 
 func TestRouteDropsNonSubmodelEvents(t *testing.T) {

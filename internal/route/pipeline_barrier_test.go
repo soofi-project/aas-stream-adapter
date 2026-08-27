@@ -9,6 +9,7 @@ import (
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
 
 // oneItemSource emits exactly one StreamItem, then closes the channel — the
@@ -51,8 +52,123 @@ func (p *recordingPublisher) count() int {
 	return p.published
 }
 
+// TestPipelineBarrier_DeleteSurvivesMaintainerRemovingFirst is the end-to-end
+// regression pin for the delete direction of the Maintainer/Pipeline race: a
+// real Maintainer and a real mirror.Run pipeline share one Index and one
+// PipelineRouted/Routed watermark. The Maintainer receives the SmDeleted
+// stream item FIRST — the "unlucky race" this fix targets, where the
+// Maintainer would otherwise call Index.RemoveSubmodel before the Pipeline's
+// Route call for the very same delete, leaving Route to find zero
+// registrations and silently drop it. With the fix, the Maintainer's removal
+// blocks on PipelineRouted until the Pipeline (run afterwards, on purpose)
+// has actually routed and published the delete against the still-populated
+// Index and advanced the watermark via ConfirmRouted — only then does the
+// removal proceed.
+func TestPipelineBarrier_DeleteSurvivesMaintainerRemovingFirst(t *testing.T) {
+	const submodelID = "urn:sm:delete-race"
+	const commitID = "10_1"
+
+	index := NewIndex()
+	index.ReplaceAll([]scanner.DiscoveredEventElement{mkElem(submodelID, "Prop_A", "t1")})
+
+	watermark := numericWatermark()
+	router := &BasicEventElementRouter{Index: index, Routed: watermark}
+	pub := &recordingPublisher{}
+	store := &memStore{}
+
+	sme := &event.SubmodelEvent{
+		Type:     event.SmDeleted,
+		Submodel: submodelWithBEE(submodelID, "Prop_A", "t1"),
+	}
+
+	maintSrc := newFakeSource()
+	// The scanner's result must match what's already in the (shared) Index —
+	// otherwise Maintainer.Run's own scan-time ReplaceAll would wipe the
+	// registration before the delete's deferred-removal logic ever runs,
+	// making this test pass for the wrong reason.
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: &fakeScanner{
+			token: []byte("scan-token"),
+			elems: []scanner.DiscoveredEventElement{mkElem(submodelID, "Prop_A", "t1")},
+		},
+		Source:               maintSrc,
+		Store:                &memStore{},
+		Index:                index,
+		PipelineRouted:       watermark,
+		DeleteBarrierTimeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	maintErrCh := runMaintainer(ctx, m)
+	awaitReady(t, m, maintErrCh)
+
+	// Feed the delete to the Maintainer first. Without the fix this would
+	// remove the registration immediately; with it, awaitPipelineRoutedForDelete
+	// blocks on the (not-yet-advanced) watermark, so the Maintainer's own
+	// checkpoint store call for this item has not happened yet either.
+	maintSrc.items <- mirror.StreamItem{
+		Event:      sme,
+		Checkpoint: mirror.Checkpoint("cp-1"),
+		CommitID:   commitID,
+	}
+
+	select {
+	case err := <-maintErrCh:
+		t.Fatalf("Maintainer.Run returned (%v) before PipelineRouted was advanced, want it still blocked in Await", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	assertTopics(t, index.Lookup(submodelID, "Prop_A"), "t1")
+
+	// Now run the Pipeline against the same still-populated Index: it must
+	// find the registration and publish the delete, then ConfirmRouted
+	// (via Routed) advances the same watermark the Maintainer is blocked on.
+	pipelineSrc := &oneItemSource{item: mirror.StreamItem{
+		Event:      sme,
+		Checkpoint: mirror.Checkpoint("cp-1"),
+		CommitID:   commitID,
+	}}
+	if err := mirror.Run(context.Background(), pipelineSrc, router, pub, store, nil); !errors.Is(err, mirror.ErrSourceTerminated) {
+		t.Fatalf("mirror.Run = %v, want ErrSourceTerminated", err)
+	}
+	if got := pub.count(); got != 1 {
+		t.Fatalf("published = %d, want 1 — the delete must not be silently dropped", got)
+	}
+
+	// Releasing the Maintainer's Await lets the deferred removal proceed.
+	deadline := time.After(5 * time.Second)
+	for len(index.Lookup(submodelID, "Prop_A")) != 0 {
+		select {
+		case <-deadline:
+			t.Fatalf("registration for %q still present, want removed", submodelID)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	cancel()
+	awaitErr(t, maintErrCh)
+}
+
+// numericWatermark returns a Watermark ordered by plain string comparison,
+// matching the commit ids used across this file's tests.
+func numericWatermark() *Watermark {
+	return NewWatermark(func(a, b string) int {
+		if a == b {
+			return 0
+		}
+		if a < b {
+			return -1
+		}
+		return 1
+	})
+}
+
 // TestPipelineBarrier_BlocksRouteUntilMaintainerAppliesCommit is the
-// deterministic regression pin for issue #178: a real BasicEventElementRouter
+// deterministic regression pin for the create/update direction of the
+// Maintainer/Pipeline race: a real BasicEventElementRouter
 // wired to a Barrier must not route a SmCreated event until the Maintainer
 // (simulated here by the test goroutine) has applied the same commit to the
 // Index and advanced the watermark. No sleeps beyond the final bounded wait
