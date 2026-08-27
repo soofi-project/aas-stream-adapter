@@ -104,7 +104,10 @@ func queryAssetInformation(ctx context.Context, pool *pgxpool.Pool, aasID string
 	}
 
 	ai := make(map[string]any)
-	ai["modelType"] = "AssetInformation"
+	// NOTE: no "modelType" here — AssetInformation is not a Referable in the
+	// AAS metamodel and does not carry modelType, and the SDK's deserializer
+	// rejects unknown properties (a strict decode that caught this adapter
+	// emitting "modelType": "AssetInformation" into every AAS payload).
 	ai["assetKind"] = assetKindName(assetKind)
 	if globalAssetID != nil {
 		ai["globalAssetId"] = *globalAssetID
