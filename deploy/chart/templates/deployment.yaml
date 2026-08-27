@@ -13,6 +13,12 @@ spec:
     metadata:
       labels:
         {{- include "aas-stream-adapter.selectorLabels" . | nindent 8 }}
+      annotations:
+        # Roll the pod whenever the ConfigMap content changes — the container
+        # consumes it via envFrom, and without a checksum a config change
+        # (e.g. a different sink type between rounds) never reaches a running
+        # pod: it keeps the stale environment until the next manual restart.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
       containers:
         - name: {{ .Chart.Name }}

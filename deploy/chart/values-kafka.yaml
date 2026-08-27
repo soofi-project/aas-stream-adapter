@@ -1,5 +1,5 @@
 # Sink: Kafka (Strimzi)
-# Usage: helm install adapter deploy/chart -f values-kafka.yaml --set config.source.uri="..." --set config.sink.url="kafka://..."
+# Usage: helm install adapter deploy/chart -f values-kafka.yaml --set config.source.uri="..." --set config.sink.url="host:9092"
 
 config:
   sink:

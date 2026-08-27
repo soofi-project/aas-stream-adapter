@@ -23,6 +23,26 @@ dependencies:
     repository: https://strimzi.io/charts
     alias: kafka
     condition: kafka.enabled
+  # MongoDB (Bitnami) — database for BaSyx Java V2, replica set for change streams
+  - name: mongodb
+    version: "19.1.30"
+    repository: https://charts.bitnami.com/bitnami
+    condition: mongodb.enabled
+  # BaSyx Go Components (official Eclipse chart) — the "existing service" the
+  # adapter observes in PostgreSQL rounds. Provides the schema (Configuration
+  # Service migration) and the AAS/Submodel/CD repositories. Points at the
+  # bundled Bitnami PostgreSQL via database.type: external (values-basyx-go.yaml)
+  - name: basyx
+    version: "3.11.1"
+    repository: https://eclipse-basyx.github.io/charts/
+    condition: basyx.enabled
+  # cert-manager — the basyx chart unconditionally renders a cert-manager
+  # Issuer (internal-issuer.yaml), so the CRDs must exist. Only enabled for
+  # the basyx-backed rounds (values-basyx-go.yaml).
+  - name: cert-manager
+    version: "1.17.2"
+    repository: https://charts.jetstack.io
+    condition: cert-manager.enabled
   # Dev tools — UIs for inspecting brokers and databases
   - name: kafka-ui
     version: "0.7.6"

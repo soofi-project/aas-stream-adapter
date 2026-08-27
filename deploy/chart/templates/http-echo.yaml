@@ -1,0 +1,49 @@
+{{- if eq .Values.config.sink.type "http" }}
+# HTTP receiver for the http sink. The adapter is eventing/fire-and-forget and
+# POSTs every IDTA event here; the container logs each request (method,
+# headers, body) as JSON to stdout, which is what the http sink round verifies
+# with `kubectl logs -l app=http-echo`.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-http-echo
+  labels:
+    {{- include "aas-stream-adapter.labels" . | nindent 4 }}
+    app: http-echo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: http-echo
+      {{- include "aas-stream-adapter.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        app: http-echo
+        {{- include "aas-stream-adapter.selectorLabels" . | nindent 8 }}
+    spec:
+      containers:
+        - name: http-echo
+          image: mendhak/http-https-echo:latest
+          env:
+            - name: HTTP_PORT
+              value: "8080"
+          ports:
+            - containerPort: 8080
+              name: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-http-echo
+  labels:
+    {{- include "aas-stream-adapter.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: http-echo
+    {{- include "aas-stream-adapter.selectorLabels" . | nindent 4 }}
+  ports:
+    - port: 8080
+      targetPort: http
+      name: http
+{{- end }}

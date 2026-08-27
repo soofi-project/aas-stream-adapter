@@ -66,7 +66,7 @@ livenessProbe:
     command:
       - /bin/sh
       - -c
-      - "pgrep -x app || exit 1"
+      - "pgrep -f /app || exit 1"
   initialDelaySeconds: 10
   periodSeconds: 15
   timeoutSeconds: 5
@@ -78,7 +78,7 @@ readinessProbe:
     command:
       - /bin/sh
       - -c
-      - "pgrep -x app || exit 1"
+      - "pgrep -f /app || exit 1"
   initialDelaySeconds: 5
   periodSeconds: 10
   timeoutSeconds: 5
@@ -127,20 +127,45 @@ nats:
 kafka:
   enabled: false
 
+# MongoDB (Bitnami) — database for BaSyx Java V2 (replica set for change streams).
+# Enabled via values-mongo-db.yaml (up.sh --source mongo). The explicit false
+# is required: an unset Helm condition defaults to enabled.
+mongodb:
+  enabled: false
+
+# BaSyx Go Components (official Eclipse chart, eclipse-basyx/charts) — the
+# "existing service" the adapter observes in PostgreSQL rounds. Disabled by
+# default; enabled via values-basyx-go.yaml (up.sh --source postgres).
+basyx:
+  enabled: false
+
+# cert-manager — required by the basyx chart, which unconditionally renders a
+# cert-manager Issuer resource. Disabled by default; enabled alongside basyx.
+cert-manager:
+  enabled: false
+
 # Dev tools — UIs for inspecting brokers and databases.
 # Disabled by default in values.yaml; enabled in values-dev.yaml.
+# The `enabled` flags here are the Chart.yaml subchart conditions; the actual
+# subchart values live under their dependency-name keys (`kafka-ui:`, `nui:`).
 devTools:
   # Kafka UI — web UI for inspecting Kafka topics/messages
   kafkaUi:
     enabled: false
-    yamlApplicationConfig:
-      kafka:
-        clusters:
-          - name: local
-            bootstrapServers: "kafka:9092"
   # NUI — NATS UI
   nui:
     enabled: false
+
+# kafka-ui subchart overrides. bootstrapServers is release-dependent: up.sh
+# re-points it via --set to <release>-kafka-kafka-bootstrap for the in-cluster
+# Kafka auto-deploy. The default matches the standard release name so the UI
+# works out of the box when --source postgres --sink kafka --dev is used.
+kafka-ui:
+  yamlApplicationConfig:
+    kafka:
+      clusters:
+        - name: local
+          bootstrapServers: "aas-stream-adapter-kafka-kafka-bootstrap:9092"
 
 # Ingress — exposes services via HTTP.
 # Enabled automatically when devTools or infra is deployed.

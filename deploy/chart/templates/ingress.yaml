@@ -1,16 +1,4 @@
 {{- if .Values.devTools.kafkaUi.enabled }}
-apiVersion: traefik.containo.us/v1alpha1
-kind: Middleware
-metadata:
-  name: {{ include "aas-stream-adapter.fullname" . }}-kafka-ui-strip
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "aas-stream-adapter.labels" . | nindent 4 }}
-spec:
-  stripPrefix:
-    prefixes:
-      - /kafka-ui
----
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -18,15 +6,17 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "aas-stream-adapter.labels" . | nindent 4 }}
-  annotations:
-    traefik.ingress.kubernetes.io/router.middlewares: {{ .Release.Namespace }}-{{ include "aas-stream-adapter.fullname" . }}-kafka-ui-strip@kubernetescrd
 spec:
   ingressClassName: {{ .Values.ingress.className | default "traefik" }}
   rules:
-    - host: {{ .Values.ingress.host | default "localhost" }}
+    # kafka-ui serves its assets from absolute paths (/assets/...), so a
+    # path-prefixed route would 404 on them. Route by subdomain instead:
+    # *.localhost resolves to 127.0.0.1, so kafka-ui.localhost works in a
+    # browser too.
+    - host: kafka-ui.{{ .Values.ingress.host | default "localhost" }}
       http:
         paths:
-          - path: /kafka-ui
+          - path: /
             pathType: Prefix
             backend:
               service:
@@ -35,18 +25,6 @@ spec:
                   number: 80
 {{- end }}
 {{- if .Values.devTools.nui.enabled }}
-apiVersion: traefik.containo.us/v1alpha1
-kind: Middleware
-metadata:
-  name: {{ include "aas-stream-adapter.fullname" . }}-nui-strip
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "aas-stream-adapter.labels" . | nindent 4 }}
-spec:
-  stripPrefix:
-    prefixes:
-      - /nui
----
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -54,15 +32,15 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "aas-stream-adapter.labels" . | nindent 4 }}
-  annotations:
-    traefik.ingress.kubernetes.io/router.middlewares: {{ .Release.Namespace }}-{{ include "aas-stream-adapter.fullname" . }}-nui-strip@kubernetescrd
 spec:
   ingressClassName: {{ .Values.ingress.className | default "traefik" }}
   rules:
-    - host: {{ .Values.ingress.host | default "localhost" }}
+    # nui uses relative asset paths and would work behind a prefix, but the
+    # subdomain keeps both dev tools consistent (see kafka-ui above).
+    - host: nui.{{ .Values.ingress.host | default "localhost" }}
       http:
         paths:
-          - path: /nui
+          - path: /
             pathType: Prefix
             backend:
               service:

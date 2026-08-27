@@ -39,7 +39,10 @@ while [ $# -gt 0 ]; do
 done
 
 echo "Building adapter image..."
-docker build -t "$IMAGE_NAME" -t aas-stream-adapter:dev "$SCRIPT_DIR/../.." 2>&1 | tail -5
+# --load: with the default buildx (docker-container) driver a plain build stays
+# in the buildkit cache and never reaches the local image store, so a later
+# `docker push` silently ships the previous build. --load exports it.
+docker build --load -t "$IMAGE_NAME" -t aas-stream-adapter:dev "$SCRIPT_DIR/../.." 2>&1 | tail -5
 
 if [ -n "$PUSH" ]; then
   # Start local registry if not running
