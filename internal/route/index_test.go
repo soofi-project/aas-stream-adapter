@@ -13,11 +13,21 @@ import (
 )
 
 // mkElem builds a registration for tests; MessageTopic doubles as an
-// identity marker to tell registrations apart in assertions.
+// identity marker to tell registrations apart in assertions. ObservedKind is
+// derived from observedPath ("Submodel" when empty, "SubmodelElement"
+// otherwise), matching what aasref.ExtractObservedTarget/observedTarget (#181)
+// resolve for a genuine intra-submodel observation -- observable-perspective
+// tests rely on this to distinguish a real whole-submodel registration from an
+// unroutable one (route.unroutableObservedKind, perspective.go).
 func mkElem(submodelID, observedPath, topic string) scanner.DiscoveredEventElement {
+	kind := "SubmodelElement"
+	if observedPath == "" {
+		kind = "Submodel"
+	}
 	return scanner.DiscoveredEventElement{
 		SubmodelID:          submodelID,
 		ObservedIDShortPath: observedPath,
+		ObservedKind:        kind,
 		MessageTopic:        topic,
 	}
 }

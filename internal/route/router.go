@@ -366,7 +366,11 @@ func (r *BasicEventElementRouter) emitChange(ctx context.Context, sme *event.Sub
 // lifecycle (perspective.go), once per (observable, destination). When several
 // BEEs observe the same observable towards the same destination, the first in
 // sort order wins for `source`. Translations yielding no event (matrix cases 8
-// and 12) are skipped.
+// and 12) are skipped, as is any registration whose ObservedKind is "" or
+// "AssetAdministrationShell" (unroutableObservedKind, perspective.go): the
+// router cannot yet route to those (#182/#183), and they must not be allowed
+// to occupy the whole-submodel dedup key and shadow a genuine
+// ObservedKind == "Submodel" registration on the same (topic, broker).
 func (r *BasicEventElementRouter) emitObservable(ctx context.Context, sme *event.SubmodelEvent, submodelID, changePath string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
 	// Every registration matched the same submodel, so (observed path,
 	// destination) identifies the observable; no submodel ID needed in the key.
@@ -374,6 +378,9 @@ func (r *BasicEventElementRouter) emitObservable(ctx context.Context, sme *event
 	seen := make(map[observableKey]struct{}, len(regs))
 	out := make([]routedEvent, 0, len(regs))
 	for _, reg := range regs {
+		if unroutableObservedKind(reg.ObservedKind) {
+			continue
+		}
 		k := observableKey{topic: reg.MessageTopic, broker: reg.MessageBroker, observedPath: reg.ObservedIDShortPath}
 		if _, dup := seen[k]; dup {
 			continue

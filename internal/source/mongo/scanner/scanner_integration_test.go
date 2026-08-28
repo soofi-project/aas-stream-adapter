@@ -63,6 +63,12 @@ func TestScan_TokenSeedsChangeStream(t *testing.T) {
 	if elems[0].ObservedIDShortPath != "Temperature" {
 		t.Errorf("ObservedIDShortPath = %q, want %q", elems[0].ObservedIDShortPath, "Temperature")
 	}
+	if elems[0].ObservedKind != "SubmodelElement" {
+		t.Errorf("ObservedKind = %q, want %q", elems[0].ObservedKind, "SubmodelElement")
+	}
+	if elems[0].ObservedTargetID != smWithBEE {
+		t.Errorf("ObservedTargetID = %q, want %q", elems[0].ObservedTargetID, smWithBEE)
+	}
 	if elems[0].MessageTopic != "events/temp" {
 		t.Errorf("MessageTopic = %q, want %q", elems[0].MessageTopic, "events/temp")
 	}
@@ -161,6 +167,12 @@ func TestScan_DiscoversNestedBEE(t *testing.T) {
 	}
 	if elems[0].ObservedIDShortPath != observedProp {
 		t.Errorf("ObservedIDShortPath = %q, want %q", elems[0].ObservedIDShortPath, observedProp)
+	}
+	if elems[0].ObservedKind != "SubmodelElement" {
+		t.Errorf("ObservedKind = %q, want %q", elems[0].ObservedKind, "SubmodelElement")
+	}
+	if elems[0].ObservedTargetID != smNested {
+		t.Errorf("ObservedTargetID = %q, want %q", elems[0].ObservedTargetID, smNested)
 	}
 	if elems[0].MessageTopic != observedTopic {
 		t.Errorf("MessageTopic = %q, want %q", elems[0].MessageTopic, observedTopic)
