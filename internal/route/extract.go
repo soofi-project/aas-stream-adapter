@@ -10,6 +10,7 @@ import (
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
 
@@ -144,6 +145,35 @@ func observedPath(ref aastypes.IReference) string {
 		}
 	}
 	return b.String()
+}
+
+// observedTarget is the counterpart of aasref.ExtractObservedTarget,
+// operating on the typed SDK's aastypes.IReference instead of
+// map[string]any. Used by discoveredFromBEE, the live-stream-side BEE
+// re-extraction route.Maintainer runs on every submodel change.
+func observedTarget(ref aastypes.IReference) aasref.ObservedTarget {
+	if ref == nil {
+		return aasref.ObservedTarget{}
+	}
+	keys := ref.Keys()
+	if len(keys) == 0 {
+		return aasref.ObservedTarget{}
+	}
+	first := keys[0]
+	targetID := first.Value()
+	switch first.Type() {
+	case aastypes.KeyTypesAssetAdministrationShell:
+		return aasref.ObservedTarget{Kind: "AssetAdministrationShell", TargetID: targetID}
+	case aastypes.KeyTypesSubmodel:
+		path := observedPath(ref)
+		kind := "Submodel"
+		if path != "" {
+			kind = "SubmodelElement"
+		}
+		return aasref.ObservedTarget{Kind: kind, TargetID: targetID, Path: path}
+	default:
+		return aasref.ObservedTarget{}
+	}
 }
 
 // referenceID serialises a reference to a single-string identifier: the first
