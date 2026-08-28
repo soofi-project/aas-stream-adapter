@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 )
 
 // newBEE builds a BasicEventElement observing the given reference.
@@ -351,5 +353,178 @@ func TestDiscoverFromSubmodel_BrokerWithoutGlobalReferenceKey(t *testing.T) {
 	// aasref.ExtractReferenceID.
 	if got[0].MessageBroker != "urn:sm:broker/MqttConfig" {
 		t.Errorf("MessageBroker = %q, want %q", got[0].MessageBroker, "urn:sm:broker/MqttConfig")
+	}
+}
+
+func TestObservedTarget(t *testing.T) {
+	cases := []struct {
+		name string
+		ref  aastypes.IReference
+		want aasref.ObservedTarget
+	}{
+		{
+			name: "AAS-level reference",
+			ref: modelRef(
+				aastypes.NewKey(aastypes.KeyTypesAssetAdministrationShell, "http://example.com/aas/1"),
+			),
+			want: aasref.ObservedTarget{
+				Kind:     "AssetAdministrationShell",
+				TargetID: "http://example.com/aas/1",
+				Path:     "",
+			},
+		},
+		{
+			name: "Submodel-only reference",
+			ref: modelRef(
+				aastypes.NewKey(aastypes.KeyTypesSubmodel, "http://example.com/sm/1"),
+			),
+			want: aasref.ObservedTarget{
+				Kind:     "Submodel",
+				TargetID: "http://example.com/sm/1",
+				Path:     "",
+			},
+		},
+		{
+			name: "simple property reference",
+			ref: modelRef(
+				aastypes.NewKey(aastypes.KeyTypesSubmodel, "http://example.com/sm/1"),
+				aastypes.NewKey(aastypes.KeyTypesProperty, "P"),
+			),
+			want: aasref.ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "http://example.com/sm/1",
+				Path:     "P",
+			},
+		},
+		{
+			name: "nested SMC path",
+			ref: modelRef(
+				aastypes.NewKey(aastypes.KeyTypesSubmodel, "http://example.com/sm/1"),
+				aastypes.NewKey(aastypes.KeyTypesSubmodelElementCollection, "SMC_1"),
+				aastypes.NewKey(aastypes.KeyTypesProperty, "P"),
+			),
+			want: aasref.ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "http://example.com/sm/1",
+				Path:     "SMC_1.P",
+			},
+		},
+		{
+			name: "SubmodelElementList with index",
+			ref: modelRef(
+				aastypes.NewKey(aastypes.KeyTypesSubmodel, "http://example.com/sm/1"),
+				aastypes.NewKey(aastypes.KeyTypesSubmodelElementList, "SML_1"),
+				aastypes.NewKey(aastypes.KeyTypesProperty, "0"),
+			),
+			want: aasref.ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "http://example.com/sm/1",
+				Path:     "SML_1[0]",
+			},
+		},
+		{
+			name: "SML then SMC then property",
+			ref: modelRef(
+				aastypes.NewKey(aastypes.KeyTypesSubmodel, "http://example.com/sm/1"),
+				aastypes.NewKey(aastypes.KeyTypesSubmodelElementList, "SML_1"),
+				aastypes.NewKey(aastypes.KeyTypesSubmodelElementCollection, "0"),
+				aastypes.NewKey(aastypes.KeyTypesProperty, "P"),
+			),
+			want: aasref.ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "http://example.com/sm/1",
+				Path:     "SML_1[0].P",
+			},
+		},
+		{
+			name: "Entity with statements",
+			ref: modelRef(
+				aastypes.NewKey(aastypes.KeyTypesSubmodel, "http://example.com/sm/1"),
+				aastypes.NewKey(aastypes.KeyTypesEntity, "Entity_1"),
+				aastypes.NewKey(aastypes.KeyTypesProperty, "P"),
+			),
+			want: aasref.ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "http://example.com/sm/1",
+				Path:     "Entity_1.P",
+			},
+		},
+		{
+			name: "nested SMLs",
+			ref: modelRef(
+				aastypes.NewKey(aastypes.KeyTypesSubmodel, "http://example.com/sm/1"),
+				aastypes.NewKey(aastypes.KeyTypesSubmodelElementList, "SML_1"),
+				aastypes.NewKey(aastypes.KeyTypesSubmodelElementList, "0"),
+				aastypes.NewKey(aastypes.KeyTypesProperty, "1"),
+			),
+			want: aasref.ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "http://example.com/sm/1",
+				Path:     "SML_1[0][1]",
+			},
+		},
+		{
+			name: "Entity containing SML",
+			ref: modelRef(
+				aastypes.NewKey(aastypes.KeyTypesSubmodel, "http://example.com/sm/1"),
+				aastypes.NewKey(aastypes.KeyTypesEntity, "E_Body"),
+				aastypes.NewKey(aastypes.KeyTypesSubmodelElementList, "SML_1"),
+				aastypes.NewKey(aastypes.KeyTypesProperty, "0"),
+			),
+			want: aasref.ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "http://example.com/sm/1",
+				Path:     "E_Body.SML_1[0]",
+			},
+		},
+		{
+			name: "SML as last key (observe list itself)",
+			ref: modelRef(
+				aastypes.NewKey(aastypes.KeyTypesSubmodel, "http://example.com/sm/1"),
+				aastypes.NewKey(aastypes.KeyTypesSubmodelElementList, "SML_1"),
+			),
+			want: aasref.ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "http://example.com/sm/1",
+				Path:     "SML_1",
+			},
+		},
+		{
+			name: "regression: different submodel ID",
+			ref: modelRef(
+				aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:other-submodel"),
+				aastypes.NewKey(aastypes.KeyTypesProperty, "P"),
+			),
+			want: aasref.ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "urn:other-submodel",
+				Path:     "P",
+			},
+		},
+		{
+			name: "empty keys",
+			ref:  modelRef(),
+			want: aasref.ObservedTarget{},
+		},
+		{
+			name: "nil reference",
+			ref:  nil,
+			want: aasref.ObservedTarget{},
+		},
+		{
+			name: "unsupported key type (GlobalReference)",
+			ref: modelRef(
+				aastypes.NewKey(aastypes.KeyTypesGlobalReference, "http://example.com"),
+			),
+			want: aasref.ObservedTarget{},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := observedTarget(c.ref)
+			if got != c.want {
+				t.Errorf("observedTarget() = %+v, want %+v", got, c.want)
+			}
+		})
 	}
 }
