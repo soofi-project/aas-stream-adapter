@@ -33,14 +33,29 @@ const (
 	// ModeJSON serialises the IDTA payload as JSON with Payload embedded as a
 	// native JSON object. The adapter's default.
 	ModeJSON Mode = "json"
+	// ModeJSONString serialises Payload as a JSON-escaped string holding the
+	// marshalled JSON text (double-encoded, no base64). This satisfies Part 1's
+	// OpenAPI-declared `payload: type: string` for EventPayload, but not the
+	// metamodel-level BlobType primitive, which specifically mandates base64.
+	ModeJSONString Mode = "json+string"
+	// ModeJSONBase64 serialises Payload as a bare base64 string of the
+	// marshalled JSON bytes, with no object wrapper. This is the literal
+	// wire form Part 1's metamodel specifies: EventPayload.payload is typed
+	// BlobType, and BlobType (a byte array) is always base64 in JSON.
+	ModeJSONBase64 Mode = "json+base64"
 	// ModeJSONBlob serialises the outer envelope as JSON but wraps Payload as
-	// a Blob (contentType=application/json, base64-encoded JSON bytes as
-	// value), following the IDTA Discussion Paper (05/2025) Blob mapping rule.
+	// a Blob object (contentType=application/json, base64-encoded JSON bytes
+	// as value), following the IDTA Discussion Paper (05/2025) Blob mapping
+	// rule. Note this models the `Blob` SubmodelElement *class* shape, which
+	// is not what EventPayload.payload is actually typed as (BlobType, the
+	// primitive) — kept for comparison since it is the reading an
+	// implementer following the Discussion Paper's prose is likely to reach.
 	ModeJSONBlob Mode = "json+blob"
 )
 
-// Modes is the comparison pair iterated by the benchmarks.
-var Modes = []Mode{ModeJSON, ModeJSONBlob}
+// Modes is the comparison set iterated by the benchmarks, in order of
+// increasing wire overhead relative to ModeJSON.
+var Modes = []Mode{ModeJSON, ModeJSONString, ModeJSONBase64, ModeJSONBlob}
 
 // Payload is the IDTA wire-format payload, shape-equivalent to
 // internal/event.IDTAEventPayload. Field tags match the adapter so the wire
@@ -59,6 +74,22 @@ type Payload struct {
 	// embeds it natively in a single pass in ModeJSON; the json+blob encoder
 	// marshals and base64-encodes it separately. Nil for deletes.
 	Payload any `json:"payload,omitempty"`
+}
+
+// stringEnvelope is the json+string and json+base64 wire form: identical to
+// Payload but with the Payload field replaced by a plain string (JSON text
+// for ModeJSONString, base64 for ModeJSONBase64). Kept local so Payload stays
+// transport-neutral.
+type stringEnvelope struct {
+	Source               map[string]any `json:"source,omitempty"`
+	SourceSemanticID     string         `json:"sourceSemanticId,omitempty"`
+	ObservableReference  map[string]any `json:"observableReference"`
+	ObservableSemanticID string         `json:"observableSemanticId,omitempty"`
+	Topic                string         `json:"topic,omitempty"`
+	SubjectID            string         `json:"subjectId,omitempty"`
+	CommitID             string         `json:"commitId,omitempty"`
+	Timestamp            time.Time      `json:"timestamp"`
+	Payload              *string        `json:"payload,omitempty"`
 }
 
 // blobEnvelope is the json+blob wire form: identical to Payload but with the
@@ -86,6 +117,31 @@ func Encode(mode Mode, p Payload) ([]byte, error) {
 	switch mode {
 	case ModeJSON:
 		return json.Marshal(p)
+	case ModeJSONString, ModeJSONBase64:
+		env := stringEnvelope{
+			Source:               p.Source,
+			SourceSemanticID:     p.SourceSemanticID,
+			ObservableReference:  p.ObservableReference,
+			ObservableSemanticID: p.ObservableSemanticID,
+			Topic:                p.Topic,
+			SubjectID:            p.SubjectID,
+			CommitID:             p.CommitID,
+			Timestamp:            p.Timestamp,
+		}
+		if p.Payload != nil {
+			inner, err := json.Marshal(p.Payload)
+			if err != nil {
+				return nil, fmt.Errorf("benchmark: marshal payload for %s: %w", mode, err)
+			}
+			var s string
+			if mode == ModeJSONBase64 {
+				s = base64.StdEncoding.EncodeToString(inner)
+			} else {
+				s = string(inner)
+			}
+			env.Payload = &s
+		}
+		return json.Marshal(env)
 	case ModeJSONBlob:
 		env := blobEnvelope{
 			Source:               p.Source,
@@ -139,6 +195,31 @@ func Decode(mode Mode, wire []byte) (Decoded, error) {
 			ObservableReference: env.ObservableReference,
 			Payload:             asMap(env.Payload),
 		}, nil
+	case ModeJSONString, ModeJSONBase64:
+		var env stringEnvelope
+		if err := json.Unmarshal(wire, &env); err != nil {
+			return Decoded{}, fmt.Errorf("benchmark: decode %s envelope: %w", mode, err)
+		}
+		out := Decoded{
+			SourceSemanticID:    env.SourceSemanticID,
+			ObservableReference: env.ObservableReference,
+		}
+		if env.Payload != nil {
+			raw := []byte(*env.Payload)
+			if mode == ModeJSONBase64 {
+				decoded, err := base64.StdEncoding.DecodeString(*env.Payload)
+				if err != nil {
+					return Decoded{}, fmt.Errorf("benchmark: decode %s base64: %w", mode, err)
+				}
+				raw = decoded
+			}
+			var inner map[string]any
+			if err := json.Unmarshal(raw, &inner); err != nil {
+				return Decoded{}, fmt.Errorf("benchmark: decode %s inner json: %w", mode, err)
+			}
+			out.Payload = inner
+		}
+		return out, nil
 	case ModeJSONBlob:
 		var env blobEnvelope
 		if err := json.Unmarshal(wire, &env); err != nil {

@@ -224,6 +224,86 @@ func TestPublishHonorsContextCancellation(t *testing.T) {
 	}
 }
 
+// jsonStringEncoder and jsonBase64Encoder must both emit payload as a JSON
+// string (never an object), differing only in whether that string is the
+// raw JSON text or its base64 encoding.
+func TestJSONStringAndBase64EncodersEmitStringPayload(t *testing.T) {
+	p := event.IDTAEventPayload{
+		ObservableReference: event.ModelReference("Submodel", "urn:sm:1"),
+		Timestamp:           time.Unix(1700000000, 0).UTC(),
+		Payload:             map[string]any{"idShort": "Prop1", "modelType": "Property"},
+	}
+
+	stringWire, err := jsonStringEncoder(p)
+	if err != nil {
+		t.Fatalf("jsonStringEncoder: %v", err)
+	}
+	var stringEnv struct {
+		Payload *string `json:"payload"`
+	}
+	if err := json.Unmarshal(stringWire, &stringEnv); err != nil {
+		t.Fatalf("json+string envelope is not valid JSON: %v", err)
+	}
+	if stringEnv.Payload == nil || (*stringEnv.Payload)[0] != '{' {
+		t.Errorf("json+string payload = %v, want JSON text starting with '{'", stringEnv.Payload)
+	}
+	var decodedString map[string]any
+	if err := json.Unmarshal([]byte(*stringEnv.Payload), &decodedString); err != nil {
+		t.Fatalf("json+string payload is not valid JSON text: %v", err)
+	}
+	if decodedString["modelType"] != "Property" {
+		t.Errorf("json+string decoded modelType = %v, want Property", decodedString["modelType"])
+	}
+
+	base64Wire, err := jsonBase64Encoder(p)
+	if err != nil {
+		t.Fatalf("jsonBase64Encoder: %v", err)
+	}
+	var base64Env struct {
+		Payload *string `json:"payload"`
+	}
+	if err := json.Unmarshal(base64Wire, &base64Env); err != nil {
+		t.Fatalf("json+base64 envelope is not valid JSON: %v", err)
+	}
+	if base64Env.Payload == nil {
+		t.Fatal("json+base64 payload is nil")
+	}
+	decodedBytes, err := base64.StdEncoding.DecodeString(*base64Env.Payload)
+	if err != nil {
+		t.Fatalf("json+base64 payload is not valid base64: %v", err)
+	}
+	var decodedBase64 map[string]any
+	if err := json.Unmarshal(decodedBytes, &decodedBase64); err != nil {
+		t.Fatalf("decoded json+base64 payload is not valid JSON: %v", err)
+	}
+	if decodedBase64["modelType"] != "Property" {
+		t.Errorf("json+base64 decoded modelType = %v, want Property", decodedBase64["modelType"])
+	}
+}
+
+func TestJSONStringAndBase64EncodersOmitPayloadForDeletes(t *testing.T) {
+	p := event.IDTAEventPayload{
+		ObservableReference: event.ModelReference("Submodel", "urn:sm:1"),
+		Timestamp:           time.Unix(1700000000, 0).UTC(),
+	}
+	for _, enc := range []struct {
+		name string
+		fn   encoder
+	}{{"json+string", jsonStringEncoder}, {"json+base64", jsonBase64Encoder}} {
+		data, err := enc.fn(p)
+		if err != nil {
+			t.Fatalf("%s: %v", enc.name, err)
+		}
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(data, &raw); err != nil {
+			t.Fatalf("%s: envelope is not valid JSON: %v", enc.name, err)
+		}
+		if _, ok := raw["payload"]; ok {
+			t.Errorf("%s: payload field must be absent for delete events", enc.name)
+		}
+	}
+}
+
 func TestJSONEncoderOmitsPayloadForDeletes(t *testing.T) {
 	deleteEvent := &event.AasEvent{
 		Type:      event.AasDeleted,

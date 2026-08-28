@@ -46,10 +46,25 @@ const (
 	// EncodingJSON serialises the IDTA payload as JSON. Default.
 	// The Payload field is embedded as a native JSON object.
 	EncodingJSON Encoding = "json"
+	// EncodingJSONString serialises the Payload field as a JSON-escaped
+	// string holding the marshalled JSON text (double-encoded, no base64).
+	// Satisfies Part 1's OpenAPI-declared `payload: type: string`, but not
+	// the metamodel-level BlobType primitive, which specifically mandates
+	// base64.
+	EncodingJSONString Encoding = "json+string"
+	// EncodingJSONBase64 serialises the Payload field as a bare base64
+	// string of the marshalled JSON bytes, with no object wrapper — the
+	// literal wire form Part 1's metamodel specifies for EventPayload.payload
+	// (typed BlobType, always base64 in JSON).
+	EncodingJSONBase64 Encoding = "json+base64"
 	// EncodingJSONBlob serialises the outer envelope as JSON but wraps the
-	// Payload field as a Blob (contentType=application/json, base64-encoded
-	// JSON bytes as value), following the IDTA Discussion Paper (05/2025)
-	// Blob mapping rule.
+	// Payload field as a Blob object (contentType=application/json,
+	// base64-encoded JSON bytes as value), following the IDTA Discussion
+	// Paper (05/2025) Blob mapping rule. Note this models the `Blob`
+	// SubmodelElement *class* shape, which is not what EventPayload.payload
+	// is actually typed as (BlobType, the primitive) — kept as the reading
+	// an implementer following the Discussion Paper's prose is likely to
+	// reach.
 	EncodingJSONBlob Encoding = "json+blob"
 )
 
@@ -250,6 +265,10 @@ func encoderFor(enc Encoding) (encoder, error) {
 	switch enc {
 	case EncodingJSON, "":
 		return jsonEncoder, nil
+	case EncodingJSONString:
+		return jsonStringEncoder, nil
+	case EncodingJSONBase64:
+		return jsonBase64Encoder, nil
 	case EncodingJSONBlob:
 		return jsonBlobEncoder, nil
 	default:
@@ -261,6 +280,69 @@ func encoderFor(enc Encoding) (encoder, error) {
 // embedded as a native JSON object.
 func jsonEncoder(p event.IDTAEventPayload) ([]byte, error) {
 	return json.Marshal(p)
+}
+
+// stringEnvelope is the json+string and json+base64 wire format: identical to
+// IDTAEventPayload but with the Payload field replaced by a plain string
+// (JSON text for jsonStringEncoder, base64 for jsonBase64Encoder). Kept local
+// so IDTAEventPayload stays transport-neutral.
+type stringEnvelope struct {
+	Source               map[string]any `json:"source,omitempty"`
+	SourceSemanticID     string         `json:"sourceSemanticId,omitempty"`
+	ObservableReference  map[string]any `json:"observableReference"`
+	ObservableSemanticID string         `json:"observableSemanticId,omitempty"`
+	Topic                string         `json:"topic,omitempty"`
+	SubjectID            string         `json:"subjectId,omitempty"`
+	CommitID             string         `json:"commitId,omitempty"`
+	Timestamp            time.Time      `json:"timestamp"`
+	Payload              *string        `json:"payload,omitempty"`
+}
+
+func stringEnvelopeFrom(p event.IDTAEventPayload) stringEnvelope {
+	return stringEnvelope{
+		Source:               p.Source,
+		SourceSemanticID:     p.SourceSemanticID,
+		ObservableReference:  p.ObservableReference,
+		ObservableSemanticID: p.ObservableSemanticID,
+		Topic:                p.Topic,
+		SubjectID:            p.SubjectID,
+		CommitID:             p.CommitID,
+		Timestamp:            p.Timestamp,
+	}
+}
+
+// jsonStringEncoder serialises the outer envelope as JSON but wraps the
+// Payload field as a JSON-escaped string (double-encoded JSON text, no
+// base64). Satisfies EventPayload.payload's OpenAPI `type: string`, but not
+// Part 1's BlobType primitive.
+func jsonStringEncoder(p event.IDTAEventPayload) ([]byte, error) {
+	env := stringEnvelopeFrom(p)
+	if p.Payload != nil {
+		inner, err := json.Marshal(p.Payload)
+		if err != nil {
+			return nil, fmt.Errorf("marshal payload for json+string: %w", err)
+		}
+		s := string(inner)
+		env.Payload = &s
+	}
+	return json.Marshal(env)
+}
+
+// jsonBase64Encoder serialises the outer envelope as JSON but wraps the
+// Payload field as a bare base64 string of the marshalled JSON bytes, with no
+// object wrapper — the literal wire form Part 1's metamodel specifies for
+// EventPayload.payload (BlobType).
+func jsonBase64Encoder(p event.IDTAEventPayload) ([]byte, error) {
+	env := stringEnvelopeFrom(p)
+	if p.Payload != nil {
+		inner, err := json.Marshal(p.Payload)
+		if err != nil {
+			return nil, fmt.Errorf("marshal payload for json+base64: %w", err)
+		}
+		s := base64.StdEncoding.EncodeToString(inner)
+		env.Payload = &s
+	}
+	return json.Marshal(env)
 }
 
 // blobEnvelope is the json+blob wire format: identical to IDTAEventPayload but

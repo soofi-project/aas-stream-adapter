@@ -1,6 +1,7 @@
 // Package benchmark measures message size, encode/decode throughput, and
-// end-to-end publish latency across the adapter's two payload encoding modes
-// (json and json+blob), for the evaluation.
+// end-to-end publish latency across the adapter's four payload encoding modes
+// (json, json+string, json+base64, and json+blob), for the
+// evaluation.
 //
 // The size and throughput benchmarks are pure in-process Go micro-benchmarks
 // (testing.B) — they need no Docker. The publish-latency benchmark brings up
