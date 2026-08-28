@@ -62,10 +62,15 @@ type DiscoveredEventElement struct {
 	// ObservedTargetID is the identifier of the entity the observed reference
 	// actually names (the AAS's own id, or the Submodel's own id) -- read from
 	// the reference itself, independent of SubmodelID (which is always where
-	// the BasicEventElement lives, not where it observes). Equal to SubmodelID
-	// today for every registration the router can currently match
-	// (intra-submodel observation); may differ once cross-submodel/AAS-level
-	// matching (#182, #183) is wired up.
+	// the BasicEventElement lives, not where it observes). The router
+	// currently only matches -- and, under the observable perspective, only
+	// translates -- registrations with ObservedKind "Submodel" or
+	// "SubmodelElement", for which ObservedTargetID equals SubmodelID
+	// (intra-submodel observation). ObservedKind "" (malformed/unsupported)
+	// and "AssetAdministrationShell" are resolved into ObservedTargetID but
+	// are not yet routable: ObservedTargetID then differs from SubmodelID (or
+	// names an AAS, not a Submodel, at all). Cross-submodel/AAS-level
+	// matching is #182/#183.
 	ObservedTargetID string
 
 	// ObservedSemanticID is the semantic ID of the observed element, if the

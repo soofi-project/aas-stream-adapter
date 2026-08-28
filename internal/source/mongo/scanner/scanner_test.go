@@ -173,6 +173,37 @@ func TestElementToDiscovered_ObservedAASLevel(t *testing.T) {
 	}
 }
 
+// TestElementToDiscovered_ObservedMalformedLeadingKey covers an observed
+// reference whose leading key is neither Submodel nor
+// AssetAdministrationShell (e.g. GlobalReference) -- unsupported/malformed,
+// per aasref.ExtractObservedTarget. ObservedKind and ObservedIDShortPath must
+// both come out empty; empty ObservedIDShortPath here does NOT mean "observes
+// the whole submodel" (that meaning is reserved for ObservedKind ==
+// "Submodel") -- route.unroutableObservedKind (internal/route/perspective.go)
+// is what keeps the observable perspective from misreading it that way.
+func TestElementToDiscovered_ObservedMalformedLeadingKey(t *testing.T) {
+	elem := map[string]any{
+		"idShort": "BEE_malformed",
+		"observed": map[string]any{
+			"keys": []any{
+				map[string]any{"type": "GlobalReference", "value": "http://example.com/not-a-submodel-or-aas"},
+			},
+		},
+	}
+
+	d := elementToDiscovered("http://example.com/sm/HOME", elem)
+
+	if d.ObservedKind != "" {
+		t.Errorf("ObservedKind = %q, want empty (malformed/unsupported leading key)", d.ObservedKind)
+	}
+	if d.ObservedTargetID != "" {
+		t.Errorf("ObservedTargetID = %q, want empty (malformed/unsupported leading key)", d.ObservedTargetID)
+	}
+	if d.ObservedIDShortPath != "" {
+		t.Errorf("ObservedIDShortPath = %q, want empty -- but this empty does NOT mean whole-submodel; ObservedKind is also empty, which route.unroutableObservedKind must treat as unroutable rather than whole-submodel", d.ObservedIDShortPath)
+	}
+}
+
 func TestElementToDiscovered_MessageBrokerString(t *testing.T) {
 	elem := map[string]any{
 		"idShort":       "BEE_3",

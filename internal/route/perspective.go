@@ -37,6 +37,22 @@ func sourceReference(reg scanner.DiscoveredEventElement) map[string]any {
 	)
 }
 
+// unroutableObservedKind reports whether a registration's resolved
+// ObservedKind is one the router cannot yet route to: "" (malformed or
+// unsupported observed reference, e.g. a leading GlobalReference key) or
+// "AssetAdministrationShell" (AAS-level observation). Both resolve to an
+// empty ObservedIDShortPath (aasref.ExtractObservedTarget/observedTarget,
+// #181) and are therefore indexed under the same key.go entry as a genuine
+// whole-submodel observation (ObservedKind == "Submodel", also empty path) —
+// index.go cannot yet tell them apart (cross-submodel/AAS-level routing is
+// #182/#183). The observable perspective must not paper over that gap: a
+// registration this reports true for does not observe reg.SubmodelID at all,
+// so it must be skipped like matrix cases 8/12, not translated into a
+// well-formed but false SmCreated/SmUpdated/SmDeleted for that submodel.
+func unroutableObservedKind(kind string) bool {
+	return kind == "" || kind == "AssetAdministrationShell"
+}
+
 // observableReference builds the typed Reference to the REGISTERED observable
 // (submodel ID + observed path); an empty observed path observes the whole
 // submodel.

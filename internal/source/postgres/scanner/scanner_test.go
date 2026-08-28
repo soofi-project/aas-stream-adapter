@@ -160,6 +160,31 @@ func TestRowToDiscovered(t *testing.T) {
 				EventElementIDShortPath: "BEE_aas",
 			},
 		},
+		{
+			// Malformed/unsupported observed reference: leading key is neither
+			// Submodel nor AssetAdministrationShell. ObservedKind and
+			// ObservedIDShortPath must both come out empty; that empty
+			// ObservedIDShortPath does NOT mean "observes the whole submodel"
+			// (that meaning is reserved for ObservedKind == "Submodel") --
+			// route.unroutableObservedKind (internal/route/perspective.go) is
+			// what keeps the observable perspective from misreading it that
+			// way.
+			name: "observed leading key is malformed/unsupported",
+			row: scanRow{
+				SubmodelID:   "http://example.com/sm/HOME",
+				MessageTopic: strPtr("aas/events"),
+				Observed:     strPtr(`{"keys":[{"type":"GlobalReference","value":"http://example.com/not-a-submodel-or-aas"}]}`),
+				IDShortPath:  strPtr("BEE_malformed"),
+			},
+			want: scanners.DiscoveredEventElement{
+				SubmodelID:              "http://example.com/sm/HOME",
+				MessageTopic:            "aas/events",
+				ObservedIDShortPath:     "",
+				ObservedKind:            "",
+				ObservedTargetID:        "",
+				EventElementIDShortPath: "BEE_malformed",
+			},
+		},
 	}
 
 	for _, c := range cases {
