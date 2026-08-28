@@ -47,6 +47,8 @@ func TestRowToDiscovered(t *testing.T) {
 				MessageTopic:            "aas/events",
 				MessageBroker:           "http://broker.example.com",
 				ObservedIDShortPath:     "P",
+				ObservedKind:            "SubmodelElement",
+				ObservedTargetID:        "http://example.com/sm/1",
 				EventElementIDShortPath: "EventList[0]",
 			},
 		},
@@ -64,6 +66,8 @@ func TestRowToDiscovered(t *testing.T) {
 				MessageTopic:            "aas/events",
 				MessageBroker:           "http://broker.example.com",
 				ObservedIDShortPath:     "P",
+				ObservedKind:            "SubmodelElement",
+				ObservedTargetID:        "http://example.com/sm/1",
 				ObservedSemanticID:      &semID,
 				EventElementIDShortPath: "SMC_1.Events[0]",
 			},
@@ -91,6 +95,8 @@ func TestRowToDiscovered(t *testing.T) {
 				MessageTopic:            "topic",
 				MessageBroker:           "http://broker.example.com",
 				ObservedIDShortPath:     "P",
+				ObservedKind:            "SubmodelElement",
+				ObservedTargetID:        "http://example.com/sm/1",
 				EventElementIDShortPath: "BEE_1",
 			},
 		},
@@ -108,7 +114,50 @@ func TestRowToDiscovered(t *testing.T) {
 				MessageTopic:            "aas/events",
 				MessageBroker:           "http://broker.example.com",
 				ObservedIDShortPath:     "P",
+				ObservedKind:            "SubmodelElement",
+				ObservedTargetID:        "http://example.com/sm/1",
 				EventElementIDShortPath: "",
+			},
+		},
+		{
+			// The observed reference names a different Submodel than the row's
+			// own SubmodelID (the submodel the BEE physically lives in) — proves
+			// the bug fix end-to-end through the postgres scanner: ObservedTargetID
+			// must come from the reference itself, never substituted with the
+			// scanning row's SubmodelID.
+			name: "observed targets a different submodel than the row's own",
+			row: scanRow{
+				SubmodelID:   "http://example.com/sm/HOME",
+				MessageTopic: strPtr("aas/events"),
+				Observed:     strPtr(`{"keys":[{"type":"Submodel","value":"http://example.com/sm/OTHER"},{"type":"Property","value":"P"}]}`),
+				IDShortPath:  strPtr("BEE_cross"),
+			},
+			want: scanners.DiscoveredEventElement{
+				SubmodelID:              "http://example.com/sm/HOME",
+				MessageTopic:            "aas/events",
+				ObservedIDShortPath:     "P",
+				ObservedKind:            "SubmodelElement",
+				ObservedTargetID:        "http://example.com/sm/OTHER",
+				EventElementIDShortPath: "BEE_cross",
+			},
+		},
+		{
+			// AAS-level observed reference (first key AssetAdministrationShell
+			// rather than Submodel).
+			name: "observed is AAS-level",
+			row: scanRow{
+				SubmodelID:   "http://example.com/sm/HOME",
+				MessageTopic: strPtr("aas/events"),
+				Observed:     strPtr(`{"keys":[{"type":"AssetAdministrationShell","value":"http://example.com/aas/1"}]}`),
+				IDShortPath:  strPtr("BEE_aas"),
+			},
+			want: scanners.DiscoveredEventElement{
+				SubmodelID:              "http://example.com/sm/HOME",
+				MessageTopic:            "aas/events",
+				ObservedIDShortPath:     "",
+				ObservedKind:            "AssetAdministrationShell",
+				ObservedTargetID:        "http://example.com/aas/1",
+				EventElementIDShortPath: "BEE_aas",
 			},
 		},
 	}
@@ -127,6 +176,12 @@ func TestRowToDiscovered(t *testing.T) {
 			}
 			if got.ObservedIDShortPath != c.want.ObservedIDShortPath {
 				t.Errorf("ObservedIDShortPath = %q, want %q", got.ObservedIDShortPath, c.want.ObservedIDShortPath)
+			}
+			if got.ObservedKind != c.want.ObservedKind {
+				t.Errorf("ObservedKind = %q, want %q", got.ObservedKind, c.want.ObservedKind)
+			}
+			if got.ObservedTargetID != c.want.ObservedTargetID {
+				t.Errorf("ObservedTargetID = %q, want %q", got.ObservedTargetID, c.want.ObservedTargetID)
 			}
 			if got.EventElementIDShortPath != c.want.EventElementIDShortPath {
 				t.Errorf("EventElementIDShortPath = %q, want %q", got.EventElementIDShortPath, c.want.EventElementIDShortPath)
