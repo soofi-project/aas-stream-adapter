@@ -305,9 +305,10 @@ func elementToDiscovered(submodelID string, elem map[string]any) scanner.Discove
 	}
 
 	if observed, ok := elem["observed"].(map[string]any); ok {
-		if path := aasref.ExtractObservedPath(observed); path != "" {
-			d.ObservedIDShortPath = path
-		}
+		target := aasref.ExtractObservedTarget(observed)
+		d.ObservedKind = target.Kind
+		d.ObservedTargetID = target.TargetID
+		d.ObservedIDShortPath = target.Path
 		if semID := aasref.ExtractReferenceSemanticID(observed); semID != "" {
 			d.ObservedSemanticID = &semID
 		}

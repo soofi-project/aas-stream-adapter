@@ -206,7 +206,10 @@ func rowToDiscovered(r scanRow) scanner.DiscoveredEventElement {
 	if r.Observed != nil && *r.Observed != "" {
 		var ref map[string]any
 		if err := json.Unmarshal([]byte(*r.Observed), &ref); err == nil {
-			d.ObservedIDShortPath = aasref.ExtractObservedPath(ref)
+			target := aasref.ExtractObservedTarget(ref)
+			d.ObservedKind = target.Kind
+			d.ObservedTargetID = target.TargetID
+			d.ObservedIDShortPath = target.Path
 			if semID := aasref.ExtractReferenceSemanticID(ref); semID != "" {
 				d.ObservedSemanticID = &semID
 			}

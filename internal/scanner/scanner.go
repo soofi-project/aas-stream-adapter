@@ -54,6 +54,20 @@ type DiscoveredEventElement struct {
 	// BasicEventElement's "observed" reference. Example: "SMC_1.Property_1".
 	ObservedIDShortPath string
 
+	// ObservedKind names the kind of entity ObservedTargetID identifies:
+	// "AssetAdministrationShell", "Submodel", or "SubmodelElement". Empty when
+	// the observed reference is malformed or of an unsupported shape.
+	ObservedKind string
+
+	// ObservedTargetID is the identifier of the entity the observed reference
+	// actually names (the AAS's own id, or the Submodel's own id) -- read from
+	// the reference itself, independent of SubmodelID (which is always where
+	// the BasicEventElement lives, not where it observes). Equal to SubmodelID
+	// today for every registration the router can currently match
+	// (intra-submodel observation); may differ once cross-submodel/AAS-level
+	// matching (#182, #183) is wired up.
+	ObservedTargetID string
+
 	// ObservedSemanticID is the semantic ID of the observed element, if the
 	// BasicEventElement carries one on its "observed" reference. May be nil.
 	ObservedSemanticID *string

@@ -103,7 +103,10 @@ func discoveredFromBEE(submodelID string, bee aastypes.IBasicEventElement) scann
 	}
 
 	if observed := bee.Observed(); observed != nil {
-		d.ObservedIDShortPath = observedPath(observed)
+		target := observedTarget(observed)
+		d.ObservedKind = target.Kind
+		d.ObservedTargetID = target.TargetID
+		d.ObservedIDShortPath = target.Path
 		if semID := referenceID(observed.ReferredSemanticID()); semID != "" {
 			d.ObservedSemanticID = &semID
 		}
