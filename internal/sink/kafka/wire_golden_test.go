@@ -114,16 +114,16 @@ func loadGolden(t *testing.T) []goldenCase {
 	return g.Cases
 }
 
-// TestWireFormatGoldenCoversBothEncoders keeps the guard honest about its own
+// TestWireFormatGoldenCoversAllEncoders keeps the guard honest about its own
 // coverage: a record listing only "json" would pass the test above while
-// leaving the blob encoder — the one whose base64 wrapping the paper is
+// leaving the other encoders — including the base64 wrapping the paper is
 // actually about — entirely unpinned.
-func TestWireFormatGoldenCoversBothEncoders(t *testing.T) {
+func TestWireFormatGoldenCoversAllEncoders(t *testing.T) {
 	seen := map[string]bool{}
 	for _, c := range loadGolden(t) {
 		seen[c.Mode] = true
 	}
-	for _, mode := range []string{"json", "json+blob"} {
+	for _, mode := range []string{"json", "json+string", "json+base64", "json+blob"} {
 		if !seen[mode] {
 			t.Errorf("wire-format record pins no %q case, so that encoder is unguarded", mode)
 		}

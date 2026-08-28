@@ -51,8 +51,10 @@ const (
 type Encoding string
 
 const (
-	EncodingJSON     Encoding = "json"
-	EncodingJSONBlob Encoding = "json+blob"
+	EncodingJSON       Encoding = "json"
+	EncodingJSONString Encoding = "json+string"
+	EncodingJSONBase64 Encoding = "json+base64"
+	EncodingJSONBlob   Encoding = "json+blob"
 )
 
 // Perspective selects what the bridge delivers per matched BasicEventElement
@@ -325,9 +327,9 @@ func (c *Config) validate() error {
 	}
 
 	switch c.Encoding {
-	case EncodingJSON, EncodingJSONBlob:
+	case EncodingJSON, EncodingJSONString, EncodingJSONBase64, EncodingJSONBlob:
 	default:
-		return fmt.Errorf("config: invalid PAYLOAD_ENCODING %q (want json or json+blob)", c.Encoding)
+		return fmt.Errorf("config: invalid PAYLOAD_ENCODING %q (want json, json+string, json+base64 or json+blob)", c.Encoding)
 	}
 
 	switch c.Perspective {
