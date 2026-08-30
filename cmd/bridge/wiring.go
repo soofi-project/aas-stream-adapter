@@ -307,10 +307,26 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		Barrier:        watermark,
 		BarrierTimeout: barrierTimeout,
 	}
+	// Second router for the AAS pipeline, sharing the same Index but with
+	// independent barrierTimedOut / cache / counters: the two pipelines run
+	// concurrently and must not steal each other's barrier timeout flag
+	// (Await→Route pairing is per-pipeline, sequential within each
+	// mirror.Run goroutine). The AAS router never caches SME snapshots, but
+	// we wire eviction for both so the Index callback stays complete.
+	aasRouter := &route.BasicEventElementRouter{
+		Index:          index,
+		Log:            logger,
+		Perspective:    route.Perspective(cfg.Perspective),
+		Barrier:        watermark,
+		BarrierTimeout: barrierTimeout,
+	}
 	// Evict a submodel's SME-expansion snapshot once its last
 	// BasicEventElement registration disappears. Wired before the
 	// maintainer starts mutating the index.
-	index.SetOnSubmodelEmptied(router.EvictSubmodelSnapshot)
+	index.SetOnSubmodelEmptied(func(id string) {
+		router.EvictSubmodelSnapshot(id)
+		aasRouter.EvictSubmodelSnapshot(id)
+	})
 
 	// Maintainer and pipeline share one errgroup: if either fails, gctx is
 	// cancelled and the other drains, so the process exits as a unit and the
@@ -346,7 +362,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	// Both pipelines start strictly after the blocking <-maintainer.Ready()
 	// above, so AAS events never race the initial index build either.
 	g.Go(func() error {
-		return mirror.Run(gctx, aasSource, router, pipelinePublisher, aasStore, spans)
+		return mirror.Run(gctx, aasSource, aasRouter, pipelinePublisher, aasStore, spans)
 	})
 
 	err = g.Wait()

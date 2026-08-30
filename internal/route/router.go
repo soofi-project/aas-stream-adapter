@@ -83,7 +83,9 @@ type BasicEventElementRouter struct {
 	// from a real registration gap. Safe without extra synchronization
 	// because mirror.Run calls Await then Route back-to-back for the same
 	// item on its single pipeline goroutine — no other caller drives this
-	// router's Await/Route.
+	// router's Await/Route. Each pipeline must use its own router instance
+	// (sharing the same Index) so concurrent pipelines do not steal each
+	// other's flag; see cmd/bridge wiring.
 	barrierTimedOut atomic.Bool
 
 	// droppedAfterBarrier counts zero-match SmCreated/SmUpdated events seen

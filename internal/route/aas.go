@@ -39,6 +39,7 @@ func (r *BasicEventElementRouter) routeAasEvent(ctx context.Context, aasEv *even
 // towards the same destination emit two events with distinct `source`,
 // duplicate registrations of the same BEE collapse.
 func (r *BasicEventElementRouter) emitAasChange(ctx context.Context, aasEv *event.AasEvent, aasID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
+	sortRegistrations(regs)
 	type changeKey struct{ topic, broker, beePath string }
 	seen := make(map[changeKey]struct{}, len(regs))
 	out := make([]routedEvent, 0, len(regs))
