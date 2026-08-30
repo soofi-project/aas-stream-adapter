@@ -36,6 +36,11 @@ type Index struct {
 	// byTargetID groups entries' keys by ObservedTargetID, for Lookup's
 	// descendant scan and LookupSubmodel.
 	byTargetID map[string]map[string]struct{}
+	// aasEntries maps an AAS id (ObservedTargetID for AAS-kind registrations)
+	// directly to the registrations observing it. AAS-kind never has a path,
+	// so no Key()/path-hierarchy matching applies, and no collision with
+	// entries/byTargetID's submodel-id keyspace is possible.
+	aasEntries map[string][]scanner.DiscoveredEventElement
 	// byContaining groups the raw discovered elements (routable AND
 	// unroutable kinds) by SubmodelID -- the submodel a registration's BEE
 	// actually lives in. Used by add/remove bookkeeping, HasSubmodel, and the
@@ -52,6 +57,7 @@ func NewIndex() *Index {
 	return &Index{
 		entries:      make(map[string][]scanner.DiscoveredEventElement),
 		byTargetID:   make(map[string]map[string]struct{}),
+		aasEntries:   make(map[string][]scanner.DiscoveredEventElement),
 		byContaining: make(map[string][]scanner.DiscoveredEventElement),
 	}
 }
@@ -117,6 +123,18 @@ func (ix *Index) LookupSubmodel(targetID string) []scanner.DiscoveredEventElemen
 	return out
 }
 
+// LookupAAS returns every registration observing the AssetAdministrationShell
+// identified by aasID (ObservedKind == "AssetAdministrationShell"). The result
+// is a copy; callers may modify it freely.
+func (ix *Index) LookupAAS(aasID string) []scanner.DiscoveredEventElement {
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+
+	var out []scanner.DiscoveredEventElement
+	out = append(out, ix.aasEntries[aasID]...)
+	return out
+}
+
 // HasSubmodel reports whether at least one registration was discovered in
 // submodelID's own document (regardless of what it observes). The router
 // consults it to decide whether a submodel's elements are worth caching for
@@ -158,6 +176,7 @@ func (ix *Index) ReplaceAll(elems []scanner.DiscoveredEventElement) {
 	previous := ix.byContaining
 	ix.entries = make(map[string][]scanner.DiscoveredEventElement)
 	ix.byTargetID = make(map[string]map[string]struct{})
+	ix.aasEntries = make(map[string][]scanner.DiscoveredEventElement)
 	ix.byContaining = make(map[string][]scanner.DiscoveredEventElement)
 	for _, e := range elems {
 		ix.add(e.SubmodelID, e)
@@ -245,47 +264,68 @@ func (ix *Index) Apply(ev event.Event) {
 
 // add records e as discovered from containingSubmodelID (the submodel the
 // BEE itself lives in). It always tracks e for document-level bookkeeping;
-// it only makes e matchable when its ObservedKind is currently routable.
+// it only makes e matchable when its ObservedKind is routable: AAS-kind
+// registrations land in aasEntries (matched via LookupAAS), submodel kinds
+// land in entries/byTargetID, everything else stays bookkeeping-only.
 // Caller must hold mu.
 func (ix *Index) add(containingSubmodelID string, e scanner.DiscoveredEventElement) {
 	ix.byContaining[containingSubmodelID] = append(ix.byContaining[containingSubmodelID], e)
-	if unroutableObservedKind(e.ObservedKind) {
+	switch {
+	case e.ObservedKind == "AssetAdministrationShell":
+		ix.aasEntries[e.ObservedTargetID] = append(ix.aasEntries[e.ObservedTargetID], e)
+	case unroutableObservedKind(e.ObservedKind):
 		return
+	default:
+		key := Key(e.ObservedTargetID, e.ObservedIDShortPath)
+		ix.entries[key] = append(ix.entries[key], e)
+		keys, ok := ix.byTargetID[e.ObservedTargetID]
+		if !ok {
+			keys = make(map[string]struct{})
+			ix.byTargetID[e.ObservedTargetID] = keys
+		}
+		keys[key] = struct{}{}
 	}
-	key := Key(e.ObservedTargetID, e.ObservedIDShortPath)
-	ix.entries[key] = append(ix.entries[key], e)
-	keys, ok := ix.byTargetID[e.ObservedTargetID]
-	if !ok {
-		keys = make(map[string]struct{})
-		ix.byTargetID[e.ObservedTargetID] = keys
-	}
-	keys[key] = struct{}{}
 }
 
 // remove drops every entry contributed by containingSubmodelID -- filtering
 // entries[key] rather than deleting it outright, since another submodel's
 // registration may share the same (ObservedTargetID, ObservedIDShortPath)
-// key. Caller must hold mu.
+// key (same for aasEntries[ObservedTargetID], where several submodels may
+// observe the same AAS). Caller must hold mu.
 func (ix *Index) remove(containingSubmodelID string) {
 	for _, e := range ix.byContaining[containingSubmodelID] {
-		if unroutableObservedKind(e.ObservedKind) {
+		switch {
+		case e.ObservedKind == "AssetAdministrationShell":
+			filtered := ix.aasEntries[e.ObservedTargetID][:0]
+			for _, existing := range ix.aasEntries[e.ObservedTargetID] {
+				if existing.SubmodelID != containingSubmodelID {
+					filtered = append(filtered, existing)
+				}
+			}
+			if len(filtered) == 0 {
+				delete(ix.aasEntries, e.ObservedTargetID)
+			} else {
+				ix.aasEntries[e.ObservedTargetID] = filtered
+			}
+		case unroutableObservedKind(e.ObservedKind):
 			continue
-		}
-		key := Key(e.ObservedTargetID, e.ObservedIDShortPath)
-		filtered := ix.entries[key][:0]
-		for _, existing := range ix.entries[key] {
-			if existing.SubmodelID != containingSubmodelID {
-				filtered = append(filtered, existing)
+		default:
+			key := Key(e.ObservedTargetID, e.ObservedIDShortPath)
+			filtered := ix.entries[key][:0]
+			for _, existing := range ix.entries[key] {
+				if existing.SubmodelID != containingSubmodelID {
+					filtered = append(filtered, existing)
+				}
 			}
-		}
-		if len(filtered) == 0 {
-			delete(ix.entries, key)
-			delete(ix.byTargetID[e.ObservedTargetID], key)
-			if len(ix.byTargetID[e.ObservedTargetID]) == 0 {
-				delete(ix.byTargetID, e.ObservedTargetID)
+			if len(filtered) == 0 {
+				delete(ix.entries, key)
+				delete(ix.byTargetID[e.ObservedTargetID], key)
+				if len(ix.byTargetID[e.ObservedTargetID]) == 0 {
+					delete(ix.byTargetID, e.ObservedTargetID)
+				}
+			} else {
+				ix.entries[key] = filtered
 			}
-		} else {
-			ix.entries[key] = filtered
 		}
 	}
 	delete(ix.byContaining, containingSubmodelID)

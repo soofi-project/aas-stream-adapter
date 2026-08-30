@@ -38,17 +38,23 @@ func sourceReference(reg scanner.DiscoveredEventElement) map[string]any {
 }
 
 // unroutableObservedKind reports whether a registration's resolved
-// ObservedKind is one the router cannot yet route to: "" (malformed or
-// unsupported observed reference, e.g. a leading GlobalReference key) or
-// "AssetAdministrationShell" (AAS-level observation). Both resolve to an
-// empty ObservedIDShortPath (aasref.ExtractObservedTarget/observedTarget,
-// #181) and are therefore indexed under the same key.go entry as a genuine
+// ObservedKind is one the submodel-target routing path cannot route: ""
+// (malformed or unsupported observed reference, e.g. a leading GlobalReference
+// key) or "AssetAdministrationShell" (AAS-level observation). Both resolve to
+// an empty ObservedIDShortPath (aasref.ExtractObservedTarget/observedTarget)
+// and would therefore land under the same index key as a genuine
 // whole-submodel observation (ObservedKind == "Submodel", also empty path) —
-// index.go cannot yet tell them apart (cross-submodel/AAS-level routing is
-// #182/#183). The observable perspective must not paper over that gap: a
-// registration this reports true for does not observe reg.SubmodelID at all,
-// so it must be skipped like matrix cases 8/12, not translated into a
-// well-formed but false SmCreated/SmUpdated/SmDeleted for that submodel.
+// they must never occupy entries/byTargetID. The observable perspective must
+// not paper over that gap: a registration this reports true for does not
+// observe reg.SubmodelID at all, so it must be skipped like matrix cases 8/12,
+// not translated into a well-formed but false SmCreated/SmUpdated/SmDeleted
+// for that submodel.
+//
+// AAS-kind registrations have their own lookup path for change-mode routing
+// (Index.LookupAAS, keyed in a separate map so the AAS-id keyspace cannot
+// collide with submodel ids); the observable perspective has no translation
+// for AAS-level lifecycle events yet, so they keep dropping under
+// PerspectiveObservable until that is designed.
 func unroutableObservedKind(kind string) bool {
 	return kind == "" || kind == "AssetAdministrationShell"
 }

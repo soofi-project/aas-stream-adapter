@@ -394,6 +394,7 @@ func TestIndex_ConcurrentAccess(t *testing.T) {
 			for j := 0; j < 100; j++ {
 				ix.SetSubmodel(smID, []scanner.DiscoveredEventElement{
 					mkElem(smID, "Prop", fmt.Sprintf("t%d", j)),
+					aasElem(smID, "urn:aas:"+smID, "aas-t"),
 				})
 				if j%10 == 9 {
 					ix.SetSubmodel(smID, nil)
@@ -405,6 +406,7 @@ func TestIndex_ConcurrentAccess(t *testing.T) {
 			for j := 0; j < 100; j++ {
 				ix.Lookup(smID, "Prop")
 				ix.LookupSubmodel(smID)
+				ix.LookupAAS("urn:aas:" + smID)
 				ix.Size()
 			}
 		}()
@@ -550,7 +552,8 @@ func TestIndex_UnroutableKind_BookkeptButNeverMatched(t *testing.T) {
 
 	ix := indexWith(unroutable, malformed)
 
-	// Neither is matchable.
+	// Neither is matchable via the submodel-target lookups (the AAS-kind one
+	// is matchable via LookupAAS only -- see the LookupAAS tests).
 	assertTopics(t, ix.LookupSubmodel("urn:sm:B"))
 	assertTopics(t, ix.Lookup("urn:sm:B", ""))
 	assertTopics(t, ix.LookupSubmodel(""))
@@ -595,5 +598,86 @@ func TestSize_CountsRoutableAndUnroutable(t *testing.T) {
 	ix := indexWith(routable, unroutable)
 	if got := ix.Size(); got != 2 {
 		t.Fatalf("Size = %d, want 2 (routable + unroutable)", got)
+	}
+}
+
+// aasElem builds a registration whose BEE lives in containingSubmodelID but
+// observes the AAS identified by aasID -- the AAS-level observation case
+// (ObservedKind "AssetAdministrationShell", always an empty observed path).
+func aasElem(containingSubmodelID, aasID, topic string) scanner.DiscoveredEventElement {
+	e := mkElem(containingSubmodelID, "", topic)
+	e.ObservedTargetID = aasID
+	e.ObservedKind = "AssetAdministrationShell"
+	return e
+}
+
+func TestIndex_LookupAAS_MatchesAasKindRegistration(t *testing.T) {
+	ix := indexWith(aasElem("urn:sm:A", "urn:aas:1", "aas-observer"))
+
+	assertTopics(t, ix.LookupAAS("urn:aas:1"), "aas-observer")
+	// The containing submodel's document was still scanned and bookkept.
+	if !ix.HasSubmodel("urn:sm:A") {
+		t.Errorf("HasSubmodel(urn:sm:A) = false, want true (A's document was scanned)")
+	}
+}
+
+func TestIndex_LookupAAS_NoMatchForWrongID(t *testing.T) {
+	ix := indexWith(aasElem("urn:sm:A", "urn:aas:1", "aas-observer"))
+
+	assertTopics(t, ix.LookupAAS("urn:aas:other"))
+	// The AAS-kind registration must not leak into the submodel-target
+	// lookups under either the AAS id or the containing submodel id.
+	assertTopics(t, ix.LookupSubmodel("urn:aas:1"))
+	assertTopics(t, ix.Lookup("urn:aas:1", ""))
+	assertTopics(t, ix.LookupSubmodel("urn:sm:A"))
+}
+
+// TestIndex_AasKindDoesNotCollideWithSubmodelKind is the load-bearing
+// regression for the separate aasEntries map: an AAS id and a submodel id are
+// opaque strings in the same namespace, so an AAS-kind registration and a
+// whole-submodel registration sharing the same ObservedTargetID string must
+// not collide -- each lookup sees only its own kind.
+func TestIndex_AasKindDoesNotCollideWithSubmodelKind(t *testing.T) {
+	ix := indexWith(
+		aasElem("urn:sm:A", "urn:shared:1", "aas-observer"),
+		crossElem("urn:sm:B", "urn:shared:1", "", "submodel-observer"),
+	)
+
+	assertTopics(t, ix.LookupAAS("urn:shared:1"), "aas-observer")
+	assertTopics(t, ix.LookupSubmodel("urn:shared:1"), "submodel-observer")
+	assertTopics(t, ix.Lookup("urn:shared:1", ""), "submodel-observer")
+}
+
+func TestIndex_RemoveSubmodel_ClearsAasEntries(t *testing.T) {
+	ix := indexWith(
+		aasElem("urn:sm:A", "urn:aas:1", "from-A"),
+		aasElem("urn:sm:C", "urn:aas:1", "from-C"),
+	)
+	assertTopics(t, ix.LookupAAS("urn:aas:1"), "from-A", "from-C")
+
+	// Removing A must not blind-delete C's registration of the same AAS.
+	ix.RemoveSubmodel("urn:sm:A")
+	assertTopics(t, ix.LookupAAS("urn:aas:1"), "from-C")
+
+	ix.RemoveSubmodel("urn:sm:C")
+	assertTopics(t, ix.LookupAAS("urn:aas:1"))
+
+	// A re-scan replaces the AAS-kind entry, not duplicates it; an empty
+	// SetSubmodel removes it.
+	ix.SetSubmodel("urn:sm:A", []scanner.DiscoveredEventElement{
+		aasElem("urn:sm:A", "urn:aas:1", "from-A-v2"),
+	})
+	assertTopics(t, ix.LookupAAS("urn:aas:1"), "from-A-v2")
+	ix.SetSubmodel("urn:sm:A", nil)
+	assertTopics(t, ix.LookupAAS("urn:aas:1"))
+}
+
+func TestIndex_Size_IncludesAasKindRegistrations(t *testing.T) {
+	ix := indexWith(
+		mkElem("urn:sm:1", "Prop_A", "t1"),
+		aasElem("urn:sm:1", "urn:aas:1", "aas-observer"),
+	)
+	if got := ix.Size(); got != 2 {
+		t.Fatalf("Size = %d, want 2 (submodel-kind + AAS-kind)", got)
 	}
 }
