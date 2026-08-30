@@ -19,6 +19,10 @@ import (
 // resolve for a genuine intra-submodel observation -- observable-perspective
 // tests rely on this to distinguish a real whole-submodel registration from an
 // unroutable one (route.unroutableObservedKind, perspective.go).
+// ObservedTargetID defaults to submodelID, i.e. an intra-submodel
+// observation -- the same value the index used to key on before #182, so
+// every existing scenario keeps its original meaning unless a test
+// overrides ObservedTargetID explicitly for a cross-submodel case.
 func mkElem(submodelID, observedPath, topic string) scanner.DiscoveredEventElement {
 	kind := "SubmodelElement"
 	if observedPath == "" {
@@ -26,6 +30,7 @@ func mkElem(submodelID, observedPath, topic string) scanner.DiscoveredEventEleme
 	}
 	return scanner.DiscoveredEventElement{
 		SubmodelID:          submodelID,
+		ObservedTargetID:    submodelID,
 		ObservedIDShortPath: observedPath,
 		ObservedKind:        kind,
 		MessageTopic:        topic,
@@ -477,5 +482,118 @@ func TestOnSubmodelEmptied_ReplaceAll(t *testing.T) {
 	})
 	if len(emptied) != 1 || emptied[0] != "urn:sm:2" {
 		t.Fatalf("emptied = %v, want [urn:sm:2]", emptied)
+	}
+}
+
+// crossElem builds a registration whose BEE lives in containingSubmodelID but
+// observes a different target -- the cross-submodel case #182 makes matchable.
+func crossElem(containingSubmodelID, targetID, observedPath, topic string) scanner.DiscoveredEventElement {
+	e := mkElem(containingSubmodelID, observedPath, topic)
+	e.ObservedTargetID = targetID
+	return e
+}
+
+func TestLookup_CrossSubmodelMatch(t *testing.T) {
+	ix := indexWith(
+		// BEE lives in A, observes B.
+		crossElem("urn:sm:A", "urn:sm:B", "Prop", "cross-observer"),
+	)
+
+	assertTopics(t, ix.Lookup("urn:sm:B", "Prop"), "cross-observer")
+	assertTopics(t, ix.LookupSubmodel("urn:sm:B"), "cross-observer")
+	// The containing submodel A is not itself observed by anything.
+	assertTopics(t, ix.Lookup("urn:sm:A", "Prop"))
+	assertTopics(t, ix.LookupSubmodel("urn:sm:A"))
+	// But A's document was still scanned.
+	if !ix.HasSubmodel("urn:sm:A") {
+		t.Errorf("HasSubmodel(urn:sm:A) = false, want true (A's document was scanned)")
+	}
+}
+
+func TestSetSubmodel_CrossSubmodel_IsolationOnRemoval(t *testing.T) {
+	ix := indexWith(
+		// A and C both contribute a registration targeting B.
+		crossElem("urn:sm:A", "urn:sm:B", "Prop", "from-A"),
+		crossElem("urn:sm:C", "urn:sm:B", "Prop", "from-C"),
+	)
+	assertTopics(t, ix.Lookup("urn:sm:B", "Prop"), "from-A", "from-C")
+
+	// Re-scanning/removing A must not blind-delete C's entry under the same
+	// (ObservedTargetID, ObservedIDShortPath) key.
+	ix.SetSubmodel("urn:sm:A", nil)
+	assertTopics(t, ix.Lookup("urn:sm:B", "Prop"), "from-C")
+
+	ix.RemoveSubmodel("urn:sm:C")
+	assertTopics(t, ix.Lookup("urn:sm:B", "Prop"))
+}
+
+func TestSetSubmodel_CrossSubmodel_IdempotentRescan(t *testing.T) {
+	ix := indexWith(
+		crossElem("urn:sm:A", "urn:sm:B", "Prop", "from-A-v1"),
+		crossElem("urn:sm:C", "urn:sm:B", "Prop", "from-C"),
+	)
+
+	// A's document is re-scanned: its B-targeted entry is replaced, not
+	// duplicated; C's entry is untouched.
+	ix.SetSubmodel("urn:sm:A", []scanner.DiscoveredEventElement{
+		crossElem("urn:sm:A", "urn:sm:B", "Prop", "from-A-v2"),
+	})
+	assertTopics(t, ix.Lookup("urn:sm:B", "Prop"), "from-A-v2", "from-C")
+}
+
+func TestIndex_UnroutableKind_BookkeptButNeverMatched(t *testing.T) {
+	unroutable := crossElem("urn:sm:A", "urn:sm:B", "", "unroutable-observer")
+	unroutable.ObservedKind = "AssetAdministrationShell"
+	malformed := mkElem("urn:sm:A", "", "malformed-observer")
+	malformed.ObservedKind = ""
+	malformed.ObservedTargetID = ""
+
+	ix := indexWith(unroutable, malformed)
+
+	// Neither is matchable.
+	assertTopics(t, ix.LookupSubmodel("urn:sm:B"))
+	assertTopics(t, ix.Lookup("urn:sm:B", ""))
+	assertTopics(t, ix.LookupSubmodel(""))
+
+	// But A's document was scanned (bookkeeping unaffected).
+	if !ix.HasSubmodel("urn:sm:A") {
+		t.Errorf("HasSubmodel(urn:sm:A) = false, want true")
+	}
+	if got := ix.Size(); got != 2 {
+		t.Fatalf("Size = %d, want 2 (both discovered, neither matchable)", got)
+	}
+
+	// Removing A clears bookkeeping without any entries cleanup needed.
+	ix.RemoveSubmodel("urn:sm:A")
+	if ix.HasSubmodel("urn:sm:A") {
+		t.Errorf("HasSubmodel(urn:sm:A) after removal = true, want false")
+	}
+	if got := ix.Size(); got != 0 {
+		t.Fatalf("Size after removal = %d, want 0", got)
+	}
+}
+
+func TestLookup_SegmentBoundarySurvivesCrossSubmodelTargeting(t *testing.T) {
+	ix := indexWith(
+		// BEE in A observes B's "SMC_10.P" -- must not match a "SMC_1" query,
+		// and must be reachable via byTargetID (keyed on B, not A).
+		crossElem("urn:sm:A", "urn:sm:B", "SMC_10.P", "smc10-observer"),
+	)
+
+	assertTopics(t, ix.Lookup("urn:sm:B", "SMC_1"))
+	assertTopics(t, ix.Lookup("urn:sm:B", "SMC_10"), "smc10-observer")
+	// Querying the containing submodel A (not the real target) must not
+	// accidentally match via a byTargetID keyed on SubmodelID.
+	assertTopics(t, ix.Lookup("urn:sm:A", "SMC_10"))
+}
+
+func TestSize_CountsRoutableAndUnroutable(t *testing.T) {
+	routable := mkElem("urn:sm:1", "Prop_A", "t1")
+	unroutable := crossElem("urn:sm:1", "urn:aas:1", "", "unroutable")
+	unroutable.ObservedKind = "AssetAdministrationShell"
+
+	ix := indexWith(routable, unroutable)
+	if got := ix.Size(); got != 2 {
+		t.Fatalf("Size = %d, want 2 (routable + unroutable)", got)
 	}
 }

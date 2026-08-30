@@ -51,9 +51,11 @@ func routeDests(t *testing.T, r *BasicEventElementRouter, ev event.Event) []mirr
 
 func TestRouteMatchCarriesTopicAndBrokerRef(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(scanner.DiscoveredEventElement{
-		SubmodelID:    "urn:sm:1",
-		MessageTopic:  "bee/topic",
-		MessageBroker: "urn:broker:1",
+		SubmodelID:       "urn:sm:1",
+		ObservedTargetID: "urn:sm:1",
+		ObservedKind:     "Submodel",
+		MessageTopic:     "bee/topic",
+		MessageBroker:    "urn:broker:1",
 	})}
 
 	ev := smEvent("urn:sm:1")
@@ -198,8 +200,10 @@ func TestRouteWarnsOncePerUnmappedBrokerAndPublishesToDefault(t *testing.T) {
 	warns := 0
 	r := &BasicEventElementRouter{
 		Index: indexWith(scanner.DiscoveredEventElement{
-			SubmodelID:    "urn:sm:1",
-			MessageBroker: "urn:broker:unmapped",
+			SubmodelID:       "urn:sm:1",
+			ObservedTargetID: "urn:sm:1",
+			ObservedKind:     "Submodel",
+			MessageBroker:    "urn:broker:unmapped",
 		}),
 		Log: slog.New(countingHandler{Handler: slog.Default().Handler(), warns: &warns}),
 	}

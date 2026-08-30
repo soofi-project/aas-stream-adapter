@@ -8,11 +8,14 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
 
-// Key builds the index key for a registration: submodelID + "/" +
-// observedIDShortPath. This matches the composite-reference format used for
-// observable references on the wire (see event.submodelElementRef).
-func Key(submodelID, observedPath string) string {
-	return submodelID + "/" + observedPath
+// Key builds the match index's composite key: the identity of the entity
+// actually being observed (targetID = ObservedTargetID), plus the idShort
+// path within it. Two BEEs in different containing submodels that observe
+// the same target land under the same key. This matches the
+// composite-reference format used for observable references on the wire
+// (see event.submodelElementRef).
+func Key(targetID, observedPath string) string {
+	return targetID + "/" + observedPath
 }
 
 // Index maps observed element paths to the BasicEventElement registrations
@@ -26,12 +29,19 @@ func Key(submodelID, observedPath string) string {
 // concurrent use.
 type Index struct {
 	mu sync.RWMutex
-	// entries maps Key(submodelID, observedPath) to the registrations
-	// observing exactly that path.
+	// entries is the match structure: keyed by Key(e.ObservedTargetID,
+	// e.ObservedIDShortPath). Only routable-kind registrations (ObservedKind
+	// Submodel/SubmodelElement) are present -- see unroutableObservedKind.
 	entries map[string][]scanner.DiscoveredEventElement
-	// bySubmodel tracks which keys belong to which submodel, so a changed or
-	// deleted submodel can drop all of its entries without a full sweep.
-	bySubmodel map[string]map[string]struct{}
+	// byTargetID groups entries' keys by ObservedTargetID, for Lookup's
+	// descendant scan and LookupSubmodel.
+	byTargetID map[string]map[string]struct{}
+	// byContaining groups the raw discovered elements (routable AND
+	// unroutable kinds) by SubmodelID -- the submodel a registration's BEE
+	// actually lives in. Used by add/remove bookkeeping, HasSubmodel, and the
+	// emptied-callback; this is "did I scan this document", unrelated to
+	// matching.
+	byContaining map[string][]scanner.DiscoveredEventElement
 	// onSubmodelEmptied, when set, is called (outside the lock) for every
 	// submodel whose last registration disappeared. See SetOnSubmodelEmptied.
 	onSubmodelEmptied func(submodelID string)
@@ -40,13 +50,16 @@ type Index struct {
 // NewIndex returns an empty Index.
 func NewIndex() *Index {
 	return &Index{
-		entries:    make(map[string][]scanner.DiscoveredEventElement),
-		bySubmodel: make(map[string]map[string]struct{}),
+		entries:      make(map[string][]scanner.DiscoveredEventElement),
+		byTargetID:   make(map[string]map[string]struct{}),
+		byContaining: make(map[string][]scanner.DiscoveredEventElement),
 	}
 }
 
 // Lookup returns the registrations subscribed to a change at observedPath
-// within submodelID, matching in both directions along the path hierarchy:
+// within the entity identified by targetID (its ObservedTargetID -- not
+// necessarily the submodel the observing BEE itself lives in), matching in
+// both directions along the path hierarchy:
 //
 //   - exact and ancestor observers — a BasicEventElement observing "SMC_1"
 //     matches a change at "SMC_1.Property_1", and one with an empty observed
@@ -61,21 +74,21 @@ func NewIndex() *Index {
 //     submodel (consistent with LookupSubmodel).
 //
 // The result is a copy; callers may modify it freely.
-func (ix *Index) Lookup(submodelID, observedPath string) []scanner.DiscoveredEventElement {
+func (ix *Index) Lookup(targetID, observedPath string) []scanner.DiscoveredEventElement {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
 
 	var out []scanner.DiscoveredEventElement
 	for _, path := range ancestorPaths(observedPath) {
-		out = append(out, ix.entries[Key(submodelID, path)]...)
+		out = append(out, ix.entries[Key(targetID, path)]...)
 	}
 	// Descendant scan: include registrations strictly below observedPath.
 	// Ancestry is tested segment-aware via ancestorPaths (a naive string
 	// prefix would wrongly match "SMC_1" against "SMC_10.P"); the exact match
-	// is already covered by the loop above. Registration counts per submodel
+	// is already covered by the loop above. Registration counts per target
 	// are small, so O(keys × depth) under RLock is fine.
-	prefix := submodelID + "/"
-	for key := range ix.bySubmodel[submodelID] {
+	prefix := targetID + "/"
+	for key := range ix.byTargetID[targetID] {
 		regPath := strings.TrimPrefix(key, prefix)
 		if regPath == observedPath {
 			continue
@@ -90,28 +103,29 @@ func (ix *Index) Lookup(submodelID, observedPath string) []scanner.DiscoveredEve
 	return out
 }
 
-// LookupSubmodel returns every registration within submodelID, for changes
+// LookupSubmodel returns every registration observing targetID, for changes
 // reported at submodel granularity (the only granularity the sources emit
 // today). The result is a copy.
-func (ix *Index) LookupSubmodel(submodelID string) []scanner.DiscoveredEventElement {
+func (ix *Index) LookupSubmodel(targetID string) []scanner.DiscoveredEventElement {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
 
 	var out []scanner.DiscoveredEventElement
-	for key := range ix.bySubmodel[submodelID] {
+	for key := range ix.byTargetID[targetID] {
 		out = append(out, ix.entries[key]...)
 	}
 	return out
 }
 
-// HasSubmodel reports whether at least one registration exists for
-// submodelID. The router consults it to decide whether a submodel's elements
-// are worth caching for SME expansion.
+// HasSubmodel reports whether at least one registration was discovered in
+// submodelID's own document (regardless of what it observes). The router
+// consults it to decide whether a submodel's elements are worth caching for
+// SME expansion.
 func (ix *Index) HasSubmodel(submodelID string) bool {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
 
-	_, ok := ix.bySubmodel[submodelID]
+	_, ok := ix.byContaining[submodelID]
 	return ok
 }
 
@@ -124,13 +138,14 @@ func (ix *Index) SetOnSubmodelEmptied(fn func(submodelID string)) {
 	ix.onSubmodelEmptied = fn
 }
 
-// Size returns the total number of registrations, for logging and tests.
+// Size returns the total number of discovered registrations (routable and
+// unroutable), for logging and tests.
 func (ix *Index) Size() int {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
 
 	n := 0
-	for _, elems := range ix.entries {
+	for _, elems := range ix.byContaining {
 		n += len(elems)
 	}
 	return n
@@ -140,15 +155,16 @@ func (ix *Index) Size() int {
 // typically the result of a startup scan.
 func (ix *Index) ReplaceAll(elems []scanner.DiscoveredEventElement) {
 	ix.mu.Lock()
-	previous := ix.bySubmodel
+	previous := ix.byContaining
 	ix.entries = make(map[string][]scanner.DiscoveredEventElement)
-	ix.bySubmodel = make(map[string]map[string]struct{})
+	ix.byTargetID = make(map[string]map[string]struct{})
+	ix.byContaining = make(map[string][]scanner.DiscoveredEventElement)
 	for _, e := range elems {
 		ix.add(e.SubmodelID, e)
 	}
 	var emptied []string
 	for submodelID := range previous {
-		if _, ok := ix.bySubmodel[submodelID]; !ok {
+		if _, ok := ix.byContaining[submodelID]; !ok {
 			emptied = append(emptied, submodelID)
 		}
 	}
@@ -163,12 +179,12 @@ func (ix *Index) ReplaceAll(elems []scanner.DiscoveredEventElement) {
 // registration of the submodel (it no longer contains BasicEventElements).
 func (ix *Index) SetSubmodel(submodelID string, elems []scanner.DiscoveredEventElement) {
 	ix.mu.Lock()
-	_, had := ix.bySubmodel[submodelID]
+	_, had := ix.byContaining[submodelID]
 	ix.remove(submodelID)
 	for _, e := range elems {
 		ix.add(submodelID, e)
 	}
-	_, has := ix.bySubmodel[submodelID]
+	_, has := ix.byContaining[submodelID]
 	ix.mu.Unlock()
 
 	if had && !has {
@@ -179,7 +195,7 @@ func (ix *Index) SetSubmodel(submodelID string, elems []scanner.DiscoveredEventE
 // RemoveSubmodel drops every registration belonging to submodelID.
 func (ix *Index) RemoveSubmodel(submodelID string) {
 	ix.mu.Lock()
-	_, had := ix.bySubmodel[submodelID]
+	_, had := ix.byContaining[submodelID]
 	ix.remove(submodelID)
 	ix.mu.Unlock()
 
@@ -227,24 +243,52 @@ func (ix *Index) Apply(ev event.Event) {
 	}
 }
 
-// add inserts one registration under submodelID. Caller must hold mu.
-func (ix *Index) add(submodelID string, e scanner.DiscoveredEventElement) {
-	key := Key(submodelID, e.ObservedIDShortPath)
+// add records e as discovered from containingSubmodelID (the submodel the
+// BEE itself lives in). It always tracks e for document-level bookkeeping;
+// it only makes e matchable when its ObservedKind is currently routable.
+// Caller must hold mu.
+func (ix *Index) add(containingSubmodelID string, e scanner.DiscoveredEventElement) {
+	ix.byContaining[containingSubmodelID] = append(ix.byContaining[containingSubmodelID], e)
+	if unroutableObservedKind(e.ObservedKind) {
+		return
+	}
+	key := Key(e.ObservedTargetID, e.ObservedIDShortPath)
 	ix.entries[key] = append(ix.entries[key], e)
-	keys, ok := ix.bySubmodel[submodelID]
+	keys, ok := ix.byTargetID[e.ObservedTargetID]
 	if !ok {
 		keys = make(map[string]struct{})
-		ix.bySubmodel[submodelID] = keys
+		ix.byTargetID[e.ObservedTargetID] = keys
 	}
 	keys[key] = struct{}{}
 }
 
-// remove drops all registrations of submodelID. Caller must hold mu.
-func (ix *Index) remove(submodelID string) {
-	for key := range ix.bySubmodel[submodelID] {
-		delete(ix.entries, key)
+// remove drops every entry contributed by containingSubmodelID -- filtering
+// entries[key] rather than deleting it outright, since another submodel's
+// registration may share the same (ObservedTargetID, ObservedIDShortPath)
+// key. Caller must hold mu.
+func (ix *Index) remove(containingSubmodelID string) {
+	for _, e := range ix.byContaining[containingSubmodelID] {
+		if unroutableObservedKind(e.ObservedKind) {
+			continue
+		}
+		key := Key(e.ObservedTargetID, e.ObservedIDShortPath)
+		filtered := ix.entries[key][:0]
+		for _, existing := range ix.entries[key] {
+			if existing.SubmodelID != containingSubmodelID {
+				filtered = append(filtered, existing)
+			}
+		}
+		if len(filtered) == 0 {
+			delete(ix.entries, key)
+			delete(ix.byTargetID[e.ObservedTargetID], key)
+			if len(ix.byTargetID[e.ObservedTargetID]) == 0 {
+				delete(ix.byTargetID, e.ObservedTargetID)
+			}
+		} else {
+			ix.entries[key] = filtered
+		}
 	}
-	delete(ix.bySubmodel, submodelID)
+	delete(ix.byContaining, containingSubmodelID)
 }
 
 // ancestorPaths returns observedPath and all of its ancestors up to and

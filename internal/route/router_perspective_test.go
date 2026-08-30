@@ -16,7 +16,8 @@ import (
 // so change-mode routing can attach a `source` reference. ObservedKind is
 // derived from observedPath ("Submodel" when empty, "SubmodelElement"
 // otherwise), matching what aasref.ExtractObservedTarget/observedTarget (#181)
-// resolve for a genuine intra-submodel observation.
+// resolve for a genuine intra-submodel observation. ObservedTargetID defaults
+// to submodelID (intra-submodel observation); see mkElem (index_test.go).
 func beeElem(submodelID, observedPath, beePath, topic string) scanner.DiscoveredEventElement {
 	kind := "SubmodelElement"
 	if observedPath == "" {
@@ -24,6 +25,7 @@ func beeElem(submodelID, observedPath, beePath, topic string) scanner.Discovered
 	}
 	return scanner.DiscoveredEventElement{
 		SubmodelID:              submodelID,
+		ObservedTargetID:        submodelID,
 		ObservedIDShortPath:     observedPath,
 		ObservedKind:            kind,
 		EventElementIDShortPath: beePath,
@@ -402,4 +404,55 @@ func TestRoute_ObservableMode_WholeSubmodelObservation_StillEmits(t *testing.T) 
 	if got.Type != event.SmDeleted {
 		t.Errorf("Type = %v, want SmDeleted", got.Type)
 	}
+}
+
+// crossSubmodelBeeElem builds a registration whose BasicEventElement lives in
+// containingSubmodelID but whose observed reference names a different
+// submodel (targetID) -- the cross-submodel case #182 makes matchable
+// end-to-end. Mirrors beeElem/crossElem (index_test.go) with an explicit
+// target.
+func crossSubmodelBeeElem(containingSubmodelID, targetID, observedPath, beePath, topic string) scanner.DiscoveredEventElement {
+	e := beeElem(containingSubmodelID, observedPath, beePath, topic)
+	e.ObservedTargetID = targetID
+	return e
+}
+
+// TestRoute_CrossSubmodel_EndToEnd proves the actual routing bug #182 fixes:
+// a BasicEventElement whose BEE lives in submodel A but whose `observed`
+// Reference names submodel B must fire when B changes, in both perspectives
+// -- through the full Route/routeToDestinations/Index.Lookup path, not just
+// at the Index unit level (see index_test.go's TestLookup_CrossSubmodelMatch
+// for the Index-only equivalent).
+func TestRoute_CrossSubmodel_EndToEnd(t *testing.T) {
+	reg := crossSubmodelBeeElem("urn:sm:A", "urn:sm:B", "", "Events.Evt", "cross/topic")
+
+	t.Run("PerspectiveChange", func(t *testing.T) {
+		r := &BasicEventElementRouter{Index: indexWith(reg)}
+		out := routeDests(t, r, smEvent("urn:sm:B"))
+		if len(out) != 1 {
+			t.Fatalf("Route = %v, want 1 routed event", out)
+		}
+		got := out[0].Event.(*event.SubmodelEvent).SourceReference
+		want := event.ModelReference("Submodel", "urn:sm:A", "BasicEventElement", "Events.Evt")
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("SourceReference = %v, want %v (the containing submodel A, not the observed target B)", got, want)
+		}
+		// A itself must not be treated as the observed target.
+		if out := routeDests(t, r, smEvent("urn:sm:A")); len(out) != 0 {
+			t.Errorf("Route(urn:sm:A) = %v, want 0 events (A only contains the BEE, it is not observed)", out)
+		}
+	})
+
+	t.Run("PerspectiveObservable", func(t *testing.T) {
+		r := &BasicEventElementRouter{Index: indexWith(reg), Perspective: PerspectiveObservable}
+		out := routeDests(t, r, &event.SubmodelEvent{
+			Type: event.SmUpdated, SubmodelID: "urn:sm:B", Timestamp: time.Now(),
+		})
+		if len(out) != 1 {
+			t.Fatalf("Route = %v, want 1 event", out)
+		}
+		if got := out[0].Event.(*event.SubmodelEvent); got.Type != event.SmUpdated {
+			t.Errorf("Type = %v, want SmUpdated", got.Type)
+		}
+	})
 }
