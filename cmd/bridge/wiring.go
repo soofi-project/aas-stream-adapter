@@ -15,11 +15,13 @@ import (
 
 	checkpointfile "github.com/soofi-project/aas-stream-adapter/internal/checkpoint/file"
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
+	"github.com/soofi-project/aas-stream-adapter/internal/measure"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/route"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 	mongocdc "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 	mongoscanner "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/scanner"
+	pgAAS "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/aas"
 	pgcdc "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 	pgscanner "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/scanner"
 	pgSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
@@ -73,6 +75,37 @@ func commitIDComparator(sourceType config.SourceType) (func(a, b string) int, er
 	}
 }
 
+// buildAasSource builds the bridge's second, concurrent pipeline source: the
+// AAS-level change stream that serves AAS-kind registrations (ObservedKind
+// AssetAdministrationShell). The MongoDB path goes through the shared wiring
+// with Entity forced to aas; PostgreSQL gets its own "_bridge"-suffixed
+// slot/publication so a separately-deployed cmd/adapter instance watching the
+// same tables does not collide on the default replication slot — the same
+// asymmetry as the submodel pipeline source in run().
+func buildAasSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger, spans measure.Recorder) (mirror.SourceAdapter, error) {
+	switch cfg.Type {
+	case config.SourcePostgreSQL:
+		source, err := pgAAS.New(ctx, pgAAS.Config{
+			URI:             cfg.URI,
+			SlotName:        pgAAS.DefaultSlotName + "_bridge",
+			PublicationName: pgAAS.DefaultPublicationName + "_bridge",
+			Logger:          logger,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("build aas source: %w", err)
+		}
+		return source, nil
+	default:
+		aasCfg := cfg
+		aasCfg.Entity = config.EntityAAS
+		source, err := wiring.NewSource(ctx, aasCfg, logger, spans)
+		if err != nil {
+			return nil, fmt.Errorf("build aas source: %w", err)
+		}
+		return source, nil
+	}
+}
+
 // validateBridgeConfig checks the constraints the bridge adds on top of the
 // shared configuration: only the constellation the BasicEventElement routing
 // tier supports so far is accepted, everything else fails fast at startup.
@@ -100,10 +133,11 @@ func validateBridgeConfig(cfg *config.Config) error {
 
 // run is the composition root of the bridge: it builds the route index
 // maintainer (scanner + dedicated submodel change stream + file checkpoint)
-// and the routing pipeline (submodel source + BasicEventElementRouter +
-// publisher + broker checkpoint store), starts the maintainer, waits until the
-// index is built, then drives the pipeline until ctx is cancelled or either
-// component fails.
+// and the routing pipelines — a submodel source and a second, concurrent AAS
+// source (for AAS-level observations, ObservedKind AssetAdministrationShell),
+// both sharing the BasicEventElementRouter, the publisher, and the broker
+// checkpoint stores — starts the maintainer, waits until the index is built,
+// then drives the pipelines until ctx is cancelled or any component fails.
 //
 // It returns the first construction or runtime error so main can exit non-zero
 // and let the orchestrator restart the process: the pipeline resumes from its
@@ -144,6 +178,19 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		return fmt.Errorf("build source: %w", err)
 	}
 	if c, ok := source.(io.Closer); ok {
+		defer c.Close()
+	}
+
+	// AAS pipeline source: a second, concurrent change stream for AAS-level
+	// observations (ObservedKind AssetAdministrationShell), routed through the
+	// same router/index as the submodel pipeline. SOURCE_ENTITY stays
+	// submodel-only — this source is additive, not a repurposing of that
+	// config.
+	aasSource, err := buildAasSource(ctx, cfg.Source, logger, spans)
+	if err != nil {
+		return err
+	}
+	if c, ok := aasSource.(io.Closer); ok {
 		defer c.Close()
 	}
 
@@ -230,7 +277,17 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	}
 	defer store.Close()
 
+	// The AAS pipeline keeps its own durable position; the store key is the
+	// source name ("...-aas-repo"), already distinct from the submodel
+	// pipeline's "...-submodel-repo".
+	aasStore, err := wiring.NewCheckpointStore(ctx, cfg.Checkpoint, cfg.Sink, aasSource.Name(), logger)
+	if err != nil {
+		return fmt.Errorf("build aas checkpoint store: %w", err)
+	}
+	defer aasStore.Close()
+
 	wiring.Provision(ctx, store, publisher, logger)
+	wiring.Provision(ctx, aasStore, publisher, logger)
 
 	logger.Info("bridge starting",
 		"source", source.Name(),
@@ -285,6 +342,11 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 
 	g.Go(func() error {
 		return mirror.Run(gctx, source, router, pipelinePublisher, store, spans)
+	})
+	// Both pipelines start strictly after the blocking <-maintainer.Ready()
+	// above, so AAS events never race the initial index build either.
+	g.Go(func() error {
+		return mirror.Run(gctx, aasSource, router, pipelinePublisher, aasStore, spans)
 	})
 
 	err = g.Wait()

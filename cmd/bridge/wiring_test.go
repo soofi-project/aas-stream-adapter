@@ -138,3 +138,35 @@ func TestRunReturnsBuildSourceErrorPostgres(t *testing.T) {
 		t.Fatalf("expected build source error, got %v", err)
 	}
 }
+
+// The AAS pipeline source construction surfaces its own error context. Tested
+// through buildAasSource rather than run(): run() constructs the submodel
+// pipeline source first with the same connection parameters, so without a
+// live MongoDB the submodel source always fails ("build source") before the
+// AAS source is reached. A URI without a database fails in the constructor
+// before any network I/O. (A live-DB dual-source test of run() is a known gap
+// here, matching how pipeline_integration_test.go exercises mirror.Run
+// directly rather than run's full errgroup.)
+func TestBuildAasSourceError(t *testing.T) {
+	cfg := bridgeConfig()
+	cfg.Source.URI = "mongodb://localhost:27017" // no database in path
+	_, err := buildAasSource(context.Background(), cfg.Source, slog.Default(), nil)
+	if err == nil || !strings.Contains(err.Error(), "build aas source") {
+		t.Fatalf("expected build aas source error, got %v", err)
+	}
+}
+
+// The Postgres branch must reach pgAAS.New — the "_bridge"-suffixed
+// slot/publication path added so the bridge's AAS source does not collide
+// with a separately-running cmd/adapter — rather than falling through to
+// wiring.NewSource. An unreachable host fails fast inside pgAAS.New's
+// replication connection setup, without a live database, proving this path is
+// exercised for SOURCE_TYPE=postgresql.
+func TestBuildAasSourceErrorPostgres(t *testing.T) {
+	cfg := postgresBridgeConfig()
+	cfg.Source.URI = "postgres://localhost:1/nonexistent" // unreachable port, fails fast
+	_, err := buildAasSource(context.Background(), cfg.Source, slog.Default(), nil)
+	if err == nil || !strings.Contains(err.Error(), "build aas source") {
+		t.Fatalf("expected build aas source error, got %v", err)
+	}
+}
