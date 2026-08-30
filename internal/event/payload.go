@@ -52,6 +52,7 @@ func aasPayload(e *AasEvent, sem ChangeTypeSemantics) (IDTAEventPayload, error) 
 	}
 
 	return IDTAEventPayload{
+		Source:              e.SourceReference,
 		SourceSemanticID:    semID,
 		ObservableReference: aasObservableRef(e),
 		Timestamp:           e.OccurredAt(),

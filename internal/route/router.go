@@ -30,9 +30,11 @@ const defaultBarrierTimeout = 5 * time.Second
 // subscribes to it, and each match is addressed at the destination the
 // subscribing element declares (messageTopic / messageBroker).
 //
-// Only Submodel events are routable — BasicEventElement subscriptions refer to
-// submodels (or elements within them), so AAS and ConceptDescription events
-// are always dropped.
+// Routable events are Submodel events (matched via Index.Lookup /
+// LookupSubmodel) and AAS events (matched via Index.LookupAAS, change
+// perspective only — the observable perspective has no AAS-level lifecycle
+// translation yet and drops them). ConceptDescription events are always
+// dropped: BasicEventElement subscriptions never refer to them.
 //
 // Matching uses the event's element path when available
 // (element-granular): an SME-level event carrying ElementIDShortPath is matched via
@@ -126,12 +128,21 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 
 	// Consume the outcome of the Await call mirror.Run made immediately
 	// before this Route call (see EventBarrier), unconditionally, so it never
-	// leaks into some later, unrelated Route call.
+	// leaks into some later, unrelated Route call. The value is only threaded
+	// into the submodel path; Await is a no-op for AAS events, so it is
+	// drained here and discarded for them.
 	barrierTimedOut := r.barrierTimedOut.Swap(false)
+
+	if aasEv, ok := ev.(*event.AasEvent); ok {
+		if aasEv == nil {
+			return nil, nil
+		}
+		return finishRouted(r.routeAasEvent(ctx, aasEv, log)), nil
+	}
 
 	sme, ok := ev.(*event.SubmodelEvent)
 	if !ok || sme == nil {
-		log.DebugContext(ctx, "route: dropping non-submodel event",
+		log.DebugContext(ctx, "route: dropping non-routable event",
 			"event_type", fmt.Sprintf("%T", ev))
 		return nil, nil
 	}
@@ -176,12 +187,14 @@ func submodelIDOf(sme *event.SubmodelEvent) string {
 
 // Await implements mirror.EventBarrier: it blocks SmCreated/SmUpdated events
 // on Barrier having applied the same commit, closing the Maintainer/Pipeline
-// race (issue #178). Every other event type (including SME-level events, and
-// SmDeleted — the mirror-image race is out of scope, see the finding doc) is
-// a no-op: mirror.Run is strictly single-threaded and in-order, so once a
-// submodel's create/update commit has cleared the barrier, every later
+// race (issue #178). Every other event type — SME-level events, SmDeleted,
+// and *event.AasEvent (the mirror-image race is out of scope, see the finding
+// doc) — is a no-op: mirror.Run is strictly single-threaded and in-order, so
+// once a submodel's create/update commit has cleared the barrier, every later
 // SME-level event on that submodel is guaranteed to see the already-applied
-// registrations.
+// registrations. For AAS events the accepted race (a new AAS-observing
+// registration landing concurrently with an AAS event streaming by) is out of
+// scope — the same class of tradeoff already accepted for SmDeleted.
 //
 // A nil Barrier is also a no-op — the router behaves exactly as it did
 // before this field existed.
