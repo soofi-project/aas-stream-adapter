@@ -60,16 +60,27 @@ type BasicEventElementRouter struct {
 	Perspective Perspective
 
 	// Barrier, when set, gates SmCreated/SmUpdated events on the route index
-	// Maintainer's watermark having applied the same commit (issue #178):
-	// Await blocks until the Maintainer's Applied watermark has passed the
-	// commit, so Route never races the Maintainer's own Index.Apply for a
-	// commit that could still be in flight. nil preserves today's behavior
-	// (no barrier, Await is a no-op).
+	// Maintainer's watermark having applied the same commit, closing the
+	// create/update direction of the Maintainer/Pipeline race: Await blocks
+	// until the Maintainer's Applied watermark has passed the commit, so
+	// Route never races the Maintainer's own Index.Apply for a commit that
+	// could still be in flight. nil preserves today's behavior (no barrier,
+	// Await is a no-op).
 	Barrier *Watermark
 	// BarrierTimeout bounds how long Await blocks on Barrier before
 	// proceeding anyway (logged as a barrier_timeout warning). Zero uses
 	// defaultBarrierTimeout.
 	BarrierTimeout time.Duration
+
+	// Routed, when set, is advanced (via ConfirmRouted) with the CommitID of
+	// every stream item once the pipeline has finished processing it. The
+	// route index Maintainer awaits it before removing a deleted submodel's
+	// registrations, closing the mirror-image (delete) direction of the
+	// Maintainer/Pipeline race: without this, a delete can be silently and
+	// permanently dropped if the Maintainer's cleanup runs before the
+	// Pipeline routes the same delete. nil preserves today's behavior (no
+	// downstream waiter, ConfirmRouted is a no-op).
+	Routed *Watermark
 
 	// warnedBrokers gates the unmapped-messageBroker warning to once per
 	// distinct reference, so a hot submodel does not flood the log.
@@ -175,10 +186,11 @@ func submodelIDOf(sme *event.SubmodelEvent) string {
 }
 
 // Await implements mirror.EventBarrier: it blocks SmCreated/SmUpdated events
-// on Barrier having applied the same commit, closing the Maintainer/Pipeline
-// race (issue #178). Every other event type (including SME-level events, and
-// SmDeleted — the mirror-image race is out of scope, see the finding doc) is
-// a no-op: mirror.Run is strictly single-threaded and in-order, so once a
+// on Barrier having applied the same commit, closing the create/update
+// direction of the Maintainer/Pipeline race. Every other event type
+// (including SME-level events, and SmDeleted — that direction is closed on
+// the Maintainer side instead, see MaintainerConfig.PipelineRouted) is a
+// no-op: mirror.Run is strictly single-threaded and in-order, so once a
 // submodel's create/update commit has cleared the barrier, every later
 // SME-level event on that submodel is guaranteed to see the already-applied
 // registrations.
@@ -218,6 +230,16 @@ func (r *BasicEventElementRouter) Await(ctx context.Context, ev event.Event, com
 	}
 	// ctx cancellation: propagate so mirror.Run treats it as shutdown.
 	return err
+}
+
+// ConfirmRouted implements mirror.RoutedConfirmer: it forwards commitID to
+// Routed so the route index Maintainer's deferred delete removal (which
+// awaits the same Watermark) is released once this pipeline has finished
+// processing the commit. A nil Routed is a no-op.
+func (r *BasicEventElementRouter) ConfirmRouted(commitID string) {
+	if r.Routed != nil {
+		r.Routed.Advance(commitID)
+	}
 }
 
 // DroppedAfterBarrierCount returns the number of zero-match SmCreated/
@@ -627,5 +649,11 @@ func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *even
 var _ mirror.Router = (*BasicEventElementRouter)(nil)
 
 // Compile-time assertion that BasicEventElementRouter also satisfies
-// mirror.EventBarrier (issue #178).
+// mirror.EventBarrier, closing the create/update direction of the
+// Maintainer/Pipeline race.
 var _ mirror.EventBarrier = (*BasicEventElementRouter)(nil)
+
+// Compile-time assertion that BasicEventElementRouter also satisfies
+// mirror.RoutedConfirmer, closing the delete direction of the
+// Maintainer/Pipeline race.
+var _ mirror.RoutedConfirmer = (*BasicEventElementRouter)(nil)

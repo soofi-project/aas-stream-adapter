@@ -14,8 +14,8 @@ import (
 
 // fakeScanner returns canned scan results. It also implements
 // scanner.CommitIDCapturer via seedCommitID, so tests can exercise
-// Maintainer.Run's watermark-seeding path (issue #178) — see plainScanner
-// for the control case of a scanner that does NOT implement it.
+// Maintainer.Run's watermark-seeding path — see plainScanner for the
+// control case of a scanner that does NOT implement it.
 type fakeScanner struct {
 	elems        []scanner.DiscoveredEventElement
 	token        scanner.ResumeToken
@@ -418,12 +418,12 @@ func TestRun_ReturnsErrorWhenStreamEnds(t *testing.T) {
 	}
 }
 
-// TestRun_SeedsAppliedWatermarkFromScan pins the cold-start fix (issue
-// #178): without a seed, a Pipeline event whose commit predates the scan
-// would block until the Maintainer's own stream replays that exact commit —
-// which never happens on a quiet collection, since no stream item is fed
-// here at all. Deterministic: no stream item, no sleep beyond the bounded
-// Await itself.
+// TestRun_SeedsAppliedWatermarkFromScan pins the cold-start fix for the
+// create/update direction of the Maintainer/Pipeline race: without a seed, a
+// Pipeline event whose commit predates the scan would block until the
+// Maintainer's own stream replays that exact commit — which never happens on
+// a quiet collection, since no stream item is fed here at all. Deterministic:
+// no stream item, no sleep beyond the bounded Await itself.
 func TestRun_SeedsAppliedWatermarkFromScan(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -482,7 +482,7 @@ func TestRun_ScannerWithoutCommitIDCapturer_LeavesWatermarkUnseeded(t *testing.T
 }
 
 // TestRun_AdvancesAppliedWatermarkPerStreamItem pins the steady-state half
-// of the watermark fix (issue #178): the scan seed alone only covers commits
+// of the create/update watermark fix: the scan seed alone only covers commits
 // at or before the scan position, so the loop must also advance the
 // watermark for every consumed stream item — this is what lets the barrier
 // eventually release for activity that happens AFTER the scan. The seed is
@@ -529,6 +529,167 @@ func TestRun_AdvancesAppliedWatermarkPerStreamItem(t *testing.T) {
 
 	if err := applied.Await(context.Background(), "200", 2*time.Second); err != nil {
 		t.Errorf("Await(200) after the item = %v, want nil (the loop's Advance must have run)", err)
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_NilPipelineRouted_RemovesSubmodelImmediately is the control test
+// pinning the pre-fix hazard: with PipelineRouted unset, a SmDeleted item
+// still removes the submodel from the Index immediately (today's behavior,
+// unchanged when the field is unset).
+func TestRun_NilPipelineRouted_RemovesSubmodelImmediately(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{
+		token: []byte("scan-token"),
+		elems: []scanner.DiscoveredEventElement{mkElem("urn:sm:del", "Prop_A", "t1")},
+	}
+	src := newFakeSource()
+	st := &memStore{}
+	m, ix := newTestMaintainer(t, sc, src, st)
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	assertTopics(t, ix.Lookup("urn:sm:del", "Prop_A"), "t1")
+
+	src.items <- mirror.StreamItem{
+		Event: &event.SubmodelEvent{
+			Type:     event.SmDeleted,
+			Submodel: submodelWithBEE("urn:sm:del", "Prop_A", "t1"),
+		},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+		CommitID:   "10_1",
+	}
+
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 1", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	assertTopics(t, ix.Lookup("urn:sm:del", "Prop_A"))
+}
+
+// TestRun_DeletesDeferRemovalUntilPipelineRoutedCatchesUp pins the
+// deferred-removal fix for the delete direction of the Maintainer/Pipeline
+// race: with PipelineRouted set, a SmDeleted item's registrations must stay
+// in the Index until PipelineRouted proves the pipeline has finished
+// routing the same commit — only then does Index.Apply (and therefore
+// RemoveSubmodel) run.
+func TestRun_DeletesDeferRemovalUntilPipelineRoutedCatchesUp(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{
+		token: []byte("scan-token"),
+		elems: []scanner.DiscoveredEventElement{mkElem("urn:sm:del", "Prop_A", "t1")},
+	}
+	src := newFakeSource()
+	st := &memStore{}
+	pipelineRouted := NewWatermark(numericCompare)
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(),
+		PipelineRouted: pipelineRouted, DeleteBarrierTimeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+	ix := m.cfg.Index
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	assertTopics(t, ix.Lookup("urn:sm:del", "Prop_A"), "t1")
+
+	src.items <- mirror.StreamItem{
+		Event: &event.SubmodelEvent{
+			Type:     event.SmDeleted,
+			Submodel: submodelWithBEE("urn:sm:del", "Prop_A", "t1"),
+		},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+		CommitID:   "200",
+	}
+
+	// The removal must not have happened yet: PipelineRouted hasn't advanced.
+	time.Sleep(100 * time.Millisecond)
+	assertTopics(t, ix.Lookup("urn:sm:del", "Prop_A"), "t1")
+	if got := st.storedLen(); got != 0 {
+		t.Fatalf("stored %d checkpoints before PipelineRouted advanced, want 0 (removal must still be blocked)", got)
+	}
+
+	// Simulate the Pipeline having routed the same commit.
+	pipelineRouted.Advance("200")
+
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints after PipelineRouted advanced, want 1", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	assertTopics(t, ix.Lookup("urn:sm:del", "Prop_A"))
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_DeleteBarrierTimeout_ProceedsAndCounts pins the timeout escape
+// hatch: if PipelineRouted never advances, the removal proceeds anyway after
+// DeleteBarrierTimeout, and DeleteBarrierTimeoutCount reflects it — the
+// actionable observability signal for sustained Pipeline backpressure.
+func TestRun_DeleteBarrierTimeout_ProceedsAndCounts(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{
+		token: []byte("scan-token"),
+		elems: []scanner.DiscoveredEventElement{mkElem("urn:sm:del", "Prop_A", "t1")},
+	}
+	src := newFakeSource()
+	st := &memStore{}
+	pipelineRouted := NewWatermark(numericCompare)
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(),
+		PipelineRouted: pipelineRouted, DeleteBarrierTimeout: 50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+	ix := m.cfg.Index
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	assertTopics(t, ix.Lookup("urn:sm:del", "Prop_A"), "t1")
+
+	src.items <- mirror.StreamItem{
+		Event: &event.SubmodelEvent{
+			Type:     event.SmDeleted,
+			Submodel: submodelWithBEE("urn:sm:del", "Prop_A", "t1"),
+		},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+		CommitID:   "200",
+	}
+
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 1 (removal must proceed after timeout)", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	assertTopics(t, ix.Lookup("urn:sm:del", "Prop_A"))
+	if got := m.DeleteBarrierTimeoutCount(); got != 1 {
+		t.Errorf("DeleteBarrierTimeoutCount() = %d, want 1", got)
 	}
 
 	cancel()

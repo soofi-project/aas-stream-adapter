@@ -57,6 +57,24 @@ func loadBarrierTimeout(logger *slog.Logger) time.Duration {
 	return time.Duration(secs) * time.Second
 }
 
+// loadDeleteBarrierTimeout reads ROUTE_INDEX_DELETE_BARRIER_TIMEOUT (whole
+// seconds). Zero (unset, blank, or invalid) lets route.Maintainer apply its
+// own default rather than duplicating that constant here — kept as its own
+// env var, independent of ROUTE_INDEX_BARRIER_TIMEOUT, so the two directions
+// of the Maintainer/Pipeline race can be tuned separately.
+func loadDeleteBarrierTimeout(logger *slog.Logger) time.Duration {
+	raw := strings.TrimSpace(os.Getenv("ROUTE_INDEX_DELETE_BARRIER_TIMEOUT"))
+	if raw == "" {
+		return 0
+	}
+	secs, err := strconv.Atoi(raw)
+	if err != nil || secs <= 0 {
+		logger.Warn("bridge: ignoring invalid ROUTE_INDEX_DELETE_BARRIER_TIMEOUT, using default", "value", raw)
+		return 0
+	}
+	return time.Duration(secs) * time.Second
+}
+
 // commitIDComparator selects the CompareCommitID function matching the
 // commit ID format the configured source's CDC layer produces (see
 // mongo/cdc.CommitIDFromClusterTime, postgres/cdc.CommitIDFromLSN — neither
@@ -188,26 +206,43 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		return fmt.Errorf("build index checkpoint store: %w", err)
 	}
 
-	// Watermark closes the Maintainer/Pipeline race (issue #178): the
-	// Maintainer advances it with every commit it applies to the Index, and
-	// the Pipeline's router blocks a SmCreated/SmUpdated event on it having
-	// passed that event's commit before routing, instead of racing an
-	// unsynchronized Index lookup.
+	// Two watermarks close the two directions of the Maintainer/Pipeline
+	// race: the Maintainer and the Pipeline are independent, unsynchronized
+	// consumers of the same change stream, one keeping the route Index
+	// current and the other looking it up to publish.
+	//
+	// applied closes the create/update direction: the Maintainer advances it
+	// with every commit it applies to the Index, and the Pipeline's router
+	// (Barrier) blocks a SmCreated/SmUpdated event on it having passed that
+	// event's commit before routing, instead of racing an unsynchronized
+	// Index lookup for registrations that might not exist yet.
+	//
+	// routed closes the mirror-image delete direction: the Pipeline advances
+	// it (via ConfirmRouted, Router.Routed) once it has actually routed a
+	// commit, and the Maintainer (PipelineRouted) defers a SmDeleted event's
+	// Index.RemoveSubmodel until it has passed that commit — otherwise the
+	// Maintainer could remove the registrations before the Pipeline routes
+	// the same delete, and the delete would find zero registrations and be
+	// silently, permanently dropped.
 	compareCommitID, err := commitIDComparator(cfg.Source.Type)
 	if err != nil {
 		return err
 	}
-	watermark := route.NewWatermark(compareCommitID)
+	applied := route.NewWatermark(compareCommitID)
+	routed := route.NewWatermark(compareCommitID)
 	barrierTimeout := loadBarrierTimeout(logger)
+	deleteBarrierTimeout := loadDeleteBarrierTimeout(logger)
 
 	index := route.NewIndex()
 	maintainer, err := route.NewMaintainer(route.MaintainerConfig{
-		Scanner: beeScanner,
-		Source:  maintSource,
-		Store:   indexStore,
-		Index:   index,
-		Applied: watermark,
-		Logger:  logger,
+		Scanner:              beeScanner,
+		Source:               maintSource,
+		Store:                indexStore,
+		Index:                index,
+		Applied:              applied,
+		PipelineRouted:       routed,
+		DeleteBarrierTimeout: deleteBarrierTimeout,
+		Logger:               logger,
 	})
 	if err != nil {
 		return fmt.Errorf("build maintainer: %w", err)
@@ -247,8 +282,9 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		Index:          index,
 		Log:            logger,
 		Perspective:    route.Perspective(cfg.Perspective),
-		Barrier:        watermark,
+		Barrier:        applied,
 		BarrierTimeout: barrierTimeout,
+		Routed:         routed,
 	}
 	// Evict a submodel's SME-expansion snapshot once its last
 	// BasicEventElement registration disappears. Wired before the
