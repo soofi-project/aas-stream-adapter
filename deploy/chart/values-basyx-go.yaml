@@ -1,0 +1,48 @@
+# BaSyx Go Components — the "existing service" the adapter observes in
+# PostgreSQL rounds (official Eclipse chart, eclipse-basyx/charts, v3.11.1).
+#
+# The chart is configured to reuse the bundled Bitnami PostgreSQL via
+# database.type: external (no second database). The Configuration Service
+# migrates the schema on install (replacing the old stub-table workaround),
+# and aasEnvironment serves the AAS/Submodel/CD repositories — the data
+# source whose WAL the adapter listens to. No TLS/ingress: the environment is
+# only the data source; the demo UIs observe the brokers.
+#
+# cert-manager is NOT enabled here: the basyx chart renders a cert-manager
+# Issuer, but its CRDs cannot ship in the same Helm release (pre-validation
+# fails on the unknown kind). up.sh installs the vendored cert-manager chart
+# as a separate release first.
+#
+# internal.certificateIssuer.autocreateCa: the chart's default CA issuer
+# references a pre-existing `internal-issuer-ca` secret that nothing creates
+# when TLS is off. autocreateCa renders a self-signed bootstrap issuer + a CA
+# Certificate, so cert-manager generates that secret itself and the issuer
+# reaches Ready (helm --wait would otherwise stall on it).
+basyx:
+  internal:
+    certificateIssuer:
+      autocreateCa: true
+  enabled: true
+  # No TLS/ingress — drops the CA-secret volume mount that would otherwise
+  # need the internal-issuer-ca secret. The cert-manager dependency stays for
+  # the unconditionally rendered Issuer resource.
+  tls:
+    enabled: false
+  database:
+    type: external
+    external:
+      # Default matches up.sh's default release name; up.sh overrides it with
+      # <release>-postgresql (--set basyx.database.external.host=...)
+      host: aas-stream-adapter-postgresql
+      port: "5432"
+      dbname: aas-env
+      user: postgres
+      password: postgresPassword
+  configurationService:
+    enabled: true
+  aasEnvironment:
+    enabled: true
+    ingress:
+      enabled: false
+  keycloak:
+    enabled: false

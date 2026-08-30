@@ -1,0 +1,13 @@
+# Kafka broker via Strimzi Kafka Operator
+# Deploys the Strimzi operator. An actual Kafka cluster must be created
+# separately via a Kafka CR (see Strimzi docs).
+# The adapter's SINK_URL is auto-configured to point at the default
+# cluster name.
+
+kafka:
+  enabled: true
+
+# Adapter config: point sink at the in-cluster Kafka
+config:
+  sink:
+    type: kafka

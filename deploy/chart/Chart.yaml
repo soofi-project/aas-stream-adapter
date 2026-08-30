@@ -9,11 +9,46 @@ sources:
   - <internal-gitlab>
 
 dependencies:
+  # Infrastructure — deploy DB/broker as subcharts for testing (disabled by default)
+  - name: postgresql
+    version: "18.8.9"
+    repository: https://charts.bitnami.com/bitnami
+    condition: postgresql.enabled
+  - name: nats
+    version: "2.14.4"
+    repository: https://nats-io.github.io/k8s/helm/charts
+    condition: nats.enabled
   - name: strimzi-kafka-operator
     version: "1.1.0"
     repository: https://strimzi.io/charts
+    alias: kafka
     condition: kafka.enabled
-  - name: nats
-    version: "2.14.2"
-    repository: https://nats-io.github.io/k8s/helm/charts
-    condition: nats.enabled
+  # MongoDB (Bitnami) — database for BaSyx Java V2, replica set for change streams
+  - name: mongodb
+    version: "19.1.30"
+    repository: https://charts.bitnami.com/bitnami
+    condition: mongodb.enabled
+  # BaSyx Go Components (official Eclipse chart) — the "existing service" the
+  # adapter observes in PostgreSQL rounds. Provides the schema (Configuration
+  # Service migration) and the AAS/Submodel/CD repositories. Points at the
+  # bundled Bitnami PostgreSQL via database.type: external (values-basyx-go.yaml)
+  - name: basyx
+    version: "3.11.1"
+    repository: https://eclipse-basyx.github.io/charts/
+    condition: basyx.enabled
+  # cert-manager — the basyx chart unconditionally renders a cert-manager
+  # Issuer (internal-issuer.yaml), so the CRDs must exist. Only enabled for
+  # the basyx-backed rounds (values-basyx-go.yaml).
+  - name: cert-manager
+    version: "1.17.2"
+    repository: https://charts.jetstack.io
+    condition: cert-manager.enabled
+  # Dev tools — UIs for inspecting brokers and databases
+  - name: kafka-ui
+    version: "0.7.6"
+    repository: https://provectus.github.io/kafka-ui-charts
+    condition: devTools.kafkaUi.enabled
+  - name: nui
+    version: "0.1.6"
+    repository: https://nats-nui.github.io/k8s/helm/charts
+    condition: devTools.nui.enabled

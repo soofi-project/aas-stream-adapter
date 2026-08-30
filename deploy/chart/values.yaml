@@ -2,6 +2,8 @@
 # The Deployment/ConfigMap templates that consume these values, and Secret
 # handling for sensitive fields (config.source.uri), are not implemented yet.
 
+replicaCount: 1
+
 image:
   repository: aas-stream-adapter
   tag: ""
@@ -48,10 +50,128 @@ config:
 # kafka toggles the bundled Strimzi Kafka Operator subchart for an in-cluster
 # quick-start/dev Kafka. Disabled by default so the chart works standalone
 # against an externally managed broker.
+# -- Resource requests and limits for the adapter container.
+resources: {}
+  # limits:
+  #   cpu: 500m
+  #   memory: 256Mi
+  # requests:
+  #   cpu: 100m
+  #   memory: 128Mi
+
+# -- Liveness probe configuration. The adapter is a long-running process without
+# an HTTP endpoint, so we use an exec probe that checks the process is alive.
+livenessProbe:
+  exec:
+    command:
+      - /bin/sh
+      - -c
+      - "pgrep -f /app || exit 1"
+  initialDelaySeconds: 10
+  periodSeconds: 15
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+# -- Readiness probe configuration. Same exec probe as liveness.
+readinessProbe:
+  exec:
+    command:
+      - /bin/sh
+      - -c
+      - "pgrep -f /app || exit 1"
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+# -- Secret handling. Either provide credentials inline (they will be stored in
+# a Kubernetes Secret managed by this chart) or reference an existing Secret
+# via existingSecret. The existing Secret must contain keys SOURCE_URI and
+# SINK_URL (or individual broker credentials).
+secret:
+  # -- Name of an existing Secret to use. If set, the chart will NOT create a
+  # Secret and will reference this one instead. Mutually exclusive with
+  # source.uri and sink.url being set in config.
+  existingSecret: ""
+  # -- Override individual keys from an existing Secret. Only used when
+  # existingSecret is set.
+  sourceUriKey: "SOURCE_URI"
+  sinkUrlKey: "SINK_URL"
+
+# Infrastructure — optional subcharts for in-cluster dev/test.
+# All disabled by default. Enable via values-*.yaml or --set.
+# When infra.nats is enabled, the adapter's SINK_URL should point at
+# <release>-nats:4222; when infra.kafka is enabled, at <release>-kafka:9092.
+# When infra.postgresql is enabled, BaSyx Go connects to
+# <release>-postgresql:5432.
+
+# PostgreSQL (Bitnami) — database for BaSyx Go Components
+postgresql:
+  enabled: false
+  auth:
+    postgresPassword: "postgresPassword"
+    password: "postgresPassword"
+    database: "aas-env"
+  primary:
+    persistence:
+      size: 2Gi
+
+# NATS — message broker (also serves as the adapter's sink when enabled)
+nats:
+  enabled: false
+  config:
+    jetstream:
+      enabled: true
+
+# Strimzi Kafka Operator — message broker (also serves as the adapter's sink)
 kafka:
   enabled: false
 
-# nats toggles the bundled official NATS subchart for an in-cluster
-# quick-start/dev NATS deployment. Disabled by default, same reasoning as kafka.
-nats:
+# MongoDB (Bitnami) — database for BaSyx Java V2 (replica set for change streams).
+# Enabled via values-mongo-db.yaml (up.sh --source mongo). The explicit false
+# is required: an unset Helm condition defaults to enabled.
+mongodb:
   enabled: false
+
+# BaSyx Go Components (official Eclipse chart, eclipse-basyx/charts) — the
+# "existing service" the adapter observes in PostgreSQL rounds. Disabled by
+# default; enabled via values-basyx-go.yaml (up.sh --source postgres).
+basyx:
+  enabled: false
+
+# cert-manager — required by the basyx chart, which unconditionally renders a
+# cert-manager Issuer resource. Disabled by default; enabled alongside basyx.
+cert-manager:
+  enabled: false
+
+# Dev tools — UIs for inspecting brokers and databases.
+# Disabled by default in values.yaml; enabled in values-dev.yaml.
+# The `enabled` flags here are the Chart.yaml subchart conditions; the actual
+# subchart values live under their dependency-name keys (`kafka-ui:`, `nui:`).
+devTools:
+  # Kafka UI — web UI for inspecting Kafka topics/messages
+  kafkaUi:
+    enabled: false
+  # NUI — NATS UI
+  nui:
+    enabled: false
+
+# kafka-ui subchart overrides. bootstrapServers is release-dependent: up.sh
+# re-points it via --set to <release>-kafka-kafka-bootstrap for the in-cluster
+# Kafka auto-deploy. The default matches the standard release name so the UI
+# works out of the box when --source postgres --sink kafka --dev is used.
+kafka-ui:
+  yamlApplicationConfig:
+    kafka:
+      clusters:
+        - name: local
+          bootstrapServers: "aas-stream-adapter-kafka-kafka-bootstrap:9092"
+
+# Ingress — exposes services via HTTP.
+# Enabled automatically when devTools or infra is deployed.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: localhost
+  tls: []

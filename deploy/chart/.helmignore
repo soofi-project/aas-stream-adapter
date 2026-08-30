@@ -19,3 +19,22 @@
 .idea/
 *.tmproj
 .vscode/
+
+# Environment files (sensitive)
+.env
+.env.*
+# Deployment scripts
+up.sh
+down.sh
+# Source/sink/dev/infra value overrides (used by up.sh, not packed into chart)
+values-mongo.yaml
+values-postgres.yaml
+values-nats.yaml
+values-kafka.yaml
+values-mqtt.yaml
+values-http.yaml
+values-dev.yaml
+values-postgres-db.yaml
+values-nats-broker.yaml
+values-kafka-broker.yaml
+README.md

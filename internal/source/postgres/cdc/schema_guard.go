@@ -41,7 +41,17 @@ const (
 // resolution were checked against it, not a way to silence the guard. The
 // paper states versioning the mapping as an obligation this design carries;
 // this list is that obligation in executable form.
-var SupportedSchemaVersions = []string{"v1.1.4"}
+//
+// v1.1.11 is the version the official BaSyx configuration service leaves
+// behind when it migrates a fresh database (the chart's post-install hook /
+// the aasEnvironment preconfig). v1.1.5–v1.1.11 were reviewed as additive:
+// they introduce new tables (descriptor history, supplemental semantic-id
+// reference tables, binary-content and async-job storage), indexes and
+// triggers, and add a `position` column to two descriptor reference tables
+// the mapping does not read. None alters a table or column the decoder or
+// the identity resolution depend on, so the mapping verified against v1.1.4
+// carries over unchanged.
+var SupportedSchemaVersions = []string{"v1.1.4", "v1.1.11"}
 
 // ErrUnsupportedSchema is returned when the database's schema version is not
 // one the mapping was verified against.

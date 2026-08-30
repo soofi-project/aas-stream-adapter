@@ -1,0 +1,9 @@
+# Sink: MQTT
+# Usage: helm install adapter deploy/chart -f values-mqtt.yaml --set config.source.uri="..." --set config.sink.url="tcp://..."
+
+config:
+  sink:
+    type: mqtt
+    # url is set via --set or .env (sensitive)
+    # topic: "aas-events"  # optional, sink default if empty
+    # mqttQos: "0"  # optional: 0, 1, or 2

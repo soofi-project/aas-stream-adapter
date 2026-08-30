@@ -1,0 +1,29 @@
+# MongoDB database (Bitnami) for BaSyx Java V2
+# Deploys a single-node replica set — change streams (which the adapter tails
+# with preimages) only exist on a replica set, not on a standalone instance.
+# The adapter's SOURCE_URI is auto-configured to point at this instance.
+
+mongodb:
+  enabled: true
+  architecture: replicaset
+  replicaCount: 1
+  auth:
+    rootUser: mongoAdmin
+    rootPassword: mongoPassword
+    # Custom user + database pair so the chart creates the aas-env database
+    # during first-time init (Bitnami requires usernames and databases together)
+    usernames:
+      - aas
+    passwords:
+      - aasPassword
+    databases:
+      - aas-env
+  persistence:
+    size: 2Gi
+
+# Adapter config: point source at the in-cluster MongoDB
+config:
+  source:
+    type: mongodb
+    entity: aas
+    mongoPreImages: "on"

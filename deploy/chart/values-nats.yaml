@@ -1,0 +1,8 @@
+# Sink: NATS
+# Usage: helm install adapter deploy/chart -f values-nats.yaml --set config.source.uri="..." --set config.sink.url="nats://..."
+
+config:
+  sink:
+    type: nats
+    # url is set via --set or .env (sensitive)
+    # topic: "aas-events"  # optional, sink default if empty
