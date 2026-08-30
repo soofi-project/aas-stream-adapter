@@ -75,6 +75,14 @@ func commitIDComparator(sourceType config.SourceType) (func(a, b string) int, er
 	}
 }
 
+// bridgeCheckpointName derives the checkpoint-store key the bridge uses for
+// one of its pipelines from the underlying SourceAdapter's plain name,
+// keeping the bridge's checkpoint namespace disjoint from cmd/adapter's (see
+// the comment at the call sites in run()).
+func bridgeCheckpointName(sourceName string) string {
+	return sourceName + "-bridge"
+}
+
 // buildAasSource builds the bridge's second, concurrent pipeline source: the
 // AAS-level change stream that serves AAS-kind registrations (ObservedKind
 // AssetAdministrationShell). The MongoDB path goes through the shared wiring
@@ -116,9 +124,10 @@ func validateBridgeConfig(cfg *config.Config) error {
 	if cfg.Source.Type != config.SourceMongoDB && cfg.Source.Type != config.SourcePostgreSQL {
 		return fmt.Errorf("bridge: SOURCE_TYPE %q is not supported yet (mongodb or postgresql)", cfg.Source.Type)
 	}
-	// BasicEventElement subscriptions refer to submodels; AAS and
-	// ConceptDescription events are never routable, so watching those
-	// collections would only ever drop.
+	// The bridge wires its AAS-kind pipeline independently via buildAasSource,
+	// not through SOURCE_ENTITY; ConceptDescription events stay unroutable
+	// (no BasicEventElement can observe a ConceptDescription), so
+	// SOURCE_ENTITY itself must still stay submodel-only.
 	if cfg.Source.Entity != config.EntitySubmodel {
 		return fmt.Errorf("bridge: SOURCE_ENTITY must be submodel (got %q) — BasicEventElement routing only applies to submodel events", cfg.Source.Entity)
 	}
@@ -271,16 +280,21 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	// at startup (see provisioningPublisher).
 	pipelinePublisher := wrapPublisher(publisher, logger)
 
-	store, err := wiring.NewCheckpointStore(ctx, cfg.Checkpoint, cfg.Sink, source.Name(), logger)
+	// Checkpoint store keys are the bare source name (e.g. "postgresql-
+	// submodel-repo"), which a separately-deployed cmd/adapter instance for
+	// the same backend/entity would also use — unlike the replication slot
+	// above, this key collision isn't scoped to PostgreSQL, since the
+	// checkpoint store lives in the sink broker regardless of source type.
+	// bridgeCheckpointName gives the bridge's own namespace, parallel to the
+	// "_bridge" slot suffix, so the bridge and a same-entity adapter never
+	// share a checkpoint record.
+	store, err := wiring.NewCheckpointStore(ctx, cfg.Checkpoint, cfg.Sink, bridgeCheckpointName(source.Name()), logger)
 	if err != nil {
 		return fmt.Errorf("build checkpoint store: %w", err)
 	}
 	defer store.Close()
 
-	// The AAS pipeline keeps its own durable position; the store key is the
-	// source name ("...-aas-repo"), already distinct from the submodel
-	// pipeline's "...-submodel-repo".
-	aasStore, err := wiring.NewCheckpointStore(ctx, cfg.Checkpoint, cfg.Sink, aasSource.Name(), logger)
+	aasStore, err := wiring.NewCheckpointStore(ctx, cfg.Checkpoint, cfg.Sink, bridgeCheckpointName(aasSource.Name()), logger)
 	if err != nil {
 		return fmt.Errorf("build aas checkpoint store: %w", err)
 	}
