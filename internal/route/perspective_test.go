@@ -157,6 +157,27 @@ func TestTranslate_Case04_ChildCreated_CacheMiss_FallsBackToChangedChild(t *test
 	}
 }
 
+func TestTranslate_Case04_ChildCreated_CacheHit_UnresolvedPath_FallsBack(t *testing.T) {
+	reg := regObserving("SMC_1")
+	// The cache was refreshed from a document that never actually contained
+	// SMC_1 (e.g. it was removed since) -- a dangling registration. Get still
+	// reports a hit, but with a nil element; this must be treated like a
+	// miss, not emit an empty payload.
+	sm := aastypes.NewSubmodel("urn:sm:1")
+	cache := NewObservedCache()
+	cache.RefreshSubmodel("urn:sm:1", sm, []scanner.DiscoveredEventElement{reg})
+	if _, ok := cache.Get(reg.ObservedKind, reg.ObservedTargetID, reg.ObservedIDShortPath); !ok {
+		t.Fatal("test setup: expected a cache hit (with an unresolved element)")
+	}
+
+	child := buildProp("P")
+	got := translateObservable(smeChange(event.SmeCreated, "SMC_1.P", child), "urn:sm:1", "SMC_1.P", reg, cache)
+	wantType(t, got, event.SmeUpdated, reg)
+	if got.Element == nil || *got.Element.IDShort() != "P" {
+		t.Errorf("Element = %v, want the changed child element (unresolved cache entry must fall back)", got.Element)
+	}
+}
+
 func TestTranslate_Case05_ChildUpdated_ContainerUpdated(t *testing.T) {
 	reg := regObserving("SMC_1")
 	got := translateObservable(smeChange(event.SmeUpdated, "SMC_1.P", buildProp("P")), "urn:sm:1", "SMC_1.P", reg, nil)
