@@ -42,6 +42,12 @@ type MaintainerConfig struct {
 	Store mirror.CheckpointStore
 	// Index is the routing table to build and maintain.
 	Index *Index
+	// Cache, when set, is kept current alongside Index from the same
+	// whole-document stream events (see Maintainer.applyCache) -- the
+	// materialized observed-subtree cache PerspectiveObservable's
+	// relChangeBelow case reads from. nil disables it: translateObservable
+	// falls back to today's changed-child-only payload.
+	Cache *ObservedCache
 	// Applied, when set, is advanced with every consumed stream item's
 	// CommitID (after Index.Apply, before the checkpoint Store call) — the
 	// happens-before signal a BasicEventElementRouter.Barrier waits on,
@@ -208,6 +214,9 @@ func (m *Maintainer) Run(ctx context.Context) error {
 			return err
 		}
 		m.cfg.Index.Apply(item.Event)
+		if m.cfg.Cache != nil {
+			m.applyCache(item.Event)
+		}
 		if m.cfg.Applied != nil {
 			m.cfg.Applied.Advance(item.CommitID)
 		}
@@ -222,6 +231,27 @@ func (m *Maintainer) Run(ctx context.Context) error {
 		return ctx.Err()
 	}
 	return ErrStreamEnded
+}
+
+// applyCache keeps Cache current alongside Index.Apply, on the identical
+// commit sequence: RefreshSubmodel on SmCreated/SmUpdated (using the
+// already-applied Index.LookupSubmodel so newly-discovered registrations are
+// reflected), RemoveTarget on SmDeleted. Every other event type is a no-op --
+// the cache has nothing to learn from an SME-level event, since the Maintainer
+// only ever sees whole-document events (WholeEntityEvents).
+func (m *Maintainer) applyCache(ev event.Event) {
+	sme, ok := ev.(*event.SubmodelEvent)
+	if !ok || sme == nil || sme.Submodel == nil {
+		return
+	}
+	submodelID := sme.Submodel.ID()
+	switch sme.Type {
+	case event.SmCreated, event.SmUpdated:
+		regs := m.cfg.Index.LookupSubmodel(submodelID)
+		m.cfg.Cache.RefreshSubmodel(submodelID, sme.Submodel, regs)
+	case event.SmDeleted:
+		m.cfg.Cache.RemoveTarget(submodelID)
+	}
 }
 
 // awaitPipelineRoutedForDelete defers a SmDeleted event's Index.Apply (which

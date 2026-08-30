@@ -52,6 +52,11 @@ const defaultBarrierTimeout = 5 * time.Second
 type BasicEventElementRouter struct {
 	// Index is the routing table of BasicEventElement registrations. Required.
 	Index *Index
+	// Cache is the materialized observed-subtree cache PerspectiveObservable's
+	// relChangeBelow case reads from (perspective.go, observed_cache.go). Fed
+	// by the route index Maintainer from its own whole-document stream. nil
+	// disables it: relChangeBelow falls back to the changed child only.
+	Cache *ObservedCache
 	// Log receives drop/diagnostic messages. Defaults to slog.Default().
 	Log *slog.Logger
 
@@ -424,7 +429,7 @@ func (r *BasicEventElementRouter) emitObservable(ctx context.Context, sme *event
 		}
 		seen[k] = struct{}{}
 
-		translated := translateObservable(sme, submodelID, changePath, reg)
+		translated := translateObservable(sme, submodelID, changePath, reg, r.Cache)
 		if translated == nil {
 			continue
 		}

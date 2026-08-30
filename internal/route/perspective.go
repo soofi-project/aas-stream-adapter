@@ -100,11 +100,14 @@ func changeKindOf(t event.SubmodelEventType) changeKind {
 // (cases 8 and 12).
 //
 // Payload of the synthesized event (design point): on an exact match the
-// event's own post-image; for a change below the observed path the changed
-// element (fallback — the observable's full state is not in the event); for a
-// parent change with the observable present, the observable extracted from the
-// post-image; deleted lifecycles carry no payload.
-func translateObservable(sme *event.SubmodelEvent, submodelID, changePath string, reg scanner.DiscoveredEventElement) *event.SubmodelEvent {
+// event's own post-image; for a change below the observed path, the
+// observable's current state as materialized in cache (fed from the
+// Maintainer's independent whole-document stream) -- falling back to just the
+// changed child when the cache has no entry yet (cold start, or a nil cache)
+// so a miss never emits an empty payload; for a parent change with the
+// observable present, the observable extracted from the post-image; deleted
+// lifecycles carry no payload.
+func translateObservable(sme *event.SubmodelEvent, submodelID, changePath string, reg scanner.DiscoveredEventElement, cache *ObservedCache) *event.SubmodelEvent {
 	kind := changeKindOf(sme.Type)
 	rel := relate(changePath, reg.ObservedIDShortPath)
 
@@ -196,7 +199,14 @@ func translateObservable(sme *event.SubmodelEvent, submodelID, changePath string
 		out.Submodel = sme.Submodel
 		out.Element = sme.Element
 	case relChangeBelow:
-		out.Element = sme.Element
+		if state, ok := cache.Get(reg.ObservedKind, reg.ObservedTargetID, reg.ObservedIDShortPath); ok {
+			out.Submodel = state.submodel
+			out.Element = state.element
+		} else {
+			// Cold start / disabled cache: preserve today's fallback rather
+			// than emit an empty payload.
+			out.Element = sme.Element
+		}
 	case relChangeAbove:
 		out.Element = extracted
 	}
