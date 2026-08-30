@@ -13,11 +13,21 @@ import (
 )
 
 // beeElem builds a registration whose BasicEventElement idShort path is known,
-// so change-mode routing can attach a `source` reference.
+// so change-mode routing can attach a `source` reference. ObservedKind is
+// derived from observedPath ("Submodel" when empty, "SubmodelElement"
+// otherwise), matching what aasref.ExtractObservedTarget/observedTarget (#181)
+// resolve for a genuine intra-submodel observation. ObservedTargetID defaults
+// to submodelID (intra-submodel observation); see mkElem (index_test.go).
 func beeElem(submodelID, observedPath, beePath, topic string) scanner.DiscoveredEventElement {
+	kind := "SubmodelElement"
+	if observedPath == "" {
+		kind = "Submodel"
+	}
 	return scanner.DiscoveredEventElement{
 		SubmodelID:              submodelID,
+		ObservedTargetID:        submodelID,
 		ObservedIDShortPath:     observedPath,
+		ObservedKind:            kind,
 		EventElementIDShortPath: beePath,
 		MessageTopic:            topic,
 	}
@@ -312,4 +322,137 @@ func TestRoute_SMEExpansion_RemovedElementEmitsSmeDeleted(t *testing.T) {
 	if got := byTopic["observer-b"]; got == nil || got.Type != event.SmeUpdated {
 		t.Errorf("observer-b event = %+v, want SmeUpdated", got)
 	}
+}
+
+// TestRoute_ObservableMode_AASLevelObservation_NotRoutable proves the #181
+// follow-up fix: a registration whose observed reference resolves to
+// ObservedKind "AssetAdministrationShell" (the IDTA Sec. 5.3 case) is indexed
+// under the same whole-submodel key as a genuine ObservedKind "Submodel"
+// registration (both have ObservedIDShortPath == ""), but the observable
+// perspective must not treat it as observing this submodel: it must neither
+// emit its own SmUpdated for an unrelated submodel-level change, nor
+// dedup-shadow the legitimate whole-submodel registration on the same
+// (topic, broker).
+func TestRoute_ObservableMode_AASLevelObservation_NotRoutable(t *testing.T) {
+	aasLevel := beeElem("urn:sm:1", "", "Evt_1", "same/topic")
+	aasLevel.ObservedKind = "AssetAdministrationShell"
+	aasLevel.ObservedTargetID = "urn:aas:1"
+	legit := beeElem("urn:sm:1", "", "Evt_2", "same/topic")
+
+	r := &BasicEventElementRouter{
+		Index:       indexWith(aasLevel, legit),
+		Perspective: PerspectiveObservable,
+	}
+	out := routeDests(t, r, smEvent("urn:sm:1"))
+	if len(out) != 1 {
+		t.Fatalf("Route = %v, want 1 event (only the legit whole-submodel registration)", out)
+	}
+	got := out[0].Event.(*event.SubmodelEvent)
+	if got.Type != event.SmUpdated {
+		t.Errorf("Type = %v, want SmUpdated", got.Type)
+	}
+	want := event.ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt_2")
+	if !reflect.DeepEqual(got.SourceReference, want) {
+		t.Errorf("SourceReference = %v, want the legit registration's BEE %v -- the AAS-level registration must not shadow it in the dedup", got.SourceReference, want)
+	}
+}
+
+// TestRoute_ObservableMode_MalformedObservedKind_NotRoutable is the same
+// regression for ObservedKind "" (malformed/unsupported observed reference,
+// e.g. a leading GlobalReference key) -- the other case
+// aasref.ExtractObservedTarget/observedTarget resolve to an empty
+// ObservedIDShortPath without it meaning "whole submodel".
+func TestRoute_ObservableMode_MalformedObservedKind_NotRoutable(t *testing.T) {
+	malformed := beeElem("urn:sm:1", "", "Evt_1", "same/topic")
+	malformed.ObservedKind = ""
+	legit := beeElem("urn:sm:1", "", "Evt_2", "same/topic")
+
+	r := &BasicEventElementRouter{
+		Index:       indexWith(malformed, legit),
+		Perspective: PerspectiveObservable,
+	}
+	out := routeDests(t, r, smEvent("urn:sm:1"))
+	if len(out) != 1 {
+		t.Fatalf("Route = %v, want 1 event (only the legit whole-submodel registration)", out)
+	}
+	got := out[0].Event.(*event.SubmodelEvent)
+	want := event.ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt_2")
+	if !reflect.DeepEqual(got.SourceReference, want) {
+		t.Errorf("SourceReference = %v, want the legit registration's BEE %v -- the malformed registration must not shadow it in the dedup", got.SourceReference, want)
+	}
+}
+
+// TestRoute_ObservableMode_WholeSubmodelObservation_StillEmits is the positive
+// control: a registration with ObservedKind "Submodel" (genuine whole-submodel
+// observation, ObservedIDShortPath == "") is unaffected by the
+// unroutableObservedKind fix and still emits SmCreated/SmUpdated/SmDeleted
+// under the observable perspective.
+func TestRoute_ObservableMode_WholeSubmodelObservation_StillEmits(t *testing.T) {
+	reg := beeElem("urn:sm:1", "", "Evt", "t")
+	if reg.ObservedKind != "Submodel" {
+		t.Fatalf("test setup: beeElem(\"\") ObservedKind = %q, want Submodel", reg.ObservedKind)
+	}
+	r := &BasicEventElementRouter{Index: indexWith(reg), Perspective: PerspectiveObservable}
+
+	out := routeDests(t, r, &event.SubmodelEvent{
+		Type: event.SmDeleted, SubmodelID: "urn:sm:1", Timestamp: time.Now(),
+	})
+	if len(out) != 1 {
+		t.Fatalf("Route = %v, want 1 event", out)
+	}
+	got := out[0].Event.(*event.SubmodelEvent)
+	if got.Type != event.SmDeleted {
+		t.Errorf("Type = %v, want SmDeleted", got.Type)
+	}
+}
+
+// crossSubmodelBeeElem builds a registration whose BasicEventElement lives in
+// containingSubmodelID but whose observed reference names a different
+// submodel (targetID) -- the cross-submodel case #182 makes matchable
+// end-to-end. Mirrors beeElem/crossElem (index_test.go) with an explicit
+// target.
+func crossSubmodelBeeElem(containingSubmodelID, targetID, observedPath, beePath, topic string) scanner.DiscoveredEventElement {
+	e := beeElem(containingSubmodelID, observedPath, beePath, topic)
+	e.ObservedTargetID = targetID
+	return e
+}
+
+// TestRoute_CrossSubmodel_EndToEnd proves the actual routing bug #182 fixes:
+// a BasicEventElement whose BEE lives in submodel A but whose `observed`
+// Reference names submodel B must fire when B changes, in both perspectives
+// -- through the full Route/routeToDestinations/Index.Lookup path, not just
+// at the Index unit level (see index_test.go's TestLookup_CrossSubmodelMatch
+// for the Index-only equivalent).
+func TestRoute_CrossSubmodel_EndToEnd(t *testing.T) {
+	reg := crossSubmodelBeeElem("urn:sm:A", "urn:sm:B", "", "Events.Evt", "cross/topic")
+
+	t.Run("PerspectiveChange", func(t *testing.T) {
+		r := &BasicEventElementRouter{Index: indexWith(reg)}
+		out := routeDests(t, r, smEvent("urn:sm:B"))
+		if len(out) != 1 {
+			t.Fatalf("Route = %v, want 1 routed event", out)
+		}
+		got := out[0].Event.(*event.SubmodelEvent).SourceReference
+		want := event.ModelReference("Submodel", "urn:sm:A", "BasicEventElement", "Events.Evt")
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("SourceReference = %v, want %v (the containing submodel A, not the observed target B)", got, want)
+		}
+		// A itself must not be treated as the observed target.
+		if out := routeDests(t, r, smEvent("urn:sm:A")); len(out) != 0 {
+			t.Errorf("Route(urn:sm:A) = %v, want 0 events (A only contains the BEE, it is not observed)", out)
+		}
+	})
+
+	t.Run("PerspectiveObservable", func(t *testing.T) {
+		r := &BasicEventElementRouter{Index: indexWith(reg), Perspective: PerspectiveObservable}
+		out := routeDests(t, r, &event.SubmodelEvent{
+			Type: event.SmUpdated, SubmodelID: "urn:sm:B", Timestamp: time.Now(),
+		})
+		if len(out) != 1 {
+			t.Fatalf("Route = %v, want 1 event", out)
+		}
+		if got := out[0].Event.(*event.SubmodelEvent); got.Type != event.SmUpdated {
+			t.Errorf("Type = %v, want SmUpdated", got.Type)
+		}
+	})
 }

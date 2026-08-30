@@ -68,6 +68,12 @@ func TestElementToDiscovered(t *testing.T) {
 	if d.ObservedIDShortPath != "P" {
 		t.Errorf("ObservedIDShortPath = %q, want %q", d.ObservedIDShortPath, "P")
 	}
+	if d.ObservedKind != "SubmodelElement" {
+		t.Errorf("ObservedKind = %q, want %q", d.ObservedKind, "SubmodelElement")
+	}
+	if d.ObservedTargetID != "http://example.com/sm/1" {
+		t.Errorf("ObservedTargetID = %q, want %q", d.ObservedTargetID, "http://example.com/sm/1")
+	}
 	if d.ObservableSemanticID == nil || *d.ObservableSemanticID != semID {
 		t.Errorf("ObservableSemanticID = %v, want %q", d.ObservableSemanticID, semID)
 	}
@@ -100,6 +106,101 @@ func TestElementToDiscovered_WithObservedSemanticID(t *testing.T) {
 	}
 	if *d.ObservedSemanticID != obsSemID {
 		t.Errorf("ObservedSemanticID = %q, want %q", *d.ObservedSemanticID, obsSemID)
+	}
+	if d.ObservedKind != "SubmodelElement" {
+		t.Errorf("ObservedKind = %q, want %q", d.ObservedKind, "SubmodelElement")
+	}
+	if d.ObservedTargetID != "http://example.com/sm/1" {
+		t.Errorf("ObservedTargetID = %q, want %q", d.ObservedTargetID, "http://example.com/sm/1")
+	}
+}
+
+// TestElementToDiscovered_ObservedTargetsDifferentSubmodel proves the bug fix
+// end-to-end through the scanner: the observed reference names a different
+// Submodel than the one the BEE lives in and is being scanned, so
+// ObservedTargetID must come from the reference itself, not from the
+// scanning submodel's own id (the submodelID argument, which still feeds
+// SubmodelID unchanged).
+func TestElementToDiscovered_ObservedTargetsDifferentSubmodel(t *testing.T) {
+	elem := map[string]any{
+		"idShort": "BEE_cross",
+		"observed": map[string]any{
+			"keys": []any{
+				map[string]any{"type": "Submodel", "value": "http://example.com/sm/OTHER"},
+				map[string]any{"type": "Property", "value": "P"},
+			},
+		},
+	}
+
+	d := elementToDiscovered("http://example.com/sm/HOME", elem)
+
+	if d.SubmodelID != "http://example.com/sm/HOME" {
+		t.Errorf("SubmodelID = %q, want %q (must stay the scanning submodel's id)", d.SubmodelID, "http://example.com/sm/HOME")
+	}
+	if d.ObservedKind != "SubmodelElement" {
+		t.Errorf("ObservedKind = %q, want %q", d.ObservedKind, "SubmodelElement")
+	}
+	if d.ObservedTargetID != "http://example.com/sm/OTHER" {
+		t.Errorf("ObservedTargetID = %q, want %q (read from the reference itself)", d.ObservedTargetID, "http://example.com/sm/OTHER")
+	}
+	if d.ObservedIDShortPath != "P" {
+		t.Errorf("ObservedIDShortPath = %q, want %q", d.ObservedIDShortPath, "P")
+	}
+}
+
+// TestElementToDiscovered_ObservedAASLevel covers an observed reference whose
+// first key is AssetAdministrationShell rather than Submodel.
+func TestElementToDiscovered_ObservedAASLevel(t *testing.T) {
+	elem := map[string]any{
+		"idShort": "BEE_aas",
+		"observed": map[string]any{
+			"keys": []any{
+				map[string]any{"type": "AssetAdministrationShell", "value": "http://example.com/aas/1"},
+			},
+		},
+	}
+
+	d := elementToDiscovered("http://example.com/sm/HOME", elem)
+
+	if d.ObservedKind != "AssetAdministrationShell" {
+		t.Errorf("ObservedKind = %q, want %q", d.ObservedKind, "AssetAdministrationShell")
+	}
+	if d.ObservedTargetID != "http://example.com/aas/1" {
+		t.Errorf("ObservedTargetID = %q, want %q", d.ObservedTargetID, "http://example.com/aas/1")
+	}
+	if d.ObservedIDShortPath != "" {
+		t.Errorf("ObservedIDShortPath = %q, want empty for AAS-level observed", d.ObservedIDShortPath)
+	}
+}
+
+// TestElementToDiscovered_ObservedMalformedLeadingKey covers an observed
+// reference whose leading key is neither Submodel nor
+// AssetAdministrationShell (e.g. GlobalReference) -- unsupported/malformed,
+// per aasref.ExtractObservedTarget. ObservedKind and ObservedIDShortPath must
+// both come out empty; empty ObservedIDShortPath here does NOT mean "observes
+// the whole submodel" (that meaning is reserved for ObservedKind ==
+// "Submodel") -- route.unroutableObservedKind (internal/route/perspective.go)
+// is what keeps the observable perspective from misreading it that way.
+func TestElementToDiscovered_ObservedMalformedLeadingKey(t *testing.T) {
+	elem := map[string]any{
+		"idShort": "BEE_malformed",
+		"observed": map[string]any{
+			"keys": []any{
+				map[string]any{"type": "GlobalReference", "value": "http://example.com/not-a-submodel-or-aas"},
+			},
+		},
+	}
+
+	d := elementToDiscovered("http://example.com/sm/HOME", elem)
+
+	if d.ObservedKind != "" {
+		t.Errorf("ObservedKind = %q, want empty (malformed/unsupported leading key)", d.ObservedKind)
+	}
+	if d.ObservedTargetID != "" {
+		t.Errorf("ObservedTargetID = %q, want empty (malformed/unsupported leading key)", d.ObservedTargetID)
+	}
+	if d.ObservedIDShortPath != "" {
+		t.Errorf("ObservedIDShortPath = %q, want empty -- but this empty does NOT mean whole-submodel; ObservedKind is also empty, which route.unroutableObservedKind must treat as unroutable rather than whole-submodel", d.ObservedIDShortPath)
 	}
 }
 

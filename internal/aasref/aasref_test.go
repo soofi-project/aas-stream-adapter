@@ -212,3 +212,202 @@ func TestExtractSemanticID(t *testing.T) {
 		})
 	}
 }
+
+func TestExtractObservedTarget(t *testing.T) {
+	cases := []struct {
+		name string
+		ref  map[string]any
+		want ObservedTarget
+	}{
+		{
+			name: "AAS-level reference",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "AssetAdministrationShell", "value": "http://example.com/aas/1"},
+				},
+			},
+			want: ObservedTarget{
+				Kind:     "AssetAdministrationShell",
+				TargetID: "http://example.com/aas/1",
+				Path:     "",
+			},
+		},
+		{
+			name: "Submodel-only reference",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
+				},
+			},
+			want: ObservedTarget{
+				Kind:     "Submodel",
+				TargetID: "http://example.com/sm/1",
+				Path:     "",
+			},
+		},
+		{
+			name: "simple property reference",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
+					map[string]any{"type": "Property", "value": "P"},
+				},
+			},
+			want: ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "http://example.com/sm/1",
+				Path:     "P",
+			},
+		},
+		{
+			name: "nested SMC path",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
+					map[string]any{"type": "SubmodelElementCollection", "value": "SMC_1"},
+					map[string]any{"type": "Property", "value": "P"},
+				},
+			},
+			want: ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "http://example.com/sm/1",
+				Path:     "SMC_1.P",
+			},
+		},
+		{
+			name: "SubmodelElementList with index",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
+					map[string]any{"type": "SubmodelElementList", "value": "SML_1"},
+					map[string]any{"type": "Property", "value": "0"},
+				},
+			},
+			want: ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "http://example.com/sm/1",
+				Path:     "SML_1[0]",
+			},
+		},
+		{
+			name: "SML then SMC then property",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
+					map[string]any{"type": "SubmodelElementList", "value": "SML_1"},
+					map[string]any{"type": "SubmodelElementCollection", "value": "0"},
+					map[string]any{"type": "Property", "value": "P"},
+				},
+			},
+			want: ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "http://example.com/sm/1",
+				Path:     "SML_1[0].P",
+			},
+		},
+		{
+			name: "Entity with statements",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
+					map[string]any{"type": "Entity", "value": "Entity_1"},
+					map[string]any{"type": "Property", "value": "P"},
+				},
+			},
+			want: ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "http://example.com/sm/1",
+				Path:     "Entity_1.P",
+			},
+		},
+		{
+			name: "nested SMLs",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
+					map[string]any{"type": "SubmodelElementList", "value": "SML_1"},
+					map[string]any{"type": "SubmodelElementList", "value": "0"},
+					map[string]any{"type": "Property", "value": "1"},
+				},
+			},
+			want: ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "http://example.com/sm/1",
+				Path:     "SML_1[0][1]",
+			},
+		},
+		{
+			name: "Entity containing SML",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
+					map[string]any{"type": "Entity", "value": "E_Body"},
+					map[string]any{"type": "SubmodelElementList", "value": "SML_1"},
+					map[string]any{"type": "Property", "value": "0"},
+				},
+			},
+			want: ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "http://example.com/sm/1",
+				Path:     "E_Body.SML_1[0]",
+			},
+		},
+		{
+			name: "SML as last key (observe list itself)",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "Submodel", "value": "http://example.com/sm/1"},
+					map[string]any{"type": "SubmodelElementList", "value": "SML_1"},
+				},
+			},
+			want: ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "http://example.com/sm/1",
+				Path:     "SML_1",
+			},
+		},
+		{
+			name: "regression: different submodel ID",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "Submodel", "value": "urn:other-submodel"},
+					map[string]any{"type": "Property", "value": "P"},
+				},
+			},
+			want: ObservedTarget{
+				Kind:     "SubmodelElement",
+				TargetID: "urn:other-submodel",
+				Path:     "P",
+			},
+		},
+		{
+			name: "empty keys",
+			ref: map[string]any{
+				"keys": []any{},
+			},
+			want: ObservedTarget{},
+		},
+		{
+			name: "missing keys field",
+			ref:  map[string]any{},
+			want: ObservedTarget{},
+		},
+		{
+			name: "unsupported key type (GlobalReference)",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "GlobalReference", "value": "http://example.com"},
+				},
+			},
+			want: ObservedTarget{},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := ExtractObservedTarget(c.ref)
+			if got != c.want {
+				t.Errorf("ExtractObservedTarget() = %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}

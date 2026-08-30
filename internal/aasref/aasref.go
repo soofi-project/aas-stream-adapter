@@ -48,6 +48,47 @@ func ExtractObservedPath(ref map[string]any) string {
 	return b.String()
 }
 
+// ObservedTarget is the fully resolved target of a BasicEventElement's
+// observed Reference: what kind of entity it names, that entity's own
+// identifier (read from the Reference itself, not inferred from the
+// document being scanned), and -- for a SubmodelElement target -- the
+// idShort path within that submodel.
+type ObservedTarget struct {
+	Kind     string // "AssetAdministrationShell" | "Submodel" | "SubmodelElement" | "" (malformed/unsupported)
+	TargetID string // the AAS's or Submodel's own identifier, read from the Reference itself
+	Path     string // idShort path within the submodel; empty for AAS/Submodel-only kind
+}
+
+// ExtractObservedTarget resolves a BasicEventElement's observed Reference
+// (map[string]any, as decoded from BaSyx JSON) to the entity it actually
+// names, independent of whatever submodel document is currently being
+// scanned.
+func ExtractObservedTarget(ref map[string]any) ObservedTarget {
+	rawKeys, ok := ref["keys"].([]any)
+	if !ok || len(rawKeys) == 0 {
+		return ObservedTarget{}
+	}
+	first, ok := rawKeys[0].(map[string]any)
+	if !ok {
+		return ObservedTarget{}
+	}
+	kt, _ := first["type"].(string)
+	targetID, _ := first["value"].(string)
+	switch kt {
+	case "AssetAdministrationShell":
+		return ObservedTarget{Kind: kt, TargetID: targetID}
+	case "Submodel":
+		path := ExtractObservedPath(ref)
+		kind := "Submodel"
+		if path != "" {
+			kind = "SubmodelElement"
+		}
+		return ObservedTarget{Kind: kind, TargetID: targetID, Path: path}
+	default:
+		return ObservedTarget{}
+	}
+}
+
 // ExtractReferenceID serialises an AAS Reference map to a single-string
 // identifier. If the reference has a GlobalReference-type key, that key's
 // value is returned; otherwise the entire keys array is joined with "/".
