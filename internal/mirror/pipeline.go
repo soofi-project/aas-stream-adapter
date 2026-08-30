@@ -24,6 +24,11 @@ import (
 // stay behind the resume point (see the PostgreSQL identity index). A failed
 // Store is never confirmed.
 //
+// A router implementing RoutedConfirmer is told the CommitID of every item
+// right after the store succeeds too, so a downstream waiter (the route index
+// Maintainer deferring a delete's registration cleanup) knows exactly when
+// this pipeline has finished with a given commit.
+//
 // When spans is non-nil it is fed a publish span per outgoing event and a store
 // span per stored checkpoint, both attributed to the item's commit time, so the
 // pipeline's share of an event's latency is measurable (see package measure).
@@ -58,6 +63,11 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 	// happens-before signal (e.g. the passthrough mirror) simply gets no
 	// barrier check, at zero cost.
 	eb, _ := router.(EventBarrier)
+
+	// Likewise resolved once: a router with no downstream waiter for its own
+	// progress (e.g. the passthrough mirror) simply gets no confirmation
+	// calls, at zero cost.
+	rc, _ := router.(RoutedConfirmer)
 
 	sourceName := src.Name()
 
@@ -128,6 +138,9 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 		}
 		if cc != nil {
 			cc.ConfirmCheckpoint(it.Checkpoint)
+		}
+		if rc != nil {
+			rc.ConfirmRouted(it.CommitID)
 		}
 	}
 

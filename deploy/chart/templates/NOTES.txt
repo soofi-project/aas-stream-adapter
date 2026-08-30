@@ -1,0 +1,25 @@
+1. The adapter has been deployed as a Kubernetes Deployment.
+
+   Check the status:
+     kubectl get deployments {{ include "aas-stream-adapter.fullname" . }}
+     kubectl get pods -l "app.kubernetes.io/name={{ include "aas-stream-adapter.name" . }},app.kubernetes.io/instance={{ .Release.Name }}"
+
+2. View the adapter logs:
+     kubectl logs -l "app.kubernetes.io/name={{ include "aas-stream-adapter.name" . }}" -f
+
+3. Configuration is provided via ConfigMap and Secret:
+     kubectl describe configmap {{ include "aas-stream-adapter.fullname" . }}
+     kubectl get secret {{ include "aas-stream-adapter.secretName" . }}
+
+4. To verify the adapter is connected to the database and broker, check the logs
+   for successful connection messages or any startup errors.
+
+{{- if not .Values.config.source.uri }}
+⚠️  WARNING: config.source.uri is empty. Set it in values.yaml or provide a
+   Secret with SOURCE_URI before the adapter can connect to the database.
+{{- end }}
+
+{{- if not .Values.config.sink.url }}
+⚠️  WARNING: config.sink.url is empty. Set it in values.yaml or provide a
+   Secret with SINK_URL before the adapter can publish to the broker.
+{{- end }}

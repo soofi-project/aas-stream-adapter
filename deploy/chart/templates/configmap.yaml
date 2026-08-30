@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "aas-stream-adapter.fullname" . }}
+  labels:
+    {{- include "aas-stream-adapter.labels" . | nindent 4 }}
+data:
+  SOURCE_TYPE: {{ .Values.config.source.type | quote }}
+  SOURCE_ENTITY: {{ .Values.config.source.entity | quote }}
+  {{- if .Values.config.source.database }}
+  SOURCE_DATABASE: {{ .Values.config.source.database | quote }}
+  {{- end }}
+  {{- if .Values.config.source.collection }}
+  SOURCE_COLLECTION: {{ .Values.config.source.collection | quote }}
+  {{- end }}
+  SOURCE_MONGO_PRE_IMAGES: {{ .Values.config.source.mongoPreImages | quote }}
+  {{- if .Values.config.source.identityIndex }}
+  IDENTITY_INDEX: {{ .Values.config.source.identityIndex | quote }}
+  {{- end }}
+  SINK_TYPE: {{ .Values.config.sink.type | quote }}
+  {{- if .Values.config.sink.topic }}
+  SINK_TOPIC: {{ .Values.config.sink.topic | quote }}
+  {{- end }}
+  {{- if .Values.config.sink.mqttQos }}
+  SINK_MQTT_QOS: {{ .Values.config.sink.mqttQos | quote }}
+  {{- end }}
+  {{- if .Values.config.sink.httpTimeout }}
+  SINK_HTTP_TIMEOUT: {{ .Values.config.sink.httpTimeout | quote }}
+  {{- end }}
+  {{- if .Values.config.sink.httpMaxAttempts }}
+  SINK_HTTP_MAX_ATTEMPTS: {{ .Values.config.sink.httpMaxAttempts | quote }}
+  {{- end }}
+  {{- if .Values.config.checkpoint.type }}
+  CHECKPOINT_TYPE: {{ .Values.config.checkpoint.type | quote }}
+  {{- end }}
+  {{- if .Values.config.checkpoint.topic }}
+  CHECKPOINT_TOPIC: {{ .Values.config.checkpoint.topic | quote }}
+  {{- end }}
+  PAYLOAD_ENCODING: {{ .Values.config.payloadEncoding | quote }}
+  EVENT_PERSPECTIVE: {{ .Values.config.eventPerspective | quote }}
+  EVENT_METRICS: {{ .Values.config.eventMetrics | quote }}
+  LOG_LEVEL: {{ .Values.config.logLevel | quote }}

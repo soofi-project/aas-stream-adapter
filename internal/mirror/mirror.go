@@ -191,9 +191,10 @@ type Router interface {
 // EventBarrier is an optional extension of Router for routers that must wait
 // for an out-of-band condition before Route is safe to call — e.g. the
 // BasicEventElement router waiting for the route index maintainer to have
-// applied the same commit, closing the Maintainer/Pipeline race (issue
-// #178). Run checks for it once per source, like CheckpointConfirmer, and
-// calls Await immediately before Route for every non-CheckpointOnly item.
+// applied the same commit, closing the create/update direction of the
+// Maintainer/Pipeline race. Run checks for it once per source, like
+// CheckpointConfirmer, and calls Await immediately before Route for every
+// non-CheckpointOnly item.
 type EventBarrier interface {
 	// Await blocks until it is safe to route ev (whose commit is commitID),
 	// or ctx is cancelled. A non-nil error aborts Run, exactly like an error
@@ -201,6 +202,25 @@ type EventBarrier interface {
 	// must swallow its own timeout internally and return nil so the pipeline
 	// proceeds rather than stalling forever.
 	Await(ctx context.Context, ev event.Event, commitID string) error
+}
+
+// RoutedConfirmer is an optional extension of Router that is notified with
+// the CommitID of every stream item once the pipeline has processed it —
+// after Route/publish (if any) and after the checkpoint was durably stored,
+// including checkpoint-only items (a no-op CommitID is a no-op for the
+// receiver). Run resolves this once per Router, like EventBarrier.
+//
+// This is the mirror image of EventBarrier: instead of the Pipeline waiting
+// on the Maintainer, the route index Maintainer waits on this signal before
+// removing a deleted submodel's registrations, so a delete's Route call can
+// never race ahead of a still-in-flight Index cleanup for the same commit —
+// closing the delete direction of the Maintainer/Pipeline race.
+type RoutedConfirmer interface {
+	// ConfirmRouted reports that the stream item with this CommitID has been
+	// fully processed (routed, published, and its checkpoint stored). Called
+	// from Run's goroutine, immediately after the checkpoint Store call
+	// succeeds.
+	ConfirmRouted(commitID string)
 }
 
 // CheckpointStore persists the last successfully published stream position, in

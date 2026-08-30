@@ -1,0 +1,9 @@
+# Source: PostgreSQL (BaSyx Go Components)
+# Usage: helm install adapter deploy/chart -f values-postgres.yaml --set config.source.uri="postgresql://..." --set config.sink.url="nats://..."
+
+config:
+  source:
+    type: postgresql
+    entity: aas
+    # uri is set via --set or .env (sensitive)
+    identityIndex: "on"

@@ -15,9 +15,11 @@ var ErrWatermarkTimeout = errors.New("route: watermark wait timed out")
 // Watermark tracks the most recently applied commit position on one source's
 // change stream and lets callers block until a given commit has been
 // applied. It is the happens-before signal the Maintainer/Pipeline race
-// (issue #178) needs: the Pipeline can wait for proof that the Maintainer
-// has already applied a commit, instead of racing an unsynchronized index
-// lookup against it.
+// needs: it lets one side wait for proof that the other has finished with a
+// given commit, instead of racing an unsynchronized index lookup against it —
+// used in both directions of that race (the Pipeline waiting on the
+// Maintainer's applied commits, and the Maintainer waiting on the Pipeline's
+// routed commits before removing a deleted submodel's registrations).
 //
 // compare imposes the total order over the commit IDs produced by one
 // source (see mongo/cdc.CompareCommitID, postgres/cdc.CompareCommitID) — the

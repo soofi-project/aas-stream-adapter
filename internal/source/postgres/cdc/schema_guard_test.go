@@ -14,15 +14,16 @@ func TestSupportedSchemaVersionsIsNotEmpty(t *testing.T) {
 	}
 }
 
-// TestSupportedSchemaVersionsCoversTheVerifiedRelease pins the version the
-// mapping in internal/source/postgres was actually checked against, read live
-// out of the evaluation stack's basyxsystem table. If a BaSyx Go bump drops it
-// from the list, that is a decision to make deliberately rather than a line to
-// lose in a diff.
-func TestSupportedSchemaVersionsCoversTheVerifiedRelease(t *testing.T) {
-	const verified = "v1.1.4"
-	if !slices.Contains(SupportedSchemaVersions, verified) {
-		t.Errorf("SupportedSchemaVersions = %v, missing the verified release %q",
-			SupportedSchemaVersions, verified)
+// TestSupportedSchemaVersionsCoversTheVerifiedReleases pins the versions the
+// mapping in internal/source/postgres was actually checked against. v1.1.4 is
+// the original verification; v1.1.11 is what the current BaSyx Go build's
+// configuration service migrates a fresh database to. Both must stay in the
+// list — dropping either is a deliberate decision, not a line lost in a diff.
+func TestSupportedSchemaVersionsCoversTheVerifiedReleases(t *testing.T) {
+	for _, verified := range []string{"v1.1.4", "v1.1.11"} {
+		if !slices.Contains(SupportedSchemaVersions, verified) {
+			t.Errorf("SupportedSchemaVersions = %v, missing the verified release %q",
+				SupportedSchemaVersions, verified)
+		}
 	}
 }

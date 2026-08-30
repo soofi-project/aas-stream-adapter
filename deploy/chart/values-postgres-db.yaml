@@ -1,0 +1,30 @@
+# PostgreSQL database (Bitnami) for BaSyx Go Components
+# Deploys a standalone PostgreSQL instance with the aas-env database.
+# The adapter's SOURCE_URI is auto-configured to point at this instance.
+
+postgresql:
+  enabled: true
+  auth:
+    postgresPassword: "postgresPassword"
+    password: "postgresPassword"
+    database: "aas-env"
+  primary:
+    persistence:
+      size: 2Gi
+    # The adapter's WAL listener decodes the stream with the built-in pgoutput
+    # plugin, so logical replication must be on. max_slot_wal_keep_size caps
+    # how much WAL an unconsumed slot may pin (default -1 = unlimited; a wedged
+    # adapter would otherwise grow pg_wal until the volume fills and the AAS
+    # service dies with it). Mirrors the compose stack settings.
+    extendedConfiguration: |
+      wal_level=logical
+      max_replication_slots=10
+      max_wal_senders=10
+      max_slot_wal_keep_size=2GB
+
+# Adapter config: point source at the in-cluster PostgreSQL
+config:
+  source:
+    type: postgresql
+    entity: aas
+    identityIndex: "on"
