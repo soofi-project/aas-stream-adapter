@@ -29,8 +29,13 @@ type observedState struct {
 // translateObservable's relChangeBelow case can hand a self-contained payload
 // to a whole-submodel (or deep-path) observer instead of just the changed
 // child. It is fed exclusively by Maintainer.applyCache, in the same
-// scan-then-stream sequence that keeps Index current, so the two share the
-// same freshness guarantee the router's Barrier already provides.
+// scan-then-stream sequence that keeps Index current -- but the Maintainer's
+// stream and the Pipeline's own stream are independent, unsynchronized
+// consumers of the same underlying change feed, so a Cache read is not
+// automatically as fresh as the commit being routed. BasicEventElementRouter
+// closes that gap itself: when Cache is set and Perspective is
+// PerspectiveObservable, Await also gates SME-level events on Barrier having
+// applied the same commit (router.go), not just SmCreated/SmUpdated.
 //
 // A nil *ObservedCache is a valid, always-missing cache (Get on a nil
 // receiver returns false) -- the same "nil disables it" convention as

@@ -205,15 +205,29 @@ func submodelIDOf(sme *event.SubmodelEvent) string {
 
 // Await implements mirror.EventBarrier: it blocks SmCreated/SmUpdated events
 // on Barrier having applied the same commit, closing the create/update
-// direction of the Maintainer/Pipeline race. Every other event type
-// (including SME-level events, and SmDeleted — that direction is closed on
-// the Maintainer side instead, see MaintainerConfig.PipelineRouted) is a
-// no-op: mirror.Run is strictly single-threaded and in-order, so once a
-// submodel's create/update commit has cleared the barrier, every later
-// SME-level event on that submodel is guaranteed to see the already-applied
-// registrations. For AAS events the accepted race (a new AAS-observing
-// registration landing concurrently with an AAS event streaming by) is out of
-// scope — the same class of tradeoff already accepted for SmDeleted.
+// direction of the Maintainer/Pipeline race. SmDeleted is a no-op — that
+// direction is closed on the Maintainer side instead, see
+// MaintainerConfig.PipelineRouted.
+//
+// SME-level events (SmeCreated/SmeUpdated/SmeDeleted) are also a no-op for
+// registration lookups: mirror.Run is strictly single-threaded and in-order,
+// so once a submodel's create/update commit has cleared the barrier, every
+// later SME-level event on that submodel is guaranteed to see the
+// already-applied registrations in Index. But when Cache is set and
+// Perspective is PerspectiveObservable, an SME-level event can still be
+// translated via translateObservable's relChangeBelow case, which reads
+// Cache instead of Index — and Cache is fed by the Maintainer from its own,
+// independent whole-document stream (Maintainer.applyCache), on the same
+// commit sequence as Index but not otherwise synchronized with this
+// Pipeline's stream. Without gating those events too, relChangeBelow could
+// read a Cache entry one or more commits behind the event actually being
+// routed and hand out a stale observed-subtree payload with no way to tell
+// it apart from a fresh one. So in that configuration every SME-level event
+// is gated on Barrier as well, not just SmCreated/SmUpdated.
+//
+// For AAS events the accepted race (a new AAS-observing registration landing
+// concurrently with an AAS event streaming by) is out of scope — the same
+// class of tradeoff already accepted for SmDeleted.
 //
 // A nil Barrier is also a no-op — the router behaves exactly as it did
 // before this field existed.
@@ -225,7 +239,11 @@ func (r *BasicEventElementRouter) Await(ctx context.Context, ev event.Event, com
 	if !ok || sme == nil {
 		return nil
 	}
-	if sme.Type != event.SmCreated && sme.Type != event.SmUpdated {
+	gate := sme.Type == event.SmCreated || sme.Type == event.SmUpdated
+	if !gate && r.Cache != nil && r.Perspective == PerspectiveObservable {
+		gate = sme.Type == event.SmeCreated || sme.Type == event.SmeUpdated || sme.Type == event.SmeDeleted
+	}
+	if !gate {
 		return nil
 	}
 
@@ -244,7 +262,7 @@ func (r *BasicEventElementRouter) Await(ctx context.Context, ev event.Event, com
 		if log == nil {
 			log = slog.Default()
 		}
-		log.WarnContext(ctx, "route: barrier wait timed out, proceeding without confirmed registrations",
+		log.WarnContext(ctx, "route: barrier wait timed out, proceeding without confirmed registrations/cache freshness",
 			"submodel_id", submodelIDOf(sme), "commit_id", commitID, "reason", "barrier_timeout")
 		return nil
 	}
