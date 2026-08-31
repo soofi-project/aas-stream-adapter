@@ -34,6 +34,17 @@ func smeEvent(submodelID string) *event.SubmodelEvent {
 	}
 }
 
+// smeEventOfType builds an SME-level event of the given type, parent submodel
+// id and path.
+func smeEventOfType(typ event.SubmodelEventType, submodelID, path string) *event.SubmodelEvent {
+	return &event.SubmodelEvent{
+		Type:               typ,
+		SubmodelID:         submodelID,
+		ElementIDShortPath: path,
+		Timestamp:          time.Now(),
+	}
+}
+
 func indexWith(elems ...scanner.DiscoveredEventElement) *Index {
 	ix := NewIndex()
 	ix.ReplaceAll(elems)
@@ -115,6 +126,123 @@ func TestRouteBEEInSubmodelButIndexEmpty_CountsAsBarrierGap(t *testing.T) {
 	}
 	if got := r.DroppedAfterBarrierCount(); got != 1 {
 		t.Errorf("DroppedAfterBarrierCount = %d, want 1 (submodel declares a BEE the Index missed)", got)
+	}
+}
+
+// Without a Cache, an SME-level event must not be gated on Barrier: Await
+// returns immediately even though the watermark never advances past the
+// requested commit, preserving the pre-existing behavior for the
+// PerspectiveChange / Cache-disabled configuration.
+func TestAwait_SmeEvent_NoOp_WithoutCache(t *testing.T) {
+	r := &BasicEventElementRouter{
+		Index:          NewIndex(),
+		Barrier:        NewWatermark(numericCompare),
+		BarrierTimeout: time.Millisecond,
+	}
+	ev := smeEventOfType(event.SmeUpdated, "urn:sm:1", "Prop_A")
+	done := make(chan error, 1)
+	go func() { done <- r.Await(context.Background(), ev, "99") }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Await = %v, want nil", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Await blocked on an SME event with no Cache configured")
+	}
+	if got := r.BarrierTimeoutCount(); got != 0 {
+		t.Errorf("BarrierTimeoutCount = %d, want 0 (Await must not have waited at all)", got)
+	}
+}
+
+// With a Cache configured but Perspective left at PerspectiveChange (the
+// default, which never reads Cache), an SME-level event must still not be
+// gated: only PerspectiveObservable's relChangeBelow case consumes Cache.
+func TestAwait_SmeEvent_NoOp_ChangePerspective(t *testing.T) {
+	r := &BasicEventElementRouter{
+		Index:          NewIndex(),
+		Cache:          NewObservedCache(),
+		Barrier:        NewWatermark(numericCompare),
+		BarrierTimeout: time.Millisecond,
+	}
+	ev := smeEventOfType(event.SmeUpdated, "urn:sm:1", "Prop_A")
+	done := make(chan error, 1)
+	go func() { done <- r.Await(context.Background(), ev, "99") }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Await = %v, want nil", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Await blocked on an SME event under PerspectiveChange")
+	}
+	if got := r.BarrierTimeoutCount(); got != 0 {
+		t.Errorf("BarrierTimeoutCount = %d, want 0 (Await must not have waited at all)", got)
+	}
+}
+
+// With Cache set and Perspective == PerspectiveObservable, an SME-level event
+// (SmeCreated/SmeUpdated/SmeDeleted) IS gated on Barrier: relChangeBelow can
+// read a stale Cache entry fed by the Maintainer's independent whole-document
+// stream unless the Pipeline waits for the Maintainer to have applied at
+// least this same commit first. This is the fix for the freshness gap the
+// code review found: previously Await only gated SmCreated/SmUpdated,
+// leaving every SME-level event free to race ahead of the Cache refresh for
+// its own commit.
+func TestAwait_SmeEvent_GatedWhenCacheAndObservablePerspective(t *testing.T) {
+	for _, typ := range []event.SubmodelEventType{event.SmeCreated, event.SmeUpdated, event.SmeDeleted} {
+		t.Run(typ.String(), func(t *testing.T) {
+			watermark := NewWatermark(numericCompare)
+			r := &BasicEventElementRouter{
+				Index:       NewIndex(),
+				Cache:       NewObservedCache(),
+				Perspective: PerspectiveObservable,
+				Barrier:     watermark,
+			}
+			ev := smeEventOfType(typ, "urn:sm:1", "Prop_A")
+
+			done := make(chan error, 1)
+			go func() { done <- r.Await(context.Background(), ev, "99") }()
+
+			// The watermark has not advanced yet: Await must still be
+			// blocked a moment later.
+			select {
+			case err := <-done:
+				t.Fatalf("Await returned early (%v) before the watermark advanced", err)
+			case <-time.After(50 * time.Millisecond):
+			}
+
+			watermark.Advance("99")
+
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("Await = %v, want nil once the watermark advances", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("Await did not unblock after the watermark advanced")
+			}
+		})
+	}
+}
+
+// A sustained lag on the Maintainer's stream must not stall the Pipeline
+// forever: Await gives up on the barrier after BarrierTimeout and proceeds,
+// the same proceed-on-timeout policy already applied to SmCreated/SmUpdated.
+func TestAwait_SmeEvent_TimesOutAndProceeds(t *testing.T) {
+	r := &BasicEventElementRouter{
+		Index:          NewIndex(),
+		Cache:          NewObservedCache(),
+		Perspective:    PerspectiveObservable,
+		Barrier:        NewWatermark(numericCompare), // never advanced
+		BarrierTimeout: 20 * time.Millisecond,
+	}
+	ev := smeEventOfType(event.SmeUpdated, "urn:sm:1", "Prop_A")
+	if err := r.Await(context.Background(), ev, "99"); err != nil {
+		t.Fatalf("Await = %v, want nil (proceed on timeout)", err)
+	}
+	if got := r.BarrierTimeoutCount(); got != 1 {
+		t.Errorf("BarrierTimeoutCount = %d, want 1", got)
 	}
 }
 

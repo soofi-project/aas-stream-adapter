@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
@@ -636,6 +638,203 @@ func TestRun_DeletesDeferRemovalUntilPipelineRoutedCatchesUp(t *testing.T) {
 		}
 	}
 	assertTopics(t, ix.Lookup("urn:sm:del", "Prop_A"))
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_PopulatesCacheAlongsideIndexApply pins that Maintainer.applyCache
+// keeps Cache current on the same SmCreated/SmUpdated events that feed
+// Index.Apply -- a whole-submodel registration's entry appears with the
+// event's own Submodel document.
+func TestRun_PopulatesCacheAlongsideIndexApply(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	cache := NewObservedCache()
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(), Cache: cache,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	sm := submodelWithBEE("urn:sm:cache", "", "t1")
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: sm},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 1", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	state, ok := cache.Get("Submodel", "urn:sm:cache", "")
+	if !ok {
+		t.Fatal("expected a cache entry for the whole-submodel registration")
+	}
+	if state.submodel != sm {
+		t.Error("cached submodel does not match the event's own document")
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_CachePrunesOnUpdateWhenRegistrationRemoved pins that a second
+// SmUpdated whose document no longer contains a BasicEventElement removes the
+// stale cache entry, mirroring Index's own prune-on-replace behavior.
+func TestRun_CachePrunesOnUpdateWhenRegistrationRemoved(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	cache := NewObservedCache()
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(), Cache: cache,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithBEE("urn:sm:cache", "", "t1")},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 1", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if _, ok := cache.Get("Submodel", "urn:sm:cache", ""); !ok {
+		t.Fatal("expected a cache entry after the first SmCreated")
+	}
+
+	// Second update: an empty submodel, no BasicEventElement left.
+	emptySM := aastypes.NewSubmodel("urn:sm:cache")
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmUpdated, Submodel: emptySM},
+		Checkpoint: mirror.Checkpoint("cp-2"),
+	}
+	deadline = time.After(5 * time.Second)
+	for st.storedLen() < 2 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 2", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if _, ok := cache.Get("Submodel", "urn:sm:cache", ""); ok {
+		t.Error("cache entry should have been pruned once the registration disappeared")
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_SmDeletedClearsCacheViaRemoveTarget pins that a SmDeleted event
+// clears the target's cache entries unconditionally, via RemoveTarget.
+func TestRun_SmDeletedClearsCacheViaRemoveTarget(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	cache := NewObservedCache()
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(), Cache: cache,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithBEE("urn:sm:del2", "", "t1")},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 1", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if _, ok := cache.Get("Submodel", "urn:sm:del2", ""); !ok {
+		t.Fatal("expected a cache entry before the delete")
+	}
+
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmDeleted, Submodel: submodelWithBEE("urn:sm:del2", "", "t1")},
+		Checkpoint: mirror.Checkpoint("cp-2"),
+	}
+	deadline = time.After(5 * time.Second)
+	for st.storedLen() < 2 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 2", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if _, ok := cache.Get("Submodel", "urn:sm:del2", ""); ok {
+		t.Error("cache entry should have been cleared by SmDeleted")
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_NilCache_NoPanicNoBehaviorChange pins that MaintainerConfig.Cache
+// left nil (today's default) does not panic and leaves Index-only behavior
+// unchanged.
+func TestRun_NilCache_NoPanicNoBehaviorChange(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	m, ix := newTestMaintainer(t, sc, src, st)
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithBEE("urn:sm:nilcache", "P", "t1")},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 1", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	assertTopics(t, ix.Lookup("urn:sm:nilcache", "P"), "t1")
 
 	cancel()
 	awaitErr(t, errCh)

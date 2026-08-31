@@ -290,11 +290,13 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	deleteBarrierTimeout := loadDeleteBarrierTimeout(logger)
 
 	index := route.NewIndex()
+	observedCache := route.NewObservedCache()
 	maintainer, err := route.NewMaintainer(route.MaintainerConfig{
 		Scanner:              beeScanner,
 		Source:               maintSource,
 		Store:                indexStore,
 		Index:                index,
+		Cache:                observedCache,
 		Applied:              applied,
 		PipelineRouted:       routed,
 		DeleteBarrierTimeout: deleteBarrierTimeout,
@@ -351,6 +353,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 
 	router := &route.BasicEventElementRouter{
 		Index:          index,
+		Cache:          observedCache,
 		Log:            logger,
 		Perspective:    route.Perspective(cfg.Perspective),
 		Barrier:        applied,
@@ -362,7 +365,11 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	// concurrently and must not steal each other's barrier timeout flag
 	// (Await→Route pairing is per-pipeline, sequential within each
 	// mirror.Run goroutine). The AAS router never caches SME snapshots, but
-	// we wire eviction for both so the Index callback stays complete.
+	// we wire eviction for both so the Index callback stays complete. It also
+	// does not get the observed-subtree Cache: emitObservable filters out
+	// every AAS-kind (and malformed) registration via unroutableObservedKind
+	// before translateObservable/Cache.Get is ever reached, so an AAS-kind
+	// registration never becomes a cache read.
 	aasRouter := &route.BasicEventElementRouter{
 		Index:          index,
 		Log:            logger,
