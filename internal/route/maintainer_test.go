@@ -844,6 +844,607 @@ func TestRun_NilCache_NoPanicNoBehaviorChange(t *testing.T) {
 // hatch: if PipelineRouted never advances, the removal proceeds anyway after
 // DeleteBarrierTimeout, and DeleteBarrierTimeoutCount reflects it — the
 // actionable observability signal for sustained Pipeline backpressure.
+// TestRun_SeedsCrossSubmodelTarget_OnNewRegistration pins ticket #187: when a
+// BasicEventElement declared in a just-changed submodel observes a different
+// target submodel the Cache has no entry for yet, applyCache issues one
+// explicit read via SeedReader and seeds the cache through the existing
+// RefreshSubmodel population path -- not a second one.
+func TestRun_SeedsCrossSubmodelTarget_OnNewRegistration(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	cache := NewObservedCache()
+
+	targetSM := aastypes.NewSubmodel("urn:sm:target")
+	var seedCalls []string
+	seedReader := func(_ context.Context, submodelID string) (aastypes.ISubmodel, error) {
+		seedCalls = append(seedCalls, submodelID)
+		return targetSM, nil
+	}
+
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(), Cache: cache,
+		SeedReader: seedReader,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithCrossBEE("urn:sm:containing", "urn:sm:target", "", "t1")},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 1", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	if len(seedCalls) != 1 || seedCalls[0] != "urn:sm:target" {
+		t.Fatalf("seedCalls = %v, want [urn:sm:target]", seedCalls)
+	}
+	if _, ok := cache.Get("Submodel", "urn:sm:target", ""); !ok {
+		t.Fatal("expected the cross-submodel target to be seeded into the cache")
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_SeedReader_NotCalledForSameSubmodelObservation pins that a BEE
+// observing its own containing submodel never triggers SeedReader -- that
+// case is already covered by the ordinary RefreshSubmodel(submodelID, ...)
+// call, and calling SeedReader for it would be redundant.
+func TestRun_SeedReader_NotCalledForSameSubmodelObservation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	cache := NewObservedCache()
+
+	var seedCalls []string
+	seedReader := func(_ context.Context, submodelID string) (aastypes.ISubmodel, error) {
+		seedCalls = append(seedCalls, submodelID)
+		return nil, errors.New("should not be called")
+	}
+
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(), Cache: cache,
+		SeedReader: seedReader,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithBEE("urn:sm:self", "", "t1")},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 1", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	if len(seedCalls) != 0 {
+		t.Fatalf("seedCalls = %v, want none (same-submodel observation)", seedCalls)
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_SeedReader_NotCalledForUnroutableKind pins the highest-risk guard
+// in the whole change: a BEE observing an AAS (never cache-routable, see
+// unroutableObservedKind) must never trigger a seed read. Without this
+// filter, a submodel containing such a registration would issue a doomed
+// SeedReader call on every write to it -- exactly the per-data-change cost
+// ticket #187 forbids.
+func TestRun_SeedReader_NotCalledForUnroutableKind(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	cache := NewObservedCache()
+
+	var seedCalls []string
+	seedReader := func(_ context.Context, submodelID string) (aastypes.ISubmodel, error) {
+		seedCalls = append(seedCalls, submodelID)
+		return nil, errors.New("should not be called")
+	}
+
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(), Cache: cache,
+		SeedReader: seedReader,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	observed := modelRef(aastypes.NewKey(aastypes.KeyTypesAssetAdministrationShell, "urn:aas:1"))
+	bee := newBEE(observed)
+	bee.SetIDShort(strptr("Event_aas"))
+	bee.SetMessageTopic(strptr("t-aas"))
+	sm := aastypes.NewSubmodel("urn:sm:aas-observer")
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{bee})
+
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: sm},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 1", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	if len(seedCalls) != 0 {
+		t.Fatalf("seedCalls = %v, want none (AAS-kind is never cache-routable)", seedCalls)
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_SeedReader_NotRetriggeredOnUnrelatedWrite pins the "per
+// registration-event cost, not per-data-change cost" requirement: once a
+// cross-submodel target has been seeded, a later unrelated write to the
+// containing submodel must not call SeedReader again -- Cache.Get already
+// hits.
+func TestRun_SeedReader_NotRetriggeredOnUnrelatedWrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	cache := NewObservedCache()
+
+	targetSM := aastypes.NewSubmodel("urn:sm:target")
+	var seedCalls []string
+	seedReader := func(_ context.Context, submodelID string) (aastypes.ISubmodel, error) {
+		seedCalls = append(seedCalls, submodelID)
+		return targetSM, nil
+	}
+
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(), Cache: cache,
+		SeedReader: seedReader,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithCrossBEE("urn:sm:containing", "urn:sm:target", "", "t1")},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+	// A second, unrelated update to the same containing submodel (same
+	// registration re-discovered, nothing new).
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmUpdated, Submodel: submodelWithCrossBEE("urn:sm:containing", "urn:sm:target", "", "t1")},
+		Checkpoint: mirror.Checkpoint("cp-2"),
+	}
+
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 2 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 2", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	if len(seedCalls) != 1 {
+		t.Fatalf("seedCalls = %v, want exactly 1 (no re-trigger on unrelated write)", seedCalls)
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_SeedReader_DedupsWithinOneEvent pins that two BasicEventElements in
+// the same submodel observing the same cross-submodel target at different
+// paths trigger exactly one SeedReader call, and that the single
+// RefreshSubmodel it feeds seeds both registrations' cache keys.
+func TestRun_SeedReader_DedupsWithinOneEvent(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	cache := NewObservedCache()
+
+	targetSM := aastypes.NewSubmodel("urn:sm:target")
+	var seedCalls []string
+	seedReader := func(_ context.Context, submodelID string) (aastypes.ISubmodel, error) {
+		seedCalls = append(seedCalls, submodelID)
+		return targetSM, nil
+	}
+
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(), Cache: cache,
+		SeedReader: seedReader,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	beeA := newBEE(modelRef(
+		aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:target"),
+		aastypes.NewKey(aastypes.KeyTypesProperty, "PathA"),
+	))
+	beeA.SetIDShort(strptr("Event_a"))
+	beeA.SetMessageTopic(strptr("ta"))
+	beeB := newBEE(modelRef(
+		aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:target"),
+		aastypes.NewKey(aastypes.KeyTypesProperty, "PathB"),
+	))
+	beeB.SetIDShort(strptr("Event_b"))
+	beeB.SetMessageTopic(strptr("tb"))
+	sm := aastypes.NewSubmodel("urn:sm:containing")
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{beeA, beeB})
+
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: sm},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 1", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	if len(seedCalls) != 1 {
+		t.Fatalf("seedCalls = %v, want exactly 1 (dedup within one event)", seedCalls)
+	}
+	if _, ok := cache.Get("SubmodelElement", "urn:sm:target", "PathA"); !ok {
+		t.Error("expected PathA registration to be seeded")
+	}
+	if _, ok := cache.Get("SubmodelElement", "urn:sm:target", "PathB"); !ok {
+		t.Error("expected PathB registration to be seeded")
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_SeedReader_FailureDoesNotRetryOnLaterUnrelatedWrites pins the
+// negative marker (#187 §5): after one failed seed-read attempt for a
+// cross-submodel target, later unrelated writes to the containing submodel
+// must not retry the read -- otherwise a permanently-dangling registration
+// would reintroduce a per-write cost. The cache entry must stay a miss (not
+// a hit carrying a nil document).
+func TestRun_SeedReader_FailureDoesNotRetryOnLaterUnrelatedWrites(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	cache := NewObservedCache()
+
+	seedErr := errors.New("target not found")
+	var seedCalls []string
+	seedReader := func(_ context.Context, submodelID string) (aastypes.ISubmodel, error) {
+		seedCalls = append(seedCalls, submodelID)
+		return nil, seedErr
+	}
+
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(), Cache: cache,
+		SeedReader: seedReader,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithCrossBEE("urn:sm:containing", "urn:sm:dangling", "", "t1")},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmUpdated, Submodel: submodelWithCrossBEE("urn:sm:containing", "urn:sm:dangling", "", "t1")},
+		Checkpoint: mirror.Checkpoint("cp-2"),
+	}
+
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 2 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 2", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	if len(seedCalls) != 1 {
+		t.Fatalf("seedCalls = %v, want exactly 1 (no retry after a failed attempt)", seedCalls)
+	}
+	if _, ok := cache.Get("Submodel", "urn:sm:dangling", ""); ok {
+		t.Error("cache entry must stay a miss after a failed seed read, not a hit with a nil document")
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_TargetsOwnEvent_PopulatesCacheAfterPriorFailedSeed pins that
+// seedAttempted only suppresses the seed-read retry -- it must not block the
+// ordinary RefreshSubmodel population path once the target submodel finally
+// emits its own SmCreated.
+func TestRun_TargetsOwnEvent_PopulatesCacheAfterPriorFailedSeed(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	cache := NewObservedCache()
+
+	seedReader := func(_ context.Context, submodelID string) (aastypes.ISubmodel, error) {
+		return nil, errors.New("target not found")
+	}
+
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(), Cache: cache,
+		SeedReader: seedReader,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	// The BEE is registered before its target exists -- one failed seed
+	// attempt for "urn:sm:latecomer".
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithCrossBEE("urn:sm:containing", "urn:sm:latecomer", "", "t1")},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 1", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if _, ok := cache.Get("Submodel", "urn:sm:latecomer", ""); ok {
+		t.Fatal("expected a miss after the failed seed attempt")
+	}
+
+	// The target finally arrives on its own.
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: aastypes.NewSubmodel("urn:sm:latecomer")},
+		Checkpoint: mirror.Checkpoint("cp-2"),
+	}
+	deadline = time.After(5 * time.Second)
+	for st.storedLen() < 2 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 2", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if _, ok := cache.Get("Submodel", "urn:sm:latecomer", ""); !ok {
+		t.Error("expected the target's own SmCreated to populate the cache despite the prior failed seed attempt")
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_SeedReader_NewPathOnAlreadySeededTarget_TriggersAnotherRead pins the
+// subtlest correctness requirement in the design (#187 §5): a successful seed
+// must NOT mark the target as "don't retry" -- otherwise a second BEE added
+// later, observing the same already-seeded target at a *new* path, would
+// never get its own cache entry seeded until the target happened to change on
+// its own.
+func TestRun_SeedReader_NewPathOnAlreadySeededTarget_TriggersAnotherRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	cache := NewObservedCache()
+
+	targetSM := aastypes.NewSubmodel("urn:sm:target")
+	var seedCalls []string
+	seedReader := func(_ context.Context, submodelID string) (aastypes.ISubmodel, error) {
+		seedCalls = append(seedCalls, submodelID)
+		return targetSM, nil
+	}
+
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(), Cache: cache,
+		SeedReader: seedReader,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	// First BEE observes urn:sm:target at path "PathA" -- seeds successfully.
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithCrossBEE("urn:sm:s1", "urn:sm:target", "PathA", "ta")},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 1", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if len(seedCalls) != 1 {
+		t.Fatalf("seedCalls after first registration = %v, want exactly 1", seedCalls)
+	}
+
+	// A second, different submodel's BEE observes the same target at a new
+	// path -- must trigger its own seed read, even though urn:sm:target
+	// already has a cache entry (for PathA).
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithCrossBEE("urn:sm:s2", "urn:sm:target", "PathB", "tb")},
+		Checkpoint: mirror.Checkpoint("cp-2"),
+	}
+	deadline = time.After(5 * time.Second)
+	for st.storedLen() < 2 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 2", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	if len(seedCalls) != 2 {
+		t.Fatalf("seedCalls after second registration = %v, want exactly 2 (new path must trigger its own seed)", seedCalls)
+	}
+	if _, ok := cache.Get("SubmodelElement", "urn:sm:target", "PathB"); !ok {
+		t.Error("expected the new path's registration to be seeded")
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_NilSeedReader_NoPanicCrossSubmodelStaysMissing pins that a nil
+// SeedReader (default) is a complete no-op: a cross-submodel registration's
+// cache entry simply stays missing, no panic, same as before #187.
+func TestRun_NilSeedReader_NoPanicCrossSubmodelStaysMissing(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	cache := NewObservedCache()
+
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(), Cache: cache,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithCrossBEE("urn:sm:containing", "urn:sm:target", "", "t1")},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 1", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	if _, ok := cache.Get("Submodel", "urn:sm:target", ""); ok {
+		t.Error("expected the cross-submodel target to stay cache-missing with SeedReader nil")
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_SeedReader_TimesOutInsteadOfBlockingForever pins that a slow
+// SeedReader is bounded by SeedReadTimeout: applyCache runs inline in Run's
+// loop, so an unbounded seed read would stall every subsequent stream item
+// (and the Applied watermark) behind it.
+func TestRun_SeedReader_TimesOutInsteadOfBlockingForever(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	cache := NewObservedCache()
+
+	seedReader := func(ctx context.Context, submodelID string) (aastypes.ISubmodel, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(), Cache: cache,
+		SeedReader: seedReader, SeedReadTimeout: 50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithCrossBEE("urn:sm:containing", "urn:sm:target", "", "t1")},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+
+	deadline := time.After(2 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 1 (seed read should have timed out, not blocked forever)", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
 func TestRun_DeleteBarrierTimeout_ProceedsAndCounts(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

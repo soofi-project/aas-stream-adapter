@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 	"golang.org/x/sync/errgroup"
 
 	checkpointfile "github.com/soofi-project/aas-stream-adapter/internal/checkpoint/file"
@@ -21,6 +22,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 	mongocdc "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 	mongoscanner "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/scanner"
+	mongoSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/submodel"
 	pgAAS "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/aas"
 	pgcdc "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 	pgscanner "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/scanner"
@@ -289,6 +291,34 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	barrierTimeout := loadBarrierTimeout(logger)
 	deleteBarrierTimeout := loadDeleteBarrierTimeout(logger)
 
+	// Cross-submodel cache seed reader (#187): a dedicated connection, one more
+	// instance of the "each purpose gets its own connection" pattern already
+	// used above for maintSource/beeScanner/aasSource. Fetches a target
+	// submodel's current document on demand when a newly (re-)registered
+	// BasicEventElement observes a target the observed-subtree Cache has no
+	// entry for yet.
+	var seedReader interface {
+		Read(ctx context.Context, submodelID string) (aastypes.ISubmodel, error)
+		io.Closer
+	}
+	switch cfg.Source.Type {
+	case config.SourceMongoDB:
+		seedReader, err = mongoSubmodel.NewSeedReader(ctx, mongoSubmodel.Config{
+			URI:            cfg.Source.URI,
+			DatabaseName:   cfg.Source.Database,
+			CollectionName: cfg.Source.Collection,
+			Logger:         logger,
+		})
+	case config.SourcePostgreSQL:
+		seedReader, err = pgSubmodel.NewSeedReader(ctx, cfg.Source.URI, logger)
+	default:
+		err = fmt.Errorf("bridge: unsupported SOURCE_TYPE %q for cross-submodel seed reads", cfg.Source.Type)
+	}
+	if err != nil {
+		return fmt.Errorf("build seed reader: %w", err)
+	}
+	defer seedReader.Close()
+
 	index := route.NewIndex()
 	observedCache := route.NewObservedCache()
 	maintainer, err := route.NewMaintainer(route.MaintainerConfig{
@@ -297,6 +327,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		Store:                indexStore,
 		Index:                index,
 		Cache:                observedCache,
+		SeedReader:           seedReader.Read,
 		Applied:              applied,
 		PipelineRouted:       routed,
 		DeleteBarrierTimeout: deleteBarrierTimeout,
