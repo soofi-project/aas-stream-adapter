@@ -30,7 +30,7 @@ var ErrStreamEnded = errors.New("route: source stream ended")
 // to be tuned to.
 const defaultDeleteBarrierTimeout = 5 * time.Second
 
-// defaultSeedReadTimeout bounds one SeedReader call (#187), used when
+// defaultSeedReadTimeout bounds one SeedReader call, used when
 // SeedReadTimeout is zero. applyCache runs inline in Run's loop, so an
 // unbounded read would stall every subsequent stream item behind it.
 const defaultSeedReadTimeout = 5 * time.Second
@@ -64,7 +64,7 @@ type MaintainerConfig struct {
 	// submodel. nil disables the barrier: no behavior change.
 	Applied *Watermark
 	// SeedReader, when set, fetches a submodel's current committed document by
-	// ID for Maintainer.applyCache's cross-submodel seed-read (#187): when a
+	// ID for Maintainer.applyCache's cross-submodel seed-read: when a
 	// BasicEventElement newly registered/re-registered in a just-changed
 	// submodel observes a *different* target the Cache has no entry for yet,
 	// this is called once to seed that entry -- neither the startup scan nor a
@@ -123,12 +123,13 @@ type Maintainer struct {
 	// (sustained Pipeline backpressure beyond the timeout).
 	deleteBarrierTimeouts int64
 
-	// seedAttempted marks a cross-submodel target (#187) whose SeedReader call
-	// has already failed once, so seedCrossSubmodelTargets does not retry it
-	// on every later write to a submodel that still declares a registration
-	// for it -- without this, a permanently-dangling registration (target
-	// never created) would reintroduce a per-write read cost, exactly what
-	// the ticket forbids. Only ever set on failure, never on success: a
+	// seedAttempted marks a cross-submodel target whose SeedReader call has
+	// already failed once, so seedCrossSubmodelTargets does not retry it on
+	// every later write to a submodel that still declares a registration for
+	// it -- without this, a permanently-dangling registration (target never
+	// created) would reintroduce a per-write read cost, exactly the
+	// per-registration-event-only contract this exists to hold. Only ever set
+	// on failure, never on success: a
 	// successful seed leaves the target unmarked, so a *new* registration path
 	// added on the same already-seeded target later is still a fresh
 	// Cache.Get miss and still gets its own seed read (see
@@ -285,6 +286,13 @@ func (m *Maintainer) applyCache(ctx context.Context, ev event.Event) {
 	case event.SmCreated, event.SmUpdated:
 		regs := m.cfg.Index.LookupSubmodel(submodelID)
 		m.cfg.Cache.RefreshSubmodel(submodelID, sme.Submodel, regs)
+		// submodelID just proved it is readable, so any earlier failed seed
+		// attempt against it (as someone else's cross-submodel target) is
+		// stale -- clearing it lets a registration path added after this
+		// event still get its own seed read instead of being permanently
+		// suppressed by a failure that predates the target's first
+		// appearance.
+		delete(m.seedAttempted, submodelID)
 		m.seedCrossSubmodelTargets(ctx, submodelID, sme.Submodel)
 	case event.SmDeleted:
 		m.cfg.Cache.RemoveTarget(submodelID)
@@ -299,8 +307,8 @@ func (m *Maintainer) applyCache(ctx context.Context, ev event.Event) {
 // AAS-kind (and any other unroutable-kind) registrations are never cached and
 // are skipped, since a read for them would be doomed and would reintroduce a
 // per-write cost on every change to submodelID. A no-op when SeedReader is
-// unset (ticket #187's cross-submodel case then stays cache-missing, same as
-// before this existed).
+// unset: a cross-submodel target then simply stays cache-missing, the
+// behavior before this method existed.
 func (m *Maintainer) seedCrossSubmodelTargets(ctx context.Context, submodelID string, sm aastypes.ISubmodel) {
 	if m.cfg.SeedReader == nil {
 		return

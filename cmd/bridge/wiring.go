@@ -291,7 +291,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	barrierTimeout := loadBarrierTimeout(logger)
 	deleteBarrierTimeout := loadDeleteBarrierTimeout(logger)
 
-	// Cross-submodel cache seed reader (#187): a dedicated connection, one more
+	// Cross-submodel cache seed reader: a dedicated connection, one more
 	// instance of the "each purpose gets its own connection" pattern already
 	// used above for maintSource/beeScanner/aasSource. Fetches a target
 	// submodel's current document on demand when a newly (re-)registered
@@ -310,7 +310,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 			Logger:         logger,
 		})
 	case config.SourcePostgreSQL:
-		seedReader, err = pgSubmodel.NewSeedReader(ctx, cfg.Source.URI, logger)
+		seedReader, err = pgSubmodel.NewSeedReader(ctx, cfg.Source.URI)
 	default:
 		err = fmt.Errorf("bridge: unsupported SOURCE_TYPE %q for cross-submodel seed reads", cfg.Source.Type)
 	}

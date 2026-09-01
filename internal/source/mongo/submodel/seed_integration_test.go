@@ -17,9 +17,9 @@ import (
 const itestDatabase = "aas-itest"
 
 // TestSeedReader_Read pins the fetch-by-ID round trip
-// route.MaintainerConfig.SeedReader's MongoDB backend relies on (#187): a
-// live NewSeedReader against a real database returns the inserted document
-// decoded the same way the adapter's own change-stream path would.
+// route.MaintainerConfig.SeedReader's MongoDB backend relies on: a live
+// NewSeedReader against a real database returns the inserted document decoded
+// the same way the adapter's own change-stream path would.
 func TestSeedReader_Read(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()

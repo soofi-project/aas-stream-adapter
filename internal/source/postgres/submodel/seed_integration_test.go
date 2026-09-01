@@ -15,8 +15,8 @@ import (
 )
 
 // TestSeedReader_Read pins the fetch-by-ID round trip
-// route.MaintainerConfig.SeedReader's PostgreSQL backend relies on (#187):
-// a live NewSeedReader against a real database returns the same document
+// route.MaintainerConfig.SeedReader's PostgreSQL backend relies on: a live
+// NewSeedReader against a real database returns the same document
 // readFullSubmodel itself already returns for the identical row.
 func TestSeedReader_Read(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -30,7 +30,7 @@ func TestSeedReader_Read(t *testing.T) {
 	defer setupPool.Close()
 	setupNullableSchema(ctx, t, setupPool)
 
-	r, err := NewSeedReader(ctx, conns.QueryURI, nil)
+	r, err := NewSeedReader(ctx, conns.QueryURI)
 	if err != nil {
 		t.Fatalf("NewSeedReader: %v", err)
 	}

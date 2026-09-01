@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -12,18 +11,18 @@ import (
 
 // SeedReader is a live, uncached fetch-by-ID of a submodel's current
 // committed state -- route.MaintainerConfig.SeedReader's PostgreSQL backend
-// for ticket #187's cross-submodel cache seed read. It owns a dedicated
-// connection pool (query-only, no replication/publication/slot setup, unlike
-// Adapter), mirroring the "each purpose gets its own connection" pattern
-// already used by the maintainer source, the pipeline source and the BEE
-// scanner.
+// for the observed-subtree cache's cross-submodel seed read. It owns a
+// dedicated connection pool (query-only, no replication/publication/slot
+// setup, unlike Adapter), mirroring the "each purpose gets its own
+// connection" pattern already used by the maintainer source, the pipeline
+// source and the BEE scanner.
 type SeedReader struct {
 	pool *pgxpool.Pool
 }
 
 // NewSeedReader connects to PostgreSQL and returns a *SeedReader. Close
 // releases the pool.
-func NewSeedReader(ctx context.Context, uri string, logger *slog.Logger) (*SeedReader, error) {
+func NewSeedReader(ctx context.Context, uri string) (*SeedReader, error) {
 	if uri == "" {
 		return nil, errors.New("postgres/submodel: seed reader: URI is required")
 	}

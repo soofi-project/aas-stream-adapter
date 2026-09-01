@@ -844,8 +844,9 @@ func TestRun_NilCache_NoPanicNoBehaviorChange(t *testing.T) {
 // hatch: if PipelineRouted never advances, the removal proceeds anyway after
 // DeleteBarrierTimeout, and DeleteBarrierTimeoutCount reflects it — the
 // actionable observability signal for sustained Pipeline backpressure.
-// TestRun_SeedsCrossSubmodelTarget_OnNewRegistration pins ticket #187: when a
-// BasicEventElement declared in a just-changed submodel observes a different
+// TestRun_SeedsCrossSubmodelTarget_OnNewRegistration pins the cache seed
+// read: when a BasicEventElement declared in a just-changed submodel observes
+// a different
 // target submodel the Cache has no entry for yet, applyCache issues one
 // explicit read via SeedReader and seeds the cache through the existing
 // RefreshSubmodel population path -- not a second one.
@@ -958,7 +959,7 @@ func TestRun_SeedReader_NotCalledForSameSubmodelObservation(t *testing.T) {
 // unroutableObservedKind) must never trigger a seed read. Without this
 // filter, a submodel containing such a registration would issue a doomed
 // SeedReader call on every write to it -- exactly the per-data-change cost
-// ticket #187 forbids.
+// the seed read must never impose.
 func TestRun_SeedReader_NotCalledForUnroutableKind(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1149,7 +1150,7 @@ func TestRun_SeedReader_DedupsWithinOneEvent(t *testing.T) {
 }
 
 // TestRun_SeedReader_FailureDoesNotRetryOnLaterUnrelatedWrites pins the
-// negative marker (#187 §5): after one failed seed-read attempt for a
+// negative marker's purpose: after one failed seed-read attempt for a
 // cross-submodel target, later unrelated writes to the containing submodel
 // must not retry the read -- otherwise a permanently-dangling registration
 // would reintroduce a per-write cost. The cache entry must stay a miss (not
@@ -1278,7 +1279,7 @@ func TestRun_TargetsOwnEvent_PopulatesCacheAfterPriorFailedSeed(t *testing.T) {
 }
 
 // TestRun_SeedReader_NewPathOnAlreadySeededTarget_TriggersAnotherRead pins the
-// subtlest correctness requirement in the design (#187 §5): a successful seed
+// subtlest correctness requirement in the design: a successful seed
 // must NOT mark the target as "don't retry" -- otherwise a second BEE added
 // later, observing the same already-seeded target at a *new* path, would
 // never get its own cache entry seeded until the target happened to change on
@@ -1356,7 +1357,8 @@ func TestRun_SeedReader_NewPathOnAlreadySeededTarget_TriggersAnotherRead(t *test
 
 // TestRun_NilSeedReader_NoPanicCrossSubmodelStaysMissing pins that a nil
 // SeedReader (default) is a complete no-op: a cross-submodel registration's
-// cache entry simply stays missing, no panic, same as before #187.
+// cache entry simply stays missing, no panic, same as before the seed read
+// existed.
 func TestRun_NilSeedReader_NoPanicCrossSubmodelStaysMissing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1439,6 +1441,77 @@ func TestRun_SeedReader_TimesOutInsteadOfBlockingForever(t *testing.T) {
 			t.Fatalf("stored %d checkpoints, want 1 (seed read should have timed out, not blocked forever)", st.storedLen())
 		case <-time.After(10 * time.Millisecond):
 		}
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_TargetsOwnEvent_ClearsSeedAttempted_SoNewPathGetsSeeded pins that a
+// target's own SmCreated/SmUpdated clears its seedAttempted marker: after one
+// failed seed attempt for a target, followed by the target's own event
+// (which populates the cache for registrations known at that point), a *new*
+// registration path added afterward on that same target must still get its
+// own seed read -- seedAttempted must not permanently suppress it just
+// because an earlier attempt failed before the target ever appeared.
+func TestRun_TargetsOwnEvent_ClearsSeedAttempted_SoNewPathGetsSeeded(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	cache := NewObservedCache()
+
+	targetSM := aastypes.NewSubmodel("urn:sm:target")
+	callsForSecondAttempt := 0
+	seedReader := func(_ context.Context, submodelID string) (aastypes.ISubmodel, error) {
+		callsForSecondAttempt++
+		if callsForSecondAttempt == 1 {
+			return nil, errors.New("target not found yet")
+		}
+		return targetSM, nil
+	}
+
+	m, err := NewMaintainer(MaintainerConfig{
+		Scanner: sc, Source: src, Store: st, Index: NewIndex(), Cache: cache,
+		SeedReader: seedReader,
+	})
+	if err != nil {
+		t.Fatalf("NewMaintainer: %v", err)
+	}
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	// First BEE observes urn:sm:target at PathA, before the target exists --
+	// the seed read fails and marks seedAttempted.
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithCrossBEE("urn:sm:s1", "urn:sm:target", "PathA", "ta")},
+		Checkpoint: mirror.Checkpoint("cp-1"),
+	}
+	// The target finally arrives on its own -- must clear seedAttempted for it.
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: targetSM},
+		Checkpoint: mirror.Checkpoint("cp-2"),
+	}
+	// A second, later BEE registers a *new* path on the same target.
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithCrossBEE("urn:sm:s2", "urn:sm:target", "PathB", "tb")},
+		Checkpoint: mirror.Checkpoint("cp-3"),
+	}
+
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 3 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 3", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	if _, ok := cache.Get("SubmodelElement", "urn:sm:target", "PathB"); !ok {
+		t.Error("expected the new path registered after the target's own event to be seeded, not permanently suppressed by an earlier failed attempt")
 	}
 
 	cancel()

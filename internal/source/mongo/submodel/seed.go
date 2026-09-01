@@ -15,8 +15,8 @@ import (
 
 // SeedReader is a live, uncached fetch-by-ID of a submodel's current
 // committed state -- route.MaintainerConfig.SeedReader's MongoDB backend for
-// ticket #187's cross-submodel cache seed read. It owns a dedicated client,
-// mirroring the "each purpose gets its own connection" pattern already used
+// the observed-subtree cache's cross-submodel seed read. It owns a dedicated
+// client, mirroring the "each purpose gets its own connection" pattern already used
 // by the maintainer source, the pipeline source and the BEE scanner. Unlike
 // Adapter, it does not touch changeStreamPreAndPostImages -- a plain FindOne
 // needs none of that.

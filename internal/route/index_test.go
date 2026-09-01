@@ -309,8 +309,8 @@ func submodelWithBEE(submodelID, observedPath, topic string) aastypes.ISubmodel 
 
 // submodelWithCrossBEE builds an ISubmodel identified by containingID with
 // one BasicEventElement whose observed reference points at a *different*
-// submodel (targetID) at observedPath -- the cross-submodel observation case
-// (#181) that ticket #187's seed read targets.
+// submodel (targetID) at observedPath -- a cross-submodel observation, the
+// case a cache seed read must fetch explicitly.
 func submodelWithCrossBEE(containingID, targetID, observedPath, topic string) aastypes.ISubmodel {
 	keys := []aastypes.IKey{aastypes.NewKey(aastypes.KeyTypesSubmodel, targetID)}
 	if observedPath != "" {
