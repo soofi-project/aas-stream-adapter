@@ -42,6 +42,7 @@ config:
 
   payloadEncoding: json # PAYLOAD_ENCODING: json | json+blob
   eventPerspective: change # EVENT_PERSPECTIVE: change | observable (cmd/bridge only)
+  eventPerspectiveCache: "on" # EVENT_PERSPECTIVE_CACHE: on | off (cmd/bridge, observable perspective only)
   # quoted: unquoted off is a YAML boolean in the 1.1 dialect, and the adapter
   # wants the string
   eventMetrics: "off" # EVENT_METRICS: off | log (per-event timing spans; log needs logLevel info or lower)

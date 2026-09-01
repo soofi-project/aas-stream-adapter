@@ -216,6 +216,40 @@ func TestLoad_RejectsUnknownIdentityIndex(t *testing.T) {
 	}
 }
 
+func TestLoad_ObservedCacheDefaultsToOn(t *testing.T) {
+	setRequired(t) // no EVENT_PERSPECTIVE_CACHE
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if cfg.ObservedCache != config.ObservedCacheOn {
+		t.Errorf("ObservedCache default = %q, want %q", cfg.ObservedCache, config.ObservedCacheOn)
+	}
+}
+
+func TestLoad_ObservedCacheOffAccepted(t *testing.T) {
+	setRequired(t)
+	t.Setenv("EVENT_PERSPECTIVE_CACHE", "  OFF ")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if cfg.ObservedCache != config.ObservedCacheOff {
+		t.Errorf("ObservedCache = %q, want %q (case-insensitive)", cfg.ObservedCache, config.ObservedCacheOff)
+	}
+}
+
+func TestLoad_RejectsUnknownObservedCache(t *testing.T) {
+	setRequired(t)
+	t.Setenv("EVENT_PERSPECTIVE_CACHE", "maybe")
+
+	if _, err := config.Load(); err == nil {
+		t.Fatal("Load() accepted EVENT_PERSPECTIVE_CACHE=maybe, want an error")
+	}
+}
+
 func TestLoad_CheckpointDefaultsToSink(t *testing.T) {
 	setRequired(t) // SINK_TYPE=nats, no CHECKPOINT_TYPE
 

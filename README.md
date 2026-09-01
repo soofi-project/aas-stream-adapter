@@ -77,12 +77,13 @@ the process refuses to start on an invalid configuration.
 | `CHECKPOINT_TOPIC`  | no       | store default | Subject/topic/stream checkpoints are stored in. Empty: the checkpoint store's default. |
 | `PAYLOAD_ENCODING`  | no       | `json`        | Wire encoding of the event payload: `json` or `json+blob`.                  |
 | `EVENT_PERSPECTIVE` | no       | `change`      | `cmd/bridge` only: what is delivered per matched BasicEventElement — `change` or `observable`. See [Event Perspectives](#event-perspectives-cmdbridge). |
+| `EVENT_PERSPECTIVE_CACHE` | no | `on`         | `cmd/bridge` only: whether the observable perspective's full observed-subtree cache is materialized — `on` or `off`. Ignored under `EVENT_PERSPECTIVE=change`. See [Event Perspectives](#event-perspectives-cmdbridge). |
 | `EVENT_METRICS`     | no       | `off`         | Per-event timing spans: `off` or `log`. `log` emits one structured line per pipeline phase at level `info`; `off` costs nothing on the hot path. |
 | `LOG_LEVEL`         | no       | `info`        | Log verbosity: `debug`, `info`, `warn` or `error`. `EVENT_METRICS=log` needs this at `info` or lower, or the spans are recorded and then dropped by the handler. |
 
 Enum values (`*_TYPE`, `SOURCE_ENTITY`, `PAYLOAD_ENCODING`, `EVENT_PERSPECTIVE`,
-`EVENT_METRICS`, `LOG_LEVEL`) are matched case-insensitively, and surrounding whitespace is
-trimmed from every value.
+`EVENT_PERSPECTIVE_CACHE`, `EVENT_METRICS`, `LOG_LEVEL`) are matched
+case-insensitively, and surrounding whitespace is trimmed from every value.
 
 Example:
 
@@ -143,6 +144,21 @@ This guarantee only carries through to consumers **per topic** (and per
 partition/broker): if parent and child BasicEventElements declare different
 `messageTopic`s, no broker preserves ordering across topic boundaries — a
 documented limit, not a bug.
+
+**`EVENT_PERSPECTIVE_CACHE` (observable perspective only):** the `observable`
+perspective's below-the-observable case (a change to a descendant of a
+registered observable) can carry the observable's full current state in the
+payload, not just the changed child. Doing so requires materializing a cache
+of every registered observable's observed subtree, seeded on registration and
+kept current from every applied change, plus a freshness barrier that gates
+delivery on the cache having caught up to the change's commit. `on` (default)
+enables this — full-state payloads, at the cost of the cache's memory
+footprint (proportional to the registered ancestor-BasicEventElements'
+observed subtrees) and the barrier-wait latency. `off` skips the cache and its
+dedicated seed-read database connection entirely: a below-the-observable
+change instead carries just the changed child, as it always did before this
+option existed, and delivery is not gated on the barrier. Ignored under
+`EVENT_PERSPECTIVE=change`, which never reads the cache.
 
 ### Importer Configuration
 

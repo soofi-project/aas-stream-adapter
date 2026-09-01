@@ -38,5 +38,6 @@ data:
   {{- end }}
   PAYLOAD_ENCODING: {{ .Values.config.payloadEncoding | quote }}
   EVENT_PERSPECTIVE: {{ .Values.config.eventPerspective | quote }}
+  EVENT_PERSPECTIVE_CACHE: {{ .Values.config.eventPerspectiveCache | quote }}
   EVENT_METRICS: {{ .Values.config.eventMetrics | quote }}
   LOG_LEVEL: {{ .Values.config.logLevel | quote }}
