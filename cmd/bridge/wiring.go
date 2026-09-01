@@ -297,37 +297,50 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	// submodel's current document on demand when a newly (re-)registered
 	// BasicEventElement observes a target the observed-subtree Cache has no
 	// entry for yet.
-	var seedReader interface {
-		Read(ctx context.Context, submodelID string) (aastypes.ISubmodel, error)
-		io.Closer
+	//
+	// Both the cache and its seed-reader connection are opt-in
+	// (EVENT_PERSPECTIVE_CACHE), and only meaningful under the observable
+	// perspective in the first place: route.Maintainer and
+	// route.BasicEventElementRouter are nil-safe on Cache/SeedReader, so
+	// leaving them nil here skips the memory footprint and barrier-wait
+	// latency the cache trades in for, without touching internal/route.
+	var observedCache *route.ObservedCache
+	var seedReaderFn func(ctx context.Context, submodelID string) (aastypes.ISubmodel, error)
+	if cfg.Perspective == config.PerspectiveObservable && cfg.ObservedCache == config.ObservedCacheOn {
+		observedCache = route.NewObservedCache()
+
+		var seedReader interface {
+			Read(ctx context.Context, submodelID string) (aastypes.ISubmodel, error)
+			io.Closer
+		}
+		switch cfg.Source.Type {
+		case config.SourceMongoDB:
+			seedReader, err = mongoSubmodel.NewSeedReader(ctx, mongoSubmodel.Config{
+				URI:            cfg.Source.URI,
+				DatabaseName:   cfg.Source.Database,
+				CollectionName: cfg.Source.Collection,
+				Logger:         logger,
+			})
+		case config.SourcePostgreSQL:
+			seedReader, err = pgSubmodel.NewSeedReader(ctx, cfg.Source.URI)
+		default:
+			err = fmt.Errorf("bridge: unsupported SOURCE_TYPE %q for cross-submodel seed reads", cfg.Source.Type)
+		}
+		if err != nil {
+			return fmt.Errorf("build seed reader: %w", err)
+		}
+		defer seedReader.Close()
+		seedReaderFn = seedReader.Read
 	}
-	switch cfg.Source.Type {
-	case config.SourceMongoDB:
-		seedReader, err = mongoSubmodel.NewSeedReader(ctx, mongoSubmodel.Config{
-			URI:            cfg.Source.URI,
-			DatabaseName:   cfg.Source.Database,
-			CollectionName: cfg.Source.Collection,
-			Logger:         logger,
-		})
-	case config.SourcePostgreSQL:
-		seedReader, err = pgSubmodel.NewSeedReader(ctx, cfg.Source.URI)
-	default:
-		err = fmt.Errorf("bridge: unsupported SOURCE_TYPE %q for cross-submodel seed reads", cfg.Source.Type)
-	}
-	if err != nil {
-		return fmt.Errorf("build seed reader: %w", err)
-	}
-	defer seedReader.Close()
 
 	index := route.NewIndex()
-	observedCache := route.NewObservedCache()
 	maintainer, err := route.NewMaintainer(route.MaintainerConfig{
 		Scanner:              beeScanner,
 		Source:               maintSource,
 		Store:                indexStore,
 		Index:                index,
 		Cache:                observedCache,
-		SeedReader:           seedReader.Read,
+		SeedReader:           seedReaderFn,
 		Applied:              applied,
 		PipelineRouted:       routed,
 		DeleteBarrierTimeout: deleteBarrierTimeout,
@@ -379,6 +392,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		"sink_type", string(cfg.Sink.Type),
 		"encoding", string(cfg.Encoding),
 		"perspective", string(cfg.Perspective),
+		"observed_cache", string(cfg.ObservedCache),
 		"index_checkpoint_path", indexCheckpointPath,
 	)
 

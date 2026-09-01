@@ -113,6 +113,26 @@ const (
 	IdentityIndexOff IdentityIndex = "off"
 )
 
+// ObservedCache selects whether the bridge materializes the full observed-
+// subtree cache PerspectiveObservable's relChangeBelow case reads from
+// (EVENT_PERSPECTIVE_CACHE). Only meaningful when Perspective ==
+// PerspectiveObservable; ignored otherwise (change perspective never
+// consults the cache).
+type ObservedCache string
+
+const (
+	// ObservedCacheOn (default): materialize the cache, trading memory
+	// (proportional to registered ancestor-BEEs' observed subtrees) and
+	// barrier-wait latency for observable-perspective payloads that carry
+	// the full current state on a descendant change.
+	ObservedCacheOn ObservedCache = "on"
+	// ObservedCacheOff: skip the cache and its seed-reader connection.
+	// relChangeBelow falls back to today's changed-child-only payload, and
+	// the create/update Barrier is not gated for SmeCreated/SmeUpdated/
+	// SmeDeleted events.
+	ObservedCacheOff ObservedCache = "off"
+)
+
 // DefaultIdentityIndexDir is where the PostgreSQL submodel source keeps its
 // identity index when IDENTITY_INDEX_DIR is unset. Relative on purpose: a local
 // run writes beside the binary, while the container image sets the variable to
@@ -150,6 +170,11 @@ type Config struct {
 	// Perspective is only consumed by cmd/bridge; the adapter's passthrough
 	// routing has no registrations to translate against.
 	Perspective Perspective
+
+	// ObservedCache selects whether cmd/bridge materializes the full
+	// observed-subtree cache (EVENT_PERSPECTIVE_CACHE). Only meaningful when
+	// Perspective == PerspectiveObservable. Defaults to ObservedCacheOn.
+	ObservedCache ObservedCache
 
 	// AASRepoURL is the reachable URL of the AAS repository (BaSyx
 	// aas-environment). Used by downstream consumers of adapter events (e.g. the
@@ -250,8 +275,9 @@ func Load() (*Config, error) {
 			Type:  SinkType(enum("CHECKPOINT_TYPE")),
 			Topic: trimmed("CHECKPOINT_TOPIC"),
 		},
-		Encoding:    Encoding(enumDefault("PAYLOAD_ENCODING", string(EncodingJSON))),
-		Perspective: Perspective(enumDefault("EVENT_PERSPECTIVE", string(PerspectiveChange))),
+		Encoding:      Encoding(enumDefault("PAYLOAD_ENCODING", string(EncodingJSON))),
+		Perspective:   Perspective(enumDefault("EVENT_PERSPECTIVE", string(PerspectiveChange))),
+		ObservedCache: ObservedCache(enumDefault("EVENT_PERSPECTIVE_CACHE", string(ObservedCacheOn))),
 
 		Metrics: Metrics(enumDefault("EVENT_METRICS", string(MetricsOff))),
 
@@ -336,6 +362,12 @@ func (c *Config) validate() error {
 	case PerspectiveChange, PerspectiveObservable:
 	default:
 		return fmt.Errorf("config: invalid EVENT_PERSPECTIVE %q (want change or observable)", c.Perspective)
+	}
+
+	switch c.ObservedCache {
+	case ObservedCacheOn, ObservedCacheOff:
+	default:
+		return fmt.Errorf("config: invalid EVENT_PERSPECTIVE_CACHE %q (want on or off)", c.ObservedCache)
 	}
 
 	switch c.Metrics {
