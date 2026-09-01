@@ -307,6 +307,24 @@ func submodelWithBEE(submodelID, observedPath, topic string) aastypes.ISubmodel 
 	return sm
 }
 
+// submodelWithCrossBEE builds an ISubmodel identified by containingID with
+// one BasicEventElement whose observed reference points at a *different*
+// submodel (targetID) at observedPath -- a cross-submodel observation, the
+// case a cache seed read must fetch explicitly.
+func submodelWithCrossBEE(containingID, targetID, observedPath, topic string) aastypes.ISubmodel {
+	keys := []aastypes.IKey{aastypes.NewKey(aastypes.KeyTypesSubmodel, targetID)}
+	if observedPath != "" {
+		keys = append(keys, aastypes.NewKey(aastypes.KeyTypesProperty, observedPath))
+	}
+	bee := newBEE(modelRef(keys...))
+	bee.SetIDShort(strptr("Event_" + topic))
+	bee.SetMessageTopic(strptr(topic))
+
+	sm := aastypes.NewSubmodel(containingID)
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{bee})
+	return sm
+}
+
 func TestApply_SmCreated_AddsRegistrations(t *testing.T) {
 	ix := NewIndex()
 	ix.Apply(&event.SubmodelEvent{
