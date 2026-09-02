@@ -37,7 +37,7 @@ func TestBridgeMongoMatrix(t *testing.T) {
 	natsURL := startNATS(ctx, t)
 
 	bin := buildBridge(ctx, t)
-	p := startBridge(ctx, t, bin, in.mongoHostURI, natsURL, "bridge-matrix-events", "bridge-matrix-cp")
+	p := startBridge(ctx, t, bin, in.mongoHostURI, natsURL, "bridge-matrix-events", "bridge-matrix-cp", nil)
 
 	api := NewBasyxAPI(in.basyxURL)
 
