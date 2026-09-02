@@ -385,6 +385,17 @@ func TestObservedTarget(t *testing.T) {
 			},
 		},
 		{
+			name: "ConceptDescription-level reference",
+			ref: modelRef(
+				aastypes.NewKey(aastypes.KeyTypesConceptDescription, "http://example.com/cd/1"),
+			),
+			want: aasref.ObservedTarget{
+				Kind:     "ConceptDescription",
+				TargetID: "http://example.com/cd/1",
+				Path:     "",
+			},
+		},
+		{
 			name: "simple property reference",
 			ref: modelRef(
 				aastypes.NewKey(aastypes.KeyTypesSubmodel, "http://example.com/sm/1"),
