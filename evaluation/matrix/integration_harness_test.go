@@ -253,13 +253,14 @@ func startMQTT(ctx context.Context, t *testing.T) string {
 
 // bridgeProc bundles a running bridge binary with its shutdown handle.
 type bridgeProc struct {
-	cmd     *exec.Cmd
-	mu      sync.Mutex
-	stderr  *bytes.Buffer
-	done    bool
-	exitErr error
-	cancel  context.CancelFunc
-	doneCh  chan error
+	cmd      *exec.Cmd
+	mu       sync.Mutex
+	stderr   *bytes.Buffer
+	done     bool
+	exitErr  error
+	cancel   context.CancelFunc
+	doneCh   chan error
+	stopOnce sync.Once
 }
 
 // buildBridge compiles ../../cmd/bridge into a fresh temporary binary.
@@ -281,26 +282,29 @@ func buildBridge(ctx context.Context, t *testing.T) string {
 	return bin
 }
 
-// startBridge runs the bridge binary with env wired to point at the live infra.
-func startBridge(ctx context.Context, t *testing.T, bin string, mongoURI, natsURL, eventSubject, cpSubject string) *bridgeProc {
+// startBridge runs the bridge binary with env wired to point at the live
+// infra. extraEnv is overlaid last (nil is fine), so a caller can add
+// EVENT_PERSPECTIVE=observable/EVENT_PERSPECTIVE_CACHE without a second
+// constructor — mirrors startPostgresBridge's extraEnv parameter.
+func startBridge(ctx context.Context, t *testing.T, bin string, mongoURI, natsURL, eventSubject, cpSubject string, extraEnv map[string]string) *bridgeProc {
 	t.Helper()
 	runCtx, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(runCtx, bin)
-	cmd.Env = []string{
-		"SOURCE_TYPE=mongodb",
-		"SOURCE_ENTITY=submodel",
-		"SOURCE_URI=" + mongoURI,
-		"SOURCE_DATABASE=" + basyxDB,
-		"SOURCE_COLLECTION=" + basyxSMColl,
-		"SINK_TYPE=nats",
-		"SINK_URL=" + natsURL,
-		"SINK_TOPIC=" + eventSubject,
-		"CHECKPOINT_TYPE=nats",
-		"CHECKPOINT_TOPIC=" + cpSubject,
-		"PAYLOAD_ENCODING=json",
-		"INDEX_CHECKPOINT_PATH=" + filepath.Join(t.TempDir(), "bridge-index-cp"),
-		"LOG_LEVEL=info",
-	}
+	cmd.Env = flattenEnv(mergeEnv(map[string]string{
+		"SOURCE_TYPE":           "mongodb",
+		"SOURCE_ENTITY":         "submodel",
+		"SOURCE_URI":            mongoURI,
+		"SOURCE_DATABASE":       basyxDB,
+		"SOURCE_COLLECTION":     basyxSMColl,
+		"SINK_TYPE":             "nats",
+		"SINK_URL":              natsURL,
+		"SINK_TOPIC":            eventSubject,
+		"CHECKPOINT_TYPE":       "nats",
+		"CHECKPOINT_TOPIC":      cpSubject,
+		"PAYLOAD_ENCODING":      "json",
+		"INDEX_CHECKPOINT_PATH": filepath.Join(t.TempDir(), "bridge-index-cp"),
+		"LOG_LEVEL":             "info",
+	}, extraEnv))
 	p := &bridgeProc{
 		cmd:    cmd,
 		stderr: &bytes.Buffer{},
@@ -324,12 +328,19 @@ func startBridge(ctx context.Context, t *testing.T, bin string, mongoURI, natsUR
 	return p
 }
 
+// stop cancels the process and waits (up to 15s) for it to exit. Idempotent
+// — safe to call directly (e.g. to release a PostgreSQL replication slot
+// before starting the next bridge process against the same stack) and again
+// via t.Cleanup, without the second call blocking for the full 15s on an
+// already-drained doneCh.
 func (p *bridgeProc) stop() {
-	p.cancel()
-	select {
-	case <-p.doneCh:
-	case <-time.After(15 * time.Second):
-	}
+	p.stopOnce.Do(func() {
+		p.cancel()
+		select {
+		case <-p.doneCh:
+		case <-time.After(15 * time.Second):
+		}
+	})
 }
 
 func (p *bridgeProc) hasExited() bool {
