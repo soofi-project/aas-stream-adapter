@@ -58,10 +58,11 @@ func extractProp1Token(payload any) (int64, bool) {
 // have already established the subject's stream and settled any trailing
 // registration-barrier traffic first.
 type tokenSubscription struct {
-	nc      *natsclient.Conn
-	consCtx jetstream.ConsumeContext
-	mu      sync.Mutex
-	arrival map[int64]time.Time
+	nc        *natsclient.Conn
+	consCtx   jetstream.ConsumeContext
+	mu        sync.Mutex
+	arrival   map[int64]time.Time
+	closeOnce sync.Once
 }
 
 func startTokenSubscription(url, subject string) (*tokenSubscription, error) {
@@ -131,11 +132,17 @@ func (s *tokenSubscription) latencyFor(token int64, commitAt time.Time, timeout 
 	}
 }
 
+// close is idempotent: callers both close explicitly (precisely when a
+// PostgreSQL ABBA block ends, before the next block's subscriptions are
+// created) and register it via t.Cleanup as a safety net against a leak on
+// an intervening t.Fatalf, so a double call must not double-Drain.
 func (s *tokenSubscription) close() {
-	if s.consCtx != nil {
-		s.consCtx.Stop()
-	}
-	s.nc.Drain()
+	s.closeOnce.Do(func() {
+		if s.consCtx != nil {
+			s.consCtx.Stop()
+		}
+		s.nc.Drain()
+	})
 }
 
 // TestTokenSubscription_SanityAgainstBareNATS pins startTokenSubscription's

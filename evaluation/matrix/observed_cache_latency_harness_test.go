@@ -112,11 +112,13 @@ func establishObservedCacheLatencySubjects(t *testing.T, api *BasyxAPI, natsURL,
 	if err != nil {
 		t.Fatalf("exact arm subscription: %v", err)
 	}
+	t.Cleanup(exactSub.close) // safety net against a leak on an intervening t.Fatalf; close() is idempotent
 	ancestorSub, err = startTokenSubscription(natsURL, ancestorSubject)
 	if err != nil {
 		exactSub.close()
 		t.Fatalf("ancestor arm subscription: %v", err)
 	}
+	t.Cleanup(ancestorSub.close)
 	return exactSub, ancestorSub
 }
 

@@ -3,6 +3,7 @@ package matrix
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -51,31 +52,7 @@ func TestRenderObservedCacheLatencyReport_NoPairedSamplesSaysSoInsteadOfAnEmptyT
 	r := fixtureObservedCacheLatencyResult()
 	r.PairedDelta = nil
 	got := RenderObservedCacheLatencyReport(r)
-	if !containsLine(got, "(no paired samples)") {
+	if !strings.Contains(got, "(no paired samples)") {
 		t.Errorf("report = %q, want it to say there are no paired samples", got)
 	}
-}
-
-func containsLine(s, line string) bool {
-	for _, l := range splitLines(s) {
-		if l == line {
-			return true
-		}
-	}
-	return false
-}
-
-func splitLines(s string) []string {
-	var out []string
-	start := 0
-	for i, c := range s {
-		if c == '\n' {
-			out = append(out, s[start:i])
-			start = i + 1
-		}
-	}
-	if start < len(s) {
-		out = append(out, s[start:])
-	}
-	return out
 }

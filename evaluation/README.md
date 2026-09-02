@@ -97,8 +97,11 @@ cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
 # EVENT_PERSPECTIVE_CACHE on and off — the empirical basis for the paper's
 # "Two Perspectives" contribution. Reports both per-arm latency and, via a
 # sequence token embedded in each written value, the paired same-write delta
-# between the two arms. Results are written under
-# evaluation/docs/observed-cache-latency-results/.
+# between the two arms. Override OBSERVED_CACHE_LATENCY_OPS/_WARMUP (default
+# 15/3) for a paper-quality run. Raw output goes to evaluation/matrix/results/
+# (gitignored, machine-local); curate representative runs into
+# evaluation/docs/observed-cache-latency-results/ for the paper, matching the
+# writepath-results/ and latency-results/ convention.
 cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
   go test ./matrix/ -tags=integration -run=TestObservedCacheLatencyMongo -v -timeout=30m
 cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
