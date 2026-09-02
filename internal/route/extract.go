@@ -167,6 +167,8 @@ func observedTarget(ref aastypes.IReference) aasref.ObservedTarget {
 	switch first.Type() {
 	case aastypes.KeyTypesAssetAdministrationShell:
 		return aasref.ObservedTarget{Kind: "AssetAdministrationShell", TargetID: targetID}
+	case aastypes.KeyTypesConceptDescription:
+		return aasref.ObservedTarget{Kind: "ConceptDescription", TargetID: targetID}
 	case aastypes.KeyTypesSubmodel:
 		path := observedPath(ref)
 		kind := "Submodel"

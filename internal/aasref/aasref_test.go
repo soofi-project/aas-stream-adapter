@@ -246,6 +246,19 @@ func TestExtractObservedTarget(t *testing.T) {
 			},
 		},
 		{
+			name: "ConceptDescription-level reference",
+			ref: map[string]any{
+				"keys": []any{
+					map[string]any{"type": "ConceptDescription", "value": "http://example.com/cd/1"},
+				},
+			},
+			want: ObservedTarget{
+				Kind:     "ConceptDescription",
+				TargetID: "http://example.com/cd/1",
+				Path:     "",
+			},
+		},
+		{
 			name: "simple property reference",
 			ref: map[string]any{
 				"keys": []any{

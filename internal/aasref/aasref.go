@@ -54,9 +54,9 @@ func ExtractObservedPath(ref map[string]any) string {
 // document being scanned), and -- for a SubmodelElement target -- the
 // idShort path within that submodel.
 type ObservedTarget struct {
-	Kind     string // "AssetAdministrationShell" | "Submodel" | "SubmodelElement" | "" (malformed/unsupported)
-	TargetID string // the AAS's or Submodel's own identifier, read from the Reference itself
-	Path     string // idShort path within the submodel; empty for AAS/Submodel-only kind
+	Kind     string // "AssetAdministrationShell" | "Submodel" | "SubmodelElement" | "ConceptDescription" | "" (malformed/unsupported)
+	TargetID string // the AAS's, Submodel's, or ConceptDescription's own identifier, read from the Reference itself
+	Path     string // idShort path within the submodel; empty for AAS/Submodel/ConceptDescription-only kind
 }
 
 // ExtractObservedTarget resolves a BasicEventElement's observed Reference
@@ -76,6 +76,8 @@ func ExtractObservedTarget(ref map[string]any) ObservedTarget {
 	targetID, _ := first["value"].(string)
 	switch kt {
 	case "AssetAdministrationShell":
+		return ObservedTarget{Kind: kt, TargetID: targetID}
+	case "ConceptDescription":
 		return ObservedTarget{Kind: kt, TargetID: targetID}
 	case "Submodel":
 		path := ExtractObservedPath(ref)

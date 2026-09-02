@@ -41,6 +41,11 @@ type Index struct {
 	// so no Key()/path-hierarchy matching applies, and no collision with
 	// entries/byTargetID's submodel-id keyspace is possible.
 	aasEntries map[string][]scanner.DiscoveredEventElement
+	// cdEntries maps a ConceptDescription id (ObservedTargetID for
+	// ConceptDescription-kind registrations) directly to the registrations
+	// observing it. Same reasoning as aasEntries: no path, no collision with
+	// entries/byTargetID's or aasEntries' keyspaces.
+	cdEntries map[string][]scanner.DiscoveredEventElement
 	// byContaining groups the raw discovered elements (routable AND
 	// unroutable kinds) by SubmodelID -- the submodel a registration's BEE
 	// actually lives in. Used by add/remove bookkeeping, HasSubmodel, and the
@@ -58,6 +63,7 @@ func NewIndex() *Index {
 		entries:      make(map[string][]scanner.DiscoveredEventElement),
 		byTargetID:   make(map[string]map[string]struct{}),
 		aasEntries:   make(map[string][]scanner.DiscoveredEventElement),
+		cdEntries:    make(map[string][]scanner.DiscoveredEventElement),
 		byContaining: make(map[string][]scanner.DiscoveredEventElement),
 	}
 }
@@ -135,6 +141,18 @@ func (ix *Index) LookupAAS(aasID string) []scanner.DiscoveredEventElement {
 	return out
 }
 
+// LookupConceptDescription returns every registration observing the
+// ConceptDescription identified by cdID (ObservedKind ==
+// "ConceptDescription"). The result is a copy; callers may modify it freely.
+func (ix *Index) LookupConceptDescription(cdID string) []scanner.DiscoveredEventElement {
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+
+	var out []scanner.DiscoveredEventElement
+	out = append(out, ix.cdEntries[cdID]...)
+	return out
+}
+
 // HasSubmodel reports whether at least one registration was discovered in
 // submodelID's own document (regardless of what it observes). The router
 // consults it to decide whether a submodel's elements are worth caching for
@@ -177,6 +195,7 @@ func (ix *Index) ReplaceAll(elems []scanner.DiscoveredEventElement) {
 	ix.entries = make(map[string][]scanner.DiscoveredEventElement)
 	ix.byTargetID = make(map[string]map[string]struct{})
 	ix.aasEntries = make(map[string][]scanner.DiscoveredEventElement)
+	ix.cdEntries = make(map[string][]scanner.DiscoveredEventElement)
 	ix.byContaining = make(map[string][]scanner.DiscoveredEventElement)
 	for _, e := range elems {
 		ix.add(e.SubmodelID, e)
@@ -265,14 +284,17 @@ func (ix *Index) Apply(ev event.Event) {
 // add records e as discovered from containingSubmodelID (the submodel the
 // BEE itself lives in). It always tracks e for document-level bookkeeping;
 // it only makes e matchable when its ObservedKind is routable: AAS-kind
-// registrations land in aasEntries (matched via LookupAAS), submodel kinds
-// land in entries/byTargetID, everything else stays bookkeeping-only.
-// Caller must hold mu.
+// registrations land in aasEntries (matched via LookupAAS),
+// ConceptDescription-kind registrations land in cdEntries (matched via
+// LookupConceptDescription), submodel kinds land in entries/byTargetID,
+// everything else stays bookkeeping-only. Caller must hold mu.
 func (ix *Index) add(containingSubmodelID string, e scanner.DiscoveredEventElement) {
 	ix.byContaining[containingSubmodelID] = append(ix.byContaining[containingSubmodelID], e)
 	switch {
 	case e.ObservedKind == "AssetAdministrationShell":
 		ix.aasEntries[e.ObservedTargetID] = append(ix.aasEntries[e.ObservedTargetID], e)
+	case e.ObservedKind == "ConceptDescription":
+		ix.cdEntries[e.ObservedTargetID] = append(ix.cdEntries[e.ObservedTargetID], e)
 	case unroutableObservedKind(e.ObservedKind):
 		return
 	default:
@@ -290,8 +312,9 @@ func (ix *Index) add(containingSubmodelID string, e scanner.DiscoveredEventEleme
 // remove drops every entry contributed by containingSubmodelID -- filtering
 // entries[key] rather than deleting it outright, since another submodel's
 // registration may share the same (ObservedTargetID, ObservedIDShortPath)
-// key (same for aasEntries[ObservedTargetID], where several submodels may
-// observe the same AAS). Caller must hold mu.
+// key (same for aasEntries[ObservedTargetID] and cdEntries[ObservedTargetID],
+// where several submodels may observe the same AAS or ConceptDescription).
+// Caller must hold mu.
 func (ix *Index) remove(containingSubmodelID string) {
 	for _, e := range ix.byContaining[containingSubmodelID] {
 		switch {
@@ -306,6 +329,18 @@ func (ix *Index) remove(containingSubmodelID string) {
 				delete(ix.aasEntries, e.ObservedTargetID)
 			} else {
 				ix.aasEntries[e.ObservedTargetID] = filtered
+			}
+		case e.ObservedKind == "ConceptDescription":
+			filtered := ix.cdEntries[e.ObservedTargetID][:0]
+			for _, existing := range ix.cdEntries[e.ObservedTargetID] {
+				if existing.SubmodelID != containingSubmodelID {
+					filtered = append(filtered, existing)
+				}
+			}
+			if len(filtered) == 0 {
+				delete(ix.cdEntries, e.ObservedTargetID)
+			} else {
+				ix.cdEntries[e.ObservedTargetID] = filtered
 			}
 		case unroutableObservedKind(e.ObservedKind):
 			continue

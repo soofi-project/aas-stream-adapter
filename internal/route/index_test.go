@@ -699,3 +699,89 @@ func TestIndex_Size_IncludesAasKindRegistrations(t *testing.T) {
 		t.Fatalf("Size = %d, want 2 (submodel-kind + AAS-kind)", got)
 	}
 }
+
+// cdElem builds a registration whose BEE lives in containingSubmodelID but
+// observes the ConceptDescription identified by cdID -- the
+// ConceptDescription-level observation case (ObservedKind
+// "ConceptDescription", always an empty observed path).
+func cdElem(containingSubmodelID, cdID, topic string) scanner.DiscoveredEventElement {
+	e := mkElem(containingSubmodelID, "", topic)
+	e.ObservedTargetID = cdID
+	e.ObservedKind = "ConceptDescription"
+	return e
+}
+
+func TestIndex_LookupConceptDescription_MatchesCdKindRegistration(t *testing.T) {
+	ix := indexWith(cdElem("urn:sm:A", "urn:cd:1", "cd-observer"))
+
+	assertTopics(t, ix.LookupConceptDescription("urn:cd:1"), "cd-observer")
+	// The containing submodel's document was still scanned and bookkept.
+	if !ix.HasSubmodel("urn:sm:A") {
+		t.Errorf("HasSubmodel(urn:sm:A) = false, want true (A's document was scanned)")
+	}
+}
+
+func TestIndex_LookupConceptDescription_NoMatchForWrongID(t *testing.T) {
+	ix := indexWith(cdElem("urn:sm:A", "urn:cd:1", "cd-observer"))
+
+	assertTopics(t, ix.LookupConceptDescription("urn:cd:other"))
+	// The ConceptDescription-kind registration must not leak into the
+	// submodel-target or AAS-kind lookups under either id.
+	assertTopics(t, ix.LookupSubmodel("urn:cd:1"))
+	assertTopics(t, ix.Lookup("urn:cd:1", ""))
+	assertTopics(t, ix.LookupAAS("urn:cd:1"))
+	assertTopics(t, ix.LookupSubmodel("urn:sm:A"))
+}
+
+// TestIndex_CdKindDoesNotCollideWithSubmodelOrAasKind is the load-bearing
+// regression for the separate cdEntries map: a ConceptDescription id, an AAS
+// id, and a submodel id are all opaque strings in the same namespace, so a
+// ConceptDescription-kind registration sharing the same ObservedTargetID
+// string with an AAS-kind and a Submodel-kind registration must not collide
+// -- each lookup sees only its own kind.
+func TestIndex_CdKindDoesNotCollideWithSubmodelOrAasKind(t *testing.T) {
+	ix := indexWith(
+		cdElem("urn:sm:A", "urn:shared:1", "cd-observer"),
+		aasElem("urn:sm:B", "urn:shared:1", "aas-observer"),
+		crossElem("urn:sm:C", "urn:shared:1", "", "submodel-observer"),
+	)
+
+	assertTopics(t, ix.LookupConceptDescription("urn:shared:1"), "cd-observer")
+	assertTopics(t, ix.LookupAAS("urn:shared:1"), "aas-observer")
+	assertTopics(t, ix.LookupSubmodel("urn:shared:1"), "submodel-observer")
+	assertTopics(t, ix.Lookup("urn:shared:1", ""), "submodel-observer")
+}
+
+func TestIndex_RemoveSubmodel_ClearsCdEntries(t *testing.T) {
+	ix := indexWith(
+		cdElem("urn:sm:A", "urn:cd:1", "from-A"),
+		cdElem("urn:sm:C", "urn:cd:1", "from-C"),
+	)
+	assertTopics(t, ix.LookupConceptDescription("urn:cd:1"), "from-A", "from-C")
+
+	// Removing A must not blind-delete C's registration of the same CD.
+	ix.RemoveSubmodel("urn:sm:A")
+	assertTopics(t, ix.LookupConceptDescription("urn:cd:1"), "from-C")
+
+	ix.RemoveSubmodel("urn:sm:C")
+	assertTopics(t, ix.LookupConceptDescription("urn:cd:1"))
+
+	// A re-scan replaces the CD-kind entry, not duplicates it; an empty
+	// SetSubmodel removes it.
+	ix.SetSubmodel("urn:sm:A", []scanner.DiscoveredEventElement{
+		cdElem("urn:sm:A", "urn:cd:1", "from-A-v2"),
+	})
+	assertTopics(t, ix.LookupConceptDescription("urn:cd:1"), "from-A-v2")
+	ix.SetSubmodel("urn:sm:A", nil)
+	assertTopics(t, ix.LookupConceptDescription("urn:cd:1"))
+}
+
+func TestIndex_Size_IncludesCdKindRegistrations(t *testing.T) {
+	ix := indexWith(
+		mkElem("urn:sm:1", "Prop_A", "t1"),
+		cdElem("urn:sm:1", "urn:cd:1", "cd-observer"),
+	)
+	if got := ix.Size(); got != 2 {
+		t.Fatalf("Size = %d, want 2 (submodel-kind + CD-kind)", got)
+	}
+}

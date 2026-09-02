@@ -266,6 +266,27 @@ func TestToIDTAPayload_AasSourceReferenceEmitted(t *testing.T) {
 	}
 }
 
+// ConceptDescriptionEvent.SourceReference must reach the wire as the
+// payload's `source`, exactly like SubmodelEvent.SourceReference and
+// AasEvent.SourceReference — without it the bridge's ConceptDescription
+// routing could not attribute events to the matched BasicEventElement.
+func TestToIDTAPayload_ConceptDescriptionSourceReferenceEmitted(t *testing.T) {
+	src := ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt")
+	ev := &ConceptDescriptionEvent{
+		Type:               CdUpdated,
+		ConceptDescription: aastypes.NewConceptDescription("urn:cd:1"),
+		SourceReference:    src,
+	}
+
+	p, err := ToIDTAPayload(ev, testSemantics)
+	if err != nil {
+		t.Fatalf("ToIDTAPayload returned error: %v", err)
+	}
+	if got := ObservableReferenceID(p.Source); got != "urn:sm:1/Evt" {
+		t.Errorf("Source = %v, want reference to the BEE", p.Source)
+	}
+}
+
 func TestToIDTAPayload_ObservableOverrideWins(t *testing.T) {
 	override := ModelReference("Submodel", "urn:sm:1", "SubmodelElement", "SMC_1.Observed")
 	ev := &SubmodelEvent{

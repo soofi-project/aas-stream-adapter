@@ -40,8 +40,9 @@ func sourceReference(reg scanner.DiscoveredEventElement) map[string]any {
 // unroutableObservedKind reports whether a registration's resolved
 // ObservedKind is one the submodel-target routing path cannot route: ""
 // (malformed or unsupported observed reference, e.g. a leading GlobalReference
-// key) or "AssetAdministrationShell" (AAS-level observation). Both resolve to
-// an empty ObservedIDShortPath (aasref.ExtractObservedTarget/observedTarget)
+// key), "AssetAdministrationShell" (AAS-level observation), or
+// "ConceptDescription" (ConceptDescription-level observation). All three
+// resolve to an empty ObservedIDShortPath (aasref.ExtractObservedTarget/observedTarget)
 // and would therefore land under the same index key as a genuine
 // whole-submodel observation (ObservedKind == "Submodel", also empty path) —
 // they must never occupy entries/byTargetID. The observable perspective must
@@ -50,13 +51,14 @@ func sourceReference(reg scanner.DiscoveredEventElement) map[string]any {
 // not translated into a well-formed but false SmCreated/SmUpdated/SmDeleted
 // for that submodel.
 //
-// AAS-kind registrations have their own lookup path for change-mode routing
-// (Index.LookupAAS, keyed in a separate map so the AAS-id keyspace cannot
+// AAS-kind and ConceptDescription-kind registrations each have their own
+// lookup path for change-mode routing (Index.LookupAAS / cdEntries and
+// LookupConceptDescription, keyed in separate maps so neither keyspace can
 // collide with submodel ids); the observable perspective has no translation
-// for AAS-level lifecycle events yet, so they keep dropping under
-// PerspectiveObservable until that is designed.
+// for AAS-level or ConceptDescription-level lifecycle events yet, so they
+// keep dropping under PerspectiveObservable until that is designed.
 func unroutableObservedKind(kind string) bool {
-	return kind == "" || kind == "AssetAdministrationShell"
+	return kind == "" || kind == "AssetAdministrationShell" || kind == "ConceptDescription"
 }
 
 // observableReference builds the typed Reference to the REGISTERED observable

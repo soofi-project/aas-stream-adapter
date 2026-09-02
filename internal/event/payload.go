@@ -237,6 +237,7 @@ func conceptDescriptionPayload(e *ConceptDescriptionEvent, sem ChangeTypeSemanti
 	}
 
 	return IDTAEventPayload{
+		Source:              e.SourceReference,
 		SourceSemanticID:    semID,
 		ObservableReference: conceptDescriptionObservableRef(e),
 		Timestamp:           e.OccurredAt(),
