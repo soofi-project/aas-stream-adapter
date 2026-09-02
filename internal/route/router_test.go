@@ -274,6 +274,9 @@ func TestRouteDropsNonSubmodelEvents(t *testing.T) {
 	if out := routeDests(t, r, &event.AasEvent{Timestamp: time.Now()}); len(out) != 0 {
 		t.Errorf("AasEvent routed to %v, want drop", out)
 	}
+	// A CD event with no ConceptDescription set has no id to look up -- this
+	// is the nil-id early-exit case, not "unroutable kind": a CD event whose
+	// id matches a registration IS routable (see router_conceptdescription_test.go).
 	if out := routeDests(t, r, &event.ConceptDescriptionEvent{Timestamp: time.Now()}); len(out) != 0 {
 		t.Errorf("ConceptDescriptionEvent routed to %v, want drop", out)
 	}

@@ -31,10 +31,10 @@ const defaultBarrierTimeout = 5 * time.Second
 // subscribing element declares (messageTopic / messageBroker).
 //
 // Routable events are Submodel events (matched via Index.Lookup /
-// LookupSubmodel) and AAS events (matched via Index.LookupAAS, change
+// LookupSubmodel), AAS events (matched via Index.LookupAAS, change
 // perspective only — the observable perspective has no AAS-level lifecycle
-// translation yet and drops them). ConceptDescription events are always
-// dropped: BasicEventElement subscriptions never refer to them.
+// translation yet and drops them), and ConceptDescription events (matched via
+// Index.LookupConceptDescription, same change-perspective-only restriction).
 //
 // Matching uses the event's element path when available
 // (element-granular): an SME-level event carrying ElementIDShortPath is matched via
@@ -147,8 +147,8 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 	// Consume the outcome of the Await call mirror.Run made immediately
 	// before this Route call (see EventBarrier), unconditionally, so it never
 	// leaks into some later, unrelated Route call. The value is only threaded
-	// into the submodel path; Await is a no-op for AAS events, so it is
-	// drained here and discarded for them.
+	// into the submodel path; Await is a no-op for AAS and ConceptDescription
+	// events, so it is drained here and discarded for them.
 	barrierTimedOut := r.barrierTimedOut.Swap(false)
 
 	if aasEv, ok := ev.(*event.AasEvent); ok {
@@ -156,6 +156,13 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 			return nil, nil
 		}
 		return finishRouted(r.routeAasEvent(ctx, aasEv, log)), nil
+	}
+
+	if cdEv, ok := ev.(*event.ConceptDescriptionEvent); ok {
+		if cdEv == nil {
+			return nil, nil
+		}
+		return finishRouted(r.routeConceptDescriptionEvent(ctx, cdEv, log)), nil
 	}
 
 	sme, ok := ev.(*event.SubmodelEvent)
@@ -225,9 +232,10 @@ func submodelIDOf(sme *event.SubmodelEvent) string {
 // it apart from a fresh one. So in that configuration every SME-level event
 // is gated on Barrier as well, not just SmCreated/SmUpdated.
 //
-// For AAS events the accepted race (a new AAS-observing registration landing
-// concurrently with an AAS event streaming by) is out of scope — the same
-// class of tradeoff already accepted for SmDeleted.
+// For AAS and ConceptDescription events the accepted race (a new
+// AAS/ConceptDescription-observing registration landing concurrently with an
+// event streaming by) is out of scope — the same class of tradeoff already
+// accepted for SmDeleted.
 //
 // A nil Barrier is also a no-op — the router behaves exactly as it did
 // before this field existed.

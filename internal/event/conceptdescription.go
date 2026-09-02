@@ -39,6 +39,11 @@ type ConceptDescriptionEvent struct {
 	Type               ConceptDescriptionEventType
 	ConceptDescription aastypes.IConceptDescription
 	Timestamp          time.Time
+
+	// SourceReference, when set, is emitted as the payload's `source` — a
+	// typed Reference to the BasicEventElement whose registration matched
+	// this event. Mirrors AasEvent.SourceReference / SubmodelEvent.SourceReference.
+	SourceReference map[string]any
 }
 
 // ChangeType implements Event.
