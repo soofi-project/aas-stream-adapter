@@ -170,3 +170,33 @@ func TestBuildAasSourceErrorPostgres(t *testing.T) {
 		t.Fatalf("expected build aas source error, got %v", err)
 	}
 }
+
+// The ConceptDescription pipeline source construction surfaces its own error
+// context, mirroring TestBuildAasSourceError. Tested through
+// buildConceptDescriptionSource rather than run() for the same reason: run()
+// constructs the submodel and AAS pipeline sources first with the same
+// connection parameters, so without a live MongoDB those always fail before
+// the ConceptDescription source is reached.
+func TestBuildConceptDescriptionSourceError(t *testing.T) {
+	cfg := bridgeConfig()
+	cfg.Source.URI = "mongodb://localhost:27017" // no database in path
+	_, err := buildConceptDescriptionSource(context.Background(), cfg.Source, slog.Default(), nil)
+	if err == nil || !strings.Contains(err.Error(), "build conceptdescription source") {
+		t.Fatalf("expected build conceptdescription source error, got %v", err)
+	}
+}
+
+// The Postgres branch must reach pgCD.New — the "_bridge"-suffixed
+// slot/publication path added so the bridge's ConceptDescription source does
+// not collide with a separately-running cmd/adapter — rather than falling
+// through to wiring.NewSource. An unreachable host fails fast inside
+// pgCD.New's replication connection setup, without a live database, proving
+// this path is exercised for SOURCE_TYPE=postgresql.
+func TestBuildConceptDescriptionSourceErrorPostgres(t *testing.T) {
+	cfg := postgresBridgeConfig()
+	cfg.Source.URI = "postgres://localhost:1/nonexistent" // unreachable port, fails fast
+	_, err := buildConceptDescriptionSource(context.Background(), cfg.Source, slog.Default(), nil)
+	if err == nil || !strings.Contains(err.Error(), "build conceptdescription source") {
+		t.Fatalf("expected build conceptdescription source error, got %v", err)
+	}
+}

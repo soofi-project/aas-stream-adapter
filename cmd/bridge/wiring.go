@@ -25,6 +25,7 @@ import (
 	mongoSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/submodel"
 	pgAAS "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/aas"
 	pgcdc "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
+	pgCD "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/conceptdescription"
 	pgscanner "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/scanner"
 	pgSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
 	"github.com/soofi-project/aas-stream-adapter/internal/wiring"
@@ -134,6 +135,38 @@ func buildAasSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 	}
 }
 
+// buildConceptDescriptionSource builds the bridge's third, concurrent
+// pipeline source: the ConceptDescription-level change stream that serves
+// ConceptDescription-kind registrations (ObservedKind "ConceptDescription").
+// Mirrors buildAasSource exactly: the MongoDB path goes through the shared
+// wiring with Entity forced to conceptdescription, PostgreSQL gets its own
+// "_bridge"-suffixed slot/publication so a separately-deployed cmd/adapter
+// instance watching the same table does not collide on the default
+// replication slot.
+func buildConceptDescriptionSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger, spans measure.Recorder) (mirror.SourceAdapter, error) {
+	switch cfg.Type {
+	case config.SourcePostgreSQL:
+		source, err := pgCD.New(ctx, pgCD.Config{
+			URI:             cfg.URI,
+			SlotName:        pgCD.DefaultSlotName + "_bridge",
+			PublicationName: pgCD.DefaultPublicationName + "_bridge",
+			Logger:          logger,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("build conceptdescription source: %w", err)
+		}
+		return source, nil
+	default:
+		cdCfg := cfg
+		cdCfg.Entity = config.EntityConceptDescription
+		source, err := wiring.NewSource(ctx, cdCfg, logger, spans)
+		if err != nil {
+			return nil, fmt.Errorf("build conceptdescription source: %w", err)
+		}
+		return source, nil
+	}
+}
+
 // validateBridgeConfig checks the constraints the bridge adds on top of the
 // shared configuration: only the constellation the BasicEventElement routing
 // tier supports so far is accepted, everything else fails fast at startup.
@@ -144,10 +177,10 @@ func validateBridgeConfig(cfg *config.Config) error {
 	if cfg.Source.Type != config.SourceMongoDB && cfg.Source.Type != config.SourcePostgreSQL {
 		return fmt.Errorf("bridge: SOURCE_TYPE %q is not supported yet (mongodb or postgresql)", cfg.Source.Type)
 	}
-	// The bridge wires its AAS-kind pipeline independently via buildAasSource,
-	// not through SOURCE_ENTITY; ConceptDescription events stay unroutable
-	// (no BasicEventElement can observe a ConceptDescription), so
-	// SOURCE_ENTITY itself must still stay submodel-only.
+	// The bridge wires its AAS-kind and ConceptDescription-kind pipelines
+	// independently via buildAasSource/buildConceptDescriptionSource, not
+	// through SOURCE_ENTITY, so SOURCE_ENTITY itself must still stay
+	// submodel-only.
 	if cfg.Source.Entity != config.EntitySubmodel {
 		return fmt.Errorf("bridge: SOURCE_ENTITY must be submodel (got %q) — BasicEventElement routing only applies to submodel events", cfg.Source.Entity)
 	}
@@ -162,11 +195,13 @@ func validateBridgeConfig(cfg *config.Config) error {
 
 // run is the composition root of the bridge: it builds the route index
 // maintainer (scanner + dedicated submodel change stream + file checkpoint)
-// and the routing pipelines — a submodel source and a second, concurrent AAS
+// and the routing pipelines — a submodel source, a second, concurrent AAS
 // source (for AAS-level observations, ObservedKind AssetAdministrationShell),
-// both sharing the BasicEventElementRouter, the publisher, and the broker
-// checkpoint stores — starts the maintainer, waits until the index is built,
-// then drives the pipelines until ctx is cancelled or any component fails.
+// and a third, concurrent ConceptDescription source (for ConceptDescription-
+// level observations, ObservedKind ConceptDescription) — all sharing the
+// route Index, the publisher, and the broker checkpoint stores — starts the
+// maintainer, waits until the index is built, then drives the pipelines
+// until ctx is cancelled or any component fails.
 //
 // It returns the first construction or runtime error so main can exit non-zero
 // and let the orchestrator restart the process: the pipeline resumes from its
@@ -220,6 +255,19 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		return err
 	}
 	if c, ok := aasSource.(io.Closer); ok {
+		defer c.Close()
+	}
+
+	// ConceptDescription pipeline source: a third, concurrent change stream
+	// for ConceptDescription-level observations (ObservedKind
+	// ConceptDescription), routed through the same router/index as the other
+	// two pipelines. SOURCE_ENTITY stays submodel-only — this source is
+	// additive, not a repurposing of that config.
+	cdSource, err := buildConceptDescriptionSource(ctx, cfg.Source, logger, spans)
+	if err != nil {
+		return err
+	}
+	if c, ok := cdSource.(io.Closer); ok {
 		defer c.Close()
 	}
 
@@ -381,8 +429,15 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	}
 	defer aasStore.Close()
 
+	cdStore, err := wiring.NewCheckpointStore(ctx, cfg.Checkpoint, cfg.Sink, bridgeCheckpointName(cdSource.Name()), logger)
+	if err != nil {
+		return fmt.Errorf("build conceptdescription checkpoint store: %w", err)
+	}
+	defer cdStore.Close()
+
 	wiring.Provision(ctx, store, publisher, logger)
 	wiring.Provision(ctx, aasStore, publisher, logger)
+	wiring.Provision(ctx, cdStore, publisher, logger)
 
 	logger.Info("bridge starting",
 		"source", source.Name(),
@@ -405,17 +460,25 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		BarrierTimeout: barrierTimeout,
 		Routed:         routed,
 	}
-	// Second router for the AAS pipeline, sharing the same Index but with
-	// independent barrierTimedOut / cache / counters: the two pipelines run
-	// concurrently and must not steal each other's barrier timeout flag
-	// (Await→Route pairing is per-pipeline, sequential within each
-	// mirror.Run goroutine). The AAS router never caches SME snapshots, but
-	// we wire eviction for both so the Index callback stays complete. It also
-	// does not get the observed-subtree Cache: emitObservable filters out
-	// every AAS-kind (and malformed) registration via unroutableObservedKind
-	// before translateObservable/Cache.Get is ever reached, so an AAS-kind
-	// registration never becomes a cache read.
+	// Second and third routers for the AAS and ConceptDescription pipelines,
+	// sharing the same Index but with independent barrierTimedOut / cache /
+	// counters: the three pipelines run concurrently and must not steal each
+	// other's barrier timeout flag (Await→Route pairing is per-pipeline,
+	// sequential within each mirror.Run goroutine). Neither router caches SME
+	// snapshots, but we wire eviction for all three so the Index callback
+	// stays complete. Neither gets the observed-subtree Cache either:
+	// emitObservable filters out every AAS-kind/ConceptDescription-kind (and
+	// malformed) registration via unroutableObservedKind before
+	// translateObservable/Cache.Get is ever reached, so those kinds never
+	// become a cache read.
 	aasRouter := &route.BasicEventElementRouter{
+		Index:          index,
+		Log:            logger,
+		Perspective:    route.Perspective(cfg.Perspective),
+		Barrier:        applied,
+		BarrierTimeout: barrierTimeout,
+	}
+	cdRouter := &route.BasicEventElementRouter{
 		Index:          index,
 		Log:            logger,
 		Perspective:    route.Perspective(cfg.Perspective),
@@ -428,6 +491,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	index.SetOnSubmodelEmptied(func(id string) {
 		router.EvictSubmodelSnapshot(id)
 		aasRouter.EvictSubmodelSnapshot(id)
+		cdRouter.EvictSubmodelSnapshot(id)
 	})
 
 	// Maintainer and pipeline share one errgroup: if either fails, gctx is
@@ -461,10 +525,14 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	g.Go(func() error {
 		return mirror.Run(gctx, source, router, pipelinePublisher, store, spans)
 	})
-	// Both pipelines start strictly after the blocking <-maintainer.Ready()
-	// above, so AAS events never race the initial index build either.
+	// All three pipelines start strictly after the blocking
+	// <-maintainer.Ready() above, so AAS and ConceptDescription events never
+	// race the initial index build either.
 	g.Go(func() error {
 		return mirror.Run(gctx, aasSource, aasRouter, pipelinePublisher, aasStore, spans)
+	})
+	g.Go(func() error {
+		return mirror.Run(gctx, cdSource, cdRouter, pipelinePublisher, cdStore, spans)
 	})
 
 	err = g.Wait()
