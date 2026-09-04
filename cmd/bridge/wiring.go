@@ -538,7 +538,9 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	err = g.Wait()
 	if err != nil && !(ctx.Err() != nil && errors.Is(err, context.Canceled)) {
 		// Not logged here: main logs every non-nil error returned from run.
-		return err
+		// Wrapped (like the pre-ready branch above) so main's log distinguishes
+		// a steady-state failure from one during index construction.
+		return fmt.Errorf("bridge stopped with error: %w", err)
 	}
 	logger.Info("bridge stopped cleanly")
 	return nil

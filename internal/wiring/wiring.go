@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
 	"github.com/soofi-project/aas-stream-adapter/internal/measure"
@@ -24,6 +25,21 @@ import (
 	pgCD "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/conceptdescription"
 	pgSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
 )
+
+// NewBootstrapLogger builds the JSON-handler logger main() installs before
+// config.Load/LoadImporter runs, so a config-load error comes out in the same
+// JSON format as every later log line instead of falling back to a
+// differently-shaped default logger. Shared by all three binaries (adapter,
+// bridge, importer) so the bootstrap shape stays identical across them.
+func NewBootstrapLogger() *slog.Logger {
+	return slog.New(slog.NewJSONHandler(os.Stderr, nil))
+}
+
+// NewLogger builds the JSON-handler logger main() installs once the
+// configured log level is known, replacing the bootstrap logger.
+func NewLogger(level slog.Level) *slog.Logger {
+	return slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+}
 
 // NewSource constructs the SourceAdapter selected by the configuration.
 // spans is forwarded to adapters that support per-commit timing spans

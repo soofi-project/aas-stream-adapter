@@ -19,6 +19,7 @@ import (
 	"syscall"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
+	"github.com/soofi-project/aas-stream-adapter/internal/wiring"
 )
 
 func main() {
@@ -26,7 +27,7 @@ func main() {
 	// log line — including a config error — must still come out as JSON, so
 	// install a JSON handler at the default level up front and reinstall it at
 	// the configured level once cfg is available.
-	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	logger := wiring.NewBootstrapLogger()
 	slog.SetDefault(logger)
 
 	cfg, err := config.Load()
@@ -35,7 +36,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	logger = slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	logger = wiring.NewLogger(cfg.LogLevel)
 	slog.SetDefault(logger)
 
 	// Cancel the root context on SIGINT/SIGTERM so the pipeline drains and shuts
