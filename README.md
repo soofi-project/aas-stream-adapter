@@ -181,6 +181,12 @@ The apply client's transport tuning is optional: `APPLY_BASYX_TIMEOUT`
 `APPLY_BASYX_SUPPRESS_NOOP` (default `true`; the no-op write suppression that
 terminates dual-adapter echo loops — set to `false` to disable it).
 
+The checkpoint key is derived from the source and `TARGET_URL` together, so
+two importer instances consuming the same `SOURCE_TOPIC` into different
+`TARGET_URL`s (e.g. mirroring one source into a staging and a DR environment)
+never share a consumer offset even when `CHECKPOINT_TOPIC` is left at its
+default.
+
 ## Deployment
 
 Designed to run as a single container in Kubernetes. A Helm chart is provided for easy deployment alongside existing AAS infrastructure.

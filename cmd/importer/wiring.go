@@ -5,11 +5,41 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/wiring"
 )
+
+// importerCheckpointName derives the checkpoint key from the source name and
+// the target URL. The checkpoint store lives in the source broker (see run's
+// doc comment), which two importer instances mirroring the same SOURCE_TOPIC
+// into two different TARGET_URLs (e.g. staging and DR) would otherwise share
+// by default: source.Name() alone (e.g. "kafka-in:aas-events") is identical
+// for both, so without a target-derived suffix they would silently overwrite
+// each other's consumer offset in the shared default checkpoint topic/bucket.
+// Parallel to cmd/bridge's bridgeCheckpointName, which solves the same class
+// of collision between cmd/bridge and cmd/adapter.
+func importerCheckpointName(sourceName, targetURL string) string {
+	return sourceName + "-" + sanitizeForCheckpointKey(targetURL)
+}
+
+// sanitizeForCheckpointKey keeps the checkpoint-key-safe subset of s
+// (letters, digits, '-', '_', '.') and replaces everything else — scheme
+// separators, port colons, path slashes — with '-', so a URL-derived suffix
+// stays a valid key across every checkpoint backend (MQTT topic segment,
+// NATS JetStream KV key, Kafka message key).
+func sanitizeForCheckpointKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			return r
+		default:
+			return '-'
+		}
+	}, s)
+}
 
 // run is the composition root: it builds the broker IN consumer, the BaSyx
 // apply client and the checkpoint store from cfg (via the shared wiring
@@ -46,7 +76,7 @@ func run(ctx context.Context, cfg *config.ImporterConfig, logger *slog.Logger) e
 	// pipeline is the AAS REST API, which cannot hold a stream position.
 	store, err := wiring.NewCheckpointStore(cfg.Checkpoint,
 		config.SinkConfig{Type: cfg.Source.Type, URL: cfg.Source.URL},
-		source.Name(), logger)
+		importerCheckpointName(source.Name(), cfg.TargetURL), logger)
 	if err != nil {
 		return fmt.Errorf("build checkpoint store: %w", err)
 	}

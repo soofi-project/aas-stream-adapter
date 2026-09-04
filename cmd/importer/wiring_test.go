@@ -12,6 +12,29 @@ import (
 // Constructor dispatch (IN consumers, applier, checkpoint stores) is covered
 // in internal/wiring, the shared construction layer.
 
+// importerCheckpointName must derive distinct keys for two importer instances
+// consuming the same SOURCE_TOPIC into different TARGET_URLs — the collision
+// this helper exists to prevent (see its doc comment).
+func TestImporterCheckpointNameDistinguishesTargets(t *testing.T) {
+	a := importerCheckpointName("kafka-in:aas-events", "http://basyx-staging:8081")
+	b := importerCheckpointName("kafka-in:aas-events", "http://basyx-dr:8081")
+	if a == b {
+		t.Fatalf("importerCheckpointName should differ by target, got %q for both", a)
+	}
+}
+
+// sanitizeForCheckpointKey must not let scheme separators, port colons, or
+// path slashes from a target URL reach checkpoint backends that reject them
+// (e.g. NATS JetStream KV keys, MQTT topic segments).
+func TestSanitizeForCheckpointKey(t *testing.T) {
+	got := sanitizeForCheckpointKey("http://basyx:8081/aas")
+	for _, forbidden := range []string{":", "/"} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("sanitizeForCheckpointKey(%q) = %q, still contains %q", "http://basyx:8081/aas", got, forbidden)
+		}
+	}
+}
+
 // run must surface a failure to build the source as an error (not a panic) so
 // the process exits non-zero and Kubernetes restarts it. The NATS consumer
 // connects eagerly, so an unreachable broker fails in the build step.
