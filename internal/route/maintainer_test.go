@@ -380,6 +380,48 @@ func TestRun_AppliesEventsAndStoresCheckpointPerEvent(t *testing.T) {
 	awaitErr(t, errCh)
 }
 
+// TestRun_NilEventItem_StillStoresAndConfirmsCheckpoint proves that a stream
+// item with a nil Event (a checkpoint-only tick) still advances the persisted
+// checkpoint and confirms a CheckpointConfirmer-backed source, matching
+// mirror.Run's behavior for its own checkpoint-only items. Without this, a
+// sustained quiet period of nil-Event items would never persist a checkpoint
+// or confirm the source, pinning both forever.
+func TestRun_NilEventItem_StillStoresAndConfirmsCheckpoint(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token")}
+	src := newFakeSource()
+	st := &memStore{}
+	m, _ := newTestMaintainer(t, sc, src, st)
+
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	src.items <- mirror.StreamItem{
+		Event:      nil,
+		Checkpoint: mirror.Checkpoint("cp-nil-1"),
+	}
+
+	deadline := time.After(5 * time.Second)
+	for st.storedLen() < 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("stored %d checkpoints, want 1", st.storedLen())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if string(st.storedAt(0)) != "cp-nil-1" {
+		t.Errorf("stored checkpoint = %s, want cp-nil-1", st.storedAt(0))
+	}
+	if got := src.confirmedCheckpoints(); len(got) != 1 || got[0] != "cp-nil-1" {
+		t.Errorf("confirmed checkpoints = %v, want [cp-nil-1]", got)
+	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
 func TestRun_ReturnsOnStoreError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

@@ -5,7 +5,6 @@ import (
 	"log/slog"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
-	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
 
@@ -40,30 +39,17 @@ func (r *BasicEventElementRouter) routeAasEvent(ctx context.Context, aasEv *even
 // duplicate registrations of the same BEE collapse.
 func (r *BasicEventElementRouter) emitAasChange(ctx context.Context, aasEv *event.AasEvent, aasID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
 	sortRegistrations(regs)
-	type changeKey struct{ topic, broker, beePath string }
-	seen := make(map[changeKey]struct{}, len(regs))
-	out := make([]routedEvent, 0, len(regs))
-	for _, reg := range regs {
-		k := changeKey{topic: reg.MessageTopic, broker: reg.MessageBroker, beePath: reg.EventElementIDShortPath}
-		if _, dup := seen[k]; dup {
-			continue
-		}
-		seen[k] = struct{}{}
-		r.warnUnmappedBroker(ctx, k.broker, aasID, log)
-
-		ev := aasEv
-		if src := sourceReference(reg); src != nil {
+	return r.emitToDestinations(ctx, aasID, regs, log, aasChangeKindOf(aasEv.Type), "",
+		func(src map[string]any) event.Event {
+			if src == nil {
+				return aasEv
+			}
 			// Per-registration shallow copy: the shared event must not be
 			// mutated across destinations.
 			cp := *aasEv
 			cp.SourceReference = src
-			ev = &cp
-		}
-		out = append(out, newRoutedEvent(
-			mirror.RoutedEvent{Event: ev, Topic: k.topic, BrokerRef: k.broker},
-			aasChangeKindOf(aasEv.Type), "", reg.ObservedIDShortPath))
-	}
-	return out
+			return &cp
+		})
 }
 
 // aasChangeKindOf collapses the AAS event types into the three change kinds,

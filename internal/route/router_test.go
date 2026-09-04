@@ -296,6 +296,27 @@ func TestRouteDedupesIdenticalDestinations(t *testing.T) {
 	}
 }
 
+// TestRouteDoesNotCollapseDistinctBEEsSharingIDShortPath covers the dedup-key
+// bug: two BEEs in different submodels that happen to share an idShort path
+// (a common template-reuse pattern) both observe the same target and publish
+// to the same destination. Each is a distinct BEE (identity is (containing
+// SubmodelID, path), not path alone) and must produce its own event.
+func TestRouteDoesNotCollapseDistinctBEEsSharingIDShortPath(t *testing.T) {
+	regA := mkElem("urn:sm:A", "", "same/topic")
+	regA.ObservedTargetID = "urn:sm:C"
+	regA.EventElementIDShortPath = "Events.MyEvent"
+
+	regB := mkElem("urn:sm:B", "", "same/topic")
+	regB.ObservedTargetID = "urn:sm:C"
+	regB.EventElementIDShortPath = "Events.MyEvent"
+
+	r := &BasicEventElementRouter{Index: indexWith(regA, regB)}
+	out := routeDests(t, r, smEvent("urn:sm:C"))
+	if len(out) != 2 {
+		t.Fatalf("Route = %v, want 2 routed events (distinct BEEs in urn:sm:A and urn:sm:B), got %d", out, len(out))
+	}
+}
+
 func TestRouteMultipleDestinationsDeterministicOrder(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(
 		mkElem("urn:sm:1", "Prop_A", "topic/b"),
@@ -755,6 +776,48 @@ func TestRoute_SMEExpansion_NativeSmeDeleteEvictsElement(t *testing.T) {
 		if got := ro.Event.(*event.SubmodelEvent).Type; got != event.SmUpdated {
 			t.Errorf("Event type = %v, want SmUpdated", got)
 		}
+	}
+}
+
+// TestRoute_SMEExpansion_NativeSmeEventWithListIndexEvictsCache proves that a
+// native SME event whose path uses AASd-128 SubmodelElementList bracket
+// notation ("SML_1[0]") evicts the whole cached snapshot rather than patching
+// a bogus top-level "SML_1[0]" entry — the snapshot is keyed by top-level
+// idShort, and "SML_1[0]" is not one.
+func TestRoute_SMEExpansion_NativeSmeEventWithListIndexEvictsCache(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(
+		mkElem("urn:sm:1", "", "submodel-observer"),
+	)}
+
+	_, err := r.Route(context.Background(), &event.SubmodelEvent{
+		Type: event.SmCreated, Submodel: smWithTwoProperties("urn:sm:1", "Prop_A", "v", "Prop_B", "v"),
+	})
+	if err != nil {
+		t.Fatalf("Route SmCreated: %v", err)
+	}
+	r.submodelCacheMu.RLock()
+	_, cached := r.submodelCache["urn:sm:1"]
+	r.submodelCacheMu.RUnlock()
+	if !cached {
+		t.Fatalf("snapshot not cached after SmCreated")
+	}
+
+	// Native SmeUpdated at a top-level list index.
+	_, err = r.Route(context.Background(), &event.SubmodelEvent{
+		Type:               event.SmeUpdated,
+		SubmodelID:         "urn:sm:1",
+		ElementIDShortPath: "SML_1[0]",
+		Element:            smWithTwoProperties("urn:sm:1", "Prop_A", "v", "Prop_B", "v").SubmodelElements()[0],
+	})
+	if err != nil {
+		t.Fatalf("Route native SmeUpdated: %v", err)
+	}
+
+	r.submodelCacheMu.RLock()
+	_, cached = r.submodelCache["urn:sm:1"]
+	r.submodelCacheMu.RUnlock()
+	if cached {
+		t.Errorf("snapshot still cached after a list-index path event, want evicted")
 	}
 }
 
