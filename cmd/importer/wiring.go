@@ -44,7 +44,7 @@ func run(ctx context.Context, cfg *config.ImporterConfig, logger *slog.Logger) e
 
 	// The checkpoint store connects to the source broker: the sink of this
 	// pipeline is the AAS REST API, which cannot hold a stream position.
-	store, err := wiring.NewCheckpointStore(ctx, cfg.Checkpoint,
+	store, err := wiring.NewCheckpointStore(cfg.Checkpoint,
 		config.SinkConfig{Type: cfg.Source.Type, URL: cfg.Source.URL},
 		source.Name(), logger)
 	if err != nil {
@@ -64,7 +64,7 @@ func run(ctx context.Context, cfg *config.ImporterConfig, logger *slog.Logger) e
 
 	err = mirror.Run(ctx, source, mirror.PassthroughRouter{}, applier, store, nil)
 	if err != nil {
-		logger.Error("importer stopped with error", "error", err)
+		// Not logged here: main logs every non-nil error returned from run.
 		return err
 	}
 	logger.Info("importer stopped cleanly")

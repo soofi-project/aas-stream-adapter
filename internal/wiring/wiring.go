@@ -170,7 +170,10 @@ func newPostgresSource(ctx context.Context, cfg config.SourceConfig, logger *slo
 // is passed through so the publisher can honor PAYLOAD_ENCODING. Sink-specific
 // tuning (e.g. MQTT QoS via SINK_MQTT_QOS) is loaded by the sink itself, not
 // threaded through this generic seam — same pattern as Kafka's Acks.
-func NewPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encoding, logger *slog.Logger) (mirror.Publisher, error) {
+//
+// No context: none of the underlying sink constructors are context-aware (they
+// connect synchronously without cancellation), unlike NewSource.
+func NewPublisher(cfg config.SinkConfig, enc config.Encoding, logger *slog.Logger) (mirror.Publisher, error) {
 	switch cfg.Type {
 	case config.SinkKafka:
 		return kafka.New(kafka.Config{
@@ -223,7 +226,11 @@ func NewPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encodin
 // configuration. The store lives in the sink's broker, so sink is passed for
 // connection details. source is the checkpoint key (SourceAdapter.Name()) the
 // store reads and writes.
-func NewCheckpointStore(ctx context.Context, cfg config.CheckpointConfig, sink config.SinkConfig, source string, logger *slog.Logger) (mirror.CheckpointStore, error) {
+//
+// No context: none of the underlying checkpoint-store constructors are
+// context-aware (they connect synchronously without cancellation), unlike
+// NewSource.
+func NewCheckpointStore(cfg config.CheckpointConfig, sink config.SinkConfig, source string, logger *slog.Logger) (mirror.CheckpointStore, error) {
 	switch cfg.Type {
 	case config.SinkKafka:
 		return kafka.NewCheckpointStore(kafka.CheckpointConfig{

@@ -63,7 +63,7 @@ func TestNewSourceMongoDispatchesPerEntity(t *testing.T) {
 // than returning a "not yet implemented" error. The connection will fail when
 // no NATS server is available, but the error must not be the placeholder.
 func TestNewPublisherNATSIsWired(t *testing.T) {
-	_, err := NewPublisher(context.Background(), config.SinkConfig{
+	_, err := NewPublisher(config.SinkConfig{
 		Type:  config.SinkNATS,
 		URL:   "nats://localhost:4222",
 		Topic: "aas-events",
@@ -79,7 +79,7 @@ func TestNewPublisherNATSIsWired(t *testing.T) {
 // (kafka-go connects lazily, so this does no network I/O) rather than the
 // not-implemented error path.
 func TestNewPublisherKafka(t *testing.T) {
-	pub, err := NewPublisher(context.Background(), config.SinkConfig{
+	pub, err := NewPublisher(config.SinkConfig{
 		Type:  config.SinkKafka,
 		URL:   "localhost:9092",
 		Topic: "aas-events",
@@ -100,7 +100,7 @@ func TestNewPublisherKafka(t *testing.T) {
 // the sink (LoadQoS), not threaded through NewPublisher.
 func TestNewPublisherMQTTIsWired(t *testing.T) {
 	t.Setenv("SINK_MQTT_QOS", "1")
-	_, err := NewPublisher(context.Background(), config.SinkConfig{
+	_, err := NewPublisher(config.SinkConfig{
 		Type:  config.SinkMQTT,
 		URL:   "tcp://localhost:1883",
 		Topic: "aas/events",
@@ -115,7 +115,7 @@ func TestNewPublisherMQTTIsWired(t *testing.T) {
 // not-implemented error path. SINK_HTTP_TIMEOUT / SINK_HTTP_MAX_ATTEMPTS are
 // read by the sink itself, not threaded through NewPublisher.
 func TestNewPublisherHTTP(t *testing.T) {
-	pub, err := NewPublisher(context.Background(), config.SinkConfig{
+	pub, err := NewPublisher(config.SinkConfig{
 		Type: config.SinkHTTP,
 		URL:  "http://localhost:8080/events",
 	}, config.EncodingJSON, slog.Default())
@@ -133,7 +133,7 @@ func TestNewPublisherHTTP(t *testing.T) {
 // so with no broker running this yields a connect error — that is expected; the
 // "not yet implemented" placeholder must be gone.
 func TestNewCheckpointStoreMQTTIsWired(t *testing.T) {
-	_, err := NewCheckpointStore(context.Background(),
+	_, err := NewCheckpointStore(
 		config.CheckpointConfig{Type: config.SinkMQTT},
 		config.SinkConfig{Type: config.SinkMQTT, URL: "tcp://localhost:1883"},
 		"mongodb-aas", slog.Default())
@@ -202,7 +202,7 @@ func TestNewWholeEntitySubmodelSourceUnsupportedBackend(t *testing.T) {
 // connection rather than returning "not yet implemented". The connection will
 // fail when no NATS server is available, but the error must not be the placeholder.
 func TestNewCheckpointStoreNATSIsWired(t *testing.T) {
-	_, err := NewCheckpointStore(context.Background(),
+	_, err := NewCheckpointStore(
 		config.CheckpointConfig{Type: config.SinkNATS},
 		config.SinkConfig{Type: config.SinkNATS, URL: "nats://localhost:4222"},
 		"mongodb-aas", slog.Default())
@@ -217,7 +217,7 @@ func TestNewCheckpointStoreNATSIsWired(t *testing.T) {
 // real store (kafka-go connects lazily, so this does no network I/O) that
 // implements the provisioning hook Provision calls best-effort at startup.
 func TestNewCheckpointStoreKafka(t *testing.T) {
-	store, err := NewCheckpointStore(context.Background(),
+	store, err := NewCheckpointStore(
 		config.CheckpointConfig{Type: config.SinkKafka},
 		config.SinkConfig{Type: config.SinkKafka, URL: "localhost:9092"},
 		"mongodb-aas", slog.Default())
