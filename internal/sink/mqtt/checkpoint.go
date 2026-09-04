@@ -185,10 +185,22 @@ func sanitizeForClientID(s string) string {
 // normally hit in practice. When no message arrives within the timeout, Load
 // returns (nil, nil).
 func (s *CheckpointStore) Load(ctx context.Context) (mirror.Checkpoint, error) {
+	// A single deadline bounds the whole call — the SUBACK wait and the
+	// retained-message wait share it rather than each getting their own
+	// s.timeout window, so a slow-but-healthy SUBACK cannot silently double
+	// Load's worst-case latency past the timeout its doc promises.
+	waitCtx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+
 	// Buffered to size 1 so the Paho callback never blocks trying to deliver
 	// the retained payload: it fires exactly once from the broker's subscribe
 	// response, and the select below drains it before returning.
 	done := make(chan []byte, 1)
+	// waitCtx always has a deadline (context.WithTimeout above), so the ok is
+	// always true; time.Until turns it back into the remaining duration
+	// WaitTimeout needs.
+	deadline, _ := waitCtx.Deadline()
+	subscribeTimeout := time.Until(deadline)
 	if tok := s.sub.Subscribe(s.topic, 0, func(_ paho.Client, m paho.Message) {
 		select {
 		// Copy: the callback owns m.Payload() for its duration; the caller
@@ -196,7 +208,7 @@ func (s *CheckpointStore) Load(ctx context.Context) (mirror.Checkpoint, error) {
 		case done <- append([]byte(nil), m.Payload()...):
 		default:
 		}
-	}); !tok.WaitTimeout(s.timeout) {
+	}); !tok.WaitTimeout(subscribeTimeout) {
 		return nil, fmt.Errorf("mqtt: subscribe to checkpoint topic %q timed out", s.topic)
 	} else if err := tok.Error(); err != nil {
 		return nil, fmt.Errorf("mqtt: subscribe to checkpoint topic %q: %w", s.topic, err)
@@ -204,11 +216,6 @@ func (s *CheckpointStore) Load(ctx context.Context) (mirror.Checkpoint, error) {
 	defer func() {
 		_ = s.sub.Unsubscribe(s.topic)
 	}()
-
-	// Bound the wait by both the caller's ctx and LoadTimeout so a shutdown
-	// signal aborts an in-flight load even before the per-store timeout fires.
-	waitCtx, cancel := context.WithTimeout(ctx, s.timeout)
-	defer cancel()
 
 	select {
 	case payload := <-done:

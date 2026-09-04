@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -65,10 +66,15 @@ type CheckpointConfig struct {
 type CheckpointStore struct {
 	nc     *nats.Conn
 	js     jetstream.JetStream
-	kv     kvStore
 	bucket string
 	source string
 	log    *slog.Logger
+
+	// kvMu guards kv, which Load, Store, and EnsureTopic all lazily
+	// initialize via getOrCreateKV; without it, concurrent callers race on
+	// the unsynchronized field.
+	kvMu sync.Mutex
+	kv   kvStore
 }
 
 // NewCheckpointStore validates cfg, connects to the NATS server, and returns a
@@ -110,6 +116,8 @@ func NewCheckpointStore(cfg CheckpointConfig) (*CheckpointStore, error) {
 // CreateOrUpdateKeyValue is idempotent: calling it on an existing bucket with
 // the same configuration is safe and simply returns the existing handle.
 func (s *CheckpointStore) getOrCreateKV(ctx context.Context) (kvStore, error) {
+	s.kvMu.Lock()
+	defer s.kvMu.Unlock()
 	if s.kv != nil {
 		return s.kv, nil
 	}

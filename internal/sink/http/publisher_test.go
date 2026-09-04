@@ -461,6 +461,10 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 	}{
 		{"missing URL", Config{Encoding: EncodingJSON}, "Config.URL is required"},
 		{"unknown encoding", Config{URL: "http://x", Encoding: "xml"}, "unknown encoding"},
+		// A malformed URL is a permanent error: rejecting it in New rather than
+		// deferring to the first Publish avoids burning every event's full
+		// retry budget on a mistake that can never succeed.
+		{"malformed URL", Config{URL: "http://[::1", Encoding: EncodingJSON}, "invalid Config.URL"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
