@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"log/slog"
 	"strings"
@@ -21,24 +22,33 @@ import (
 // each other's consumer offset in the shared default checkpoint topic/bucket.
 // Parallel to cmd/bridge's bridgeCheckpointName, which solves the same class
 // of collision between cmd/bridge and cmd/adapter.
+//
+// This changes the checkpoint key for every importer instance, including
+// single-target deployments with no collision risk: on the first restart
+// after upgrading, NewCheckpointStore's Load finds no entry under the new
+// key and mirror.Run treats it as a first start, replaying SOURCE_TOPIC from
+// the beginning. Operators upgrading an existing deployment should expect
+// this one-time replay (idempotent apply and echo suppression in the apply
+// client keep it safe, just not free).
 func importerCheckpointName(sourceName, targetURL string) string {
-	return sourceName + "-" + sanitizeForCheckpointKey(targetURL)
+	return sourceName + "-" + checkpointKeySuffix(targetURL)
 }
 
-// sanitizeForCheckpointKey keeps the checkpoint-key-safe subset of s
-// (letters, digits, '-', '_', '.') and replaces everything else — scheme
-// separators, port colons, path slashes — with '-', so a URL-derived suffix
-// stays a valid key across every checkpoint backend (MQTT topic segment,
-// NATS JetStream KV key, Kafka message key).
-func sanitizeForCheckpointKey(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
-			return r
-		default:
-			return '-'
-		}
-	}, s)
+// checkpointKeySuffix returns a short, deterministic hash of targetURL,
+// normalized by trimming a trailing slash (the most common accidental
+// TARGET_URL variation for what is otherwise the same target). A hash --
+// not a character-substituting sanitizer -- because substitution can
+// collapse distinct URLs to the same suffix (e.g. "http://foo:80/bar" and
+// "http://foo/80-bar" both sanitize to "http---foo-80-bar" under a naive
+// ':'/'/' -> '-' mapping), silently reintroducing the exact collision this
+// function exists to prevent. The hex digest is safe across every
+// checkpoint backend (MQTT topic segment, NATS JetStream KV key, Kafka
+// message key).
+func checkpointKeySuffix(targetURL string) string {
+	normalized := strings.TrimSuffix(targetURL, "/")
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(normalized))
+	return fmt.Sprintf("%016x", h.Sum64())
 }
 
 // run is the composition root: it builds the broker IN consumer, the BaSyx

@@ -181,11 +181,16 @@ The apply client's transport tuning is optional: `APPLY_BASYX_TIMEOUT`
 `APPLY_BASYX_SUPPRESS_NOOP` (default `true`; the no-op write suppression that
 terminates dual-adapter echo loops — set to `false` to disable it).
 
-The checkpoint key is derived from the source and `TARGET_URL` together, so
-two importer instances consuming the same `SOURCE_TOPIC` into different
-`TARGET_URL`s (e.g. mirroring one source into a staging and a DR environment)
-never share a consumer offset even when `CHECKPOINT_TOPIC` is left at its
-default.
+The checkpoint key is derived from the source and `TARGET_URL` together (a
+hash of the URL, not the raw string — an importer's checkpoint key is not
+human-readable), so two importer instances consuming the same `SOURCE_TOPIC`
+into different `TARGET_URL`s (e.g. mirroring one source into a staging and a
+DR environment) never share a consumer offset even when `CHECKPOINT_TOPIC` is
+left at its default. **Upgrading an existing single-target deployment changes
+its checkpoint key too** (the hash now folds in `TARGET_URL`, which it didn't
+before), so the first restart after upgrading finds no prior checkpoint and
+replays `SOURCE_TOPIC` from the beginning — safe (idempotent apply, echo
+suppression) but not free.
 
 ## Deployment
 
