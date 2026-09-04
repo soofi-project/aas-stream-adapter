@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
 	"github.com/soofi-project/aas-stream-adapter/internal/measure"
@@ -24,6 +25,21 @@ import (
 	pgCD "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/conceptdescription"
 	pgSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
 )
+
+// NewBootstrapLogger builds the JSON-handler logger main() installs before
+// config.Load/LoadImporter runs, so a config-load error comes out in the same
+// JSON format as every later log line instead of falling back to a
+// differently-shaped default logger. Shared by all three binaries (adapter,
+// bridge, importer) so the bootstrap shape stays identical across them.
+func NewBootstrapLogger() *slog.Logger {
+	return slog.New(slog.NewJSONHandler(os.Stderr, nil))
+}
+
+// NewLogger builds the JSON-handler logger main() installs once the
+// configured log level is known, replacing the bootstrap logger.
+func NewLogger(level slog.Level) *slog.Logger {
+	return slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+}
 
 // NewSource constructs the SourceAdapter selected by the configuration.
 // spans is forwarded to adapters that support per-commit timing spans
@@ -170,7 +186,10 @@ func newPostgresSource(ctx context.Context, cfg config.SourceConfig, logger *slo
 // is passed through so the publisher can honor PAYLOAD_ENCODING. Sink-specific
 // tuning (e.g. MQTT QoS via SINK_MQTT_QOS) is loaded by the sink itself, not
 // threaded through this generic seam — same pattern as Kafka's Acks.
-func NewPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encoding, logger *slog.Logger) (mirror.Publisher, error) {
+//
+// No context: none of the underlying sink constructors are context-aware (they
+// connect synchronously without cancellation), unlike NewSource.
+func NewPublisher(cfg config.SinkConfig, enc config.Encoding, logger *slog.Logger) (mirror.Publisher, error) {
 	switch cfg.Type {
 	case config.SinkKafka:
 		return kafka.New(kafka.Config{
@@ -223,7 +242,11 @@ func NewPublisher(ctx context.Context, cfg config.SinkConfig, enc config.Encodin
 // configuration. The store lives in the sink's broker, so sink is passed for
 // connection details. source is the checkpoint key (SourceAdapter.Name()) the
 // store reads and writes.
-func NewCheckpointStore(ctx context.Context, cfg config.CheckpointConfig, sink config.SinkConfig, source string, logger *slog.Logger) (mirror.CheckpointStore, error) {
+//
+// No context: none of the underlying checkpoint-store constructors are
+// context-aware (they connect synchronously without cancellation), unlike
+// NewSource.
+func NewCheckpointStore(cfg config.CheckpointConfig, sink config.SinkConfig, source string, logger *slog.Logger) (mirror.CheckpointStore, error) {
 	switch cfg.Type {
 	case config.SinkKafka:
 		return kafka.NewCheckpointStore(kafka.CheckpointConfig{

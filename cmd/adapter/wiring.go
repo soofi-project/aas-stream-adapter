@@ -32,7 +32,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		defer c.Close()
 	}
 
-	publisher, err := wiring.NewPublisher(ctx, cfg.Sink, cfg.Encoding, logger)
+	publisher, err := wiring.NewPublisher(cfg.Sink, cfg.Encoding, logger)
 	if err != nil {
 		return fmt.Errorf("build publisher: %w", err)
 	}
@@ -51,14 +51,14 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 			"encoding", string(cfg.Encoding),
 		)
 		if err := eventing.Run(ctx, source, publisher, logger, spans); err != nil {
-			logger.Error("adapter stopped with error", "error", err)
+			// Not logged here: main logs every non-nil error returned from run.
 			return err
 		}
 		logger.Info("adapter stopped cleanly")
 		return nil
 	}
 
-	store, err := wiring.NewCheckpointStore(ctx, cfg.Checkpoint, cfg.Sink, source.Name(), logger)
+	store, err := wiring.NewCheckpointStore(cfg.Checkpoint, cfg.Sink, source.Name(), logger)
 	if err != nil {
 		return fmt.Errorf("build checkpoint store: %w", err)
 	}
@@ -77,7 +77,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 
 	err = mirror.Run(ctx, source, mirror.PassthroughRouter{}, publisher, store, spans)
 	if err != nil {
-		logger.Error("adapter stopped with error", "error", err)
+		// Not logged here: main logs every non-nil error returned from run.
 		return err
 	}
 	logger.Info("adapter stopped cleanly")

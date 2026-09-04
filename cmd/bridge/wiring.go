@@ -398,7 +398,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		return fmt.Errorf("build maintainer: %w", err)
 	}
 
-	publisher, err := wiring.NewPublisher(ctx, cfg.Sink, cfg.Encoding, logger)
+	publisher, err := wiring.NewPublisher(cfg.Sink, cfg.Encoding, logger)
 	if err != nil {
 		return fmt.Errorf("build publisher: %w", err)
 	}
@@ -417,19 +417,19 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	// bridgeCheckpointName gives the bridge's own namespace, parallel to the
 	// "_bridge" slot suffix, so the bridge and a same-entity adapter never
 	// share a checkpoint record.
-	store, err := wiring.NewCheckpointStore(ctx, cfg.Checkpoint, cfg.Sink, bridgeCheckpointName(source.Name()), logger)
+	store, err := wiring.NewCheckpointStore(cfg.Checkpoint, cfg.Sink, bridgeCheckpointName(source.Name()), logger)
 	if err != nil {
 		return fmt.Errorf("build checkpoint store: %w", err)
 	}
 	defer store.Close()
 
-	aasStore, err := wiring.NewCheckpointStore(ctx, cfg.Checkpoint, cfg.Sink, bridgeCheckpointName(aasSource.Name()), logger)
+	aasStore, err := wiring.NewCheckpointStore(cfg.Checkpoint, cfg.Sink, bridgeCheckpointName(aasSource.Name()), logger)
 	if err != nil {
 		return fmt.Errorf("build aas checkpoint store: %w", err)
 	}
 	defer aasStore.Close()
 
-	cdStore, err := wiring.NewCheckpointStore(ctx, cfg.Checkpoint, cfg.Sink, bridgeCheckpointName(cdSource.Name()), logger)
+	cdStore, err := wiring.NewCheckpointStore(cfg.Checkpoint, cfg.Sink, bridgeCheckpointName(cdSource.Name()), logger)
 	if err != nil {
 		return fmt.Errorf("build conceptdescription checkpoint store: %w", err)
 	}
@@ -517,8 +517,8 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 			logger.Info("bridge stopped during startup")
 			return nil
 		}
-		logger.Error("bridge stopped before index was ready", "error", err)
-		return err
+		// Not logged here: main logs every non-nil error returned from run.
+		return fmt.Errorf("bridge stopped before index was ready: %w", err)
 	}
 	logger.Info("route index ready", "registrations", index.Size())
 
@@ -537,8 +537,10 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 
 	err = g.Wait()
 	if err != nil && !(ctx.Err() != nil && errors.Is(err, context.Canceled)) {
-		logger.Error("bridge stopped with error", "error", err)
-		return err
+		// Not logged here: main logs every non-nil error returned from run.
+		// Wrapped (like the pre-ready branch above) so main's log distinguishes
+		// a steady-state failure from one during index construction.
+		return fmt.Errorf("bridge stopped with error: %w", err)
 	}
 	logger.Info("bridge stopped cleanly")
 	return nil
