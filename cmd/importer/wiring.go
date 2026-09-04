@@ -3,13 +3,53 @@ package main
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"log/slog"
+	"strings"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/wiring"
 )
+
+// importerCheckpointName derives the checkpoint key from the source name and
+// the target URL. The checkpoint store lives in the source broker (see run's
+// doc comment), which two importer instances mirroring the same SOURCE_TOPIC
+// into two different TARGET_URLs (e.g. staging and DR) would otherwise share
+// by default: source.Name() alone (e.g. "kafka-in:aas-events") is identical
+// for both, so without a target-derived suffix they would silently overwrite
+// each other's consumer offset in the shared default checkpoint topic/bucket.
+// Parallel to cmd/bridge's bridgeCheckpointName, which solves the same class
+// of collision between cmd/bridge and cmd/adapter.
+//
+// This changes the checkpoint key for every importer instance, including
+// single-target deployments with no collision risk: on the first restart
+// after upgrading, NewCheckpointStore's Load finds no entry under the new
+// key and mirror.Run treats it as a first start, replaying SOURCE_TOPIC from
+// the beginning. Operators upgrading an existing deployment should expect
+// this one-time replay (idempotent apply and echo suppression in the apply
+// client keep it safe, just not free).
+func importerCheckpointName(sourceName, targetURL string) string {
+	return sourceName + "-" + checkpointKeySuffix(targetURL)
+}
+
+// checkpointKeySuffix returns a short, deterministic hash of targetURL,
+// normalized by trimming a trailing slash (the most common accidental
+// TARGET_URL variation for what is otherwise the same target). A hash --
+// not a character-substituting sanitizer -- because substitution can
+// collapse distinct URLs to the same suffix (e.g. "http://foo:80/bar" and
+// "http://foo/80-bar" both sanitize to "http---foo-80-bar" under a naive
+// ':'/'/' -> '-' mapping), silently reintroducing the exact collision this
+// function exists to prevent. The hex digest is safe across every
+// checkpoint backend (MQTT topic segment, NATS JetStream KV key, Kafka
+// message key).
+func checkpointKeySuffix(targetURL string) string {
+	normalized := strings.TrimSuffix(targetURL, "/")
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(normalized))
+	return fmt.Sprintf("%016x", h.Sum64())
+}
 
 // run is the composition root: it builds the broker IN consumer, the BaSyx
 // apply client and the checkpoint store from cfg (via the shared wiring
@@ -46,7 +86,7 @@ func run(ctx context.Context, cfg *config.ImporterConfig, logger *slog.Logger) e
 	// pipeline is the AAS REST API, which cannot hold a stream position.
 	store, err := wiring.NewCheckpointStore(cfg.Checkpoint,
 		config.SinkConfig{Type: cfg.Source.Type, URL: cfg.Source.URL},
-		source.Name(), logger)
+		importerCheckpointName(source.Name(), cfg.TargetURL), logger)
 	if err != nil {
 		return fmt.Errorf("build checkpoint store: %w", err)
 	}

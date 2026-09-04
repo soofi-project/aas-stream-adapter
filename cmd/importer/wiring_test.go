@@ -12,6 +12,53 @@ import (
 // Constructor dispatch (IN consumers, applier, checkpoint stores) is covered
 // in internal/wiring, the shared construction layer.
 
+// importerCheckpointName must derive distinct keys for two importer instances
+// consuming the same SOURCE_TOPIC into different TARGET_URLs — the collision
+// this helper exists to prevent (see its doc comment).
+func TestImporterCheckpointNameDistinguishesTargets(t *testing.T) {
+	a := importerCheckpointName("kafka-in:aas-events", "http://basyx-staging:8081")
+	b := importerCheckpointName("kafka-in:aas-events", "http://basyx-dr:8081")
+	if a == b {
+		t.Fatalf("importerCheckpointName should differ by target, got %q for both", a)
+	}
+}
+
+// checkpointKeySuffix must not let scheme separators, port colons, or path
+// slashes from a target URL reach checkpoint backends that reject them (e.g.
+// NATS JetStream KV keys, MQTT topic segments).
+func TestCheckpointKeySuffixIsKeySafe(t *testing.T) {
+	got := checkpointKeySuffix("http://basyx:8081/aas")
+	for _, forbidden := range []string{":", "/"} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("checkpointKeySuffix(%q) = %q, still contains %q", "http://basyx:8081/aas", got, forbidden)
+		}
+	}
+}
+
+// checkpointKeySuffix must be injective for distinct URLs even where a naive
+// character-substituting sanitizer would collapse them to the same string
+// (':' and '/' both mapping to '-' would make "http://foo:80/bar" and
+// "http://foo/80-bar" collide) — the exact collision this hash-based
+// approach exists to avoid.
+func TestCheckpointKeySuffixDistinguishesAmbiguousURLs(t *testing.T) {
+	a := checkpointKeySuffix("http://foo:80/bar")
+	b := checkpointKeySuffix("http://foo/80-bar")
+	if a == b {
+		t.Fatalf("checkpointKeySuffix should distinguish these URLs, got %q for both", a)
+	}
+}
+
+// checkpointKeySuffix must treat a trailing slash as insignificant, so a
+// cosmetic TARGET_URL change (as some config-management tooling introduces)
+// does not reset the checkpoint for what is the same target.
+func TestCheckpointKeySuffixIgnoresTrailingSlash(t *testing.T) {
+	a := checkpointKeySuffix("http://basyx:8081")
+	b := checkpointKeySuffix("http://basyx:8081/")
+	if a != b {
+		t.Errorf("checkpointKeySuffix(with trailing slash) = %q, want %q (trailing slash should be insignificant)", b, a)
+	}
+}
+
 // run must surface a failure to build the source as an error (not a panic) so
 // the process exits non-zero and Kubernetes restarts it. The NATS consumer
 // connects eagerly, so an unreachable broker fails in the build step.
