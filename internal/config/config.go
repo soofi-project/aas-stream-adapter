@@ -350,6 +350,13 @@ func (c *Config) validate() error {
 		}
 	} else if err := validateSinkType("CHECKPOINT_TYPE", c.Checkpoint.Type, false); err != nil {
 		return err
+	} else if c.Checkpoint.Type != c.Sink.Type {
+		// The checkpoint store lives in the broker itself (see CheckpointConfig
+		// doc comment), so wiring always connects it using the sink's own URL.
+		// A CHECKPOINT_TYPE naming a different broker would make it dial
+		// SINK_URL with the wrong client, a confusing connection failure
+		// instead of this clear config-time error.
+		return fmt.Errorf("config: CHECKPOINT_TYPE %q must match SINK_TYPE %q (the checkpoint store connects via SINK_URL)", c.Checkpoint.Type, c.Sink.Type)
 	}
 
 	switch c.Encoding {

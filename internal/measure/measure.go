@@ -20,6 +20,7 @@ package measure
 
 import (
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -161,6 +162,18 @@ type AsyncRecorder struct {
 	closing chan struct{}
 	done    chan struct{}
 	dropped atomic.Int64
+
+	// mu makes "is this recorder closed" and "enqueue the span" atomic with
+	// respect to Close: without it, RecordSpan's closing-check and its send
+	// to spans are two separate steps, and a goroutine descheduled between
+	// them can resume after Close has already drained the writer and
+	// returned, enqueuing a span nothing will ever read or count as dropped.
+	// Close sets closed under mu before signalling closing, so every
+	// RecordSpan call either completes its send entirely before that point
+	// (safe: the writer's drain still sees it) or observes closed and drops
+	// without touching the channel — never both.
+	mu     sync.Mutex
+	closed bool
 }
 
 // NewAsyncRecorder wraps inner in a buffered writer goroutine. buffer is the
@@ -194,11 +207,11 @@ func NewAsyncRecorder(inner Recorder, buffer int, log *slog.Logger) *AsyncRecord
 // unwinds, and a send on a closed channel is a hard panic, which is a
 // spectacular way for an *optional diagnostic* to take down the process.
 func (r *AsyncRecorder) RecordSpan(s Span) {
-	select {
-	case <-r.closing:
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
 		r.dropped.Add(1)
 		return
-	default:
 	}
 	select {
 	case r.spans <- s:
@@ -254,6 +267,9 @@ const dropReportEvery = 100
 // safe to call once. Spans offered afterwards are counted as dropped rather
 // than written — a late producer is a lossy diagnostic, not a crash.
 func (r *AsyncRecorder) Close() {
+	r.mu.Lock()
+	r.closed = true
+	r.mu.Unlock()
 	close(r.closing)
 	<-r.done
 	if d := r.dropped.Load(); d > 0 {

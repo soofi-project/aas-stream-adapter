@@ -69,8 +69,8 @@ type DiscoveredEventElement struct {
 	// (intra-submodel observation). ObservedKind "" (malformed/unsupported)
 	// and "AssetAdministrationShell" are resolved into ObservedTargetID but
 	// are not yet routable: ObservedTargetID then differs from SubmodelID (or
-	// names an AAS, not a Submodel, at all). Cross-submodel/AAS-level
-	// matching is #182/#183.
+	// names an AAS, not a Submodel, at all). Cross-submodel/AAS-level matching
+	// is not yet implemented.
 	ObservedTargetID string
 
 	// ObservedSemanticID is the semantic ID of the observed element, if the

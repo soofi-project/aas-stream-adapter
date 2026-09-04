@@ -80,8 +80,8 @@ func TestRunPublishesAllEventsAtLiveTail(t *testing.T) {
 	}}
 	pub := &fakePublisher{}
 
-	if err := eventing.Run(context.Background(), src, pub, nil, nil); err != nil {
-		t.Fatalf("Run returned error: %v", err)
+	if err := eventing.Run(context.Background(), src, pub, nil, nil); !errors.Is(err, mirror.ErrSourceTerminated) {
+		t.Fatalf("Run error = %v, want ErrSourceTerminated (script exhausted, channel closed without ctx cancellation)", err)
 	}
 	want := []string{"AAS_CREATED", "AAS_UPDATED", "AAS_DELETED"}
 	if len(pub.published) != len(want) {
@@ -104,10 +104,10 @@ func TestRunDropsFailedEventAndContinues(t *testing.T) {
 	}}
 	pub := &fakePublisher{failOn: map[string]bool{"AAS_UPDATED": true}}
 
-	// A publish failure must not halt the loop (fire-and-forget): Run returns nil
-	// and the surrounding events are still delivered.
-	if err := eventing.Run(context.Background(), src, pub, nil, nil); err != nil {
-		t.Fatalf("Run returned error %v, want nil (failed publish is dropped, not fatal)", err)
+	// A publish failure must not halt the loop (fire-and-forget): the failure
+	// itself is not fatal, and the surrounding events are still delivered.
+	if err := eventing.Run(context.Background(), src, pub, nil, nil); !errors.Is(err, mirror.ErrSourceTerminated) {
+		t.Fatalf("Run error = %v, want ErrSourceTerminated (failed publish is dropped, not fatal, but the script still exhausts)", err)
 	}
 	want := []string{"AAS_CREATED", "AAS_DELETED"}
 	if len(pub.published) != len(want) {
@@ -130,13 +130,13 @@ func TestRunReturnsStartError(t *testing.T) {
 	}
 }
 
-func TestRunReturnsCtxErrOnCancel(t *testing.T) {
+func TestRunReturnsNilOnCancel(t *testing.T) {
 	src := &scriptedSource{} // empty stream, closes immediately
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if err := eventing.Run(ctx, src, &fakePublisher{}, nil, nil); !errors.Is(err, context.Canceled) {
-		t.Errorf("Run error = %v, want context.Canceled", err)
+	if err := eventing.Run(ctx, src, &fakePublisher{}, nil, nil); err != nil {
+		t.Errorf("Run error = %v, want nil (cancellation is a clean shutdown)", err)
 	}
 }
 
@@ -147,19 +147,21 @@ func TestRunStopsQuietlyOnCancelMidStream(t *testing.T) {
 	cancel()
 
 	// On a cancelled context the publish error is the context error, which must
-	// be treated as shutdown (break), not a fire-and-forget drop.
-	if err := eventing.Run(ctx, src, pub, nil, nil); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Run error = %v, want context.Canceled", err)
+	// be treated as shutdown (break), not a fire-and-forget drop, and the
+	// overall cancellation is a clean shutdown (nil), not a fatal error.
+	if err := eventing.Run(ctx, src, pub, nil, nil); err != nil {
+		t.Fatalf("Run error = %v, want nil (cancellation is a clean shutdown)", err)
 	}
 	if len(pub.published) != 0 {
 		t.Errorf("published %v, want none (cancelled before delivery)", pub.published)
 	}
 }
 
-func TestRunReturnsNilWhenStreamEnds(t *testing.T) {
+func TestRunReturnsErrSourceTerminatedWhenStreamEndsUnexpectedly(t *testing.T) {
 	src := &scriptedSource{items: []mirror.StreamItem{item("AAS_CREATED")}}
-	if err := eventing.Run(context.Background(), src, &fakePublisher{}, nil, nil); err != nil {
-		t.Errorf("Run returned %v, want nil on clean stream end", err)
+	err := eventing.Run(context.Background(), src, &fakePublisher{}, nil, nil)
+	if !errors.Is(err, mirror.ErrSourceTerminated) {
+		t.Errorf("Run error = %v, want ErrSourceTerminated (channel closed without ctx cancellation)", err)
 	}
 }
 
@@ -187,8 +189,8 @@ func TestRunConfirmsEveryItemIncludingDroppedOnes(t *testing.T) {
 	}}}
 	pub := &fakePublisher{failOn: map[string]bool{"SM_UPDATED": true}}
 
-	if err := eventing.Run(context.Background(), src, pub, slog.New(slog.NewTextHandler(io.Discard, nil)), nil); err != nil {
-		t.Fatalf("Run: %v", err)
+	if err := eventing.Run(context.Background(), src, pub, slog.New(slog.NewTextHandler(io.Discard, nil)), nil); !errors.Is(err, mirror.ErrSourceTerminated) {
+		t.Fatalf("Run: %v, want ErrSourceTerminated", err)
 	}
 	if len(src.confirmed) != 2 || src.confirmed[0] != "cp-1" || src.confirmed[1] != "cp-2" {
 		t.Errorf("confirmed = %v, want [cp-1 cp-2]", src.confirmed)
@@ -215,8 +217,8 @@ func TestRunSkipsCheckpointOnlyItems(t *testing.T) {
 	}}}
 	pub := &fakePublisher{}
 
-	if err := eventing.Run(context.Background(), src, pub, nil, nil); err != nil {
-		t.Fatalf("Run: %v", err)
+	if err := eventing.Run(context.Background(), src, pub, nil, nil); !errors.Is(err, mirror.ErrSourceTerminated) {
+		t.Fatalf("Run: %v, want ErrSourceTerminated", err)
 	}
 	if len(pub.published) != 2 || pub.published[0] != "SM_CREATED" || pub.published[1] != "SM_UPDATED" {
 		t.Errorf("published = %v, want [SM_CREATED SM_UPDATED] (checkpoint-only item skipped)", pub.published)
@@ -235,8 +237,8 @@ func TestRunRecordsPublishSpanOnlyOnSuccess(t *testing.T) {
 	pub := &fakePublisher{failOn: map[string]bool{"AAS_UPDATED": true}}
 	spans := &recordingSpans{}
 
-	if err := eventing.Run(context.Background(), src, pub, nil, spans); err != nil {
-		t.Fatalf("Run: %v", err)
+	if err := eventing.Run(context.Background(), src, pub, nil, spans); !errors.Is(err, mirror.ErrSourceTerminated) {
+		t.Fatalf("Run: %v, want ErrSourceTerminated", err)
 	}
 	if len(spans.spans) != 1 {
 		t.Fatalf("recorded %d publish spans, want 1 (failed publish must not record)", len(spans.spans))

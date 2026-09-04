@@ -31,8 +31,10 @@ import (
 // event is dropped so the loop keeps up with the live stream.
 //
 // A failure to start the source is returned to the caller (the process can exit
-// and be restarted). Run returns nil when the source channel closes cleanly, or
-// ctx.Err() when the context is cancelled.
+// and be restarted). Run returns nil when ctx is cancelled (clean shutdown), and
+// mirror.ErrSourceTerminated when the source channel closes unexpectedly while
+// ctx is still live, so the orchestrator restarts a dropped live-notification
+// stream instead of the process exiting 0 with the stream silently dead.
 //
 // Checkpoint-only items (a change that produced no event) advance the
 // confirmation callback but are never published — there is nothing to push, and
@@ -93,5 +95,8 @@ func Run(ctx context.Context, src mirror.SourceAdapter, pub mirror.Publisher, lo
 		}
 	}
 
-	return ctx.Err()
+	if ctx.Err() != nil {
+		return nil
+	}
+	return mirror.ErrSourceTerminated
 }
