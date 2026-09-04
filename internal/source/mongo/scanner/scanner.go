@@ -118,6 +118,17 @@ func New(ctx context.Context, cfg Config) (*mongoScanner, error) {
 	}, nil
 }
 
+// Close releases the underlying MongoDB client. It is safe to call multiple
+// times.
+func (s *mongoScanner) Close() error {
+	if s.client == nil {
+		return nil
+	}
+	err := s.client.Disconnect(context.Background())
+	s.client = nil
+	return err
+}
+
 // Scan implements scanner.BasicEventElementScanner.
 //
 // It captures the collection's current change-stream position, fetches every

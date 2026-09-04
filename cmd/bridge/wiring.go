@@ -305,6 +305,11 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("build scanner: %w", err)
 	}
+	// beeScanner holds its own one-off connection (mongoScanner's client,
+	// postgresScanner's pool), same as maintSource/aasSource/cdSource above.
+	if c, ok := beeScanner.(io.Closer); ok {
+		defer c.Close()
+	}
 
 	indexCheckpointPath := loadIndexCheckpointPath()
 	indexStore, err := checkpointfile.New(indexCheckpointPath)
@@ -435,9 +440,12 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	}
 	defer cdStore.Close()
 
-	wiring.Provision(ctx, store, publisher, logger)
-	wiring.Provision(ctx, aasStore, publisher, logger)
-	wiring.Provision(ctx, cdStore, publisher, logger)
+	// The publisher is shared by all three pipelines, so it is provisioned once
+	// here; each checkpoint store gets its own provisioning call.
+	wiring.ProvisionPublisher(ctx, publisher, logger)
+	wiring.ProvisionCheckpoint(ctx, store, logger)
+	wiring.ProvisionCheckpoint(ctx, aasStore, logger)
+	wiring.ProvisionCheckpoint(ctx, cdStore, logger)
 
 	logger.Info("bridge starting",
 		"source", source.Name(),
@@ -470,7 +478,11 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	// emitObservable filters out every AAS-kind/ConceptDescription-kind (and
 	// malformed) registration via unroutableObservedKind before
 	// translateObservable/Cache.Get is ever reached, so those kinds never
-	// become a cache read.
+	// become a cache read. Nor do they get Routed: PipelineRouted/ConfirmRouted
+	// only matters for SmDeleted commits (the Maintainer/Pipeline delete race
+	// documented at the routed watermark above), which only the submodel
+	// pipeline ever emits — leaving Routed nil here is a documented no-op
+	// (BasicEventElementRouter.ConfirmRouted), not a missed wiring.
 	aasRouter := &route.BasicEventElementRouter{
 		Index:          index,
 		Log:            logger,
@@ -523,16 +535,25 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	logger.Info("route index ready", "registrations", index.Size())
 
 	g.Go(func() error {
-		return mirror.Run(gctx, source, router, pipelinePublisher, store, spans)
+		if err := mirror.Run(gctx, source, router, pipelinePublisher, store, spans); err != nil {
+			return fmt.Errorf("submodel pipeline: %w", err)
+		}
+		return nil
 	})
 	// All three pipelines start strictly after the blocking
 	// <-maintainer.Ready() above, so AAS and ConceptDescription events never
 	// race the initial index build either.
 	g.Go(func() error {
-		return mirror.Run(gctx, aasSource, aasRouter, pipelinePublisher, aasStore, spans)
+		if err := mirror.Run(gctx, aasSource, aasRouter, pipelinePublisher, aasStore, spans); err != nil {
+			return fmt.Errorf("aas pipeline: %w", err)
+		}
+		return nil
 	})
 	g.Go(func() error {
-		return mirror.Run(gctx, cdSource, cdRouter, pipelinePublisher, cdStore, spans)
+		if err := mirror.Run(gctx, cdSource, cdRouter, pipelinePublisher, cdStore, spans); err != nil {
+			return fmt.Errorf("conceptdescription pipeline: %w", err)
+		}
+		return nil
 	})
 
 	err = g.Wait()
