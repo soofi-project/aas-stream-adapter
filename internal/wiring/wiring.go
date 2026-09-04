@@ -301,12 +301,30 @@ type StreamProvisioner interface {
 // produce arrives before an auto-created topic's leader is elected (event
 // topic/stream). A failure warns rather than blocking startup — the components
 // still work against pre-existing or auto-created storage.
+//
+// A composition root with several checkpoint stores sharing one publisher
+// (e.g. cmd/bridge's submodel/AAS/ConceptDescription stores) should call
+// ProvisionCheckpoint per store and ProvisionPublisher once, rather than this
+// convenience wrapper — Provision always re-runs both, so calling it once per
+// store would re-provision the shared publisher's topic/stream redundantly.
 func Provision(ctx context.Context, store mirror.CheckpointStore, pub mirror.Publisher, logger *slog.Logger) {
+	ProvisionCheckpoint(ctx, store, logger)
+	ProvisionPublisher(ctx, pub, logger)
+}
+
+// ProvisionCheckpoint runs the checkpoint store's best-effort provisioning
+// hook. See Provision.
+func ProvisionCheckpoint(ctx context.Context, store mirror.CheckpointStore, logger *slog.Logger) {
 	if p, ok := store.(CheckpointProvisioner); ok {
 		if err := p.EnsureTopic(ctx); err != nil {
 			logger.Warn("could not provision checkpoint topic; relying on broker auto-create", "error", err)
 		}
 	}
+}
+
+// ProvisionPublisher runs the publisher's best-effort provisioning hooks. See
+// Provision.
+func ProvisionPublisher(ctx context.Context, pub mirror.Publisher, logger *slog.Logger) {
 	if p, ok := pub.(PublisherProvisioner); ok {
 		if err := p.EnsureTopic(ctx); err != nil {
 			logger.Warn("could not provision event topic; relying on broker auto-create", "error", err)

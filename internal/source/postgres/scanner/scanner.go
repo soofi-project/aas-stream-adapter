@@ -99,9 +99,10 @@ func New(ctx context.Context, cfg Config) (*postgresScanner, error) {
 	}, nil
 }
 
-// Close releases the connection pool.
-func (s *postgresScanner) Close() {
+// Close releases the connection pool. It is safe to call multiple times.
+func (s *postgresScanner) Close() error {
 	s.pool.Close()
+	return nil
 }
 
 // scanRow is the intermediate result of the SQL query before conversion to
