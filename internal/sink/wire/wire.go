@@ -152,6 +152,37 @@ type blobField struct {
 	Value       string `json:"value"`
 }
 
+// DecodeNativeJSON unmarshals JSON-encoded IDTAEventPayload bytes, accepting
+// only the native EncodingJSON wire shape (Payload embedded as a JSON
+// object, or absent/null for deletes).
+//
+// The other three encodings (json+string, json+base64, json+blob) all wrap
+// Payload under the same "payload" JSON key, so json.Unmarshal into
+// IDTAEventPayload never errors on them — Payload just ends up holding a
+// plain string or a {contentType,value} wrapper map instead of the real
+// element data. DecodeNativeJSON detects those shapes and fails loudly
+// instead of silently handing corrupted data to the caller; a consumer that
+// needs to accept a non-native encoding must decode it itself.
+func DecodeNativeJSON(data []byte) (event.IDTAEventPayload, error) {
+	var payload event.IDTAEventPayload
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return payload, fmt.Errorf("decode idta payload: %w", err)
+	}
+	switch v := payload.Payload.(type) {
+	case string:
+		return payload, fmt.Errorf("decode idta payload: payload field is a JSON string, not an object — only the native json encoding is supported here (not json+string/json+base64)")
+	case map[string]any:
+		if len(v) == 2 {
+			_, hasContentType := v["contentType"]
+			_, hasValue := v["value"]
+			if hasContentType && hasValue {
+				return payload, fmt.Errorf("decode idta payload: payload field looks like a json+blob wrapper ({contentType,value}) — only the native json encoding is supported here")
+			}
+		}
+	}
+	return payload, nil
+}
+
 // JSONBlobEncoder serialises the outer envelope as JSON but wraps the Payload
 // field as a Blob: contentType=application/json, value=base64(JSON(payload)).
 func JSONBlobEncoder(p event.IDTAEventPayload) ([]byte, error) {

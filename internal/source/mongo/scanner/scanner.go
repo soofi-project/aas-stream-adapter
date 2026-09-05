@@ -110,23 +110,39 @@ func New(ctx context.Context, cfg Config) (*mongoScanner, error) {
 	}
 
 	db := client.Database(cfg.DatabaseName)
+	coll := db.Collection(cfg.CollectionName)
+	// A bounded mitigation, not a version check: MongoDB carries no BaSyx
+	// schema marker at all, so the most that can be asserted is that a real
+	// stored document still decodes through cdc.DecodeDocument — the same
+	// normalisation Scan itself relies on to walk submodelElements. See
+	// cdc.VerifyDocumentShape.
+	if err := cdc.VerifyDocumentShape(ctx, coll, logger, func(doc bson.Raw) error {
+		_, err := cdc.DecodeDocument(doc)
+		return err
+	}); err != nil {
+		_ = client.Disconnect(ctx)
+		return nil, fmt.Errorf("mongo/scanner: %w", err)
+	}
+
 	return &mongoScanner{
 		client: client,
 		db:     db,
-		coll:   db.Collection(cfg.CollectionName),
+		coll:   coll,
 		log:    logger,
 	}, nil
 }
 
 // Close releases the underlying MongoDB client. It is safe to call multiple
-// times.
+// times, including concurrently.
 func (s *mongoScanner) Close() error {
-	if s.client == nil {
+	s.mu.Lock()
+	client := s.client
+	s.client = nil
+	s.mu.Unlock()
+	if client == nil {
 		return nil
 	}
-	err := s.client.Disconnect(context.Background())
-	s.client = nil
-	return err
+	return client.Disconnect(context.Background())
 }
 
 // Scan implements scanner.BasicEventElementScanner.
@@ -291,6 +307,21 @@ func descendMapElement(elem map[string]any, path string, visit func(string, map[
 		}
 	case "Entity":
 		walkBasicEventElements(elem["statements"], path, visit)
+	default:
+		// Not a currently-recognized container shape. If it still carries a
+		// "value" or "statements" array — the shape every known container
+		// type above uses — a BaSyx version bump that renamed or
+		// repackaged this element's Java class (so cdc's _class-based
+		// modelType synthesis can't classify it) could be hiding
+		// BasicEventElements nested inside it from this scan with zero
+		// operator-visible signal, so warn instead of silently skipping.
+		if _, ok := elem["value"].([]any); ok {
+			slog.Default().Warn("mongo/scanner: submodel element has an unrecognized modelType but carries a value array; nested BasicEventElements may be missed",
+				"modelType", elem["modelType"], "path", path)
+		} else if _, ok := elem["statements"].([]any); ok {
+			slog.Default().Warn("mongo/scanner: submodel element has an unrecognized modelType but carries a statements array; nested BasicEventElements may be missed",
+				"modelType", elem["modelType"], "path", path)
+		}
 	}
 }
 

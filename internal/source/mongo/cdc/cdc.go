@@ -214,7 +214,7 @@ func DecodeDocument(doc bson.Raw) (map[string]any, error) {
 // untouched, so documents that already carry "id" (the controlled-insert
 // fixtures) are unaffected.
 func synthesizeIDFromMongoID(m map[string]any) {
-	if _, ok := m["id"]; ok {
+	if id, ok := m["id"].(string); ok && id != "" {
 		return
 	}
 	if oid, ok := m["_id"].(string); ok {

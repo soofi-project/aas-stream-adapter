@@ -103,7 +103,16 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 		return nil, fmt.Errorf("mongo/conceptdescription: ping: %w", err)
 	}
 
-	coll := client.Database(cfg.DatabaseName).Collection(cfg.CollectionName)
+	db := client.Database(cfg.DatabaseName)
+	// Best-effort: pre-images only decide whether a CdDeleted event carries
+	// the full removed entity or just its id, so a failure here must not
+	// stop the adapter starting (see the aas/submodel adapters, which do the
+	// same for the same reason).
+	if err := cdc.EnablePreImages(ctx, db, cfg.CollectionName); err != nil {
+		logger.Warn("mongo/conceptdescription: could not enable change-stream pre-images; CdDeleted will carry only the id", "error", err)
+	}
+
+	coll := db.Collection(cfg.CollectionName)
 	// A bounded mitigation, not a version check: MongoDB carries no BaSyx
 	// schema marker at all, so the most that can be asserted is that a real
 	// stored document still decodes through the mapping. See
@@ -139,7 +148,13 @@ func (a *Adapter) Name() string { return SourceName }
 // The returned channel is closed when ctx is cancelled or the underlying
 // change stream terminates irrecoverably.
 func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
-	opts := options.ChangeStream().SetFullDocument(options.UpdateLookup)
+	// WhenAvailable degrades gracefully to an empty pre-image when the
+	// collection does not have changeStreamPreAndPostImages enabled (see
+	// New) — mapping.go's delete case already falls back to a minimal
+	// ConceptDescription in that case.
+	opts := options.ChangeStream().
+		SetFullDocument(options.UpdateLookup).
+		SetFullDocumentBeforeChange(options.WhenAvailable)
 	if len(from) > 0 {
 		var tok any
 		if err := bson.Unmarshal(from, &tok); err != nil {
@@ -211,18 +226,29 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			a.log.Error("mongo/conceptdescription: failed to map change-stream event, dropping it", "error", err)
 			continue
 		}
-		if ev == nil {
-			continue
-		}
 
 		// The commit identifier travels on the published wire payload, so it
 		// is derived for every change (a clusterTime bson lookup).
 		commitID := cdc.CommitIDFromRaw(raw)
 		resumeToken := stream.ResumeToken()
-		item := mirror.StreamItem{
-			Event:      ev,
-			Checkpoint: mirror.Checkpoint(resumeToken),
-			CommitID:   commitID,
+
+		// A change that maps to no event (drop/dropDatabase/invalidate/rename)
+		// still gets a checkpoint-only item so the durable checkpoint
+		// advances even when there is nothing to publish — matching the aas
+		// and submodel adapters.
+		var item mirror.StreamItem
+		if ev == nil {
+			item = mirror.StreamItem{
+				Checkpoint:     mirror.Checkpoint(resumeToken),
+				CheckpointOnly: true,
+				CommitID:       commitID,
+			}
+		} else {
+			item = mirror.StreamItem{
+				Event:      ev,
+				Checkpoint: mirror.Checkpoint(resumeToken),
+				CommitID:   commitID,
+			}
 		}
 		select {
 		case ch <- item:
