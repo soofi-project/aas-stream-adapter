@@ -87,9 +87,21 @@ func CreateTopic(t *testing.T, brokers, topic string, partitions int) {
 
 // readPartitions returns the partitions the broker reports for topic (all
 // topics when topic is ""), failing the test on a metadata error.
+//
+// kafka-go's Conn.ReadPartitions only takes the all-topics path when its
+// variadic argument list has zero elements; passing "" through directly
+// would query for a topic literally named "" instead.
 func readPartitions(t *testing.T, c *kafkago.Conn, topic string) []kafkago.Partition {
 	t.Helper()
-	parts, err := c.ReadPartitions(topic)
+	var (
+		parts []kafkago.Partition
+		err   error
+	)
+	if topic == "" {
+		parts, err = c.ReadPartitions()
+	} else {
+		parts, err = c.ReadPartitions(topic)
+	}
 	if err != nil {
 		// A transient metadata error is treated as "not visible yet"; the
 		// caller's poll loop will retry.
