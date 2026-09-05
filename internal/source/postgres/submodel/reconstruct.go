@@ -725,59 +725,52 @@ func querySubmodelIdentifier(ctx context.Context, pool *pgxpool.Pool, surrogateI
 	return submodelID, nil
 }
 
+// modellingKindName maps the BaSyx-Go integer model_type... modelling_kind
+// to the spec ModellingKind literal via the SDK's own table, rather than a
+// hand-written switch that can silently desync from it (see keyTypeName's
+// doc comment for the enum this already happened to once, in
+// postgres/scanner).
 func modellingKindName(kind int) string {
-	switch kind {
-	case 0:
-		return "Template"
-	case 1:
-		return "Instance"
-	default:
-		return "Instance"
+	if s, ok := stringification.ModellingKindToString(aastypes.ModellingKind(kind)); ok {
+		return s
 	}
+	return "Instance"
 }
 
+// entityTypeName maps the BaSyx-Go integer entity_type to the spec
+// EntityType literal via the SDK's own table.
 func entityTypeName(t int) string {
-	switch t {
-	case 0:
-		return "CoManagedEntity"
-	case 1:
-		return "SelfManagedEntity"
-	default:
-		return "SelfManagedEntity"
+	if s, ok := stringification.EntityTypeToString(aastypes.EntityType(t)); ok {
+		return s
 	}
+	return "SelfManagedEntity"
 }
 
+// basicEventDirectionName maps the BaSyx-Go integer direction to the spec
+// Direction literal via the SDK's own table.
 func basicEventDirectionName(d int) string {
-	switch d {
-	case 0:
-		return "input"
-	case 1:
-		return "output"
-	default:
-		return "output"
+	if s, ok := stringification.DirectionToString(aastypes.Direction(d)); ok {
+		return s
 	}
+	return "output"
 }
 
+// basicEventStateName maps the BaSyx-Go integer state to the spec
+// StateOfEvent literal via the SDK's own table.
 func basicEventStateName(s int) string {
-	switch s {
-	case 0:
-		return "on"
-	case 1:
-		return "off"
-	default:
-		return "on"
+	if v, ok := stringification.StateOfEventToString(aastypes.StateOfEvent(s)); ok {
+		return v
 	}
+	return "on"
 }
 
+// referenceTypeName maps the BaSyx-Go integer reference `type` to the spec
+// ReferenceTypes literal via the SDK's own table.
 func referenceTypeName(t int) string {
-	switch t {
-	case 0:
-		return "ExternalReference"
-	case 1:
-		return "ModelReference"
-	default:
-		return "ModelReference"
+	if s, ok := stringification.ReferenceTypesToString(aastypes.ReferenceTypes(t)); ok {
+		return s
 	}
+	return "ModelReference"
 }
 
 // keyTypeName maps the BaSyx-Go integer reference key `type` (persisted as

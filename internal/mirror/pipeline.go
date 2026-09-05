@@ -37,7 +37,10 @@ import (
 // Any error from Load, Start, Route, Publish or Store is returned to the caller
 // so the process can exit and be restarted (e.g. by Kubernetes), resuming from
 // the last stored checkpoint. Run returns nil when the source channel closes
-// cleanly without ctx being cancelled.
+// cleanly without ctx being cancelled, and also when ctx is cancelled while an
+// item is mid-flight (a SIGTERM racing Route/Publish/Store must still shut
+// down cleanly rather than surface the resulting context.Canceled as a fatal
+// error).
 func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, store CheckpointStore, spans measure.Recorder) error {
 	from, err := store.Load(ctx)
 	if err != nil {
@@ -84,13 +87,13 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 
 			if eb != nil {
 				if err := eb.Await(ctx, it.Event, it.CommitID); err != nil {
-					return err
+					return shutdownOrErr(ctx, err)
 				}
 			}
 
 			routed, err := router.Route(ctx, it.Event)
 			if err != nil {
-				return err
+				return shutdownOrErr(ctx, err)
 			}
 			for i := range routed {
 				out := &routed[i]
@@ -108,7 +111,7 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 				}
 				cancel()
 				if err != nil {
-					return err
+					return shutdownOrErr(ctx, err)
 				}
 				if spans != nil {
 					spans.RecordSpan(measure.Span{
@@ -124,7 +127,7 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 		}
 		storeBegin := time.Now()
 		if err := store.Store(ctx, it.Checkpoint); err != nil {
-			return err
+			return shutdownOrErr(ctx, err)
 		}
 		if spans != nil {
 			spans.RecordSpan(measure.Span{
@@ -148,8 +151,16 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 	// process shuts down cleanly. Otherwise the source channel closed
 	// unexpectedly, meaning the backend stream dropped — return an error so
 	// the orchestrator restarts.
+	return shutdownOrErr(ctx, ErrSourceTerminated)
+}
+
+// shutdownOrErr treats a cancelled ctx as a clean shutdown even when the
+// operation that observed the cancellation returned its own error (e.g.
+// context.Canceled propagated through a client library), so a SIGTERM/SIGINT
+// racing an in-flight Route/Publish/Store never surfaces as a fatal error.
+func shutdownOrErr(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return nil
 	}
-	return ErrSourceTerminated
+	return err
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	"github.com/FriedJannik/aas-go-sdk/stringification"
@@ -20,6 +21,42 @@ func readFullAAS(ctx context.Context, pool *pgxpool.Pool, aasID string) (aastype
 		return nil, err
 	}
 	return jsonization.AssetAdministrationShellFromJsonable(aasMap)
+}
+
+// resolveAasIDFromSurrogate resolves an aas.id surrogate key (as carried on
+// a asset_information.asset_information_id or aas_submodel_reference.aas_id
+// column) to the owning AAS's business identifier (aas.aas_id).
+func resolveAasIDFromSurrogate(ctx context.Context, pool *pgxpool.Pool, surrogateID string) (string, error) {
+	id, err := strconv.ParseInt(surrogateID, 10, 64)
+	if err != nil {
+		return "", fmt.Errorf("parse aas surrogate %q: %w", surrogateID, err)
+	}
+	var aasID string
+	if err := pool.QueryRow(ctx, `SELECT aas_id FROM aas WHERE id = $1`, id).Scan(&aasID); err != nil {
+		return "", fmt.Errorf("resolve aas surrogate %d: %w", id, err)
+	}
+	return aasID, nil
+}
+
+// resolveAasIDFromSubmodelReferenceKey resolves an
+// aas_submodel_reference_key.reference_id column to the owning AAS's
+// business identifier, via the aas_submodel_reference row it belongs to.
+func resolveAasIDFromSubmodelReferenceKey(ctx context.Context, pool *pgxpool.Pool, referenceID string) (string, error) {
+	id, err := strconv.ParseInt(referenceID, 10, 64)
+	if err != nil {
+		return "", fmt.Errorf("parse aas_submodel_reference id %q: %w", referenceID, err)
+	}
+	var aasID string
+	err = pool.QueryRow(ctx, `
+		SELECT a.aas_id
+		FROM aas_submodel_reference r
+		JOIN aas a ON a.id = r.aas_id
+		WHERE r.id = $1
+	`, id).Scan(&aasID)
+	if err != nil {
+		return "", fmt.Errorf("resolve aas_submodel_reference_key reference %d: %w", id, err)
+	}
+	return aasID, nil
 }
 
 func assembleAASMap(ctx context.Context, pool *pgxpool.Pool, aasID string) (map[string]any, error) {
@@ -221,30 +258,22 @@ func setJSONBIfSet(m map[string]any, key string, payload *string) {
 	}
 }
 
+// assetKindName maps the BaSyx-Go integer asset_kind to the spec AssetKind
+// literal via the SDK's own table, rather than a hand-written switch that can
+// silently desync from it (see keyTypeName in postgres/scanner for the enum
+// this already happened to once).
 func assetKindName(kind int) string {
-	switch kind {
-	case 0:
-		return "Type"
-	case 1:
-		return "Instance"
-	case 2:
-		return "Batch"
-	case 3:
-		return "Role"
-	case 4:
-		return "NotApplicable"
-	default:
-		return "Instance"
+	if s, ok := stringification.AssetKindToString(aastypes.AssetKind(kind)); ok {
+		return s
 	}
+	return "Instance"
 }
 
+// referenceTypeName maps the BaSyx-Go integer reference `type` to the spec
+// ReferenceTypes literal via the SDK's own table.
 func referenceTypeName(t int) string {
-	switch t {
-	case 0:
-		return "ExternalReference"
-	case 1:
-		return "ModelReference"
-	default:
-		return "ModelReference"
+	if s, ok := stringification.ReferenceTypesToString(aastypes.ReferenceTypes(t)); ok {
+		return s
 	}
+	return "ModelReference"
 }

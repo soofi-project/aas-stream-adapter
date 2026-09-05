@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -242,21 +243,23 @@ func (m *Maintainer) Run(ctx context.Context) error {
 	for item := range items {
 		if item.Event == nil {
 			log.Warn("route: stream item with nil event, skipping")
-			if m.cfg.Applied != nil {
-				m.cfg.Applied.Advance(item.CommitID)
+		} else {
+			if err := m.awaitPipelineRoutedForDelete(ctx, item.Event, item.CommitID, log); err != nil {
+				return err
 			}
-			continue
-		}
-		if err := m.awaitPipelineRoutedForDelete(ctx, item.Event, item.CommitID, log); err != nil {
-			return err
-		}
-		m.cfg.Index.Apply(item.Event)
-		if m.cfg.Cache != nil {
-			m.applyCache(ctx, item.Event)
+			m.cfg.Index.Apply(item.Event)
+			if m.cfg.Cache != nil {
+				m.applyCache(ctx, item.Event)
+			}
 		}
 		if m.cfg.Applied != nil {
 			m.cfg.Applied.Advance(item.CommitID)
 		}
+		// Same contract as mirror.Run for its checkpoint-only items: Store and
+		// ConfirmCheckpoint run unconditionally, including for a nil-Event
+		// item, so a sustained quiet period (only checkpoint-only items
+		// arriving) still advances the persisted checkpoint and confirms a
+		// CheckpointConfirmer-backed source instead of pinning both forever.
 		if err := m.cfg.Store.Store(ctx, item.Checkpoint); err != nil {
 			return fmt.Errorf("route: store checkpoint: %w", err)
 		}
@@ -309,11 +312,22 @@ func (m *Maintainer) applyCache(ctx context.Context, ev event.Event) {
 // per-write cost on every change to submodelID. A no-op when SeedReader is
 // unset: a cross-submodel target then simply stays cache-missing, the
 // behavior before this method existed.
+//
+// The reads themselves run concurrently, one goroutine per distinct target:
+// this is the single ingestion goroutine driving Maintainer.Run, and one
+// document can newly reference several targets at once, so serializing the
+// reads would stall Index/Cache freshness for every submodel — not just the
+// ones being seeded — for up to len(targets) × SeedReadTimeout on a single
+// commit. m.seedAttempted and m.cfg.Cache are both only touched after every
+// read has returned (back on this goroutine), so no concurrent access to
+// either is introduced; SeedReader implementations read through a
+// connection pool and are safe for concurrent use.
 func (m *Maintainer) seedCrossSubmodelTargets(ctx context.Context, submodelID string, sm aastypes.ISubmodel) {
 	if m.cfg.SeedReader == nil {
 		return
 	}
 	seeded := make(map[string]bool)
+	var targets []string
 	for _, reg := range DiscoverFromSubmodel(sm) {
 		if unroutableObservedKind(reg.ObservedKind) || reg.ObservedTargetID == "" || reg.ObservedTargetID == submodelID {
 			continue
@@ -328,21 +342,44 @@ func (m *Maintainer) seedCrossSubmodelTargets(ctx context.Context, submodelID st
 			continue
 		}
 		seeded[reg.ObservedTargetID] = true
+		targets = append(targets, reg.ObservedTargetID)
+	}
+	if len(targets) == 0 {
+		return
+	}
 
-		timeout := m.cfg.SeedReadTimeout
-		if timeout <= 0 {
-			timeout = defaultSeedReadTimeout
-		}
-		readCtx, cancel := context.WithTimeout(ctx, timeout)
-		targetSM, err := m.cfg.SeedReader(readCtx, reg.ObservedTargetID)
-		cancel()
-		if err != nil {
+	timeout := m.cfg.SeedReadTimeout
+	if timeout <= 0 {
+		timeout = defaultSeedReadTimeout
+	}
+
+	type seedResult struct {
+		targetID string
+		sm       aastypes.ISubmodel
+		err      error
+	}
+	results := make([]seedResult, len(targets))
+	var wg sync.WaitGroup
+	for i, targetID := range targets {
+		wg.Add(1)
+		go func(i int, targetID string) {
+			defer wg.Done()
+			readCtx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			sm, err := m.cfg.SeedReader(readCtx, targetID)
+			results[i] = seedResult{targetID: targetID, sm: sm, err: err}
+		}(i, targetID)
+	}
+	wg.Wait()
+
+	for _, res := range results {
+		if res.err != nil {
 			m.cfg.Logger.Warn("route: cross-submodel seed read failed",
-				"target_id", reg.ObservedTargetID, "containing_submodel_id", submodelID, "error", err)
-			m.seedAttempted[reg.ObservedTargetID] = struct{}{}
+				"target_id", res.targetID, "containing_submodel_id", submodelID, "error", res.err)
+			m.seedAttempted[res.targetID] = struct{}{}
 			continue
 		}
-		m.cfg.Cache.RefreshSubmodel(reg.ObservedTargetID, targetSM, m.cfg.Index.LookupSubmodel(reg.ObservedTargetID))
+		m.cfg.Cache.RefreshSubmodel(res.targetID, res.sm, m.cfg.Index.LookupSubmodel(res.targetID))
 	}
 }
 

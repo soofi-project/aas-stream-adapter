@@ -447,6 +447,27 @@ func TestHasSubmodel(t *testing.T) {
 	}
 }
 
+// TestIsObservedSubmodel_CrossSubmodelOnly covers the exact case HasSubmodel
+// gets wrong for cache-gating purposes: a BEE declared in one submodel (A)
+// observing a different submodel (B) that declares no BEE of its own.
+// HasSubmodel(B) is false (B's own document was never scanned as containing
+// anything), but B is still a real routing target and must count as observed.
+func TestIsObservedSubmodel_CrossSubmodelOnly(t *testing.T) {
+	reg := mkElem("urn:sm:A", "", "t1")
+	reg.ObservedTargetID = "urn:sm:B" // A's BEE observes B, not itself
+	ix := indexWith(reg)
+
+	if ix.HasSubmodel("urn:sm:B") {
+		t.Errorf("HasSubmodel(urn:sm:B) = true, want false (B's own document declares no BEE)")
+	}
+	if !ix.IsObservedSubmodel("urn:sm:B") {
+		t.Errorf("IsObservedSubmodel(urn:sm:B) = false, want true (B is observed by A's BEE)")
+	}
+	if ix.IsObservedSubmodel("urn:sm:unrelated") {
+		t.Errorf("IsObservedSubmodel(urn:sm:unrelated) = true, want false")
+	}
+}
+
 func TestOnSubmodelEmptied_SetSubmodelEmpty(t *testing.T) {
 	ix := indexWith(mkElem("urn:sm:1", "Prop_A", "t1"))
 	var emptied []string

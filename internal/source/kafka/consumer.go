@@ -17,7 +17,6 @@ package kafka
 import (
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -28,6 +27,7 @@ import (
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/sink/wire"
 )
 
 // Config configures the Kafka IN consumer.
@@ -93,6 +93,10 @@ func (c *Consumer) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mi
 	})
 
 	if len(from) > 0 {
+		if len(from) != 8 {
+			_ = r.Close()
+			return nil, fmt.Errorf("kafka consumer: invalid checkpoint length %d (want 8 bytes) on topic %q", len(from), c.cfg.Topic)
+		}
 		offset := int64(binary.BigEndian.Uint64(from))
 		if err := r.SetOffset(offset); err != nil {
 			_ = r.Close()
@@ -163,17 +167,9 @@ func (c *Consumer) pump(ctx context.Context, r *kafkago.Reader, ch chan<- mirror
 	}
 }
 
-// decodeIDTAPayload unmarshals JSON-encoded IDTAEventPayload bytes. It
-// handles the json encoding mode (Payload embedded as a native JSON object);
-// the json+blob mode is not yet supported and will return the raw idta
-// payload with Payload=nil (the blob field is unmapped).
-func decodeIDTAPayload(data []byte) (event.IDTAEventPayload, error) {
-	var payload event.IDTAEventPayload
-	if err := json.Unmarshal(data, &payload); err != nil {
-		return payload, fmt.Errorf("decode idta payload: %w", err)
-	}
-	return payload, nil
-}
+// decodeIDTAPayload unmarshals JSON-encoded IDTAEventPayload bytes, accepting
+// only the native json encoding (see wire.DecodeNativeJSON).
+var decodeIDTAPayload = wire.DecodeNativeJSON
 
 // splitBrokers parses a comma-separated broker list into trimmed, non-empty
 // addresses. Duplicated from internal/sink/kafka to avoid a circular import

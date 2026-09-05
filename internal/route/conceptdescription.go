@@ -5,7 +5,6 @@ import (
 	"log/slog"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
-	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
 
@@ -42,30 +41,17 @@ func (r *BasicEventElementRouter) routeConceptDescriptionEvent(ctx context.Conte
 // collapse.
 func (r *BasicEventElementRouter) emitConceptDescriptionChange(ctx context.Context, cdEv *event.ConceptDescriptionEvent, cdID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
 	sortRegistrations(regs)
-	type changeKey struct{ topic, broker, beePath string }
-	seen := make(map[changeKey]struct{}, len(regs))
-	out := make([]routedEvent, 0, len(regs))
-	for _, reg := range regs {
-		k := changeKey{topic: reg.MessageTopic, broker: reg.MessageBroker, beePath: reg.EventElementIDShortPath}
-		if _, dup := seen[k]; dup {
-			continue
-		}
-		seen[k] = struct{}{}
-		r.warnUnmappedBroker(ctx, k.broker, cdID, log)
-
-		ev := cdEv
-		if src := sourceReference(reg); src != nil {
+	return r.emitToDestinations(ctx, cdID, regs, log, cdChangeKindOf(cdEv.Type), "",
+		func(src map[string]any) event.Event {
+			if src == nil {
+				return cdEv
+			}
 			// Per-registration shallow copy: the shared event must not be
 			// mutated across destinations.
 			cp := *cdEv
 			cp.SourceReference = src
-			ev = &cp
-		}
-		out = append(out, newRoutedEvent(
-			mirror.RoutedEvent{Event: ev, Topic: k.topic, BrokerRef: k.broker},
-			cdChangeKindOf(cdEv.Type), "", reg.ObservedIDShortPath))
-	}
-	return out
+			return &cp
+		})
 }
 
 // cdChangeKindOf collapses the ConceptDescription event types into the three

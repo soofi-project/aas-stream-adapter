@@ -219,7 +219,9 @@ func (pr *partitionReader) readAll(ctx context.Context) ([]kafkago.Message, erro
 	}
 	defer conn.Close()
 	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
+		if err := conn.SetDeadline(deadline); err != nil {
+			return nil, fmt.Errorf("set read deadline: %w", err)
+		}
 	}
 
 	first, last, err := conn.ReadOffsets()

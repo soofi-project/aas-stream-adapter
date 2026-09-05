@@ -1,6 +1,7 @@
 package route
 
 import (
+	"log/slog"
 	"strings"
 	"sync"
 
@@ -85,7 +86,11 @@ func NewIndex() *Index {
 //     idempotent. An empty observedPath matches every registration of the
 //     submodel (consistent with LookupSubmodel).
 //
-// The result is a copy; callers may modify it freely.
+// The result is a shallow copy of the slice: callers may reorder, append to,
+// or truncate it freely, but must not mutate a returned
+// scanner.DiscoveredEventElement's pointer fields (ObservedSemanticID,
+// ObservableSemanticID) in place — those still alias the index's stored data
+// and a mutation would corrupt every other lookup of the same registration.
 func (ix *Index) Lookup(targetID, observedPath string) []scanner.DiscoveredEventElement {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
@@ -117,7 +122,8 @@ func (ix *Index) Lookup(targetID, observedPath string) []scanner.DiscoveredEvent
 
 // LookupSubmodel returns every registration observing targetID, for changes
 // reported at submodel granularity (the only granularity the sources emit
-// today). The result is a copy.
+// today). The result is a shallow copy of the slice: see Lookup's doc comment
+// for what that does and does not let a caller safely mutate.
 func (ix *Index) LookupSubmodel(targetID string) []scanner.DiscoveredEventElement {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
@@ -130,8 +136,9 @@ func (ix *Index) LookupSubmodel(targetID string) []scanner.DiscoveredEventElemen
 }
 
 // LookupAAS returns every registration observing the AssetAdministrationShell
-// identified by aasID (ObservedKind == "AssetAdministrationShell"). The result
-// is a copy; callers may modify it freely.
+// identified by aasID (ObservedKind == "AssetAdministrationShell"). The
+// result is a shallow copy of the slice: see Lookup's doc comment for what
+// that does and does not let a caller safely mutate.
 func (ix *Index) LookupAAS(aasID string) []scanner.DiscoveredEventElement {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
@@ -143,7 +150,9 @@ func (ix *Index) LookupAAS(aasID string) []scanner.DiscoveredEventElement {
 
 // LookupConceptDescription returns every registration observing the
 // ConceptDescription identified by cdID (ObservedKind ==
-// "ConceptDescription"). The result is a copy; callers may modify it freely.
+// "ConceptDescription"). The result is a shallow copy of the slice: see
+// Lookup's doc comment for what that does and does not let a caller safely
+// mutate.
 func (ix *Index) LookupConceptDescription(cdID string) []scanner.DiscoveredEventElement {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
@@ -154,14 +163,29 @@ func (ix *Index) LookupConceptDescription(cdID string) []scanner.DiscoveredEvent
 }
 
 // HasSubmodel reports whether at least one registration was discovered in
-// submodelID's own document (regardless of what it observes). The router
-// consults it to decide whether a submodel's elements are worth caching for
-// SME expansion.
+// submodelID's own document (regardless of what it observes).
 func (ix *Index) HasSubmodel(submodelID string) bool {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
 
 	_, ok := ix.byContaining[submodelID]
+	return ok
+}
+
+// IsObservedSubmodel reports whether at least one registration observes
+// targetID at submodel granularity (i.e. LookupSubmodel(targetID) would be
+// non-empty), without allocating the copy LookupSubmodel returns. The router
+// consults it on the high-frequency unmatched-stream path to decide whether a
+// submodel's elements are worth caching for SME expansion — a submodel
+// observed only by a BasicEventElement declared *inside a different*
+// submodel (cross-submodel observation) still needs caching even though it
+// declares no BEE of its own, which is why this checks byTargetID rather than
+// HasSubmodel's byContaining.
+func (ix *Index) IsObservedSubmodel(targetID string) bool {
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+
+	_, ok := ix.byTargetID[targetID]
 	return ok
 }
 
@@ -268,7 +292,14 @@ func (ix *Index) Apply(ev event.Event) {
 
 	// The mongo mapping does not populate SubmodelID for SM-level events;
 	// the id always comes from the (possibly id-only synthesised) Submodel.
+	// Both current sources always synthesize at least an id-only Submodel, so
+	// this is a defensive log for a latent gap rather than an expected path:
+	// silently dropping it here — especially for SmDeleted — would leak the
+	// submodel's registrations and cache entry in the index forever with no
+	// diagnostic.
 	if sme.Submodel == nil {
+		slog.Default().Warn("route: dropping submodel event without a submodel document, cannot index",
+			"change_type", sme.ChangeType())
 		return
 	}
 	submodelID := sme.Submodel.ID()

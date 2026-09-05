@@ -22,13 +22,12 @@ package http
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -36,6 +35,7 @@ import (
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/sink/wire"
 )
 
 // SinkName is the prefix returned by Publisher.Name() (for logging/metrics).
@@ -56,36 +56,19 @@ const (
 	defaultBackoffMax  = 5 * time.Second
 )
 
-// Encoding selects the wire encoding of the published IDTA payload.
-type Encoding string
+// Encoding selects the wire encoding of the published IDTA payload. See
+// package wire for the encoders themselves, shared across every sink.
+type Encoding = wire.Encoding
 
 const (
-	// EncodingJSON serialises the IDTA payload as JSON. Default.
-	// The Payload field is embedded as a native JSON object.
-	EncodingJSON Encoding = "json"
-	// EncodingJSONString serialises the Payload field as a JSON-escaped
-	// string holding the marshalled JSON text (double-encoded, no base64).
-	// Satisfies Part 1's OpenAPI-declared `payload: type: string`, but not
-	// the metamodel-level BlobType primitive, which specifically mandates
-	// base64.
-	EncodingJSONString Encoding = "json+string"
-	// EncodingJSONBase64 serialises the Payload field as a bare base64
-	// string of the marshalled JSON bytes, with no object wrapper — the
-	// literal wire form Part 1's metamodel specifies for EventPayload.payload
-	// (typed BlobType, always base64 in JSON).
-	EncodingJSONBase64 Encoding = "json+base64"
-	// EncodingJSONBlob serialises the outer envelope as JSON but wraps the
-	// Payload field as a Blob object (contentType=application/json,
-	// base64-encoded JSON bytes as value), following the IDTA Discussion
-	// Paper (05/2025) Blob mapping rule. For HTTP REST this is the reading
-	// an implementer following the Discussion Paper's prose is likely to
-	// reach, though it is not what EventPayload.payload is actually typed
-	// as (BlobType, the primitive, not the `Blob` SubmodelElement class).
-	EncodingJSONBlob Encoding = "json+blob"
+	EncodingJSON       = wire.EncodingJSON
+	EncodingJSONString = wire.EncodingJSONString
+	EncodingJSONBase64 = wire.EncodingJSONBase64
+	EncodingJSONBlob   = wire.EncodingJSONBlob
 )
 
 // encoder serialises an IDTA payload to the request body bytes.
-type encoder func(event.IDTAEventPayload) ([]byte, error)
+type encoder = wire.Encoder
 
 // LoadTimeout reads SINK_HTTP_TIMEOUT (a Go duration, e.g. "10s") and returns
 // the resolved per-request timeout, or DefaultTimeout when unset. An invalid or
@@ -154,10 +137,16 @@ type Publisher struct {
 // New validates cfg and returns a Publisher backed by an http.Client.
 //
 // The client connects lazily, so New performs no network I/O; an unreachable
-// endpoint only surfaces on the first Publish.
+// endpoint only surfaces on the first Publish. The URL's syntax, however, is
+// checked eagerly: a malformed URL is a permanent, non-retryable error, and
+// checking it here rather than deferring to the first Publish avoids burning
+// every event's full retry budget on a mistake that can never succeed.
 func New(cfg Config) (*Publisher, error) {
 	if cfg.URL == "" {
 		return nil, errors.New("http: Config.URL is required")
+	}
+	if _, err := url.ParseRequestURI(cfg.URL); err != nil {
+		return nil, fmt.Errorf("http: invalid Config.URL %q: %w", cfg.URL, err)
 	}
 	enc, err := encoderFor(cfg.Encoding)
 	if err != nil {
@@ -284,136 +273,19 @@ func (p *Publisher) Close() error {
 	return nil
 }
 
-// encoderFor selects the payload encoder for enc.
-func encoderFor(enc Encoding) (encoder, error) {
-	switch enc {
-	case EncodingJSON, "":
-		return jsonEncoder, nil
-	case EncodingJSONString:
-		return jsonStringEncoder, nil
-	case EncodingJSONBase64:
-		return jsonBase64Encoder, nil
-	case EncodingJSONBlob:
-		return jsonBlobEncoder, nil
-	default:
-		return nil, fmt.Errorf("http: unknown encoding %q", enc)
-	}
-}
+// encoderFor selects the payload encoder for enc. See package wire for the
+// encoders themselves, shared across every sink.
+func encoderFor(enc Encoding) (encoder, error) { return wire.EncoderFor(enc) }
 
-// jsonEncoder serialises the IDTA payload as JSON with the Payload field
-// embedded as a native JSON object.
-func jsonEncoder(p event.IDTAEventPayload) ([]byte, error) {
-	return json.Marshal(p)
-}
-
-// stringEnvelope is the json+string and json+base64 wire format: identical to
-// IDTAEventPayload but with the Payload field replaced by a plain string
-// (JSON text for jsonStringEncoder, base64 for jsonBase64Encoder). Kept local
-// so IDTAEventPayload stays transport-neutral.
-type stringEnvelope struct {
-	Source               map[string]any `json:"source,omitempty"`
-	SourceSemanticID     string         `json:"sourceSemanticId,omitempty"`
-	ObservableReference  map[string]any `json:"observableReference"`
-	ObservableSemanticID string         `json:"observableSemanticId,omitempty"`
-	Topic                string         `json:"topic,omitempty"`
-	SubjectID            string         `json:"subjectId,omitempty"`
-	CommitID             string         `json:"commitId,omitempty"`
-	Timestamp            time.Time      `json:"timestamp"`
-	Payload              *string        `json:"payload,omitempty"`
-}
-
-func stringEnvelopeFrom(p event.IDTAEventPayload) stringEnvelope {
-	return stringEnvelope{
-		Source:               p.Source,
-		SourceSemanticID:     p.SourceSemanticID,
-		ObservableReference:  p.ObservableReference,
-		ObservableSemanticID: p.ObservableSemanticID,
-		Topic:                p.Topic,
-		SubjectID:            p.SubjectID,
-		CommitID:             p.CommitID,
-		Timestamp:            p.Timestamp,
-	}
-}
-
-// jsonStringEncoder serialises the outer envelope as JSON but wraps the
-// Payload field as a JSON-escaped string (double-encoded JSON text, no
-// base64). Satisfies EventPayload.payload's OpenAPI `type: string`, but not
-// Part 1's BlobType primitive.
-func jsonStringEncoder(p event.IDTAEventPayload) ([]byte, error) {
-	env := stringEnvelopeFrom(p)
-	if p.Payload != nil {
-		inner, err := json.Marshal(p.Payload)
-		if err != nil {
-			return nil, fmt.Errorf("marshal payload for json+string: %w", err)
-		}
-		s := string(inner)
-		env.Payload = &s
-	}
-	return json.Marshal(env)
-}
-
-// jsonBase64Encoder serialises the outer envelope as JSON but wraps the
-// Payload field as a bare base64 string of the marshalled JSON bytes, with no
-// object wrapper — the literal wire form Part 1's metamodel specifies for
-// EventPayload.payload (BlobType).
-func jsonBase64Encoder(p event.IDTAEventPayload) ([]byte, error) {
-	env := stringEnvelopeFrom(p)
-	if p.Payload != nil {
-		inner, err := json.Marshal(p.Payload)
-		if err != nil {
-			return nil, fmt.Errorf("marshal payload for json+base64: %w", err)
-		}
-		s := base64.StdEncoding.EncodeToString(inner)
-		env.Payload = &s
-	}
-	return json.Marshal(env)
-}
-
-// blobEnvelope is the json+blob wire format: identical to IDTAEventPayload but
-// with the Payload field replaced by a Blob (contentType + base64 value).
-// Kept local to the encoder so IDTAEventPayload stays transport-neutral.
-type blobEnvelope struct {
-	Source               map[string]any `json:"source,omitempty"`
-	SourceSemanticID     string         `json:"sourceSemanticId,omitempty"`
-	ObservableReference  map[string]any `json:"observableReference"`
-	ObservableSemanticID string         `json:"observableSemanticId,omitempty"`
-	Topic                string         `json:"topic,omitempty"`
-	SubjectID            string         `json:"subjectId,omitempty"`
-	CommitID             string         `json:"commitId,omitempty"`
-	Timestamp            time.Time      `json:"timestamp"`
-	Payload              *blobField     `json:"payload,omitempty"`
-}
-
-type blobField struct {
-	ContentType string `json:"contentType"`
-	Value       string `json:"value"`
-}
-
-// jsonBlobEncoder serialises the outer envelope as JSON but wraps the Payload
-// field as a Blob: contentType=application/json, value=base64(JSON(payload)).
-func jsonBlobEncoder(p event.IDTAEventPayload) ([]byte, error) {
-	env := blobEnvelope{
-		Source:               p.Source,
-		SourceSemanticID:     p.SourceSemanticID,
-		ObservableReference:  p.ObservableReference,
-		ObservableSemanticID: p.ObservableSemanticID,
-		Topic:                p.Topic,
-		SubjectID:            p.SubjectID,
-		CommitID:             p.CommitID,
-		Timestamp:            p.Timestamp,
-	}
-	if p.Payload != nil {
-		payloadBytes, err := json.Marshal(p.Payload)
-		if err != nil {
-			return nil, fmt.Errorf("marshal payload for blob: %w", err)
-		}
-		env.Payload = &blobField{
-			ContentType: "application/json",
-			Value:       base64.StdEncoding.EncodeToString(payloadBytes),
-		}
-	}
-	return json.Marshal(env)
-}
+// jsonEncoder and its siblings alias the shared implementations in package
+// wire; kept as package-level vars so existing call sites and tests in this
+// package are unaffected by the dedup.
+var (
+	jsonEncoder       = wire.JSONEncoder
+	jsonStringEncoder = wire.JSONStringEncoder
+	jsonBase64Encoder = wire.JSONBase64Encoder
+	jsonBlobEncoder   = wire.JSONBlobEncoder
+)
 
 // Compile-time assertion.
 var _ mirror.Publisher = (*Publisher)(nil)

@@ -18,11 +18,11 @@ package nats
 import (
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -30,6 +30,7 @@ import (
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/sink/wire"
 )
 
 // Config configures the NATS JetStream IN consumer.
@@ -58,6 +59,14 @@ type Consumer struct {
 	js  jetstream.JetStream
 	cfg Config
 	log *slog.Logger
+
+	// mu guards cancel, the internal cancellation of the currently running
+	// pump goroutine (if any) — set by Start, called by both Close and the
+	// pump's own ConsumeErrHandler so a fatal consume error or an explicit
+	// Close reliably unblocks pump's select loop even if the ctx passed to
+	// Start is never cancelled by the caller.
+	mu     sync.Mutex
+	cancel context.CancelFunc
 }
 
 // Compile-time assertion.
@@ -112,7 +121,8 @@ func (c *Consumer) Name() string { return "nats-in:" + c.cfg.Subject }
 // at a stored checkpoint never replays the checkpointed event (the
 // mirror.StreamItem contract). When from is nil the consumer starts at the latest message
 // (live tail; no replay of pre-existing messages). The returned channel is
-// closed when ctx is cancelled or the consumer encounters an error.
+// closed when ctx is cancelled, Close is called, or the consumer encounters
+// a fatal error (e.g. its JetStream consumer is deleted out from under it).
 func (c *Consumer) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
 	stream, err := c.js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
 		Name:     c.cfg.Stream,
@@ -143,6 +153,9 @@ func (c *Consumer) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mi
 	}
 
 	if len(from) > 0 {
+		if len(from) != 8 {
+			return nil, fmt.Errorf("nats consumer: invalid checkpoint length %d (want 8 bytes) on subject %q", len(from), c.cfg.Subject)
+		}
 		seq := binary.BigEndian.Uint64(from)
 		cfg.DeliverPolicy = jetstream.DeliverByStartSequencePolicy
 		cfg.OptStartSeq = seq
@@ -155,19 +168,34 @@ func (c *Consumer) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mi
 		return nil, fmt.Errorf("nats consumer: create consumer on stream %q: %w", c.cfg.Stream, err)
 	}
 
+	// pumpCtx is cancelled by both Close and pump's own ConsumeErrHandler (on
+	// a fatal consume error), independently of ctx, so pump's select loop
+	// always has a way to unblock even if the caller never cancels ctx.
+	pumpCtx, cancel := context.WithCancel(ctx)
+	c.mu.Lock()
+	c.cancel = cancel
+	c.mu.Unlock()
+
 	ch := make(chan mirror.StreamItem)
-	go c.pump(ctx, cons, ch)
+	go c.pump(pumpCtx, cancel, cons, ch)
 	return ch, nil
 }
 
-// Close drains the NATS connection (disconnects gracefully).
+// Close cancels the running pump (if any) and drains the NATS connection
+// (disconnects gracefully).
 func (c *Consumer) Close() error {
+	c.mu.Lock()
+	cancel := c.cancel
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	return c.nc.Drain()
 }
 
 // pump runs the Consume callback loop, decoding each message and forwarding
 // it as a StreamItem on ch.
-func (c *Consumer) pump(ctx context.Context, cons jetstream.Consumer, ch chan<- mirror.StreamItem) {
+func (c *Consumer) pump(ctx context.Context, cancel context.CancelFunc, cons jetstream.Consumer, ch chan<- mirror.StreamItem) {
 	msgCh := make(chan jetstream.Msg, 256)
 
 	cc, err := cons.Consume(func(msg jetstream.Msg) {
@@ -177,6 +205,14 @@ func (c *Consumer) pump(ctx context.Context, cons jetstream.Consumer, ch chan<- 
 		}
 	}, jetstream.ConsumeErrHandler(func(consumeCtx jetstream.ConsumeContext, err error) {
 		c.log.Error("nats consumer: consume error", "error", err)
+		if errors.Is(err, jetstream.ErrConsumerDeleted) || errors.Is(err, jetstream.ErrBadRequest) {
+			// The underlying pull subscription has already stopped itself for
+			// these errors (jetstream's handleStatusMsg calls Stop() right
+			// after invoking this handler for exactly these two), so nothing
+			// will ever feed msgCh again. Cancel so the select loop below
+			// does not block forever on a dead subscription.
+			cancel()
+		}
 	}))
 	if err != nil {
 		c.log.Error("nats consumer: start consume handler", "error", err)
@@ -250,11 +286,6 @@ func consumerName(subject string) string {
 	return "aas-in-" + s
 }
 
-// decodeIDTAPayload unmarshals JSON-encoded IDTAEventPayload bytes.
-func decodeIDTAPayload(data []byte) (event.IDTAEventPayload, error) {
-	var payload event.IDTAEventPayload
-	if err := json.Unmarshal(data, &payload); err != nil {
-		return payload, fmt.Errorf("decode idta payload: %w", err)
-	}
-	return payload, nil
-}
+// decodeIDTAPayload unmarshals JSON-encoded IDTAEventPayload bytes, accepting
+// only the native json encoding (see wire.DecodeNativeJSON).
+var decodeIDTAPayload = wire.DecodeNativeJSON

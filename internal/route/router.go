@@ -182,8 +182,13 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 	// For SmUpdated: try cache-based SME expansion BEFORE updating the cache,
 	// so the old snapshot is still available for diffing.
 	if sme.Type == event.SmUpdated && sme.Submodel != nil {
-		if expanded := r.trySMEExpansion(ctx, sme, submodelID, log); expanded != nil {
-			r.maintainCache(sme, submodelID)
+		if expanded, curr := r.trySMEExpansion(ctx, sme, submodelID, log); expanded != nil {
+			// curr is trySMEExpansion's own snapshotFromSubmodel(sme.Submodel)
+			// result, computed to diff against the cache — reuse it here
+			// instead of letting maintainCache recompute the identical
+			// snapshot (a second full JSON-marshal of every element) a few
+			// lines later for the same commit.
+			r.storeSnapshot(submodelID, curr)
 			return finishRouted(expanded), nil
 		}
 	}
@@ -328,8 +333,17 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 		// gap: without this check every unsubscribed submodel's updates
 		// would Warn on every change, exactly the flood this split exists
 		// to avoid.
-		declaresBEE := sme.Submodel != nil && len(DiscoverFromSubmodel(sme.Submodel)) > 0
-		isCreateOrUpdate := (sme.Type == event.SmCreated || sme.Type == event.SmUpdated) && declaresBEE
+		// Short-circuit on type first: DiscoverFromSubmodel walks the whole
+		// element tree, so it must not run for every zero-match event on this
+		// high-frequency path — only a create/update can be this fix's bug
+		// signature to begin with (an SME-level or SmDeleted event never is),
+		// and most zero-match events are ordinary unsubscribed SME/submodel
+		// traffic. declaresBEE deliberately re-derives from the document
+		// itself rather than consulting the Index: the whole point of this
+		// check is to catch the Index having *missed* a registration the
+		// document declares, so it must not use the Index as its own oracle.
+		isCreateOrUpdate := (sme.Type == event.SmCreated || sme.Type == event.SmUpdated) &&
+			sme.Submodel != nil && len(DiscoverFromSubmodel(sme.Submodel)) > 0
 		switch {
 		case isCreateOrUpdate && barrierTimedOut:
 			// Already warned about in Await (reason=barrier_timeout); do not
@@ -400,32 +414,61 @@ func (r *BasicEventElementRouter) warnUnmappedBroker(ctx context.Context, broker
 // emitChange delivers the event at its native granularity, once per
 // (BasicEventElement identity, destination): two distinct BEEs sharing a
 // destination emit two events with distinct `source` (the DP's subscription
-// identity), while duplicate registrations of the same BEE collapse.
-// Registrations whose BEE path is unknown share the empty identity and
-// collapse per destination, with `source` omitted.
+// identity), while duplicate registrations of the same BEE collapse. A BEE's
+// identity is (containing SubmodelID, idShort path) — the path alone is not
+// unique across submodels (template reuse). Registrations whose BEE path is
+// unknown share the empty identity and collapse per destination, with
+// `source` omitted.
 func (r *BasicEventElementRouter) emitChange(ctx context.Context, sme *event.SubmodelEvent, submodelID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
-	type changeKey struct{ topic, broker, beePath string }
-	seen := make(map[changeKey]struct{}, len(regs))
-	out := make([]routedEvent, 0, len(regs))
-	for _, reg := range regs {
-		k := changeKey{topic: reg.MessageTopic, broker: reg.MessageBroker, beePath: reg.EventElementIDShortPath}
-		if _, dup := seen[k]; dup {
-			continue
-		}
-		seen[k] = struct{}{}
-		r.warnUnmappedBroker(ctx, k.broker, submodelID, log)
-
-		ev := sme
-		if src := sourceReference(reg); src != nil {
+	return r.emitToDestinations(ctx, submodelID, regs, log, changeKindOf(sme.Type), sme.ElementIDShortPath,
+		func(src map[string]any) event.Event {
+			if src == nil {
+				return sme
+			}
 			// Per-registration shallow copy: the shared event must not be
 			// mutated across destinations.
 			cp := *sme
 			cp.SourceReference = src
-			ev = &cp
+			return &cp
+		})
+}
+
+// emitToDestinations is the dedup-and-copy core shared by emitChange,
+// emitAasChange and emitConceptDescriptionChange: it delivers one event per
+// (BasicEventElement identity, destination), where a BEE's identity is
+// (containing SubmodelID, idShort path) — the path alone is not unique across
+// submodels sharing a template — and duplicate registrations of the same BEE
+// collapse. Registrations whose BEE path is unknown share the empty identity
+// and collapse per destination. withSource is called once per surviving
+// registration with sourceReference(reg) (nil when the BEE identity is
+// unknown) and must return the event to emit: the original, unmodified event
+// when src is nil, or a per-registration shallow copy with SourceReference
+// set otherwise (the shared event must never be mutated across
+// destinations).
+func (r *BasicEventElementRouter) emitToDestinations(
+	ctx context.Context,
+	containingID string,
+	regs []scanner.DiscoveredEventElement,
+	log *slog.Logger,
+	kind changeKind,
+	elementIDShortPath string,
+	withSource func(src map[string]any) event.Event,
+) []routedEvent {
+	type changeKey struct{ topic, broker, beeSubmodelID, beePath string }
+	seen := make(map[changeKey]struct{}, len(regs))
+	out := make([]routedEvent, 0, len(regs))
+	for _, reg := range regs {
+		k := changeKey{topic: reg.MessageTopic, broker: reg.MessageBroker, beeSubmodelID: reg.SubmodelID, beePath: reg.EventElementIDShortPath}
+		if _, dup := seen[k]; dup {
+			continue
 		}
+		seen[k] = struct{}{}
+		r.warnUnmappedBroker(ctx, k.broker, containingID, log)
+
+		ev := withSource(sourceReference(reg))
 		out = append(out, newRoutedEvent(
 			mirror.RoutedEvent{Event: ev, Topic: k.topic, BrokerRef: k.broker},
-			changeKindOf(sme.Type), sme.ElementIDShortPath, reg.ObservedIDShortPath))
+			kind, elementIDShortPath, reg.ObservedIDShortPath))
 	}
 	return out
 }
@@ -556,7 +599,7 @@ func (r *BasicEventElementRouter) EvictSubmodelSnapshot(submodelID string) {
 // meanwhile-unsubscribed submodel is evicted (safety net alongside the
 // Index's OnSubmodelEmptied hook).
 func (r *BasicEventElementRouter) maintainCache(sme *event.SubmodelEvent, submodelID string) {
-	if !r.Index.HasSubmodel(submodelID) {
+	if !r.Index.IsObservedSubmodel(submodelID) {
 		// Read-lock existence check first: the whole unmatched stream passes
 		// through here, and it must not serialize on the write lock.
 		r.submodelCacheMu.RLock()
@@ -586,16 +629,21 @@ func (r *BasicEventElementRouter) maintainCache(sme *event.SubmodelEvent, submod
 		if err != nil {
 			return
 		}
-		r.submodelCacheMu.Lock()
-		if r.submodelCache == nil {
-			r.submodelCache = make(map[string]*submodelSnapshot)
-		}
-		r.submodelCache[submodelID] = snap
-		r.submodelCacheMu.Unlock()
+		r.storeSnapshot(submodelID, snap)
 
 	case event.SmeCreated, event.SmeUpdated, event.SmeDeleted:
 		r.patchCachedElement(sme, submodelID)
 	}
+}
+
+// storeSnapshot installs snap as submodelID's cached element snapshot.
+func (r *BasicEventElementRouter) storeSnapshot(submodelID string, snap *submodelSnapshot) {
+	r.submodelCacheMu.Lock()
+	if r.submodelCache == nil {
+		r.submodelCache = make(map[string]*submodelSnapshot)
+	}
+	r.submodelCache[submodelID] = snap
+	r.submodelCacheMu.Unlock()
 }
 
 // patchCachedElement keeps an existing snapshot in sync with a native SME
@@ -615,7 +663,10 @@ func (r *BasicEventElementRouter) patchCachedElement(sme *event.SubmodelEvent, s
 	if !ok {
 		return
 	}
-	if strings.ContainsAny(path, "./") {
+	// "." and "/" mark a nested path; "[" marks an AASd-128
+	// SubmodelElementList index (e.g. "SML_1[0]") — both cases are top-level
+	// idShort keys the snapshot cannot address, not the keyed idShort itself.
+	if strings.ContainsAny(path, "./[") {
 		delete(r.submodelCache, submodelID)
 		return
 	}
@@ -641,24 +692,26 @@ func (r *BasicEventElementRouter) patchCachedElement(sme *event.SubmodelEvent, s
 }
 
 // trySMEExpansion attempts cache-based SME expansion for an SmUpdated event.
-// It returns RoutedEvents for SME events of the changed elements, or nil if
-// expansion is not possible (no cache entry, no changes detected).
-func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *event.SubmodelEvent, submodelID string, log *slog.Logger) []routedEvent {
+// It returns RoutedEvents for SME events of the changed elements (nil if
+// expansion is not possible: no cache entry, no changes detected), plus the
+// snapshot it diffed against the cache — the caller stores this back into the
+// cache itself on success, rather than recomputing it via maintainCache.
+func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *event.SubmodelEvent, submodelID string, log *slog.Logger) ([]routedEvent, *submodelSnapshot) {
 	r.submodelCacheMu.RLock()
 	prev, ok := r.submodelCache[submodelID]
 	r.submodelCacheMu.RUnlock()
 	if !ok {
-		return nil
+		return nil, nil
 	}
 
 	curr, err := snapshotFromSubmodel(sme.Submodel)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 
 	changed := prev.changedIDs(curr)
 	if len(changed) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	log.DebugContext(ctx, "route: sme expansion detected changed elements",
@@ -689,7 +742,7 @@ func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *even
 		routed := r.routeToDestinations(ctx, smEvent, submodelID, idShort, false, log)
 		out = append(out, routed...)
 	}
-	return out
+	return out, curr
 }
 
 // Compile-time assertion that BasicEventElementRouter satisfies mirror.Router.

@@ -246,8 +246,15 @@ func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mir
 		return nil, fmt.Errorf("mongo/submodel: open change stream: %w", err)
 	}
 
+	// stream.ResumeToken() right after opening is the change stream's own
+	// initial position — the resume token it was opened with (SetResumeAfter),
+	// or a fresh, valid live-tail token when from was empty. Seeding prevToken
+	// from this instead of the raw (possibly empty) from means the first
+	// non-final item of a multi-event expansion, on a completely fresh start,
+	// still carries a real, non-empty resume token instead of one
+	// indistinguishable from "nothing ever stored".
 	ch := make(chan mirror.StreamItem)
-	go a.pump(ctx, stream, ch, from)
+	go a.pump(ctx, stream, ch, mirror.Checkpoint(stream.ResumeToken()))
 	return ch, nil
 }
 
@@ -273,7 +280,8 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 	defer stream.Close(context.Background())
 
 	// prevToken is the checkpoint carried by non-final items of a multi-event
-	// expansion (see below); it starts at the token the stream resumed from.
+	// expansion (see below); it starts at the token the stream resumed from
+	// (from is the stream's own initial resume token, never empty — see Start).
 	prevToken := from
 
 	for {

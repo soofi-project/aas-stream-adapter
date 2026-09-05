@@ -44,12 +44,24 @@ func mapChangeEvent(raw bson.Raw) (event.Event, error) {
 		}, nil
 
 	case "delete":
-		// For deletes MongoDB does not provide fullDocument. We synthesise a
-		// minimal ConceptDescription carrying only the id so downstream
-		// consumers can identify which one was removed.
+		// Deletes carry no fullDocument, but with pre-images enabled the
+		// removed document arrives as fullDocumentBeforeChange — use it so
+		// CdDeleted carries the full entity. Without it (or when it does not
+		// decode) we synthesise a minimal ConceptDescription carrying only
+		// the id so downstream consumers can still identify which one was
+		// removed.
+		cd := aastypes.IConceptDescription(nil)
+		if len(ce.FullDocumentBeforeChange) > 0 {
+			if pre, err := decodeConceptDescription(ce.FullDocumentBeforeChange); err == nil {
+				cd = pre
+			}
+		}
+		if cd == nil {
+			cd = aastypes.NewConceptDescription(ce.DocumentKey.ID)
+		}
 		return &event.ConceptDescriptionEvent{
 			Type:               event.CdDeleted,
-			ConceptDescription: aastypes.NewConceptDescription(ce.DocumentKey.ID),
+			ConceptDescription: cd,
 			Timestamp:          ts,
 		}, nil
 
