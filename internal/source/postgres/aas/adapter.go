@@ -90,7 +90,11 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 		return nil, fmt.Errorf("postgres/aas: %w", err)
 	}
 
-	if err := streamer.EnsureReplicaIdentityFull(ctx, "aas"); err != nil {
+	// aas_submodel_reference and aas_submodel_reference_key also need FULL: a
+	// DELETE on either only replicates its primary key by default, which is
+	// not the column handleSideTableChanges resolves the owning AAS from
+	// (aas_id / reference_id respectively).
+	if err := streamer.EnsureReplicaIdentityFull(ctx, "aas", "aas_submodel_reference", "aas_submodel_reference_key"); err != nil {
 		streamer.Close()
 		return nil, fmt.Errorf("postgres/aas: %w", err)
 	}
@@ -137,7 +141,13 @@ func (a *Adapter) streamLoop(ctx context.Context, startLSN pglogrepl.LSN, ch cha
 
 func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
 	if !tg.Tables["aas"] {
-		return nil
+		// asset_information and aas_submodel_reference(_key) are part of the
+		// AAS entity but are written without ever touching the aas row
+		// itself — BaSyx Go's PUT /shells/{id}/asset-information and the
+		// submodel-ref create/delete endpoints only write these tables.
+		// Gating on tg.Tables["aas"] alone would silently drop both the
+		// event and the checkpoint advance for that traffic.
+		return a.handleSideTableChanges(ctx, tg, ch, lastSent)
 	}
 
 	var ev event.Event
@@ -155,28 +165,71 @@ func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan
 		}
 		break
 	}
-	if ev == nil {
-		// No event produced for this transaction — emit a checkpoint-only
-		// item so the durable checkpoint advances.
-		item := mirror.StreamItem{
-			Checkpoint:     cdc.LSNToCheckpoint(tg.CommitLSN),
-			CheckpointOnly: true,
-			CommitID:       cdc.CommitIDFromLSN(tg.CommitLSN),
-		}
-		select {
-		case ch <- item:
-			a.streamer.ConfirmLSN(*lastSent)
-			*lastSent = tg.CommitLSN
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		return nil
-	}
+	return a.emit(ctx, tg, ev, ch, lastSent)
+}
 
+// handleSideTableChanges handles a transaction that did not touch the aas
+// row itself but did touch asset_information or aas_submodel_reference(_key)
+// — tables that are part of the AAS entity but written independently of it
+// (see the call site in handleTransaction). It resolves the owning AAS from
+// whichever such change comes first and emits an AasUpdated event for it, or
+// falls back to a checkpoint-only item if none of the changes could be
+// resolved to an owning AAS (e.g. a reference-key delete without a
+// resolvable reference_id).
+func (a *Adapter) handleSideTableChanges(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
+	var ev event.Event
+	for _, c := range tg.Changes {
+		aasID, ok := a.resolveAasIDForSideTableChange(ctx, c)
+		if !ok {
+			continue
+		}
+		aas, err := readFullAAS(ctx, a.streamer.QueryPool(), aasID)
+		if err != nil {
+			a.log.Error("postgres/aas: read after side-table change failed, emitting id-only", "aas_id", aasID, "error", err)
+			ev = &event.AasEvent{Type: event.AasUpdated, AAS: newMinimalAAS(aasID), Timestamp: tg.CommitTime}
+		} else {
+			ev = &event.AasEvent{Type: event.AasUpdated, AAS: aas, Timestamp: tg.CommitTime}
+		}
+		break
+	}
+	return a.emit(ctx, tg, ev, ch, lastSent)
+}
+
+// resolveAasIDForSideTableChange resolves c to the business identifier of
+// the AAS it belongs to, for the side tables handleSideTableChanges cares
+// about. ok is false for any other table, or when the resolving query fails
+// (row already gone, unresolvable surrogate).
+func (a *Adapter) resolveAasIDForSideTableChange(ctx context.Context, c cdc.Change) (aasID string, ok bool) {
+	pool := a.streamer.QueryPool()
+	var err error
+	switch c.Table {
+	case "asset_information":
+		aasID, err = resolveAasIDFromSurrogate(ctx, pool, string(c.Columns["asset_information_id"]))
+	case "aas_submodel_reference":
+		aasID, err = resolveAasIDFromSurrogate(ctx, pool, string(c.Columns["aas_id"]))
+	case "aas_submodel_reference_key":
+		aasID, err = resolveAasIDFromSubmodelReferenceKey(ctx, pool, string(c.Columns["reference_id"]))
+	default:
+		return "", false
+	}
+	if err != nil {
+		a.log.Error("postgres/aas: resolve owning aas for side-table change failed", "table", c.Table, "error", err)
+		return "", false
+	}
+	return aasID, true
+}
+
+// emit sends ev (an AasUpdated/Created/Deleted event, or nil) as a
+// StreamItem, falling back to a checkpoint-only item when ev is nil so the
+// durable checkpoint still advances for transactions with no mapped event.
+func (a *Adapter) emit(ctx context.Context, tg cdc.TxGroup, ev event.Event, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
 	item := mirror.StreamItem{
-		Event:      ev,
-		Checkpoint: cdc.LSNToCheckpoint(tg.CommitLSN),
-		CommitID:   cdc.CommitIDFromLSN(tg.CommitLSN),
+		Checkpoint:     cdc.LSNToCheckpoint(tg.CommitLSN),
+		CheckpointOnly: ev == nil,
+		CommitID:       cdc.CommitIDFromLSN(tg.CommitLSN),
+	}
+	if ev != nil {
+		item.Event = ev
 	}
 	select {
 	case ch <- item:

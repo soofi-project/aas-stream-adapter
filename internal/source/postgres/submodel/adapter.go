@@ -510,7 +510,7 @@ func (a *Adapter) recordSpanFrom(name measure.SpanName, commitTime time.Time, co
 func (a *Adapter) handleInsert(ctx context.Context, c cdc.Change, ts time.Time, overlay *walOverlay) event.Event {
 	smID := string(c.Columns["submodel_identifier"])
 
-	sm, err := readFullSubmodel(ctx, a.streamer.QueryPool(), smID, overlay)
+	sm, err := a.readFullSubmodel(ctx, smID, overlay)
 	if err != nil {
 		a.log.Error("postgres/submodel: read after insert failed, emitting id-only", "submodel_id", smID, "error", err)
 		return &event.SubmodelEvent{Type: event.SmCreated, Submodel: newMinimalSubmodel(smID), Timestamp: ts}
@@ -521,7 +521,7 @@ func (a *Adapter) handleInsert(ctx context.Context, c cdc.Change, ts time.Time, 
 func (a *Adapter) handleUpdate(ctx context.Context, c cdc.Change, ts time.Time, overlay *walOverlay) event.Event {
 	smID := string(c.Columns["submodel_identifier"])
 
-	sm, err := readFullSubmodel(ctx, a.streamer.QueryPool(), smID, overlay)
+	sm, err := a.readFullSubmodel(ctx, smID, overlay)
 	if err != nil {
 		a.log.Error("postgres/submodel: read after update failed, emitting id-only", "submodel_id", smID, "error", err)
 		return &event.SubmodelEvent{Type: event.SmUpdated, Submodel: newMinimalSubmodel(smID), Timestamp: ts}
@@ -705,6 +705,14 @@ func (a *Adapter) resolveTouchedRoots(ctx context.Context, tg cdc.TxGroup) []res
 	}
 
 	rootIndex := make(map[string]bool)
+	// identCache memoizes submodelIdentifier resolutions for this
+	// transaction. Many rows under one root commonly share one submodel
+	// surrogate (e.g. every child row of a newly-created
+	// SubmodelElementCollection), so without this a single structural write
+	// would re-run the index lookup — and, on a miss, the live query and the
+	// noteIndexMiss log line — once per row instead of once per distinct
+	// surrogate.
+	identCache := make(map[string]string)
 	var result []resolvedElement
 	for _, c := range tg.Changes {
 		col, monitored := smeIDColumn[c.Table]
@@ -721,7 +729,7 @@ func (a *Adapter) resolveTouchedRoots(ctx context.Context, tg cdc.TxGroup) []res
 			continue
 		}
 
-		smID, rootID, ok := a.resolveSMEOwner(ctx, rowInfo, c, smeID)
+		smID, rootID, ok := a.resolveSMEOwner(ctx, rowInfo, c, smeID, identCache)
 		if !ok || rootIndex[rootID] {
 			continue
 		}
@@ -766,9 +774,9 @@ func (a *Adapter) resolveTouchedRoots(ctx context.Context, tg cdc.TxGroup) []res
 // and is the defect the index exists to remove; it is kept because dropping the
 // change would be worse, and it is counted and logged so it cannot pass as
 // normal.
-func (a *Adapter) resolveSMEOwner(ctx context.Context, rowInfo map[string]smeRowInfo, c cdc.Change, smeID string) (smID, rootID string, ok bool) {
+func (a *Adapter) resolveSMEOwner(ctx context.Context, rowInfo map[string]smeRowInfo, c cdc.Change, smeID string, identCache map[string]string) (smID, rootID string, ok bool) {
 	if info, has := rowInfo[smeID]; has {
-		smID, ok := a.submodelIdentifier(ctx, info.submodelSurrogate)
+		smID, ok := a.submodelIdentifier(ctx, info.submodelSurrogate, identCache)
 		if !ok {
 			return "", "", false
 		}
@@ -800,8 +808,16 @@ func (a *Adapter) resolveSMEOwner(ctx context.Context, rowInfo map[string]smeRow
 // identifier from the index, with a live query as the last resort. The submodel
 // row always still exists on this path: a commit that deletes it touches the
 // submodel table and takes the root branch, never element resolution.
-func (a *Adapter) submodelIdentifier(ctx context.Context, surrogateID string) (string, bool) {
+//
+// identCache memoizes resolutions across the calls resolveTouchedRoots makes
+// for one transaction, so a surrogate shared by many changed rows is looked
+// up (and, on an index miss, queried and logged) at most once per commit.
+func (a *Adapter) submodelIdentifier(ctx context.Context, surrogateID string, identCache map[string]string) (string, bool) {
+	if smID, ok := identCache[surrogateID]; ok {
+		return smID, true
+	}
 	if smID, ok := a.indexSubmodelIdentifier(surrogateID); ok {
+		identCache[surrogateID] = smID
 		return smID, true
 	}
 	a.noteIndexMiss("submodel identifier", "surrogate_id", surrogateID)
@@ -812,6 +828,7 @@ func (a *Adapter) submodelIdentifier(ctx context.Context, surrogateID string) (s
 			"surrogate_id", surrogateID, "error", err)
 		return "", false
 	}
+	identCache[surrogateID] = smID
 	return smID, true
 }
 

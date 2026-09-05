@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/FriedJannik/aas-go-sdk/stringification"
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/jackc/pglogrepl"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -257,38 +259,14 @@ func (s *postgresScanner) resolveSemanticID(ctx context.Context, smeID int64) st
 	return aasref.ExtractReferenceID(ref)
 }
 
-// keyTypeName converts a KeyTypes integer enum to its spec string name.
-// Maps are from aas-go-sdk stringification.KeyTypesToString.
+// keyTypeName converts a KeyTypes integer enum to its spec string name, via
+// the SDK's own table (aas/reconstruct.go and submodel/reconstruct.go
+// resolve this the same way; a hand-written copy here previously drifted
+// from it — enum 0 is AnnotatedRelationshipElement, not "Anonymous", and
+// there is no value 24).
 func keyTypeName(kt int) string {
-	names := map[int]string{
-		0:  "Anonymous",
-		1:  "AssetAdministrationShell",
-		2:  "BasicEventElement",
-		3:  "Blob",
-		4:  "Capability",
-		5:  "ConceptDescription",
-		6:  "DataElement",
-		7:  "Entity",
-		8:  "EventElement",
-		9:  "File",
-		10: "FragmentReference",
-		11: "GlobalReference",
-		12: "Identifiable",
-		13: "MultiLanguageProperty",
-		14: "Operation",
-		15: "Property",
-		16: "Range",
-		17: "Referable",
-		18: "ReferenceElement",
-		19: "RelationshipElement",
-		20: "Submodel",
-		21: "SubmodelElement",
-		22: "SubmodelElementCollection",
-		23: "SubmodelElementList",
-		24: "SubmodelElementStruct",
-	}
-	if name, ok := names[kt]; ok {
-		return name
+	if s, ok := stringification.KeyTypesToString(aastypes.KeyTypes(kt)); ok {
+		return s
 	}
 	return fmt.Sprintf("KeyTypes(%d)", kt)
 }

@@ -231,7 +231,16 @@ func applyElementChange(w identity.Mutator, c cdc.Change) error {
 	if id != rootID {
 		return nil
 	}
-	return w.PutElementPath(id, string(c.Columns["idshort_path"]))
+	// idshort_path is varlena (TOASTable) like the value/min/max text columns
+	// walvalues.go documents this same ambiguity for: an absent key means
+	// NULL or unchanged-TOAST, never a genuine empty path. Skipping the write
+	// leaves whatever this root already has indexed intact instead of
+	// clobbering it with an empty string.
+	raw, ok := c.Columns["idshort_path"]
+	if !ok {
+		return nil
+	}
+	return w.PutElementPath(id, string(raw))
 }
 
 // rootOfSMETuple applies BaSyx Go's COALESCE(root_sme_id, id): a NULL
