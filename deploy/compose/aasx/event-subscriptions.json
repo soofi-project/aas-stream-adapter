@@ -2,8 +2,8 @@
   "submodels": [
     {
       "modelType": "Submodel",
-      "id": "urn:submodel:mir100:001:operationaldata",
-      "idShort": "MiR100OperationalData",
+      "id": "urn:submodel:mir100:001:eventdemo",
+      "idShort": "MiR100EventDemo",
       "kind": "Instance",
       "description": [
         {
@@ -26,7 +26,7 @@
             "keys": [
               {
                 "type": "Submodel",
-                "value": "urn:submodel:mir100:001:operationaldata"
+                "value": "urn:submodel:mir100:001:eventdemo"
               },
               {
                 "type": "Property",

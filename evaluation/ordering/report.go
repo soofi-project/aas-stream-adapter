@@ -20,7 +20,31 @@ const (
 	// ArmAdapter is this project's CDC adapter, publishing from the change
 	// stream out of band.
 	ArmAdapter Arm = "adapter"
+	// ArmBridge is cmd/bridge, the BasicEventElement-driven router: the same
+	// CDC pipeline as ArmAdapter, plus BasicEventElement lookup/routing and
+	// (post-#177) the RoutedConfirmer/delete-barrier synchronization. Only
+	// present when Config.IncludeBridge is set — see there.
+	ArmBridge Arm = "bridge"
 )
+
+// isPipelineArm reports whether arm runs the CDC pipeline whose span timing
+// (receive/reconstruct/handoff/publish/store) is decomposable — true for the
+// adapter and the bridge, false for ArmBasyx (BaSyx' in-request publisher,
+// which emits no such spans).
+func isPipelineArm(arm Arm) bool {
+	return arm == ArmAdapter || arm == ArmBridge
+}
+
+// pipelineArmLabel names a pipeline arm for span-decomposition report
+// headings ("Adapter pipeline decomposition...", "Bridge pipeline
+// decomposition...") — callers must check isPipelineArm first; a non-pipeline
+// arm returns its bare Arm string, which is not meant to render anywhere.
+func pipelineArmLabel(arm Arm) string {
+	if arm == ArmBridge {
+		return "Bridge"
+	}
+	return "Adapter"
+}
 
 // Clean reports whether no defect of any class was counted. It is the sanity
 // gate's criterion: without concurrency there is no race to lose, so any
@@ -302,12 +326,12 @@ func renderLatency(cells []CellResult) string {
 // latency_report.go; see renderSpanCell there for what the phases mean.
 func renderRunSpanCell(arm ArmResult, concurrency int) string {
 	var sb strings.Builder
-	if arm.Arm != ArmAdapter || arm.Spans == nil || !arm.Spans.Collected {
+	if !isPipelineArm(arm.Arm) || arm.Spans == nil || !arm.Spans.Collected {
 		return sb.String()
 	}
 	sp := arm.Spans
-	fmt.Fprintf(&sb, "Adapter pipeline decomposition for N=%d. Spans joined to commits by the backend's own commit id where it has one, by the commit instant otherwise.\n\n",
-		concurrency)
+	fmt.Fprintf(&sb, "%s pipeline decomposition for N=%d. Spans joined to commits by the backend's own commit id where it has one, by the commit instant otherwise.\n\n",
+		pipelineArmLabel(arm.Arm), concurrency)
 	sb.WriteString("| Phase | Commits | p50 | p95 | p99 | Share |\n")
 	sb.WriteString("|---|---:|---:|---:|---:|---:|\n")
 	for _, phase := range phaseOrder {

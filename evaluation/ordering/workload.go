@@ -180,6 +180,48 @@ func probeProperty(idShort string) map[string]any {
 	}
 }
 
+// probeBEEIDShort is the fixed idShort of the BasicEventElement created for
+// the bridge arm, so ensureProbeBEE can check for it idempotently across
+// repeated runs against the same submodel.
+const probeBEEIDShort = "OrderingProbeBEE"
+
+// ensureProbeBEE makes sure a BasicEventElement observing the probe Property
+// exists, so cmd/bridge's BasicEventElementRouter routes its events at all —
+// the bridge only routes elements a BasicEventElement observes, and the
+// synthetic dataset seeds none.
+//
+// direction/state use the spec-conformant lowercase enum values
+// ("output"/"on", AAS Part 1 V3): BaSyx Go rejects the uppercase Java
+// constant names some older fixtures used ("Expected a string representation
+// of Direction, but got OUTPUT"), while BaSyx Java tolerates either — see
+// evaluation/matrix/bridge_harness_test.go's beeToJSON, whose JSON shape this
+// mirrors (that helper is test-file-only in a different package and assumes
+// an in-process bridge lifecycle, so it is not imported directly here).
+func ensureProbeBEE(api *matrix.BasyxAPI, cfg Config) error {
+	if _, err := api.GetElement(cfg.SubmodelID, probeBEEIDShort); err == nil {
+		return nil
+	}
+	leaf := lastPathSegment(cfg.ElementPath)
+	bee := map[string]any{
+		"modelType":    "BasicEventElement",
+		"idShort":      probeBEEIDShort,
+		"direction":    "output",
+		"state":        "on",
+		"messageTopic": cfg.BridgeTopic,
+		"observed": map[string]any{
+			"type": "ModelReference",
+			"keys": []map[string]any{
+				{"type": "Submodel", "value": cfg.SubmodelID},
+				{"type": "Property", "value": leaf},
+			},
+		},
+	}
+	if err := api.CreateElement(cfg.SubmodelID, bee); err != nil {
+		return fmt.Errorf("create probe BasicEventElement: %w", err)
+	}
+	return nil
+}
+
 // RenameWorkload writes probe values to an element nested inside a collection
 // and renames the collection while the writes are in flight.
 //

@@ -1,0 +1,54 @@
+# AAS Event Bridge overlay — MongoDB -> Kafka, BasicEventElement-driven.
+# One bridge process tailing the BaSyx AAS Environment's submodel-repo
+# collection (the submodel adapter's default): it scans and live-maintains a
+# BasicEventElement index and publishes only subscribed changes to the
+# messageTopic each BasicEventElement declares (SINK_TOPIC is the fallback
+# topic for registrations without a messageTopic).
+#
+# Deployable alongside the adapter overlay (distinct service/container names):
+#   docker compose -f docker-compose.yml \
+#     -f docker-compose.adapter.mongo-kafka.yml \
+#     -f docker-compose.bridge.mongo-kafka.yml \
+#     --profile aas-java-mongo --profile kafka up -d
+#
+# Checkpoints: CHECKPOINT_TYPE defaults to SINK_TYPE (kafka) when unset (see
+# internal/config), so this only needs its own CHECKPOINT_TOPIC — a distinct
+# compacted topic so it never collides with the adapter's submodel checkpoint
+# (same source name, would otherwise share the default topic). The index
+# maintainer checkpoint is file-based and persisted in the bridge-data volume.
+
+name: aas-stream-adapter
+
+services:
+
+  bridge-submodel:
+    build:
+      context: ../..
+      args:
+        BINARY: bridge
+    image: aas-stream-bridge:${ADAPTER_IMAGE_VERSION}
+    container_name: aas-bridge-submodel
+    restart: unless-stopped
+    environment:
+      SOURCE_TYPE: mongodb
+      SOURCE_ENTITY: submodel
+      SOURCE_URI: ${MONGODB_URI}
+      SINK_TYPE: kafka
+      SINK_URL: kafka:9092
+      SINK_TOPIC: bridge-events
+      CHECKPOINT_TOPIC: aas-stream-bridge-checkpoints
+      INDEX_CHECKPOINT_PATH: /data/route-index-checkpoint
+      PAYLOAD_ENCODING: json
+      LOG_LEVEL: info
+    volumes:
+      - bridge-data:/data
+    depends_on:
+      mongo:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - aas-network
+
+volumes:
+  bridge-data:
