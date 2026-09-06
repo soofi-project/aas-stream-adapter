@@ -29,6 +29,7 @@ What changed in the adapter since the result sets below were collected:
 | Event-semantics divergence | measured 2026-08-10 | not applicable — probes are `xs:string` | yes |
 | Write-path, all six arms | `2ea1fcf` | see note below | yes |
 | Publish-latency encoding benchmark | `cadaa63` | none — reconstruction never exercised | yes |
+| Observed-state cache latency, both backends | `dc3df9e` | first measurement | yes |
 
 ### Commit-to-broker latency, PostgreSQL
 
@@ -97,6 +98,17 @@ The benchmark encodes the wire payload of pre-built events and measures
 producer-to-broker publish latency; the adapter's change-stream reconstruction
 is never on its path. Stands; the run constant records `cadaa63`.
 
+### Observed-state cache latency, both backends
+
+First measurement of this result set — there is no prior run to check for
+drift. 5 independent repeats per backend (200 ops/arm, 20-op warmup), measured
+at `dc3df9e`: MongoDB (BaSyx Java) as two separate bridge processes per repeat
+(one per cache state, each against its own fresh infra), PostgreSQL (BaSyx Go)
+as four sequential ABBA-ordered bridge restarts per repeat against one stack
+(replication-slot exclusivity), pooled per cache state before reporting. Zero
+`barrier_timeout`/`delete_barrier_timeout` warnings across all 10 invocations.
+Stands; the run constants are embedded in the report.
+
 ## Where each result set lives
 
 | Result set | Report | Raw results | Run constants |
@@ -106,3 +118,4 @@ is never on its path. Stands; the run constant records `cadaa63`.
 | Event-semantics divergence | `semantics-divergence-generated.md` | harness-written, overwritten | `semantics-divergence-measured.md` |
 | Write-path | `writepath-results.md` | `writepath-results/` | embedded in the report |
 | Encoding benchmark | `encoding-results.md` | `encoding-results/` | embedded in the report |
+| Observed-state cache latency | `observed-cache-latency-results.md` | `observed-cache-latency-results/` | embedded in the report |

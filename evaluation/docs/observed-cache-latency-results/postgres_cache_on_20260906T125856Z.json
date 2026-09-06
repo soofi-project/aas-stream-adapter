@@ -1,0 +1,830 @@
+{
+  "config": "postgres_cache_on",
+  "timestamp": "2026-09-06T14:58:56.3638615+02:00",
+  "ops": 100,
+  "warmup_ops": 40,
+  "arms": [
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "arm": "exact",
+      "n": 100,
+      "p50_us": 10320.6,
+      "p95_us": 13909.7,
+      "p99_us": 14337.6,
+      "mean_us": 10878.854
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "arm": "ancestor",
+      "n": 100,
+      "p50_us": 9880.2,
+      "p95_us": 13262.8,
+      "p99_us": 13909.7,
+      "mean_us": 10320.148000000001
+    }
+  ],
+  "paired_delta": [
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 21,
+      "exact_us": 12459,
+      "ancestor_us": 11942.4,
+      "delta_us": -516.6000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 22,
+      "exact_us": 9922.3,
+      "ancestor_us": 9411.2,
+      "delta_us": -511.09999999999854
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 23,
+      "exact_us": 10036,
+      "ancestor_us": 9516.9,
+      "delta_us": -519.1000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 24,
+      "exact_us": 12028.8,
+      "ancestor_us": 11515.2,
+      "delta_us": -513.5999999999985
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 25,
+      "exact_us": 8830.6,
+      "ancestor_us": 8830.6,
+      "delta_us": 0
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 26,
+      "exact_us": 10634.3,
+      "ancestor_us": 10119.1,
+      "delta_us": -515.1999999999989
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 27,
+      "exact_us": 15324.1,
+      "ancestor_us": 14804.3,
+      "delta_us": -519.8000000000011
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 28,
+      "exact_us": 9858,
+      "ancestor_us": 9332.8,
+      "delta_us": -525.2000000000007
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 29,
+      "exact_us": 9550.5,
+      "ancestor_us": 9036.9,
+      "delta_us": -513.6000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 30,
+      "exact_us": 10573.1,
+      "ancestor_us": 10064.2,
+      "delta_us": -508.89999999999964
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 31,
+      "exact_us": 9951.1,
+      "ancestor_us": 9434.2,
+      "delta_us": -516.8999999999996
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 32,
+      "exact_us": 8554.7,
+      "ancestor_us": 8013.1,
+      "delta_us": -541.6000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 33,
+      "exact_us": 12393.5,
+      "ancestor_us": 11874.8,
+      "delta_us": -518.7000000000007
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 34,
+      "exact_us": 10463.3,
+      "ancestor_us": 9909,
+      "delta_us": -554.2999999999993
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 35,
+      "exact_us": 12992.9,
+      "ancestor_us": 12469,
+      "delta_us": -523.8999999999996
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 36,
+      "exact_us": 12368.7,
+      "ancestor_us": 11329.4,
+      "delta_us": -1039.300000000001
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 37,
+      "exact_us": 9830.8,
+      "ancestor_us": 9310.3,
+      "delta_us": -520.5
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 38,
+      "exact_us": 14324.2,
+      "ancestor_us": 13262.8,
+      "delta_us": -1061.4000000000015
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 39,
+      "exact_us": 10988.9,
+      "ancestor_us": 9954.4,
+      "delta_us": -1034.5
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 40,
+      "exact_us": 8481.1,
+      "ancestor_us": 7962,
+      "delta_us": -519.1000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 41,
+      "exact_us": 12961.7,
+      "ancestor_us": 12439.6,
+      "delta_us": -522.1000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 42,
+      "exact_us": 9726.8,
+      "ancestor_us": 9198,
+      "delta_us": -528.7999999999993
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 43,
+      "exact_us": 11791,
+      "ancestor_us": 11791,
+      "delta_us": 0
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 44,
+      "exact_us": 11821.2,
+      "ancestor_us": 11310.4,
+      "delta_us": -510.8000000000011
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 45,
+      "exact_us": 9253.9,
+      "ancestor_us": 8741.8,
+      "delta_us": -512.1000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 46,
+      "exact_us": 13596.8,
+      "ancestor_us": 13072,
+      "delta_us": -524.7999999999993
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 47,
+      "exact_us": 12335.7,
+      "ancestor_us": 11816.3,
+      "delta_us": -519.4000000000015
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 48,
+      "exact_us": 13627,
+      "ancestor_us": 13042,
+      "delta_us": -585
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 49,
+      "exact_us": 12679.2,
+      "ancestor_us": 12151.9,
+      "delta_us": -527.3000000000011
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 50,
+      "exact_us": 9999.3,
+      "ancestor_us": 9484.7,
+      "delta_us": -514.5999999999985
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 51,
+      "exact_us": 9684.3,
+      "ancestor_us": 9167.1,
+      "delta_us": -517.1999999999989
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 52,
+      "exact_us": 11223.5,
+      "ancestor_us": 10702.5,
+      "delta_us": -521
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 53,
+      "exact_us": 9270.1,
+      "ancestor_us": 8166.9,
+      "delta_us": -1103.2000000000007
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 54,
+      "exact_us": 9308.6,
+      "ancestor_us": 8793.5,
+      "delta_us": -515.1000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 55,
+      "exact_us": 11872.6,
+      "ancestor_us": 11347.1,
+      "delta_us": -525.5
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 56,
+      "exact_us": 9827.4,
+      "ancestor_us": 9300.6,
+      "delta_us": -526.7999999999993
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 57,
+      "exact_us": 8387.3,
+      "ancestor_us": 7869.9,
+      "delta_us": -517.3999999999996
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 58,
+      "exact_us": 13057.5,
+      "ancestor_us": 12488.3,
+      "delta_us": -569.2000000000007
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 59,
+      "exact_us": 9716.1,
+      "ancestor_us": 9194.2,
+      "delta_us": -521.8999999999996
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 60,
+      "exact_us": 12850.4,
+      "ancestor_us": 12310.3,
+      "delta_us": -540.1000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 61,
+      "exact_us": 10320.6,
+      "ancestor_us": 9811.8,
+      "delta_us": -508.8000000000011
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 62,
+      "exact_us": 13219.7,
+      "ancestor_us": 12700.9,
+      "delta_us": -518.8000000000011
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 63,
+      "exact_us": 9490.3,
+      "ancestor_us": 8964.5,
+      "delta_us": -525.7999999999993
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 64,
+      "exact_us": 11080.9,
+      "ancestor_us": 11080.9,
+      "delta_us": 0
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 65,
+      "exact_us": 10611.8,
+      "ancestor_us": 10611.8,
+      "delta_us": 0
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 66,
+      "exact_us": 14337.6,
+      "ancestor_us": 13285.4,
+      "delta_us": -1052.2000000000007
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 67,
+      "exact_us": 13909.7,
+      "ancestor_us": 13909.7,
+      "delta_us": 0
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 68,
+      "exact_us": 11807.1,
+      "ancestor_us": 11807.1,
+      "delta_us": 0
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 69,
+      "exact_us": 11189.6,
+      "ancestor_us": 10667.5,
+      "delta_us": -522.1000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 70,
+      "exact_us": 13000.8,
+      "ancestor_us": 11929.6,
+      "delta_us": -1071.199999999999
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 231,
+      "exact_us": 9480.2,
+      "ancestor_us": 9480.2,
+      "delta_us": 0
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 232,
+      "exact_us": 12535.9,
+      "ancestor_us": 12019.9,
+      "delta_us": -516
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 233,
+      "exact_us": 14057.9,
+      "ancestor_us": 13532.4,
+      "delta_us": -525.5
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 234,
+      "exact_us": 12384.9,
+      "ancestor_us": 11861,
+      "delta_us": -523.8999999999996
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 235,
+      "exact_us": 9002.7,
+      "ancestor_us": 8486.9,
+      "delta_us": -515.8000000000011
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 236,
+      "exact_us": 14087.1,
+      "ancestor_us": 13565.1,
+      "delta_us": -522
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 237,
+      "exact_us": 11205.2,
+      "ancestor_us": 10693.6,
+      "delta_us": -511.60000000000036
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 238,
+      "exact_us": 9524.1,
+      "ancestor_us": 9013.7,
+      "delta_us": -510.39999999999964
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 239,
+      "exact_us": 9653.7,
+      "ancestor_us": 9143,
+      "delta_us": -510.7000000000007
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 240,
+      "exact_us": 13718.2,
+      "ancestor_us": 12671,
+      "delta_us": -1047.2000000000007
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 241,
+      "exact_us": 11227.3,
+      "ancestor_us": 10682.3,
+      "delta_us": -545
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 242,
+      "exact_us": 9739.1,
+      "ancestor_us": 8679.9,
+      "delta_us": -1059.2000000000007
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 243,
+      "exact_us": 10251.1,
+      "ancestor_us": 9648.8,
+      "delta_us": -602.3000000000011
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 244,
+      "exact_us": 9325.8,
+      "ancestor_us": 8660.5,
+      "delta_us": -665.2999999999993
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 245,
+      "exact_us": 9322.1,
+      "ancestor_us": 8784.6,
+      "delta_us": -537.5
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 246,
+      "exact_us": 10315.1,
+      "ancestor_us": 9792,
+      "delta_us": -523.1000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 247,
+      "exact_us": 9938.3,
+      "ancestor_us": 9423.2,
+      "delta_us": -515.0999999999985
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 248,
+      "exact_us": 12116.7,
+      "ancestor_us": 11037.2,
+      "delta_us": -1079.5
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 249,
+      "exact_us": 11180.8,
+      "ancestor_us": 10646.3,
+      "delta_us": -534.5
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 250,
+      "exact_us": 11757.1,
+      "ancestor_us": 10700.3,
+      "delta_us": -1056.800000000001
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 251,
+      "exact_us": 12830,
+      "ancestor_us": 11806.2,
+      "delta_us": -1023.7999999999993
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 252,
+      "exact_us": 9315.1,
+      "ancestor_us": 8795.2,
+      "delta_us": -519.8999999999996
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 253,
+      "exact_us": 10564.7,
+      "ancestor_us": 10564.7,
+      "delta_us": 0
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 254,
+      "exact_us": 9510.6,
+      "ancestor_us": 8959.8,
+      "delta_us": -550.8000000000011
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 255,
+      "exact_us": 9631.2,
+      "ancestor_us": 7674.8,
+      "delta_us": -1956.4000000000005
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 256,
+      "exact_us": 10814.8,
+      "ancestor_us": 10304.8,
+      "delta_us": -510
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 257,
+      "exact_us": 9830,
+      "ancestor_us": 9320,
+      "delta_us": -510
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 258,
+      "exact_us": 9179,
+      "ancestor_us": 8655.9,
+      "delta_us": -523.1000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 259,
+      "exact_us": 13295.8,
+      "ancestor_us": 12766.7,
+      "delta_us": -529.0999999999985
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 260,
+      "exact_us": 10741.8,
+      "ancestor_us": 10231.3,
+      "delta_us": -510.5
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 261,
+      "exact_us": 8781,
+      "ancestor_us": 8250.8,
+      "delta_us": -530.2000000000007
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 262,
+      "exact_us": 8968,
+      "ancestor_us": 8456.6,
+      "delta_us": -511.39999999999964
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 263,
+      "exact_us": 10901.7,
+      "ancestor_us": 10386.1,
+      "delta_us": -515.6000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 264,
+      "exact_us": 9260.7,
+      "ancestor_us": 8742.6,
+      "delta_us": -518.1000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 265,
+      "exact_us": 9134.3,
+      "ancestor_us": 8617.9,
+      "delta_us": -516.3999999999996
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 266,
+      "exact_us": 11920.3,
+      "ancestor_us": 11411.4,
+      "delta_us": -508.89999999999964
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 267,
+      "exact_us": 9102.6,
+      "ancestor_us": 8661.6,
+      "delta_us": -441
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 268,
+      "exact_us": 9691.3,
+      "ancestor_us": 9141,
+      "delta_us": -550.2999999999993
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 269,
+      "exact_us": 9238.8,
+      "ancestor_us": 8722.4,
+      "delta_us": -516.3999999999996
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 270,
+      "exact_us": 13656.1,
+      "ancestor_us": 13143.2,
+      "delta_us": -512.8999999999996
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 271,
+      "exact_us": 9880.2,
+      "ancestor_us": 9880.2,
+      "delta_us": 0
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 272,
+      "exact_us": 9185.5,
+      "ancestor_us": 8150.4,
+      "delta_us": -1035.1000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 273,
+      "exact_us": 9192.6,
+      "ancestor_us": 8685.2,
+      "delta_us": -507.39999999999964
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 274,
+      "exact_us": 9083.4,
+      "ancestor_us": 8559.6,
+      "delta_us": -523.7999999999993
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 275,
+      "exact_us": 12300.8,
+      "ancestor_us": 11790.1,
+      "delta_us": -510.6999999999989
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 276,
+      "exact_us": 8821.4,
+      "ancestor_us": 8244.8,
+      "delta_us": -576.6000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 277,
+      "exact_us": 10295.7,
+      "ancestor_us": 9566.6,
+      "delta_us": -729.1000000000004
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 278,
+      "exact_us": 9166,
+      "ancestor_us": 8656.3,
+      "delta_us": -509.7000000000007
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 279,
+      "exact_us": 8193.1,
+      "ancestor_us": 7562.3,
+      "delta_us": -630.8000000000002
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "on",
+      "token": 280,
+      "exact_us": 13051.2,
+      "ancestor_us": 12534.5,
+      "delta_us": -516.7000000000007
+    }
+  ]
+}
