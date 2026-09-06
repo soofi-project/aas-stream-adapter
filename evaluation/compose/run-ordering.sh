@@ -75,6 +75,16 @@
 #                   from an earlier run of the same arm would otherwise join
 #                   this run's median and turn two unrelated stacks into a
 #                   "dispersion".
+#   INCLUDE_BRIDGE  set to 1, on a mongo-kafka-* arm, to also bring up
+#                   cmd/bridge (docker-compose.bridge.mongo-kafka.yml)
+#                   alongside the adapter and score it as a third arm
+#                   (ArmBridge) in the same run — comparing basyx/adapter/
+#                   bridge against one simultaneous load, same as the
+#                   existing basyx-vs-adapter comparison. The bridge only
+#                   routes elements a BasicEventElement observes; the harness
+#                   creates one for the probe element itself (see
+#                   ordering.ensureProbeBEE) once the bridge is up, since its
+#                   live index maintainer picks it up off the change stream.
 #   Everything else is passed through to the harness — see README.md.
 
 set -euo pipefail
@@ -114,6 +124,9 @@ limits=(-f evaluation/compose/docker-compose.writepath.limits.yml)
 preimg=(-f evaluation/compose/docker-compose.writepath.preimage-retention.yml)
 dataset=(-f evaluation/compose/docker-compose.writepath.dataset.yml)
 mongo_adapter=(-f evaluation/compose/docker-compose.writepath.mongo-adapter.yml)
+# bridge_base stays empty unless INCLUDE_BRIDGE=1 on a mongo-kafka-* arm (set
+# below) — `set -u` needs it defined even when unused.
+bridge_base=()
 
 case "$arm" in
   mongo-kafka-c2a|mongo-kafka-c2b|mongo-mqtt-c2b)
@@ -133,6 +146,10 @@ case "$arm" in
         profiles=(--profile aas-java-mongo --profile kafka)
         adapter_base=(-f deploy/compose/docker-compose.adapter.mongo-kafka.yml)
         ordering_file=(-f evaluation/compose/docker-compose.ordering.kafka.yml)
+        # See INCLUDE_BRIDGE in the usage comment above.
+        if [[ "${INCLUDE_BRIDGE:-0}" == "1" ]]; then
+          bridge_base=(-f deploy/compose/docker-compose.bridge.mongo-kafka.yml)
+        fi
         ;;
       mongo-mqtt-*)
         transport=mqtt
@@ -143,7 +160,7 @@ case "$arm" in
         ;;
     esac
     # shellcheck disable=SC2206  # word splitting on preimage_file is intended
-    files=("${base[@]}" "${adapter_base[@]}" "${limits[@]}" "${preimg[@]}"
+    files=("${base[@]}" "${adapter_base[@]}" "${bridge_base[@]}" "${limits[@]}" "${preimg[@]}"
            "${mongo_adapter[@]}" ${preimage_file} "${ordering_file[@]}" "${dataset[@]}")
     ;;
   postgres-kafka|postgres-kafka-noindex|postgres-kafka-tmpfs)
@@ -188,9 +205,31 @@ until curl -sf -o /dev/null "${url}/shells?limit=1" 2>/dev/null; do sleep 5; don
 step "restoring the '$SNAPSHOT_NAME' snapshot"
 "${compose_dir}/seed-snapshot.sh" restore "$backend" "$SNAPSHOT_NAME"
 
-step "starting the adapter (only now — after the data is in place)"
-compose up -d --build "${services[@]}" adapter-submodel >/dev/null
+start_services=("${services[@]}" adapter-submodel)
+step_desc="starting the adapter (only now — after the data is in place)"
+if [[ "${INCLUDE_BRIDGE:-0}" == "1" ]]; then
+  start_services+=(bridge-submodel)
+  step_desc="starting the adapter and bridge (only now — after the data is in place)"
+fi
+step "$step_desc"
+compose up -d --build "${start_services[@]}" >/dev/null
 sleep 15
+# The bridge does a full-repository BasicEventElement scan before its index
+# maintainer is ready and pipelines start streaming — against this harness's
+# large synthetic dataset that can take much longer than the adapter's fixed
+# 15s settle above. Poll its container log for internal/route/maintainer.go's
+# "route: index built from scan" line (emitted once, right when Ready()
+# closes) instead of guessing a longer fixed sleep.
+if [[ "${INCLUDE_BRIDGE:-0}" == "1" ]]; then
+  step "waiting for the bridge's initial BasicEventElement scan to complete"
+  bridge_ready_deadline=$((SECONDS + 600))
+  until docker logs aas-bridge-submodel 2>&1 | grep -q "route: index built from scan"; do
+    if (( SECONDS > bridge_ready_deadline )); then
+      die "bridge did not log 'route: index built from scan' within 600s — check 'docker logs aas-bridge-submodel'"
+    fi
+    sleep 5
+  done
+fi
 
 cd "${repo_root}/evaluation"
 common=(
@@ -213,6 +252,7 @@ common=(
 # the aggregated report can lay the size sweep out; it must match the snapshot
 # that was just restored.
 [[ -n "${SIZE_BYTES:-}" ]] && common+=(ORDERING_SUBMODEL_BYTES="$SIZE_BYTES")
+[[ "${INCLUDE_BRIDGE:-0}" == "1" ]] && common+=(ORDERING_INCLUDE_BRIDGE=1 ORDERING_BRIDGE_CONTAINER=aas-bridge-submodel)
 
 case "$backend" in
   mongo)
@@ -253,6 +293,11 @@ size_label="${SIZE_LABEL:-${SIZE_BYTES:-}}"
 if [[ -n "$size_label" ]]; then
   label="${label}-${size_label}"
 fi
+# A run with the bridge included measures a third arm the baseline runs of
+# the same name never scored — merging them under one label would fold two
+# differently-shaped result sets into one "dispersion", same reasoning as the
+# workload/size suffixes above.
+[[ "${INCLUDE_BRIDGE:-0}" == "1" ]] && label="${label}-bridge"
 
 run_out="${ORDERING_OUT:-${repo_root}/evaluation/ordering/results/${label}_${run_id}}"
 mkdir -p "$run_out"

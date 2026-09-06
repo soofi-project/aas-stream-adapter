@@ -184,17 +184,18 @@ func renderLatencyAggregate(agg LatencyAggregate) string {
 // truth shows up there, not as a silent gap.
 func renderSpanCell(cell LatencyCell) string {
 	var sb strings.Builder
-	if cell.Arm != ArmAdapter {
+	if !isPipelineArm(cell.Arm) {
 		return sb.String()
 	}
+	label := pipelineArmLabel(cell.Arm)
 	sp := cell.Spans
 	if !sp.Collected || sp.Repeats == 0 {
-		sb.WriteString(fmt.Sprintf("Adapter pipeline decomposition for N=%d: **not recorded** — the adapter's ", cell.Concurrency))
+		sb.WriteString(fmt.Sprintf("%s pipeline decomposition for N=%d: **not recorded** — the %s's ", label, cell.Concurrency, strings.ToLower(label)))
 		sb.WriteString("span stream was not readable (container log or EVENT_METRICS).\n\n")
 		return sb.String()
 	}
-	fmt.Fprintf(&sb, "Adapter pipeline decomposition for N=%d (%d repeat(s)). Spans joined to commits by the backend's own commit id where it has one, by the commit instant otherwise.\n\n",
-		cell.Concurrency, sp.Repeats)
+	fmt.Fprintf(&sb, "%s pipeline decomposition for N=%d (%d repeat(s)). Spans joined to commits by the backend's own commit id where it has one, by the commit instant otherwise.\n\n",
+		label, cell.Concurrency, sp.Repeats)
 	sb.WriteString("| Phase | Commits | p50 | Share of pipeline time |\n")
 	sb.WriteString("|---|---:|---:|---:|\n")
 	for _, phase := range phaseOrder {

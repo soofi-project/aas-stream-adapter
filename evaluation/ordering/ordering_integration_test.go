@@ -60,7 +60,18 @@ func TestOrderingRun(t *testing.T) {
 			t.Fatalf("resolve BaSyx topic: %v", err)
 		}
 	}
-	t.Logf("backend: %s, arms: %v", cfg.Backend, cfg.Backend.Arms())
+	// The bridge only routes elements a BasicEventElement observes; the
+	// synthetic dataset seeds none, so one is created here, after the
+	// workload has settled on its final probe location (some workloads move
+	// it during Prepare) and before the recorders start. The bridge's index
+	// maintainer picks it up via its own live change-stream, same as any
+	// other submodel mutation — no separate scan step is needed.
+	if cfg.IncludeBridge {
+		if err := ensureProbeBEE(api, cfg); err != nil {
+			t.Fatalf("create bridge BasicEventElement: %v", err)
+		}
+	}
+	t.Logf("backend: %s, arms: %v", cfg.Backend, cfg.Arms())
 	t.Logf("probe element: %s / %s", cfg.SubmodelID, cfg.ElementPath)
 	t.Logf("topics: basyx=%s adapter=%s", cfg.BasyxTopic, cfg.AdapterTopic)
 
@@ -70,11 +81,14 @@ func TestOrderingRun(t *testing.T) {
 
 	arms := startRecorders(t, ctx, cfg)
 
-	// The span collector reads the adapter's own timing lines from its
+	// The span collectors read each pipeline arm's own timing lines from its
 	// container log; each cell is attributed only the spans its commits
-	// produced. It is started here, before the gate, so the gate's spans are
-	// its own and the pre-gate drain does not bleed into the first cell.
-	spans := NewSpanCollector(cfg.AdapterContainer)
+	// produced. Started here, before the gate, so the gate's spans are its
+	// own and the pre-gate drain does not bleed into the first cell.
+	spans := map[Arm]*SpanCollector{ArmAdapter: NewSpanCollector(cfg.AdapterContainer)}
+	if cfg.IncludeBridge {
+		spans[ArmBridge] = NewSpanCollector(cfg.BridgeContainer)
+	}
 
 	result := Result{
 		Config:      cfg.ConfigLabel,
@@ -107,14 +121,11 @@ func TestOrderingRun(t *testing.T) {
 	for _, delta := range strayArms {
 		strayEvents += len(delta)
 	}
-	// The adapter's span log also covers the probe preparation: the collector
-	// starts at the container's log beginning, so its first read would return
-	// those spans and score them as gate orphans. Discard them here, on the
-	// same drain the truth and arms get.
-	_, straySpanErr := cursor.spans.New()
-	if straySpanErr != nil {
-		t.Logf("draining pre-gate adapter spans: %v", straySpanErr)
-	}
+	// Every pipeline arm's span log also covers the probe preparation: each
+	// collector starts at its container's log beginning, so its first read
+	// would return those spans and score them as gate orphans. Discard them
+	// here, on the same drain the truth and arms get.
+	cursor.drainSpans(t)
 	if len(strayTruth) > 0 || strayEvents > 0 {
 		t.Logf("drained %d pre-measurement truth commits and %d arm events before the gate",
 			len(strayTruth), strayEvents)
@@ -251,6 +262,12 @@ func startRecorders(t *testing.T, ctx context.Context, cfg Config) []armRecorder
 	}{
 		ArmBasyx:   {BasyxSchema(cfg.Transport), cfg.BasyxTopic},
 		ArmAdapter: {SchemaIDTA, cfg.AdapterTopic},
+		// The bridge publishes the same IDTAEventPayload wire format as the
+		// adapter — a Kafka sink's provisioningPublisher wrapper (cmd/bridge)
+		// no-ops for Kafka (its destinationProvisioner assertion only
+		// succeeds for the NATS publisher), so no new extraction logic is
+		// needed here.
+		ArmBridge: {SchemaIDTA, cfg.BridgeTopic},
 	}
 	type armSpec struct {
 		arm    Arm
@@ -258,7 +275,7 @@ func startRecorders(t *testing.T, ctx context.Context, cfg Config) []armRecorder
 		topic  string
 	}
 	var specs []armSpec
-	for _, arm := range cfg.Backend.Arms() {
+	for _, arm := range cfg.Arms() {
 		s := byArm[arm]
 		specs = append(specs, armSpec{arm: arm, schema: s.schema, topic: s.topic})
 	}
@@ -286,17 +303,29 @@ func startRecorders(t *testing.T, ctx context.Context, cfg Config) []armRecorder
 type cursor struct {
 	truth TruthReader
 	arms  []armRecorder
-	// spans reads the adapter's timing lines incrementally, so a cell is
-	// attributed only the spans its own commits produced.
-	spans *SpanCollector
+	// spans reads each pipeline arm's (adapter, bridge) timing lines
+	// incrementally, keyed by arm, so a cell is attributed only the spans its
+	// own commits produced. ArmBasyx has no entry — it emits no spans.
+	spans map[Arm]*SpanCollector
 	// consumed[i] is how many messages of arm i earlier cells accounted for;
 	// truthConsumed is the same for the commit sequence.
 	consumed      []int
 	truthConsumed int
 }
 
-func newCursor(truth TruthReader, arms []armRecorder, spans *SpanCollector) *cursor {
+func newCursor(truth TruthReader, arms []armRecorder, spans map[Arm]*SpanCollector) *cursor {
 	return &cursor{truth: truth, arms: arms, spans: spans, consumed: make([]int, len(arms))}
+}
+
+// drainSpans reads and discards every pipeline arm's pending spans, e.g. to
+// keep probe-preparation spans out of the gate's first read.
+func (c *cursor) drainSpans(t *testing.T) {
+	t.Helper()
+	for arm, sc := range c.spans {
+		if _, err := sc.New(); err != nil {
+			t.Logf("draining pre-gate %s spans: %v", arm, err)
+		}
+	}
 }
 
 // take returns everything recorded since the previous call and advances.
@@ -344,12 +373,19 @@ func runCell(t *testing.T, cfg Config, workload Workload, cur *cursor, concurren
 	own, foreign := SplitTruthEntries(truthDelta, domain)
 	ownValues := truthValues(own)
 
-	// The adapter's timing lines for this cell, joined to its own commits.
-	// A collection failure is recorded, not fatal: it leaves the decomposition
-	// unavailable, but the arm's delivery verdict (defects, latency) stands.
-	newSpans, spanErr := cur.spans.New()
-	if spanErr != nil {
-		t.Logf("N=%d: adapter span stream unavailable: %v", concurrency, spanErr)
+	// Each pipeline arm's timing lines for this cell, joined to its own
+	// commits. A collection failure is recorded, not fatal: it leaves the
+	// decomposition unavailable, but the arm's delivery verdict (defects,
+	// latency) stands.
+	newSpansByArm := make(map[Arm][]spanLog, len(cur.spans))
+	spanErrByArm := make(map[Arm]error, len(cur.spans))
+	for arm, sc := range cur.spans {
+		spans, err := sc.New()
+		newSpansByArm[arm] = spans
+		spanErrByArm[arm] = err
+		if err != nil {
+			t.Logf("N=%d: %s span stream unavailable: %v", concurrency, arm, err)
+		}
 	}
 
 	cell := CellResult{
@@ -377,14 +413,14 @@ func runCell(t *testing.T, cfg Config, workload Workload, cur *cursor, concurren
 			Defects: Analyze(ownValues, values).withAddressing(addressing),
 			Latency: latency,
 		}
-		if a.arm == ArmAdapter {
-			if spanErr != nil {
+		if isPipelineArm(a.arm) {
+			if spanErr := spanErrByArm[a.arm]; spanErr != nil {
 				arm.Spans = &SpanStats{Collected: false, Err: spanErr.Error(), Phases: map[Phase]PhaseStats{}}
 			} else {
-				stats := DecomposeSpans(own, newSpans)
+				stats := DecomposeSpans(own, newSpansByArm[a.arm])
 				arm.Spans = &stats
 			}
-			reportSpanCoverage(t, concurrency, arm.Spans)
+			reportSpanCoverage(t, concurrency, a.arm, arm.Spans)
 		}
 		cell.Arms = append(cell.Arms, arm)
 	}
@@ -394,14 +430,14 @@ func runCell(t *testing.T, cfg Config, workload Workload, cur *cursor, concurren
 // reportSpanCoverage logs the join's health on the same line the delivery
 // verdicts are logged on, so a decomposition the join silently emptied is not
 // read as an empty pipeline.
-func reportSpanCoverage(t *testing.T, concurrency int, stats *SpanStats) {
+func reportSpanCoverage(t *testing.T, concurrency int, arm Arm, stats *SpanStats) {
 	t.Helper()
 	if stats == nil || !stats.Collected {
-		t.Logf("%-6s N=%-3d span decomposition unavailable", "spans", concurrency)
+		t.Logf("%-6s N=%-3d %s span decomposition unavailable", "spans", concurrency, arm)
 		return
 	}
-	t.Logf("%-6s N=%-3d adapter span commits=%d unmatched=%d orphans=%d duplicates=%d",
-		"spans", concurrency, stats.Commits, stats.UnmatchedCommits, stats.OrphanSpans, stats.DuplicateCommits)
+	t.Logf("%-6s N=%-3d %s span commits=%d unmatched=%d orphans=%d duplicates=%d",
+		"spans", concurrency, arm, stats.Commits, stats.UnmatchedCommits, stats.OrphanSpans, stats.DuplicateCommits)
 }
 
 // waitQuiet blocks until neither the ground truth nor any arm has seen a new

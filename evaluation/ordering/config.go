@@ -215,6 +215,36 @@ type Config struct {
 	// its EVENT_METRICS=log lines land in the container's log; the name is
 	// fixed across every ordering arm (aas-adapter-submodel).
 	AdapterContainer string
+	// IncludeBridge opts a run into the third arm, cmd/bridge, the
+	// BasicEventElement-driven router (ORDERING_INCLUDE_BRIDGE). It defaults
+	// off: Backend.Arms() must stay exactly what every existing arm
+	// (mongo-kafka-c2a/c2b, mongo-mqtt-c2b, postgres-kafka) already reproduces
+	// without a bridge overlay or a BasicEventElement registration, so this is
+	// additive rather than folded into Backend.Arms() itself. See Arms.
+	IncludeBridge bool
+	// BridgeTopic carries the bridge's IDTA events (ORDERING_BRIDGE_TOPIC),
+	// only meaningful when IncludeBridge is set. Distinct from AdapterTopic
+	// for the same reason BasyxTopic and AdapterTopic must differ: all arms
+	// run against one load, and a shared topic would merge the sequences the
+	// comparison is drawn from.
+	BridgeTopic string
+	// BridgeContainer is the container whose log the span collector reads for
+	// the bridge arm (ORDERING_BRIDGE_CONTAINER) — cmd/bridge wires the same
+	// wiring.NewSpanRecorder as the adapter, so span decomposition works the
+	// same way once this points at the bridge's own compose service.
+	BridgeContainer string
+}
+
+// Arms lists the arms this run actually measures: Backend.Arms() plus
+// ArmBridge when IncludeBridge is set. Kept separate from Backend.Arms()
+// itself so every existing arm keeps working unmodified without a bridge
+// overlay or a BasicEventElement registration — see IncludeBridge.
+func (c Config) Arms() []Arm {
+	arms := c.Backend.Arms()
+	if c.IncludeBridge {
+		arms = append(arms, ArmBridge)
+	}
+	return arms
 }
 
 func envInt(getenv func(string) string, key string, def, minimum int) (int, error) {
@@ -281,6 +311,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		PGReplURI:        getenv("ORDERING_PG_REPL_URI"),
 		OutDir:           envString(getenv, "ORDERING_OUT", "results"),
 		AdapterContainer: envString(getenv, "ORDERING_ADAPTER_CONTAINER", "aas-adapter-submodel"),
+		IncludeBridge:    getenv("ORDERING_INCLUDE_BRIDGE") != "",
+		BridgeTopic:      envString(getenv, "ORDERING_BRIDGE_TOPIC", "ordering-bridge"),
+		BridgeContainer:  envString(getenv, "ORDERING_BRIDGE_CONTAINER", "aas-bridge-submodel"),
 	}
 	if cfg.Backend, err = resolveBackend(cfg.PGQueryURI, cfg.PGReplURI); err != nil {
 		return Config{}, err
@@ -380,13 +413,27 @@ func (c *Config) checkTopicsDistinct() error {
 		return fmt.Errorf("ordering: ORDERING_BASYX_TOPIC and ORDERING_ADAPTER_TOPIC are both %q — "+
 			"the two arms run at the same time and one topic would merge the sequences being compared", c.BasyxTopic)
 	}
+	if c.IncludeBridge {
+		if c.BridgeTopic == c.AdapterTopic {
+			return fmt.Errorf("ordering: ORDERING_BRIDGE_TOPIC and ORDERING_ADAPTER_TOPIC are both %q — "+
+				"both arms run at the same time and one topic would merge the sequences being compared", c.BridgeTopic)
+		}
+		if c.BasyxTopic != "" && c.BridgeTopic == c.BasyxTopic {
+			return fmt.Errorf("ordering: ORDERING_BRIDGE_TOPIC and ORDERING_BASYX_TOPIC are both %q — "+
+				"both arms run at the same time and one topic would merge the sequences being compared", c.BridgeTopic)
+		}
+	}
 	if c.Transport != TransportMQTT {
 		return nil
 	}
-	for name, topic := range map[string]string{
+	topics := map[string]string{
 		"ORDERING_BASYX_TOPIC":   c.BasyxTopic,
 		"ORDERING_ADAPTER_TOPIC": c.AdapterTopic,
-	} {
+	}
+	if c.IncludeBridge {
+		topics["ORDERING_BRIDGE_TOPIC"] = c.BridgeTopic
+	}
+	for name, topic := range topics {
 		if strings.ContainsAny(topic, "+#") {
 			return fmt.Errorf("ordering: %s=%q is a wildcard filter — the two arms share a broker, "+
 				"and a filter that also matches the other arm's topic would merge the sequences "+
