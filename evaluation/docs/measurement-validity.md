@@ -29,6 +29,7 @@ What changed in the adapter since the result sets below were collected:
 | Event-semantics divergence | measured 2026-08-10 | not applicable — probes are `xs:string` | yes |
 | Write-path, all six arms | `2ea1fcf` | see note below | yes |
 | Publish-latency encoding benchmark | `cadaa63` | none — reconstruction never exercised | yes |
+| Commit-to-broker latency, MongoDB bridge arm | `d447314` | none — first measurement of this arm | yes |
 
 ### Commit-to-broker latency, PostgreSQL
 
@@ -79,6 +80,19 @@ software measured.
 The benchmark encodes the wire payload of pre-built events and measures
 producer-to-broker publish latency; the adapter's change-stream reconstruction
 is never on its path. Stands; the run constant records `cadaa63`.
+
+### Commit-to-broker latency, MongoDB bridge arm
+
+Measured at `d447314`, the commit that merged the bridge benchmark harness
+(`ArmBridge`, `ORDERING_INCLUDE_BRIDGE`, the bridge compose overlay and BEE
+registration). Unlike the other rows in this table, there is no earlier
+baseline to diff against — `cmd/bridge` never had a commit-to-broker figure
+before this run, so this measurement is the baseline itself, not a
+re-validation of a prior one. Five repeats at N=1/N=10 against the same
+40k-shell/240k-submodel synthetic dataset and probe element as the adapter
+rows, adapter and bridge scored simultaneously against the same load. All
+repeats clean on both arms (zero lost/stale/unexpected/skipped, zero
+misaddressed, zero inversions). Stands.
 
 ## Where each result set lives
 
