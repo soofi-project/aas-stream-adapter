@@ -1,0 +1,88 @@
+{
+  "config": "mongo-c2a",
+  "timestamp": "2026-09-09T09:50:11.8422843+02:00",
+  "ops": 1000,
+  "warmup_ops": 200,
+  "working_set": 100,
+  "shell_count": 40000,
+  "cells": [
+    {
+      "concurrency": 1,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 4.7089,
+      "p95_ms": 7.7656,
+      "p99_ms": 10.0616,
+      "throughput_ops_per_sec": 200.3956812726729,
+      "duration_sec": 4.9901275
+    },
+    {
+      "concurrency": 2,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 5.2946,
+      "p95_ms": 8.0513,
+      "p99_ms": 9.607,
+      "throughput_ops_per_sec": 363.5062944749952,
+      "duration_sec": 2.750984
+    },
+    {
+      "concurrency": 5,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 6.9076,
+      "p95_ms": 9.6871,
+      "p99_ms": 13.4152,
+      "throughput_ops_per_sec": 714.3658253104098,
+      "duration_sec": 1.399843
+    },
+    {
+      "concurrency": 10,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 7.8515,
+      "p95_ms": 11.7885,
+      "p99_ms": 15.0749,
+      "throughput_ops_per_sec": 1259.2661525754575,
+      "duration_sec": 0.7941133
+    },
+    {
+      "concurrency": 20,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 9.0244,
+      "p95_ms": 12.944,
+      "p99_ms": 14.9689,
+      "throughput_ops_per_sec": 2087.197692895158,
+      "duration_sec": 0.4791113
+    },
+    {
+      "concurrency": 50,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 11.5664,
+      "p95_ms": 19.452,
+      "p99_ms": 23.8434,
+      "throughput_ops_per_sec": 3878.9247930787565,
+      "duration_sec": 0.2578034
+    }
+  ],
+  "amplification": {
+    "arm": "mongo-c2a",
+    "backend": "mongodb",
+    "mongo": {
+      "bytes_per_write": 0,
+      "inserts_per_sec": 0,
+      "preimage_count_after": 0,
+      "preimage_count_before": 0,
+      "preimage_count_delta": 0,
+      "retention_seconds": 3600,
+      "size_bytes_after": 0,
+      "size_bytes_before": 0,
+      "size_bytes_delta": 0,
+      "size_known": true
+    },
+    "sweep_sec": 10.6719825,
+    "write_ops": 7200
+  }
+}
