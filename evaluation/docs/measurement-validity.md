@@ -23,7 +23,7 @@ What changed in the adapter since the result sets below were collected:
 
 | Result set | Producing commit | Adapter changes after | Still holds |
 |---|---|---|---|
-| Commit-to-broker latency, PostgreSQL | `a8062d9` | multi-row detail change + test-only fixes; probe path untouched | yes |
+| Commit-to-broker latency, PostgreSQL | `d3f9bd1` | re-verified against the identity-index fixes below | yes |
 | Commit-to-broker latency, MongoDB (c2a / c2b) | `8a32e7d` | none on the MongoDB arms | yes |
 | Ordering defect counts, MongoDB (c2a / c2b) | `b2e2f69` | PostgreSQL-path only | yes |
 | Event-semantics divergence | measured 2026-08-10 | not applicable — probes are `xs:string` | yes |
@@ -33,12 +33,29 @@ What changed in the adapter since the result sets below were collected:
 
 ### Commit-to-broker latency, PostgreSQL
 
-The `postgres-kafka` runs behind the latency report were measured at `a8062d9`,
-after the value, numeric and identity changes and after the index moved to real
-storage. The only adapter work merged after that run touches multi-row detail
-values (a BaSyx Go MultiLanguageProperty handler) and the test suite — neither
-reaches the probe property (`OrderingProbe`, `xs:long`) the harness writes, so
-the measured path is byte-identical. Stands.
+Re-run at `d3f9bd1` to check the `a8062d9`-era baseline against two identity-index
+fixes that landed 2026-09-05 (`a618f8a`): `idshort_path` writes are now skipped
+on TOASTed-unchanged WAL tuples instead of clobbering the index with an empty
+path, and `submodelIdentifier` resolutions are memoized per transaction. Both
+touch the identity-index mechanism the report's Notes section attributes the
+PostgreSQL arm's latency to, so the prior "Stands" verdict was unverified
+against them rather than a considered judgment.
+
+The re-run (5 repeats, 500 ops/cell, N=1 and N=10, same synthetic dataset and
+probe element, same snapshot as the original) found no measurable change:
+handoff p50 4.2-4.7 ms and pipeline p50 5.5-5.9 ms, matching the prior run's
+4.3-4.5 ms / 5.9-6.2 ms inside noise. This is expected, not a coincidence — the
+default value-sweep workload writes one row per commit, so the per-transaction
+memoization never triggers (it only pays off on structural writes touching many
+rows under one root), and the TOASTed-column fix changes correctness of the
+index, not the fsync volume the figures are attributed to. All 5 repeats clean
+on both cells (zero lost/stale/unexpected/skipped, zero misaddressed, zero
+inversions).
+
+The `postgres-kafka-noindex` and `postgres-kafka-tmpfs` control arms were not
+re-run: neither appears in the Result sets table above, so there was no
+existing "still holds" claim to invalidate for them, and this re-run gives no
+evidence the identity-index fixes would move either control's numbers. Stands.
 
 ### Commit-to-broker latency, MongoDB (c2a / c2b)
 
