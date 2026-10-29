@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Ad hoc driver for the submodel-size axis (Stage 2 of the commit-to-broker
-# measurement, #166). Not committed to the repo; lives only for this sweep.
+# Driver for the submodel-size axis (second stage of the commit-to-broker
+# measurement). Ad hoc: tied to the pre-seeded snapshots and ports of the
+# original sweep.
 #
 # Runs all 12 cells (2 backends x 3 sizes x 2 placements) against the
 # pre-seeded axis-8.8k/axis-50k/axis-200k snapshots, REPEATS=5 each,
