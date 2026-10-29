@@ -217,9 +217,48 @@ func RenderObservedCacheLatencyAggregateReport(results []ObservedCacheLatencyRes
 	deltas := AggregateObservedCacheLatencyDeltas(results)
 
 	repeats := 0
-	ops, warmup := 0, 0
-	if len(results) > 0 {
-		ops, warmup = results[0].Ops, results[0].WarmupOps
+	// Ops and warmup are run parameters that differ per backend, so they are
+	// collected per backend and rendered as a list ("mongo 200, postgres 100").
+	opsByBackend := map[string]string{}
+	warmupByBackend := map[string]string{}
+	{
+		ops := map[string]map[int]bool{}
+		warm := map[string]map[int]bool{}
+		for _, r := range results {
+			be, _, _ := strings.Cut(r.Config, "_")
+			if ops[be] == nil {
+				ops[be], warm[be] = map[int]bool{}, map[int]bool{}
+			}
+			ops[be][r.Ops] = true
+			warm[be][r.WarmupOps] = true
+		}
+		join := func(m map[int]bool) string {
+			vals := make([]int, 0, len(m))
+			for v := range m {
+				vals = append(vals, v)
+			}
+			slices.Sort(vals)
+			parts := make([]string, len(vals))
+			for i, v := range vals {
+				parts[i] = fmt.Sprintf("%d", v)
+			}
+			return strings.Join(parts, "/")
+		}
+		for be := range ops {
+			opsByBackend[be], warmupByBackend[be] = join(ops[be]), join(warm[be])
+		}
+	}
+	perBackend := func(m map[string]string) string {
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		parts := make([]string, len(keys))
+		for i, k := range keys {
+			parts[i] = k + " " + m[k]
+		}
+		return strings.Join(parts, ", ")
 	}
 	for _, a := range arms {
 		if a.Repeats > repeats {
@@ -230,8 +269,8 @@ func RenderObservedCacheLatencyAggregateReport(results []ObservedCacheLatencyRes
 	b.WriteString("## Run constants\n\n")
 	b.WriteString("| Constant | Value |\n|---|---|\n")
 	for _, row := range [][2]string{
-		{"Ops per arm", fmt.Sprintf("%d", ops)},
-		{"Warmup ops (discarded)", fmt.Sprintf("%d", warmup)},
+		{"Ops per arm", perBackend(opsByBackend)},
+		{"Warmup ops (discarded)", perBackend(warmupByBackend)},
 		{"Repeats", fmt.Sprintf("%d", repeats)},
 		{"Dataset", orNotRecorded(c.Dataset)},
 		{"Adapter/bridge commit", orNotRecorded(c.AdapterCommit)},

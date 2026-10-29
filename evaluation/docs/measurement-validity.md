@@ -101,7 +101,7 @@ is never on its path. Stands; the run constant records `cadaa63`.
 ### Observed-state cache latency, both backends
 
 First measurement of this result set — there is no prior run to check for
-drift. 5 independent repeats per backend (200 ops/arm, 20-op warmup), measured
+drift. 5 independent repeats per backend (MongoDB 200 ops/arm with 20-op warmup, PostgreSQL 100 ops/arm with 40-op warmup), measured
 at `dc3df9e`: MongoDB (BaSyx Java) as two separate bridge processes per repeat
 (one per cache state, each against its own fresh infra), PostgreSQL (BaSyx Go)
 as four sequential ABBA-ordered bridge restarts per repeat against one stack

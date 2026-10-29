@@ -6,8 +6,8 @@
 
 | Constant | Value |
 |---|---|
-| Ops per arm | 200 |
-| Warmup ops (discarded) | 20 |
+| Ops per arm | mongo 200, postgres 100 |
+| Warmup ops (discarded) | mongo 20, postgres 40 |
 | Repeats | 5 |
 | Dataset | single seeded submodel, Prop1 (xs:string), BEE_EXACT (relExact, cache never read) + BEE_ANCESTOR (whole-submodel, relChangeBelow, reads cache.Get() + freshness barrier), both under EVENT_PERSPECTIVE=observable |
 | Adapter/bridge commit | dc3df9e |
@@ -46,4 +46,4 @@
 
 ## Notes
 
-200 ops per arm, 20-op warmup (discarded), 5 independent repeats per backend via separate go test invocations (-count=1 to defeat test-result caching). Mongo (BaSyx Java, eclipsebasyx/aas-environment:2.0.0-milestone-11): cache-on and cache-off run as two separate bridge processes, each against its own fresh MongoDB/Kafka/BaSyx infra. Postgres (BaSyx Go): cache-on/cache-off run as four sequential ABBA-ordered bridge restarts against one stack (replication-slot exclusivity), pooled per cache state before reporting, to cancel first-order drift within each repeat. No barrier_timeout or delete_barrier_timeout warnings were logged in any of the 10 invocations (5 Mongo, 5 Postgres).
+Per repeat and arm: 200 ops with a 20-op warmup on MongoDB, 100 ops (pooled) with a 40-op warmup on PostgreSQL; warmup is discarded. 5 independent repeats per backend via separate go test invocations (-count=1 to defeat test-result caching). Mongo (BaSyx Java, eclipsebasyx/aas-environment:2.0.0-milestone-11): cache-on and cache-off run as two separate bridge processes, each against its own fresh MongoDB/Kafka/BaSyx infra. Postgres (BaSyx Go): cache-on/cache-off run as four sequential ABBA-ordered bridge restarts against one stack (replication-slot exclusivity), pooled per cache state before reporting, to cancel first-order drift within each repeat. No barrier_timeout or delete_barrier_timeout warnings were logged in any of the 10 invocations (5 Mongo, 5 Postgres).

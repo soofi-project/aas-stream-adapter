@@ -6,8 +6,8 @@
 
 | Constant | Value |
 |---|---|
-| Ops per arm | 200 |
-| Warmup ops (discarded) | 20 |
+| Ops per arm | mongo 200, postgres 200 |
+| Warmup ops (discarded) | mongo 20, postgres 20 |
 | Repeats | 3 |
 | Dataset | single seeded submodel, Prop1 (xs:string), BEE_EXACT (relExact) + BEE_ANCESTOR (whole-submodel, relChangeBelow) |
 | Adapter/bridge commit | deadbeef |
