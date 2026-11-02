@@ -2,8 +2,12 @@ package mirror
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"log/slog"
 	"time"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/measure"
 )
 
@@ -111,7 +115,7 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 				}
 				cancel()
 				if err != nil {
-					return shutdownOrErr(ctx, err)
+					return shutdownOrErr(ctx, describeOversize(err, out.Event, out.Topic, out.CommitID))
 				}
 				if spans != nil {
 					spans.RecordSpan(measure.Span{
@@ -163,4 +167,31 @@ func shutdownOrErr(ctx context.Context, err error) error {
 		return nil
 	}
 	return err
+}
+
+// describeOversize turns an ErrEventTooLarge into an error that names the
+// entity, change type, commit and the setting to raise, and logs it once at
+// ERROR. The pipeline still halts without storing the checkpoint, so after the
+// limit is raised and the process restarted the same change goes through.
+// Any other error is returned unchanged.
+func describeOversize(err error, ev event.Event, topic, commitID string) error {
+	if !errors.Is(err, ErrEventTooLarge) {
+		return err
+	}
+	entity := "unknown"
+	if payload, perr := event.ToIDTAPayload(ev, event.LoadChangeTypeSemantics()); perr == nil {
+		if id := event.ObservableReferenceID(payload.ObservableReference); id != "" {
+			entity = id
+		}
+	}
+	hint := ""
+	var tl *EventTooLargeError
+	if errors.As(err, &tl) {
+		hint = tl.Hint
+	}
+	slog.Error("event exceeds the broker message size limit; halting without advancing the checkpoint",
+		"entity", entity, "changeType", ev.ChangeType(), "commitId", commitID,
+		"topic", topic, "raise", hint, "error", err)
+	return fmt.Errorf("entity %q, change %s, commit %q: %w; raise the limit (%s) on broker and producer and restart, the change is retried from the stored checkpoint",
+		entity, ev.ChangeType(), commitID, err, hint)
 }

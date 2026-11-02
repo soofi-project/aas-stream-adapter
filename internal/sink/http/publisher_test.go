@@ -17,6 +17,7 @@ import (
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 )
 
 func testSem() event.ChangeTypeSemantics {
@@ -552,5 +553,25 @@ func TestLoadMaxAttempts(t *testing.T) {
 				t.Errorf("LoadMaxAttempts() = %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestPublishMaps413ToEventTooLarge(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+	}))
+	defer srv.Close()
+
+	p := testPublisher(t, srv.URL, EncodingJSON, 4)
+	defer p.Close()
+
+	err := p.Publish(context.Background(), sampleEvent(), "")
+	if !errors.Is(err, mirror.ErrEventTooLarge) {
+		t.Fatalf("Publish error = %v, want ErrEventTooLarge", err)
+	}
+	if n := atomic.LoadInt32(&calls); n != 1 {
+		t.Errorf("server saw %d requests, want 1 (413 must not be retried)", n)
 	}
 }

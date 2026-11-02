@@ -14,6 +14,7 @@ import (
 	kafkago "github.com/segmentio/kafka-go"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 )
 
 // fakeWriter records the messages written and can be primed to fail, so the
@@ -445,5 +446,54 @@ func TestPublishToOverridesTopic(t *testing.T) {
 	}
 	if got := string(w.msgs[0].Key); got != "urn:aas:1" {
 		t.Errorf("message key = %q, want entity id %q", got, "urn:aas:1")
+	}
+}
+
+// kafka-go's client-side MessageTooLargeError and the broker's MESSAGE_TOO_LARGE
+// (also inside WriteErrors) both become the typed error naming the setting.
+func TestPublishMapsMessageTooLarge(t *testing.T) {
+	cases := map[string]error{
+		"client":       kafkago.MessageTooLargeError{},
+		"broker":       kafkago.MessageSizeTooLarge,
+		"write errors": kafkago.WriteErrors{kafkago.MessageSizeTooLarge},
+	}
+	for name, werr := range cases {
+		t.Run(name, func(t *testing.T) {
+			p := testPublisher(&fakeWriter{err: werr})
+			p.maxBytes = 1 << 20
+
+			err := p.Publish(context.Background(), sampleEvent(), "")
+			var tl *mirror.EventTooLargeError
+			if !errors.Is(err, mirror.ErrEventTooLarge) || !errors.As(err, &tl) {
+				t.Fatalf("Publish error = %v, want mirror.EventTooLargeError", err)
+			}
+			if tl.Limit != 1<<20 || !strings.Contains(tl.Hint, "SINK_KAFKA_MAX_MESSAGE_BYTES") {
+				t.Errorf("error fields = %+v", tl)
+			}
+		})
+	}
+}
+
+func TestPublishLeavesOtherWriteErrorsUntyped(t *testing.T) {
+	p := testPublisher(&fakeWriter{err: errors.New("broker down")})
+	if err := p.Publish(context.Background(), sampleEvent(), ""); errors.Is(err, mirror.ErrEventTooLarge) {
+		t.Fatalf("unrelated error was typed as too large: %v", err)
+	}
+}
+
+func TestLoadMaxMessageBytes(t *testing.T) {
+	t.Setenv("SINK_KAFKA_MAX_MESSAGE_BYTES", "")
+	if n, err := LoadMaxMessageBytes(); err != nil || n != DefaultMaxMessageBytes {
+		t.Errorf("unset: got %d, %v; want default", n, err)
+	}
+	t.Setenv("SINK_KAFKA_MAX_MESSAGE_BYTES", "2097152")
+	if n, err := LoadMaxMessageBytes(); err != nil || n != 2097152 {
+		t.Errorf("set: got %d, %v; want 2097152", n, err)
+	}
+	for _, bad := range []string{"0", "-5", "10MB"} {
+		t.Setenv("SINK_KAFKA_MAX_MESSAGE_BYTES", bad)
+		if _, err := LoadMaxMessageBytes(); err == nil {
+			t.Errorf("%q accepted, want an error", bad)
+		}
 	}
 }

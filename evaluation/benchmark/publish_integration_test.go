@@ -87,6 +87,7 @@ func newWriter(brokers, topic string) *kafka.Writer {
 		Balancer:               &kafka.Hash{},
 		RequiredAcks:           kafka.RequireAll,
 		BatchSize:              1,
+		BatchBytes:             10 << 20, // the adapter's SINK_KAFKA_MAX_MESSAGE_BYTES default
 		AllowAutoTopicCreation: true,
 		Async:                  false,
 	}

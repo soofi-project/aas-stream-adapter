@@ -10,6 +10,7 @@ import (
 
 	natsclient "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/testcontainers/testcontainers-go"
 	tcnats "github.com/testcontainers/testcontainers-go/modules/nats"
 )
 
@@ -18,11 +19,27 @@ import (
 // terminated via t.Cleanup.
 func StartNATS(ctx context.Context, t *testing.T) string {
 	t.Helper()
+	return startNATS(ctx, t, "")
+}
+
+// StartNATSWithConfig is StartNATS with extra server configuration (nats.conf
+// syntax, e.g. "max_payload: 8MB"), which nats-server accepts only as a file.
+func StartNATSWithConfig(ctx context.Context, t *testing.T, conf string) string {
+	t.Helper()
+	return startNATS(ctx, t, conf)
+}
+
+func startNATS(ctx context.Context, t *testing.T, conf string) string {
+	t.Helper()
 
 	// The tcnats module already starts the server with "-DV -js" (JetStream
 	// enabled); do NOT add WithArgument("js", "") on top — it appends a bare
 	// empty argument that nats-server rejects with "unrecognized command".
-	container, err := tcnats.Run(ctx, "nats:2.10")
+	var opts []testcontainers.ContainerCustomizer
+	if conf != "" {
+		opts = append(opts, tcnats.WithConfigFile(strings.NewReader(conf)))
+	}
+	container, err := tcnats.Run(ctx, "nats:2.10", opts...)
 	if err != nil {
 		t.Fatalf("itest: start nats: %v", err)
 	}
