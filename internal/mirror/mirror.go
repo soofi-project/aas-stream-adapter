@@ -15,6 +15,7 @@ package mirror
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
@@ -25,6 +26,41 @@ import (
 // stream dropped. The caller should exit non-zero so the orchestrator
 // restarts the process from the last stored checkpoint.
 var ErrSourceTerminated = errors.New("source stream terminated unexpectedly")
+
+// ErrEventTooLarge is the sentinel a sink wraps (via *EventTooLargeError) when
+// the broker or the client library refuses a message for its size. A change
+// event carries the whole entity, so a large submodel can exceed a broker's
+// message limit. The pipeline deliberately halts on it instead of skipping the
+// change: dropping a Created/Updated would leave every later element event or
+// delete for that entity applied to a mirror that never saw its base state.
+var ErrEventTooLarge = errors.New("event larger than the message size limit")
+
+// EventTooLargeError describes one refused message. Size and Limit are in
+// bytes and 0 when the sink could not learn them (a broker-side rejection
+// reports no numbers). Hint names the setting that raises the limit.
+type EventTooLargeError struct {
+	Sink  string
+	Size  int
+	Limit int
+	Hint  string
+}
+
+func (e *EventTooLargeError) Error() string {
+	msg := e.Sink + ": event larger than the message size limit"
+	if e.Size > 0 {
+		msg += fmt.Sprintf(" (%d bytes", e.Size)
+		if e.Limit > 0 {
+			msg += fmt.Sprintf(", limit %d bytes", e.Limit)
+		}
+		msg += ")"
+	} else if e.Limit > 0 {
+		msg += fmt.Sprintf(" (limit %d bytes)", e.Limit)
+	}
+	return msg
+}
+
+// Is makes errors.Is(err, ErrEventTooLarge) match.
+func (e *EventTooLargeError) Is(target error) bool { return target == ErrEventTooLarge }
 
 // defaultPublishTimeout limits how long each Publish (and PublishTo) call
 // is allowed to block before failing. If the broker does not acknowledge within

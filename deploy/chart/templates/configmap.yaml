@@ -30,6 +30,9 @@ data:
   {{- if .Values.config.sink.httpMaxAttempts }}
   SINK_HTTP_MAX_ATTEMPTS: {{ .Values.config.sink.httpMaxAttempts | quote }}
   {{- end }}
+  {{- if .Values.config.sink.kafkaMaxMessageBytes }}
+  SINK_KAFKA_MAX_MESSAGE_BYTES: {{ .Values.config.sink.kafkaMaxMessageBytes | quote }}
+  {{- end }}
   {{- if .Values.config.checkpoint.type }}
   CHECKPOINT_TYPE: {{ .Values.config.checkpoint.type | quote }}
   {{- end }}

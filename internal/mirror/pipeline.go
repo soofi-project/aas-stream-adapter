@@ -2,8 +2,11 @@ package mirror
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/measure"
 )
 
@@ -111,7 +114,7 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 				}
 				cancel()
 				if err != nil {
-					return shutdownOrErr(ctx, err)
+					return shutdownOrErr(ctx, describeOversize(err, out.Event, destination(pub, out.Topic), out.CommitID))
 				}
 				if spans != nil {
 					spans.RecordSpan(measure.Span{
@@ -163,4 +166,37 @@ func shutdownOrErr(ctx context.Context, err error) error {
 		return nil
 	}
 	return err
+}
+
+// destination names where an event was headed: the routed topic, else the
+// publisher's own default (its Name).
+func destination(pub Publisher, topic string) string {
+	if topic != "" {
+		return topic
+	}
+	return pub.Name()
+}
+
+// describeOversize turns an ErrEventTooLarge into an error that names the
+// entity, change type, commit, destination and the setting to raise. The
+// caller's top-level handler logs it once at ERROR. The pipeline still halts
+// without storing the checkpoint, so after the limit is raised and the process
+// restarted the same change goes through. Any other error is returned unchanged.
+func describeOversize(err error, ev event.Event, topic, commitID string) error {
+	if !errors.Is(err, ErrEventTooLarge) {
+		return err
+	}
+	entity := "unknown"
+	if payload, perr := event.ToIDTAPayload(ev, event.LoadChangeTypeSemantics()); perr == nil {
+		if id := event.ObservableReferenceID(payload.ObservableReference); id != "" {
+			entity = id
+		}
+	}
+	hint := ""
+	var tl *EventTooLargeError
+	if errors.As(err, &tl) {
+		hint = tl.Hint
+	}
+	return fmt.Errorf("event for entity %q (change %s, commit %q) to %s exceeds the broker message size limit, halting without advancing the checkpoint: %w; raise the limit (%s) on broker and producer and restart, the change is retried from the stored checkpoint",
+		entity, ev.ChangeType(), commitID, topic, err, hint)
 }

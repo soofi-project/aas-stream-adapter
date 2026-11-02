@@ -224,6 +224,11 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, commitID string
 		case status == http.StatusTooManyRequests || status >= 500:
 			lastErr = fmt.Errorf("retryable status %d", status)
 			continue
+		case status == http.StatusRequestEntityTooLarge:
+			return fmt.Errorf("http: publish to %q: status 413: %w", p.url, &mirror.EventTooLargeError{
+				Sink: SinkName, Size: len(body),
+				Hint: "the subscriber endpoint's request body limit",
+			})
 		default:
 			return fmt.Errorf("http: publish to %q: non-retryable status %d", p.url, status)
 		}

@@ -80,6 +80,7 @@ the process refuses to start on an invalid configuration.
 | `EVENT_PERSPECTIVE_CACHE` | no | `on`         | `cmd/bridge` only: whether the observable perspective's full observed-subtree cache is materialized — `on` or `off`. Ignored under `EVENT_PERSPECTIVE=change`. See [Event Perspectives](#event-perspectives-cmdbridge). |
 | `EVENT_METRICS`     | no       | `off`         | Per-event timing spans: `off` or `log`. `log` emits one structured line per pipeline phase at level `info`; `off` costs nothing on the hot path. |
 | `LOG_LEVEL`         | no       | `info`        | Log verbosity: `debug`, `info`, `warn` or `error`. `EVENT_METRICS=log` needs this at `info` or lower, or the spans are recorded and then dropped by the handler. |
+| `SINK_KAFKA_MAX_MESSAGE_BYTES` | no | `10485760` | Kafka sink only: largest message the producer sends, in bytes. Must not exceed the broker's `message.max.bytes`. See [Message size](#message-size). |
 
 Enum values (`*_TYPE`, `SOURCE_ENTITY`, `PAYLOAD_ENCODING`, `EVENT_PERSPECTIVE`,
 `EVENT_PERSPECTIVE_CACHE`, `EVENT_METRICS`, `LOG_LEVEL`) are matched
@@ -191,6 +192,39 @@ its checkpoint key too** (the hash now folds in `TARGET_URL`, which it didn't
 before), so the first restart after upgrading finds no prior checkpoint and
 replays `SOURCE_TOPIC` from the beginning — safe (idempotent apply, echo
 suppression) but not free.
+
+## Message size
+
+One event is one broker message, and a create/update event of a submodel carries the
+whole submodel, so the broker's message limit is the limit for the largest submodel
+(about 3.3 MB per 40,000 simple properties; roughly 12,000 properties already exceed
+1 MB). Both sides of the connection have a limit and both must allow the event:
+
+| Broker | Broker default | Producer side | Example stack (`deploy/compose`) |
+|---|---|---|---|
+| NATS | `max_payload` 1 MB (config file only, no CLI flag) | follows the server's `max_payload`, read on connect | `nats.conf`: `max_payload: 8MB` (the recommended ceiling) |
+| Kafka | `message.max.bytes` about 1 MB | `SINK_KAFKA_MAX_MESSAGE_BYTES`, default 10 MiB (kafka-go itself would stop at 1 MiB) | broker 10 MiB (`KAFKA_MESSAGE_MAX_BYTES`) |
+| MQTT | broker specific | none | Mosquitto `message_size_limit` (default 0 = protocol maximum); not checked by the adapter |
+
+The effective limit is logged at startup (`server message size limit` for NATS, `producer message size limit` for Kafka). The mirror
+deliberately **halts** on an event above the limit instead of skipping it: dropping a
+create/update would leave every later element event or delete for that entity applied
+to a mirror that never saw its base state. The log shows one `ERROR` line naming the
+entity, change type, commit id, size, limit and the setting to raise, the process
+exits and the checkpoint stays behind the change. Only the affected adapter process
+stops (one per source entity).
+
+To resume: raise the limit on the broker **and** on the producer (NATS `max_payload`;
+Kafka `message.max.bytes` plus `SINK_KAFKA_MAX_MESSAGE_BYTES`; for a topic that already
+exists also its `max.message.bytes`), then restart the adapter. It resumes from the
+stored checkpoint and the stuck change goes through. For the HTTP sink an HTTP 413 from
+the subscriber is reported with the same error type; that sink only logs and drops
+(it has no checkpoint). Consumer-side limits (e.g. Kafka consumer fetch sizes) are
+separate and not covered here.
+
+The bundled in-cluster NATS subchart (`nats.enabled=true`) runs with the server default
+`max_payload` of 1 MB; raise it through the subchart's `config` values if submodels can
+exceed that.
 
 ## Deployment
 

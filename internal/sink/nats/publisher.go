@@ -77,9 +77,11 @@ type Publisher struct {
 	js      jetstream.JetStream
 	subject string
 	stream  string
-	enc     encoder
-	sem     event.ChangeTypeSemantics
-	log     *slog.Logger
+	// maxPayload is the server's max_payload; 0 when unknown (tests).
+	maxPayload int
+	enc        encoder
+	sem        event.ChangeTypeSemantics
+	log        *slog.Logger
 }
 
 // New validates cfg, connects to the NATS server, and returns a Publisher.
@@ -121,15 +123,19 @@ func New(cfg Config) (*Publisher, error) {
 		return nil, fmt.Errorf("nats: create jetstream context: %w", err)
 	}
 
+	maxPayload := int(nc.MaxPayload())
+	logger.Info("nats: server message size limit", "maxPayloadBytes", maxPayload, "setting", "max_payload (server config)")
+
 	return &Publisher{
-		nc:      nc,
-		pub:     js,
-		js:      js,
-		subject: cfg.Subject,
-		stream:  stream,
-		enc:     enc,
-		sem:     sem,
-		log:     logger,
+		maxPayload: maxPayload,
+		nc:         nc,
+		pub:        js,
+		js:         js,
+		subject:    cfg.Subject,
+		stream:     stream,
+		enc:        enc,
+		sem:        sem,
+		log:        logger,
 	}, nil
 }
 
@@ -163,10 +169,26 @@ func (p *Publisher) publish(ctx context.Context, subject string, ev event.Event,
 	if err != nil {
 		return fmt.Errorf("nats: encode payload: %w", err)
 	}
+	if p.maxPayload > 0 && len(data) > p.maxPayload {
+		return fmt.Errorf("nats: publish to subject %q: %w", subject, p.oversize(len(data)))
+	}
 	if _, err := p.pub.Publish(ctx, subject, data); err != nil {
+		if errors.Is(err, nats.ErrMaxPayload) {
+			err = p.oversize(len(data))
+		}
 		return fmt.Errorf("nats: publish to subject %q: %w", subject, err)
 	}
 	return nil
+}
+
+// oversize builds the typed error for a payload above the server's max_payload.
+func (p *Publisher) oversize(size int) error {
+	return &mirror.EventTooLargeError{
+		Sink:  "nats",
+		Size:  size,
+		Limit: p.maxPayload,
+		Hint:  "max_payload in the NATS server config",
+	}
 }
 
 // EnsureStream creates or updates the JetStream stream so that it persists

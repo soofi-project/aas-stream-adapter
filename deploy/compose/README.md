@@ -210,6 +210,7 @@ Adapter environment variables (set in the overlay files):
 | `SINK_MQTT_QOS`    | MQTT QoS level (0, 1, 2 — default: 1, MQTT only)|
 | `SINK_HTTP_TIMEOUT` | Per-request timeout, Go duration (default `10s`, http only) |
 | `SINK_HTTP_MAX_ATTEMPTS` | Total POST attempts incl. retries on 429/5xx (default `4`, http only) |
+| `SINK_KAFKA_MAX_MESSAGE_BYTES` | Largest message the Kafka producer sends, in bytes (default `10485760`, kafka only). See [Message size](../../README.md#message-size) |
 | `CHECKPOINT_TYPE`  | Checkpoint backend (defaults to `SINK_TYPE`; **not set for `http`** — eventing has no checkpoint) |
 | `CHECKPOINT_TOPIC` | Checkpoint topic/bucket prefix (broker default when empty) |
 | `LOG_LEVEL`        | Log verbosity: `debug`, `info`, `warn`, `error`  |

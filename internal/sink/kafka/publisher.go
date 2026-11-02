@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 
@@ -36,6 +37,31 @@ const SinkName = "kafka"
 // defaultMaxAttempts is kafka-go's own default; restated so an unset
 // Config.MaxAttempts still retries transient failures.
 const defaultMaxAttempts = 10
+
+// DefaultMaxMessageBytes is the producer-side message size limit applied when
+// SINK_KAFKA_MAX_MESSAGE_BYTES is unset: 10 MiB, matching the example broker's
+// message.max.bytes. kafka-go's own default is 1 MiB, which would reject a
+// larger event client-side although the broker accepts it.
+const DefaultMaxMessageBytes int64 = 10 << 20
+
+// maxMessageBytesEnv names the setting that raises the producer-side limit.
+const maxMessageBytesEnv = "SINK_KAFKA_MAX_MESSAGE_BYTES"
+
+// LoadMaxMessageBytes reads SINK_KAFKA_MAX_MESSAGE_BYTES (a positive integer
+// number of bytes) and returns the producer-side message size limit, or
+// DefaultMaxMessageBytes when unset. The broker's message.max.bytes (and the
+// topic's max.message.bytes) must be at least as large.
+func LoadMaxMessageBytes() (int64, error) {
+	s := strings.TrimSpace(os.Getenv(maxMessageBytesEnv))
+	if s == "" {
+		return DefaultMaxMessageBytes, nil
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("kafka: invalid %s %q (want a positive number of bytes)", maxMessageBytesEnv, s)
+	}
+	return n, nil
+}
 
 // Encoding selects the wire encoding of the published IDTA payload. See
 // package wire for the encoders themselves, shared across every sink.
@@ -72,6 +98,9 @@ type Config struct {
 	MaxAttempts int
 	// Encoding selects the payload wire encoding. Defaults to EncodingJSON.
 	Encoding Encoding
+	// MaxMessageBytes is the largest message the producer sends (kafka-go
+	// BatchBytes). Defaults to DefaultMaxMessageBytes when <= 0.
+	MaxMessageBytes int64
 	// Semantics supplies the change-type IRIs. When zero, the values are
 	// loaded from the environment via event.LoadChangeTypeSemantics.
 	Semantics event.ChangeTypeSemantics
@@ -88,6 +117,8 @@ type Publisher struct {
 	enc   encoder
 	sem   event.ChangeTypeSemantics
 	log   *slog.Logger
+	// maxBytes is the producer-side limit, kept for error reporting.
+	maxBytes int64
 }
 
 // New validates cfg and returns a Publisher backed by a kafka-go Writer.
@@ -122,6 +153,13 @@ func New(cfg Config) (*Publisher, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	maxBytes := cfg.MaxMessageBytes
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxMessageBytes
+	}
+	// Visible before the first oversize event: compare with the broker's
+	// message.max.bytes.
+	logger.Info("kafka: producer message size limit", "maxMessageBytes", maxBytes, "setting", maxMessageBytesEnv)
 
 	w := &kafkago.Writer{
 		Addr: kafkago.TCP(splitBrokers(cfg.URL)...),
@@ -139,6 +177,9 @@ func New(cfg Config) (*Publisher, error) {
 		// every single message would wait out the full batch timeout, costing
 		// ~1s of latency per event. BatchSize=1 sends immediately.
 		BatchSize: 1,
+		// kafka-go rejects a single message above BatchBytes (default 1 MiB)
+		// client-side, whatever the broker would accept.
+		BatchBytes: maxBytes,
 		// kafka-go defaults this to false, which leaves the event topic
 		// permanently unwritable if it wasn't pre-created (the checkpoint
 		// topic, by contrast, is created explicitly via CreateTopics).
@@ -156,6 +197,8 @@ func New(cfg Config) (*Publisher, error) {
 		enc:   enc,
 		sem:   sem,
 		log:   logger,
+
+		maxBytes: maxBytes,
 	}, nil
 }
 
@@ -196,9 +239,41 @@ func (p *Publisher) publish(ctx context.Context, topic string, ev event.Event, c
 		Value: value,
 	}
 	if err := p.w.WriteMessages(ctx, msg); err != nil {
+		if tooLarge(err) {
+			tl := &mirror.EventTooLargeError{
+				Sink: SinkName,
+				Size: len(msg.Key) + len(msg.Value),
+				Hint: maxMessageBytesEnv + " on the adapter and message.max.bytes on the broker " +
+					"(and max.message.bytes on the topic)",
+			}
+			// Only the client-side check knows the limit it applied; a broker
+			// rejection reports none, and the producer limit would mislead.
+			var clientSide kafkago.MessageTooLargeError
+			if errors.As(err, &clientSide) {
+				tl.Limit = int(p.maxBytes)
+			}
+			err = tl
+		}
 		return fmt.Errorf("kafka: publish to topic %q: %w", topic, err)
 	}
 	return nil
+}
+
+// tooLarge reports whether err is the client-side MessageTooLargeError or the
+// broker's MESSAGE_TOO_LARGE, also inside the WriteErrors a failed batch yields.
+func tooLarge(err error) bool {
+	if errors.Is(err, kafkago.MessageSizeTooLarge) {
+		return true
+	}
+	var we kafkago.WriteErrors
+	if errors.As(err, &we) {
+		for _, e := range we {
+			if e != nil && errors.Is(e, kafkago.MessageSizeTooLarge) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // EnsureTopic provisions the event topic with a single partition and default

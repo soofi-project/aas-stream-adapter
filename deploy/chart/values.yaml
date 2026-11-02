@@ -34,6 +34,7 @@ config:
     mqttQos: "" # SINK_MQTT_QOS (optional, mqtt sink only)
     httpTimeout: "" # SINK_HTTP_TIMEOUT (optional, http sink only)
     httpMaxAttempts: "" # SINK_HTTP_MAX_ATTEMPTS (optional, http sink only)
+    kafkaMaxMessageBytes: "" # SINK_KAFKA_MAX_MESSAGE_BYTES (optional, kafka sink only; default 10485760)
 
   # checkpoint: checkpoint store backend (CHECKPOINT_*), defaults to the sink's broker
   checkpoint:
