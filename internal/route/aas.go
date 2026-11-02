@@ -52,9 +52,11 @@ func (r *BasicEventElementRouter) emitAasChange(ctx context.Context, aasEv *even
 		})
 }
 
-// aasChangeKindOf collapses the AAS event types into the three change kinds,
-// mirroring aasChangeSemantic in event/payload.go for create/update/delete
-// grouping consistency.
+// aasChangeKindOf collapses the AAS event types into the three change kinds
+// that order routed events (deleted -> created -> updated). It keeps the
+// native granularity of the source: SmRefDeleted still sorts as a delete so a
+// reference removal precedes the additions of the same write, even though
+// aasChangeSemantic puts it on the wire as Updated.
 func aasChangeKindOf(t event.AasEventType) changeKind {
 	switch t {
 	case event.AasCreated, event.SmRefAdded:

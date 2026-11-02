@@ -73,6 +73,50 @@ func TestToIDTAPayload_AasDeleted(t *testing.T) {
 	}
 }
 
+// The differential AAS events must reach a consumer as a Created or Updated
+// that carries the full shell: without payload a consumer cannot map them, and
+// a reference removal must never look like a shell delete.
+func TestToIDTAPayload_AasDifferentialEventsCarryTheShell(t *testing.T) {
+	ts := time.Date(2026, 6, 23, 10, 0, 0, 0, time.UTC)
+	shell := aastypes.NewAssetAdministrationShell("urn:aas:1", aastypes.NewAssetInformation(aastypes.AssetKindInstance))
+
+	cases := []struct {
+		name     string
+		typ      AasEventType
+		wantSemC string
+	}{
+		{"submodel reference added", SmRefAdded, "C"},
+		{"submodel reference deleted", SmRefDeleted, "U"},
+		{"asset information set", AssetInformationSet, "U"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := ToIDTAPayload(&AasEvent{Type: tc.typ, AAS: shell, Timestamp: ts}, testSemantics)
+			if err != nil {
+				t.Fatalf("ToIDTAPayload returned error: %v", err)
+			}
+			if p.SourceSemanticID != tc.wantSemC {
+				t.Errorf("SourceSemanticID = %q, want %q", p.SourceSemanticID, tc.wantSemC)
+			}
+			if got := ObservableReferenceID(p.ObservableReference); got != "urn:aas:1" {
+				t.Errorf("ObservableReference = %s, want urn:aas:1", got)
+			}
+			m, ok := p.Payload.(map[string]interface{})
+			if !ok {
+				t.Fatalf("Payload is %T, want the shell as map[string]interface{}", p.Payload)
+			}
+			if m["id"] != "urn:aas:1" {
+				t.Errorf("Payload id = %v, want %q", m["id"], "urn:aas:1")
+			}
+			// The full shell, not an id-only stub: assetInformation is part
+			// of every serialisable shell.
+			if _, ok := m["assetInformation"]; !ok {
+				t.Errorf("Payload %v lacks assetInformation, want the full shell", m)
+			}
+		})
+	}
+}
+
 func TestToIDTAPayload_SubmodelCreated(t *testing.T) {
 	ts := time.Date(2026, 6, 23, 10, 0, 0, 0, time.UTC)
 	ev := &SubmodelEvent{

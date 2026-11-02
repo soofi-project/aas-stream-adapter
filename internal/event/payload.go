@@ -37,14 +37,18 @@ func aasPayload(e *AasEvent, sem ChangeTypeSemantics) (IDTAEventPayload, error) 
 		return IDTAEventPayload{}, err
 	}
 
-	// Only create/update carry a full shell to serialize. Deletes synthesise an
-	// id-only shell (no fullDocument from the source); the changed object is
-	// already identified by ObservableReference, so the payload stays empty.
+	// Everything but a shell delete carries the full current shell: the
+	// differential events (submodel reference added or removed, asset
+	// information set) are only meaningful to a consumer together with the
+	// shell they changed, and a Created/Updated without payload cannot be
+	// mapped at all. AasDeleted synthesises an id-only shell (no fullDocument
+	// from the source); the changed object is already identified by
+	// ObservableReference, so its payload stays empty.
 	//
 	// payload is declared as `any` (not map[string]interface{}) so the zero
 	// value is a true nil interface; a nil map wrapped in `any` is not == nil.
 	var payload any
-	if e.Type == AasCreated || e.Type == AasUpdated {
+	if e.Type != AasDeleted {
 		payload, err = jsonizable(e.AAS)
 		if err != nil {
 			return IDTAEventPayload{}, err
@@ -64,13 +68,18 @@ func aasObservableRef(e *AasEvent) map[string]any {
 	return ModelReference("AssetAdministrationShell", e.AAS.ID())
 }
 
+// aasChangeSemantic maps an AAS event type to its wire change type. Only
+// AasDeleted maps to Deleted: a removed submodel reference leaves the shell
+// alive, and Deleted events are payload-less by wire convention, so a
+// reference removal sent as Deleted would be indistinguishable from a shell
+// delete. It goes out as Updated with the shell as it is after the removal.
 func aasChangeSemantic(t AasEventType, sem ChangeTypeSemantics) (string, error) {
 	switch t {
 	case AasCreated, SmRefAdded:
 		return sem.Created, nil
-	case AasUpdated, AssetInformationSet:
+	case AasUpdated, AssetInformationSet, SmRefDeleted:
 		return sem.Updated, nil
-	case AasDeleted, SmRefDeleted:
+	case AasDeleted:
 		return sem.Deleted, nil
 	default:
 		return "", fmt.Errorf("event: unknown AasEventType %d", t)
