@@ -11,9 +11,11 @@ import (
 	"time"
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 )
 
 // fakeJSPublisher records published calls and can be primed to fail, so the
@@ -384,5 +386,36 @@ func TestRoutedStreamName(t *testing.T) {
 	}
 	if a, b := routedStreamName("x.y"), routedStreamName("x.y"); a != b {
 		t.Errorf("routedStreamName is not deterministic: %q != %q", a, b)
+	}
+}
+
+// An event above the server's max_payload is refused client-side with the
+// typed error, before anything is sent.
+func TestPublishRejectsPayloadAboveServerMaxPayload(t *testing.T) {
+	fake := &fakeJSPublisher{}
+	p := testPublisher(fake)
+	p.maxPayload = 10
+
+	err := p.Publish(context.Background(), sampleEvent(), "")
+	var tl *mirror.EventTooLargeError
+	if !errors.Is(err, mirror.ErrEventTooLarge) || !errors.As(err, &tl) {
+		t.Fatalf("Publish error = %v, want mirror.EventTooLargeError", err)
+	}
+	if tl.Limit != 10 || tl.Size <= 10 || !strings.Contains(tl.Hint, "max_payload") {
+		t.Errorf("error fields = %+v", tl)
+	}
+	if len(fake.calls) != 0 {
+		t.Errorf("published %d messages, want none", len(fake.calls))
+	}
+}
+
+// The library's own ErrMaxPayload (e.g. limit unknown at construction) maps to
+// the same typed error.
+func TestPublishMapsNatsErrMaxPayload(t *testing.T) {
+	p := testPublisher(&fakeJSPublisher{err: nats.ErrMaxPayload})
+
+	err := p.Publish(context.Background(), sampleEvent(), "")
+	if !errors.Is(err, mirror.ErrEventTooLarge) {
+		t.Fatalf("Publish error = %v, want ErrEventTooLarge", err)
 	}
 }

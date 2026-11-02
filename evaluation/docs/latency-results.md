@@ -28,12 +28,12 @@ The decomposition below is the adapter's own *pipeline* time — what a change c
 
 | Constant | Value |
 |---|---|
-| Dataset | _not recorded_ |
-| Submodel size | _not recorded_ |
+| Dataset | synthetic, 40000 shells / 240000 submodels (seed-snapshot 'synthetic'), probe element OrderingProbe (xs:long) on urn:synthetic:writepath:submodel:000009:00 |
+| Submodel size | ~8.8 kB p50 (generator default; the per-run sizes of a sweep are recorded in each result file and rendered by the size-axis table) |
 | Container limits | BaSyx 4 CPU / 4 GiB, database 4 CPU / 8 GiB, Kafka 2 CPU / 2 GiB, adapter 2 CPU / 1 GiB |
 | BaSyx Java | 2.0.0-milestone-10 |
 | BaSyx Go | 1.0.0-rc.6 |
-| Adapter commit | _not recorded_ |
+| Adapter commit | d447314 |
 
 ## mongo-kafka-c2a (mongodb, kafka)
 
@@ -304,6 +304,57 @@ Adapter pipeline decomposition for N=10 (5 repeat(s)). Spans joined to commits b
 Pipeline p50 1.9 ms of end-to-end p50 89.6 ms — the decomposition accounts for about 2% of the measured latency; the remaining 87.7 ms is the wait before the adapter holds the log record (upstream of every span).
 
 Matched commits 2500; unmatched 0; orphan spans 0; duplicate commit keys 0.
+
+## mongo-kafka-c2b-bridge (mongodb, kafka)
+
+5 repeat(s); median with min–max range across them.
+
+| N | Arm | k | Samples | p50 | p95 | p99 | Negative | Unmatched | Reader lag p50 |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | adapter | 5 | 2500 | 1.6 ms (1.6–2.0) | 4.0 ms (2.7–5.1) | 6.9 ms (5.1–7.3) | 2 | 0 | 4.4 ms (4.2–4.6) |
+| 1 | basyx | 5 | 2500 | 1.0 ms (0.7–1.9) | 3.3 ms (1.6–4.5) | 6.2 ms (4.4–7.1) | 4 | 0 | 4.4 ms (4.2–4.6) |
+| 1 | bridge | 5 | 2500 | 2.0 ms (1.9–2.4) | 4.4 ms (3.0–5.7) | 7.6 ms (5.1–8.2) | 0 | 0 | 4.4 ms (4.2–4.6) |
+| 10 | adapter | 5 | 2500 | 46.5 ms (35.9–205.2) | 74.2 ms (57.5–371.2) | 77.1 ms (59.7–376.2) | 0 | 0 | 12.8 ms (12.4–13.9) |
+| 10 | basyx | 5 | 535 | -8.9 ms (-9.5–-7.9) | -3.9 ms (-5.1–44.3) | -2.1 ms (-4.1–47.6) | 509 | 1965 | 12.8 ms (12.4–13.9) |
+| 10 | bridge | 5 | 2500 | 59.8 ms (39.2–199.0) | 73.7 ms (49.6–389.5) | 78.7 ms (51.1–393.6) | 0 | 0 | 12.8 ms (12.4–13.9) |
+
+Adapter pipeline decomposition for N=1 (5 repeat(s)). Spans joined to commits by the backend's own commit id where it has one, by the commit instant otherwise.
+
+| Phase | Commits | p50 | Share of pipeline time |
+|---|---:|---:|---:|
+| receive | 2500 | 0.0 ms (0.0–0.0) | 2.0% (1.8–2.0%) |
+| reconstruct | 2500 | 1.0 ms (0.9–1.1) | 56.1% (52.3–56.7%) |
+| handoff | 2500 | 0.0 ms (0.0–0.0) | 0.1% (0.1–0.1%) |
+| publish | 2500 | 0.4 ms (0.4–0.6) | 24.3% (23.5–26.6%) |
+| store | 2500 | 0.3 ms (0.3–0.4) | 17.7% (17.7–19.0%) |
+| **pipeline** | 2500 | 1.9 ms (1.8–2.2) | 100% |
+
+`handoff` is the source waiting for the pipeline to take the item, not work being done — its share is queue depth. The five phases are sequential *for one commit*, which is why they divide that commit's pipeline time between them; across commits they overlap, because a commit's handoff is spent on its predecessor's publish and store. The division is not exhaustive: a little in-memory work sits between the span boundaries and is counted in none of them, so the phases sum to slightly less than the pipeline span they are shares of.
+
+Pipeline p50 1.9 ms of end-to-end p50 1.6 ms — the decomposition accounts for the whole measured latency; the two are within each other's resolution, so there is no upstream wait left to attribute. The figures come from two different clocks (spans inside the adapter container, latency in the harness process), which is why the pipeline sum can land marginally above the end-to-end figure.
+
+Matched commits 2500; unmatched 0; orphan spans 0; duplicate commit keys 0.
+
+Bridge pipeline decomposition for N=1: **not recorded** — the bridge's span stream was not readable (container log or EVENT_METRICS).
+
+Adapter pipeline decomposition for N=10 (5 repeat(s)). Spans joined to commits by the backend's own commit id where it has one, by the commit instant otherwise.
+
+| Phase | Commits | p50 | Share of pipeline time |
+|---|---:|---:|---:|
+| receive | 2500 | 0.0 ms (0.0–0.0) | 1.4% (1.2–1.4%) |
+| reconstruct | 2500 | 1.2 ms (1.1–1.3) | 55.6% (49.4–56.4%) |
+| handoff | 2500 | 0.0 ms (0.0–0.0) | 2.6% (2.3–6.6%) |
+| publish | 2500 | 0.5 ms (0.4–0.6) | 21.5% (21.4–22.4%) |
+| store | 2500 | 0.4 ms (0.4–0.5) | 19.3% (18.4–20.4%) |
+| **pipeline** | 2500 | 2.3 ms (2.2–2.9) | 100% |
+
+`handoff` is the source waiting for the pipeline to take the item, not work being done — its share is queue depth. The five phases are sequential *for one commit*, which is why they divide that commit's pipeline time between them; across commits they overlap, because a commit's handoff is spent on its predecessor's publish and store. The division is not exhaustive: a little in-memory work sits between the span boundaries and is counted in none of them, so the phases sum to slightly less than the pipeline span they are shares of.
+
+Pipeline p50 2.3 ms of end-to-end p50 46.5 ms — the decomposition accounts for about 5% of the measured latency; the remaining 44.2 ms is the wait before the adapter holds the log record (upstream of every span).
+
+Matched commits 2500; unmatched 0; orphan spans 0; duplicate commit keys 0.
+
+Bridge pipeline decomposition for N=10: **not recorded** — the bridge's span stream was not readable (container log or EVENT_METRICS).
 
 ## mongo-kafka-c2b-nested-200k (mongodb, kafka)
 
@@ -777,3 +828,10 @@ The two placements are the ticket's trap table. A **top-level** probe's root is 
 | postgresql | kafka | top-level | 50000 B | 254.2 ms (225.9–432.3) | 742.5 ms (708.3–784.0) | 0.97× | 1.01× |
 | postgresql | kafka | top-level | 200000 B | 245.9 ms (215.0–419.6) | 735.4 ms (714.5–746.9) | 0.94× | 1.00× |
 
+## Notes
+
+500 ops per cell, 100-op sanity gate, 15 s settle, concurrency 1 and 10, REPEATS=5 via evaluation/compose/run-ordering.sh, each arm run on its own with no other stack on the host. The probe is a single element of a single submodel, so every event passes through one serial pipeline — the N=10 figures are a single-shard drain, not a per-event cost.
+
+The PostgreSQL figures are set by a deliberately provoked condition and are not a general performance statement. The source keeps an on-disk identity index whose write is made durable once per source transaction, on the pipeline's own goroutine; the sweep drives commits past the rate that fsync sustains, so the latency reported here is queue depth against that ceiling. In this run the index lives on a named volume (adapter-identity-postgres:/data), and the numbers are unchanged from the prior run with the index on the container's writable layer (handoff 4.3 ms p50 then and now): on this host the named volume and the overlay filesystem sit on the same virtual disk, so the fsync cost is the disk, not the filesystem layer. A tmpfs control run (index on, fsync effectively free) drops the same arm to ~1.5 ms p50 pipeline — bbolt's own work is the residual, not the storage path. The per-commit pipeline sum, not the latency p50, is the figure that describes the adapter; the latency p50 describes this workload against this storage path.
+
+The mongo-kafka-c2b-bridge run adds cmd/bridge (the BasicEventElement-driven router) as a third, simultaneous arm alongside basyx and adapter, comparing all three against one shared load on the same 40k-shell/240k-submodel dataset. The harness registers a single BasicEventElement on the probe submodel's element and only that element is routed. All 5 repeats were clean on both the adapter and bridge arms: zero lost/stale/unexpected/skipped events, zero misaddressed, zero inversions. At N=1 the bridge's per-repeat p50 (1.9-2.4 ms, median 2.0 ms) runs consistently a few tenths of a millisecond above the adapter's (1.6-2.0 ms, median 1.6 ms) across all 5 repeats — a small, repeatable cost attributable to the routing-index lookup the adapter's own path does not do. At N=10 the two arms' per-repeat p50s interleave with no consistent direction (bridge higher in 3 of 5 repeats, lower in 2 of 5; medians 59.8 ms vs 46.5 ms, but both ranges span roughly 36-205 ms across repeats), so the N=10 difference is within run-to-run noise rather than a measured effect. The bridge's own span decomposition was unavailable (span stream not readable from EVENT_METRICS/container log) so only the adapter's pipeline decomposition is shown for this arm. Before the measured repeats began, the bridge performed one unmeasured, one-time full-repository BasicEventElement scan of the 40k-shell/240k-submodel dataset (0 pre-existing registrations found) that took 82.8 s (2026-09-06T08:59:58.03Z start to 09:01:20.85Z 'route: index built from scan') — this is a fixed startup cost of the router's live index, not part of any measured latency figure, and would recur on every bridge restart against a repository this size.

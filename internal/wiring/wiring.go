@@ -192,11 +192,16 @@ func newPostgresSource(ctx context.Context, cfg config.SourceConfig, logger *slo
 func NewPublisher(cfg config.SinkConfig, enc config.Encoding, logger *slog.Logger) (mirror.Publisher, error) {
 	switch cfg.Type {
 	case config.SinkKafka:
+		maxBytes, err := kafka.LoadMaxMessageBytes()
+		if err != nil {
+			return nil, err
+		}
 		return kafka.New(kafka.Config{
-			URL:      cfg.URL,
-			Topic:    cfg.Topic,
-			Encoding: kafka.Encoding(enc),
-			Logger:   logger,
+			URL:             cfg.URL,
+			Topic:           cfg.Topic,
+			Encoding:        kafka.Encoding(enc),
+			MaxMessageBytes: maxBytes,
+			Logger:          logger,
 		})
 	case config.SinkNATS:
 		return natssink.New(natssink.Config{
