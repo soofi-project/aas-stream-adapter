@@ -1,0 +1,1630 @@
+{
+  "config": "mongo_cache_off",
+  "timestamp": "2026-09-06T14:57:14.2069632+02:00",
+  "ops": 200,
+  "warmup_ops": 20,
+  "arms": [
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "arm": "exact",
+      "n": 200,
+      "p50_us": 10378.7,
+      "p95_us": 13615.8,
+      "p99_us": 16636.6,
+      "mean_us": 10667.678999999998
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "arm": "ancestor",
+      "n": 200,
+      "p50_us": 9499.4,
+      "p95_us": 12782.6,
+      "p99_us": 15629.2,
+      "mean_us": 9930.105
+    }
+  ],
+  "paired_delta": [
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 21,
+      "exact_us": 12184.3,
+      "ancestor_us": 11136.8,
+      "delta_us": -1047.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 22,
+      "exact_us": 10742.8,
+      "ancestor_us": 10216.1,
+      "delta_us": -526.6999999999989
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 23,
+      "exact_us": 11330,
+      "ancestor_us": 10808.2,
+      "delta_us": -521.7999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 24,
+      "exact_us": 11953.3,
+      "ancestor_us": 11424.5,
+      "delta_us": -528.7999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 25,
+      "exact_us": 13382,
+      "ancestor_us": 12354,
+      "delta_us": -1028
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 26,
+      "exact_us": 10721.1,
+      "ancestor_us": 10175.5,
+      "delta_us": -545.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 27,
+      "exact_us": 13615.8,
+      "ancestor_us": 12580.9,
+      "delta_us": -1034.8999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 28,
+      "exact_us": 10535.7,
+      "ancestor_us": 10025.7,
+      "delta_us": -510
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 29,
+      "exact_us": 14175.9,
+      "ancestor_us": 13633.1,
+      "delta_us": -542.7999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 30,
+      "exact_us": 10489.2,
+      "ancestor_us": 9451.2,
+      "delta_us": -1038
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 31,
+      "exact_us": 9792.3,
+      "ancestor_us": 8825.5,
+      "delta_us": -966.7999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 32,
+      "exact_us": 11724.1,
+      "ancestor_us": 11189.9,
+      "delta_us": -534.2000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 33,
+      "exact_us": 10937.1,
+      "ancestor_us": 9842.4,
+      "delta_us": -1094.7000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 34,
+      "exact_us": 13636.5,
+      "ancestor_us": 13111.7,
+      "delta_us": -524.7999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 35,
+      "exact_us": 10026.2,
+      "ancestor_us": 9499.4,
+      "delta_us": -526.8000000000011
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 36,
+      "exact_us": 11065.6,
+      "ancestor_us": 10501.9,
+      "delta_us": -563.7000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 37,
+      "exact_us": 12415.3,
+      "ancestor_us": 11903.1,
+      "delta_us": -512.1999999999989
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 38,
+      "exact_us": 14184.1,
+      "ancestor_us": 13661,
+      "delta_us": -523.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 39,
+      "exact_us": 12717.6,
+      "ancestor_us": 12212.5,
+      "delta_us": -505.10000000000036
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 40,
+      "exact_us": 10713.7,
+      "ancestor_us": 9657,
+      "delta_us": -1056.7000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 41,
+      "exact_us": 9509,
+      "ancestor_us": 8465.3,
+      "delta_us": -1043.7000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 42,
+      "exact_us": 11668.5,
+      "ancestor_us": 9142.7,
+      "delta_us": -2525.7999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 43,
+      "exact_us": 12076,
+      "ancestor_us": 11556.1,
+      "delta_us": -519.8999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 44,
+      "exact_us": 10458.2,
+      "ancestor_us": 9928.7,
+      "delta_us": -529.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 45,
+      "exact_us": 8435.8,
+      "ancestor_us": 7913,
+      "delta_us": -522.7999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 46,
+      "exact_us": 11141.2,
+      "ancestor_us": 10618.1,
+      "delta_us": -523.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 47,
+      "exact_us": 12360.5,
+      "ancestor_us": 11283.5,
+      "delta_us": -1077
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 48,
+      "exact_us": 11223.4,
+      "ancestor_us": 10710.9,
+      "delta_us": -512.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 49,
+      "exact_us": 10828.3,
+      "ancestor_us": 10302.3,
+      "delta_us": -526
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 50,
+      "exact_us": 11484.2,
+      "ancestor_us": 10954.3,
+      "delta_us": -529.9000000000015
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 51,
+      "exact_us": 8746.9,
+      "ancestor_us": 8213,
+      "delta_us": -533.8999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 52,
+      "exact_us": 11689.3,
+      "ancestor_us": 11157.5,
+      "delta_us": -531.7999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 53,
+      "exact_us": 10737,
+      "ancestor_us": 10205.4,
+      "delta_us": -531.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 54,
+      "exact_us": 7715.7,
+      "ancestor_us": 7184.3,
+      "delta_us": -531.3999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 55,
+      "exact_us": 12516.1,
+      "ancestor_us": 11462,
+      "delta_us": -1054.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 56,
+      "exact_us": 8717.7,
+      "ancestor_us": 8175,
+      "delta_us": -542.7000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 57,
+      "exact_us": 11857.1,
+      "ancestor_us": 11330.4,
+      "delta_us": -526.7000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 58,
+      "exact_us": 9370.7,
+      "ancestor_us": 8842.5,
+      "delta_us": -528.2000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 59,
+      "exact_us": 11705.5,
+      "ancestor_us": 10644.1,
+      "delta_us": -1061.3999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 60,
+      "exact_us": 16636.6,
+      "ancestor_us": 16098.9,
+      "delta_us": -537.6999999999989
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 61,
+      "exact_us": 14026.6,
+      "ancestor_us": 13505.5,
+      "delta_us": -521.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 62,
+      "exact_us": 10585,
+      "ancestor_us": 10055.4,
+      "delta_us": -529.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 63,
+      "exact_us": 11245.6,
+      "ancestor_us": 10653.2,
+      "delta_us": -592.3999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 64,
+      "exact_us": 9480.5,
+      "ancestor_us": 8956.2,
+      "delta_us": -524.2999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 65,
+      "exact_us": 11189.6,
+      "ancestor_us": 10670.3,
+      "delta_us": -519.3000000000011
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 66,
+      "exact_us": 11065.5,
+      "ancestor_us": 10535.9,
+      "delta_us": -529.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 67,
+      "exact_us": 10623.5,
+      "ancestor_us": 9584.8,
+      "delta_us": -1038.7000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 68,
+      "exact_us": 10316.7,
+      "ancestor_us": 9264.7,
+      "delta_us": -1052
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 69,
+      "exact_us": 10758,
+      "ancestor_us": 9608.7,
+      "delta_us": -1149.2999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 70,
+      "exact_us": 10807,
+      "ancestor_us": 10807,
+      "delta_us": 0
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 71,
+      "exact_us": 9101.3,
+      "ancestor_us": 9101.3,
+      "delta_us": 0
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 72,
+      "exact_us": 9841.7,
+      "ancestor_us": 9320.7,
+      "delta_us": -521
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 73,
+      "exact_us": 10270.7,
+      "ancestor_us": 9743.6,
+      "delta_us": -527.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 74,
+      "exact_us": 9382.6,
+      "ancestor_us": 8786.1,
+      "delta_us": -596.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 75,
+      "exact_us": 12212.9,
+      "ancestor_us": 11160.6,
+      "delta_us": -1052.2999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 76,
+      "exact_us": 10390.8,
+      "ancestor_us": 9345.1,
+      "delta_us": -1045.699999999999
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 77,
+      "exact_us": 9112,
+      "ancestor_us": 8073.3,
+      "delta_us": -1038.6999999999998
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 78,
+      "exact_us": 11395.7,
+      "ancestor_us": 10332.8,
+      "delta_us": -1062.9000000000015
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 79,
+      "exact_us": 16726.7,
+      "ancestor_us": 15629.2,
+      "delta_us": -1097.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 80,
+      "exact_us": 11151.1,
+      "ancestor_us": 10575.6,
+      "delta_us": -575.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 81,
+      "exact_us": 9867,
+      "ancestor_us": 9258.4,
+      "delta_us": -608.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 82,
+      "exact_us": 11154.3,
+      "ancestor_us": 10636.4,
+      "delta_us": -517.8999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 83,
+      "exact_us": 11589.8,
+      "ancestor_us": 10522.3,
+      "delta_us": -1067.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 84,
+      "exact_us": 12353.6,
+      "ancestor_us": 11827,
+      "delta_us": -526.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 85,
+      "exact_us": 10379.8,
+      "ancestor_us": 9109,
+      "delta_us": -1270.7999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 86,
+      "exact_us": 8559.8,
+      "ancestor_us": 7491.1,
+      "delta_us": -1068.699999999999
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 87,
+      "exact_us": 10752.7,
+      "ancestor_us": 10088.3,
+      "delta_us": -664.4000000000015
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 88,
+      "exact_us": 9775.6,
+      "ancestor_us": 9258,
+      "delta_us": -517.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 89,
+      "exact_us": 12351.6,
+      "ancestor_us": 11290.9,
+      "delta_us": -1060.7000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 90,
+      "exact_us": 10174.7,
+      "ancestor_us": 9619.2,
+      "delta_us": -555.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 91,
+      "exact_us": 10682.7,
+      "ancestor_us": 10150.4,
+      "delta_us": -532.3000000000011
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 92,
+      "exact_us": 10781.5,
+      "ancestor_us": 10131.8,
+      "delta_us": -649.7000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 93,
+      "exact_us": 11882.5,
+      "ancestor_us": 10778.8,
+      "delta_us": -1103.7000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 94,
+      "exact_us": 9767.5,
+      "ancestor_us": 9232,
+      "delta_us": -535.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 95,
+      "exact_us": 9454.6,
+      "ancestor_us": 8389.6,
+      "delta_us": -1065
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 96,
+      "exact_us": 10747.8,
+      "ancestor_us": 9651.2,
+      "delta_us": -1096.5999999999985
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 97,
+      "exact_us": 10018.2,
+      "ancestor_us": 9459.4,
+      "delta_us": -558.8000000000011
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 98,
+      "exact_us": 13300.9,
+      "ancestor_us": 12772.6,
+      "delta_us": -528.2999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 99,
+      "exact_us": 10359.8,
+      "ancestor_us": 9267.6,
+      "delta_us": -1092.199999999999
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 100,
+      "exact_us": 9425.1,
+      "ancestor_us": 8873.9,
+      "delta_us": -551.2000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 101,
+      "exact_us": 9685.4,
+      "ancestor_us": 8603.1,
+      "delta_us": -1082.2999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 102,
+      "exact_us": 11249.8,
+      "ancestor_us": 10177.9,
+      "delta_us": -1071.8999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 103,
+      "exact_us": 9022.2,
+      "ancestor_us": 8504.4,
+      "delta_us": -517.8000000000011
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 104,
+      "exact_us": 11481.9,
+      "ancestor_us": 10391.6,
+      "delta_us": -1090.2999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 105,
+      "exact_us": 8498.3,
+      "ancestor_us": 7944,
+      "delta_us": -554.2999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 106,
+      "exact_us": 10461.3,
+      "ancestor_us": 9340.2,
+      "delta_us": -1121.0999999999985
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 107,
+      "exact_us": 10857,
+      "ancestor_us": 10204.6,
+      "delta_us": -652.3999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 108,
+      "exact_us": 9521.5,
+      "ancestor_us": 8925.1,
+      "delta_us": -596.3999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 109,
+      "exact_us": 11213.3,
+      "ancestor_us": 10143,
+      "delta_us": -1070.2999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 110,
+      "exact_us": 10087.1,
+      "ancestor_us": 9535.7,
+      "delta_us": -551.3999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 111,
+      "exact_us": 10727,
+      "ancestor_us": 9658.8,
+      "delta_us": -1068.2000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 112,
+      "exact_us": 9617.6,
+      "ancestor_us": 9076.7,
+      "delta_us": -540.8999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 113,
+      "exact_us": 11499.5,
+      "ancestor_us": 10372.9,
+      "delta_us": -1126.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 114,
+      "exact_us": 9920.3,
+      "ancestor_us": 9920.3,
+      "delta_us": 0
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 115,
+      "exact_us": 9948.4,
+      "ancestor_us": 9414.8,
+      "delta_us": -533.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 116,
+      "exact_us": 13209.4,
+      "ancestor_us": 12164.9,
+      "delta_us": -1044.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 117,
+      "exact_us": 12267.8,
+      "ancestor_us": 11187.2,
+      "delta_us": -1080.5999999999985
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 118,
+      "exact_us": 10027.7,
+      "ancestor_us": 9419.1,
+      "delta_us": -608.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 119,
+      "exact_us": 9922.4,
+      "ancestor_us": 9366.4,
+      "delta_us": -556
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 120,
+      "exact_us": 9884,
+      "ancestor_us": 9315.9,
+      "delta_us": -568.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 121,
+      "exact_us": 13303.4,
+      "ancestor_us": 12782.6,
+      "delta_us": -520.7999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 122,
+      "exact_us": 14504.1,
+      "ancestor_us": 13961.8,
+      "delta_us": -542.3000000000011
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 123,
+      "exact_us": 10471.9,
+      "ancestor_us": 9935.1,
+      "delta_us": -536.7999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 124,
+      "exact_us": 14826.8,
+      "ancestor_us": 13748.3,
+      "delta_us": -1078.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 125,
+      "exact_us": 13297,
+      "ancestor_us": 12779.4,
+      "delta_us": -517.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 126,
+      "exact_us": 11219.9,
+      "ancestor_us": 10164.7,
+      "delta_us": -1055.199999999999
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 127,
+      "exact_us": 10109.1,
+      "ancestor_us": 9585.8,
+      "delta_us": -523.3000000000011
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 128,
+      "exact_us": 8425.3,
+      "ancestor_us": 7354.6,
+      "delta_us": -1070.699999999999
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 129,
+      "exact_us": 10191.4,
+      "ancestor_us": 9665.4,
+      "delta_us": -526
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 130,
+      "exact_us": 10660.6,
+      "ancestor_us": 10133.6,
+      "delta_us": -527
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 131,
+      "exact_us": 9867.8,
+      "ancestor_us": 9338.3,
+      "delta_us": -529.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 132,
+      "exact_us": 10247.5,
+      "ancestor_us": 9201.3,
+      "delta_us": -1046.2000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 133,
+      "exact_us": 8707.1,
+      "ancestor_us": 8164.3,
+      "delta_us": -542.8000000000002
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 134,
+      "exact_us": 11865.5,
+      "ancestor_us": 10814.4,
+      "delta_us": -1051.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 135,
+      "exact_us": 9233.2,
+      "ancestor_us": 8659.2,
+      "delta_us": -574
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 136,
+      "exact_us": 9534.2,
+      "ancestor_us": 9013.5,
+      "delta_us": -520.7000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 137,
+      "exact_us": 8999.1,
+      "ancestor_us": 7854.7,
+      "delta_us": -1144.4000000000005
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 138,
+      "exact_us": 9865.3,
+      "ancestor_us": 8767.3,
+      "delta_us": -1098
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 139,
+      "exact_us": 11606.2,
+      "ancestor_us": 11082.4,
+      "delta_us": -523.8000000000011
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 140,
+      "exact_us": 9324.2,
+      "ancestor_us": 8799.6,
+      "delta_us": -524.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 141,
+      "exact_us": 9693.1,
+      "ancestor_us": 8651.5,
+      "delta_us": -1041.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 142,
+      "exact_us": 10359.3,
+      "ancestor_us": 9307.1,
+      "delta_us": -1052.199999999999
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 143,
+      "exact_us": 10995.4,
+      "ancestor_us": 10474.6,
+      "delta_us": -520.7999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 144,
+      "exact_us": 8998.9,
+      "ancestor_us": 7950.6,
+      "delta_us": -1048.2999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 145,
+      "exact_us": 9763.3,
+      "ancestor_us": 9242.1,
+      "delta_us": -521.1999999999989
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 146,
+      "exact_us": 9783.1,
+      "ancestor_us": 8690,
+      "delta_us": -1093.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 147,
+      "exact_us": 9447.5,
+      "ancestor_us": 8404.1,
+      "delta_us": -1043.3999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 148,
+      "exact_us": 9565.4,
+      "ancestor_us": 8964.8,
+      "delta_us": -600.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 149,
+      "exact_us": 10389.4,
+      "ancestor_us": 9337,
+      "delta_us": -1052.3999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 150,
+      "exact_us": 11959.9,
+      "ancestor_us": 10915.3,
+      "delta_us": -1044.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 151,
+      "exact_us": 9205.4,
+      "ancestor_us": 8630.2,
+      "delta_us": -575.1999999999989
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 152,
+      "exact_us": 9511,
+      "ancestor_us": 8986.8,
+      "delta_us": -524.2000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 153,
+      "exact_us": 12148.6,
+      "ancestor_us": 11617.5,
+      "delta_us": -531.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 154,
+      "exact_us": 10112.6,
+      "ancestor_us": 9054.5,
+      "delta_us": -1058.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 155,
+      "exact_us": 9355.8,
+      "ancestor_us": 8030.3,
+      "delta_us": -1325.499999999999
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 156,
+      "exact_us": 10123,
+      "ancestor_us": 9457.3,
+      "delta_us": -665.7000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 157,
+      "exact_us": 14277.5,
+      "ancestor_us": 13753.8,
+      "delta_us": -523.7000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 158,
+      "exact_us": 10378.7,
+      "ancestor_us": 9850.3,
+      "delta_us": -528.4000000000015
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 159,
+      "exact_us": 9809.8,
+      "ancestor_us": 8721.6,
+      "delta_us": -1088.199999999999
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 160,
+      "exact_us": 8940.2,
+      "ancestor_us": 8322.5,
+      "delta_us": -617.7000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 161,
+      "exact_us": 9585.4,
+      "ancestor_us": 9028,
+      "delta_us": -557.3999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 162,
+      "exact_us": 12775.5,
+      "ancestor_us": 12199.4,
+      "delta_us": -576.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 163,
+      "exact_us": 11513.4,
+      "ancestor_us": 10431.8,
+      "delta_us": -1081.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 164,
+      "exact_us": 9826,
+      "ancestor_us": 9093.4,
+      "delta_us": -732.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 165,
+      "exact_us": 8670.3,
+      "ancestor_us": 7609.6,
+      "delta_us": -1060.699999999999
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 166,
+      "exact_us": 12249.9,
+      "ancestor_us": 11722.7,
+      "delta_us": -527.1999999999989
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 167,
+      "exact_us": 8294.5,
+      "ancestor_us": 7740,
+      "delta_us": -554.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 168,
+      "exact_us": 9729.6,
+      "ancestor_us": 8683.5,
+      "delta_us": -1046.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 169,
+      "exact_us": 9178.1,
+      "ancestor_us": 8109.1,
+      "delta_us": -1069
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 170,
+      "exact_us": 11713.7,
+      "ancestor_us": 11197.5,
+      "delta_us": -516.2000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 171,
+      "exact_us": 12553.2,
+      "ancestor_us": 11776.9,
+      "delta_us": -776.3000000000011
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 172,
+      "exact_us": 8736,
+      "ancestor_us": 8193.4,
+      "delta_us": -542.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 173,
+      "exact_us": 8441.8,
+      "ancestor_us": 7891.3,
+      "delta_us": -550.4999999999991
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 174,
+      "exact_us": 8915.2,
+      "ancestor_us": 8389,
+      "delta_us": -526.2000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 175,
+      "exact_us": 11892.9,
+      "ancestor_us": 11371,
+      "delta_us": -521.8999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 176,
+      "exact_us": 9984.2,
+      "ancestor_us": 8917.9,
+      "delta_us": -1066.300000000001
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 177,
+      "exact_us": 10005.6,
+      "ancestor_us": 9430.5,
+      "delta_us": -575.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 178,
+      "exact_us": 7655.3,
+      "ancestor_us": 7120.5,
+      "delta_us": -534.8000000000002
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 179,
+      "exact_us": 9793.4,
+      "ancestor_us": 9207.8,
+      "delta_us": -585.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 180,
+      "exact_us": 13418.3,
+      "ancestor_us": 12320.2,
+      "delta_us": -1098.0999999999985
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 181,
+      "exact_us": 8302.5,
+      "ancestor_us": 7760.8,
+      "delta_us": -541.6999999999998
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 182,
+      "exact_us": 9649,
+      "ancestor_us": 9063,
+      "delta_us": -586
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 183,
+      "exact_us": 8820.9,
+      "ancestor_us": 8253.7,
+      "delta_us": -567.1999999999989
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 184,
+      "exact_us": 9890,
+      "ancestor_us": 9359,
+      "delta_us": -531
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 185,
+      "exact_us": 11645.2,
+      "ancestor_us": 10577.8,
+      "delta_us": -1067.4000000000015
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 186,
+      "exact_us": 10300.4,
+      "ancestor_us": 9167.8,
+      "delta_us": -1132.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 187,
+      "exact_us": 11469,
+      "ancestor_us": 10405.1,
+      "delta_us": -1063.8999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 188,
+      "exact_us": 12794.9,
+      "ancestor_us": 11645.8,
+      "delta_us": -1149.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 189,
+      "exact_us": 13238.7,
+      "ancestor_us": 12014.6,
+      "delta_us": -1224.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 190,
+      "exact_us": 10012.1,
+      "ancestor_us": 9463.7,
+      "delta_us": -548.3999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 191,
+      "exact_us": 8811.8,
+      "ancestor_us": 8106.1,
+      "delta_us": -705.6999999999989
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 192,
+      "exact_us": 9873.4,
+      "ancestor_us": 8802.6,
+      "delta_us": -1070.7999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 193,
+      "exact_us": 10964.6,
+      "ancestor_us": 10416,
+      "delta_us": -548.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 194,
+      "exact_us": 12016,
+      "ancestor_us": 11490.3,
+      "delta_us": -525.7000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 195,
+      "exact_us": 9877.3,
+      "ancestor_us": 8795.4,
+      "delta_us": -1081.8999999999996
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 196,
+      "exact_us": 9246.1,
+      "ancestor_us": 8729.1,
+      "delta_us": -517
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 197,
+      "exact_us": 8152.8,
+      "ancestor_us": 7604.3,
+      "delta_us": -548.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 198,
+      "exact_us": 18021.1,
+      "ancestor_us": 17494.5,
+      "delta_us": -526.5999999999985
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 199,
+      "exact_us": 9017.1,
+      "ancestor_us": 8454.6,
+      "delta_us": -562.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 200,
+      "exact_us": 9460.6,
+      "ancestor_us": 8939,
+      "delta_us": -521.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 201,
+      "exact_us": 8622.7,
+      "ancestor_us": 7559.7,
+      "delta_us": -1063.000000000001
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 202,
+      "exact_us": 11163.1,
+      "ancestor_us": 10629,
+      "delta_us": -534.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 203,
+      "exact_us": 10659.3,
+      "ancestor_us": 9471.1,
+      "delta_us": -1188.199999999999
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 204,
+      "exact_us": 8828.8,
+      "ancestor_us": 8301,
+      "delta_us": -527.7999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 205,
+      "exact_us": 8544,
+      "ancestor_us": 7485.4,
+      "delta_us": -1058.6000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 206,
+      "exact_us": 9555.7,
+      "ancestor_us": 9005,
+      "delta_us": -550.7000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 207,
+      "exact_us": 12668.4,
+      "ancestor_us": 12146.9,
+      "delta_us": -521.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 208,
+      "exact_us": 10314.5,
+      "ancestor_us": 9278.3,
+      "delta_us": -1036.2000000000007
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 209,
+      "exact_us": 9979,
+      "ancestor_us": 8929.7,
+      "delta_us": -1049.2999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 210,
+      "exact_us": 8119.4,
+      "ancestor_us": 7598.4,
+      "delta_us": -521
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 211,
+      "exact_us": 9445.5,
+      "ancestor_us": 8920,
+      "delta_us": -525.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 212,
+      "exact_us": 11945.7,
+      "ancestor_us": 11435.3,
+      "delta_us": -510.40000000000146
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 213,
+      "exact_us": 10419.6,
+      "ancestor_us": 9889.5,
+      "delta_us": -530.1000000000004
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 214,
+      "exact_us": 9358.4,
+      "ancestor_us": 8834.4,
+      "delta_us": -524
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 215,
+      "exact_us": 11005.7,
+      "ancestor_us": 10482.7,
+      "delta_us": -523
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 216,
+      "exact_us": 9488.4,
+      "ancestor_us": 8963.2,
+      "delta_us": -525.1999999999989
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 217,
+      "exact_us": 10628.9,
+      "ancestor_us": 10099.4,
+      "delta_us": -529.5
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 218,
+      "exact_us": 9262.8,
+      "ancestor_us": 8749,
+      "delta_us": -513.7999999999993
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 219,
+      "exact_us": 8966.7,
+      "ancestor_us": 8443.4,
+      "delta_us": -523.3000000000011
+    },
+    {
+      "backend": "mongo",
+      "cache_state": "off",
+      "token": 220,
+      "exact_us": 9600.7,
+      "ancestor_us": 9071.8,
+      "delta_us": -528.9000000000015
+    }
+  ]
+}

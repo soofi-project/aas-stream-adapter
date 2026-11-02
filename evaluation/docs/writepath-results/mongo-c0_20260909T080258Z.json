@@ -1,0 +1,88 @@
+{
+  "config": "mongo-c0",
+  "timestamp": "2026-09-09T10:02:58.5084957+02:00",
+  "ops": 1000,
+  "warmup_ops": 200,
+  "working_set": 100,
+  "shell_count": 40000,
+  "cells": [
+    {
+      "concurrency": 1,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 4.7766,
+      "p95_ms": 10.247,
+      "p99_ms": 12.5035,
+      "throughput_ops_per_sec": 191.0463455508745,
+      "duration_sec": 5.234332
+    },
+    {
+      "concurrency": 2,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 5.293,
+      "p95_ms": 9.6129,
+      "p99_ms": 12.1415,
+      "throughput_ops_per_sec": 362.69195335621896,
+      "duration_sec": 2.7571607
+    },
+    {
+      "concurrency": 5,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 6.6948,
+      "p95_ms": 11.0277,
+      "p99_ms": 12.6487,
+      "throughput_ops_per_sec": 733.4196372667826,
+      "duration_sec": 1.3634759
+    },
+    {
+      "concurrency": 10,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 7.6762,
+      "p95_ms": 10.2051,
+      "p99_ms": 11.5381,
+      "throughput_ops_per_sec": 1289.041855189038,
+      "duration_sec": 0.77577
+    },
+    {
+      "concurrency": 20,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 8.3579,
+      "p95_ms": 11.9638,
+      "p99_ms": 14.3825,
+      "throughput_ops_per_sec": 2269.3304975779433,
+      "duration_sec": 0.4406586
+    },
+    {
+      "concurrency": 50,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 11.03,
+      "p95_ms": 28.636,
+      "p99_ms": 31.3934,
+      "throughput_ops_per_sec": 3794.9223938370455,
+      "duration_sec": 0.26351
+    }
+  ],
+  "amplification": {
+    "arm": "mongo-c0",
+    "backend": "mongodb",
+    "mongo": {
+      "bytes_per_write": 0,
+      "inserts_per_sec": 0,
+      "preimage_count_after": 0,
+      "preimage_count_before": 0,
+      "preimage_count_delta": 0,
+      "retention_seconds": 3600,
+      "size_bytes_after": 0,
+      "size_bytes_before": 0,
+      "size_bytes_delta": 0,
+      "size_known": true
+    },
+    "sweep_sec": 10.8349072,
+    "write_ops": 7200
+  }
+}
