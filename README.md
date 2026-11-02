@@ -222,6 +222,10 @@ the subscriber is reported with the same error type; that sink only logs and dro
 (it has no checkpoint). Consumer-side limits (e.g. Kafka consumer fetch sizes) are
 separate and not covered here.
 
+The bundled in-cluster NATS subchart (`nats.enabled=true`) runs with the server default
+`max_payload` of 1 MB; raise it through the subchart's `config` values if submodels can
+exceed that.
+
 ## Deployment
 
 Designed to run as a single container in Kubernetes. A Helm chart is provided for easy deployment alongside existing AAS infrastructure.

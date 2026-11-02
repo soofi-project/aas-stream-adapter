@@ -70,6 +70,29 @@ func TestPublisher_Integration_LargeMessage(t *testing.T) {
 		}
 	})
 
+	// The default producer limit (10 MiB) lets the event reach a broker still at
+	// its ~1 MB default, which rejects it: that must surface as the typed error
+	// at once, not be retried until the publish timeout.
+	t.Run("broker at its default limit rejects with ErrEventTooLarge", func(t *testing.T) {
+		defaultBroker := itest.StartKafka(ctx, t)
+		const topic = "large-broker-rejects"
+		itest.CreateTopic(t, defaultBroker, topic, 1)
+		p, err := New(Config{URL: defaultBroker, Topic: topic, Semantics: sem})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer p.Close()
+
+		start := time.Now()
+		err = p.Publish(ctx, bigAASEvent(4<<20), "")
+		if !errors.Is(err, mirror.ErrEventTooLarge) {
+			t.Fatalf("Publish error = %v, want ErrEventTooLarge", err)
+		}
+		if d := time.Since(start); d > 10*time.Second {
+			t.Errorf("rejection took %s, want it not retried", d)
+		}
+	})
+
 	t.Run("1 MiB producer limit fails with ErrEventTooLarge", func(t *testing.T) {
 		const topic = "large-rejected"
 		itest.CreateTopic(t, brokers, topic, 1)
