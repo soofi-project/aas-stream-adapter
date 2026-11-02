@@ -108,6 +108,11 @@ func TestToIDTAPayload_AasDifferentialEventsCarryTheShell(t *testing.T) {
 			if m["id"] != "urn:aas:1" {
 				t.Errorf("Payload id = %v, want %q", m["id"], "urn:aas:1")
 			}
+			// The full shell, not an id-only stub: assetInformation is part
+			// of every serialisable shell.
+			if _, ok := m["assetInformation"]; !ok {
+				t.Errorf("Payload %v lacks assetInformation, want the full shell", m)
+			}
 		})
 	}
 }
