@@ -206,7 +206,7 @@ whole submodel, so the broker's message limit is the limit for the largest submo
 | Kafka | `message.max.bytes` about 1 MB | `SINK_KAFKA_MAX_MESSAGE_BYTES`, default 10 MiB (kafka-go itself would stop at 1 MiB) | broker 10 MiB (`KAFKA_MESSAGE_MAX_BYTES`) |
 | MQTT | broker specific | none | Mosquitto `message_size_limit` (default 0 = protocol maximum); not checked by the adapter |
 
-The effective limit is logged at startup (`message size limit`). The mirror
+The effective limit is logged at startup (`server message size limit` for NATS, `producer message size limit` for Kafka). The mirror
 deliberately **halts** on an event above the limit instead of skipping it: dropping a
 create/update would leave every later element event or delete for that entity applied
 to a mirror that never saw its base state. The log shows one `ERROR` line naming the
