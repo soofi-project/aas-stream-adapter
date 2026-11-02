@@ -467,8 +467,12 @@ func TestPublishMapsMessageTooLarge(t *testing.T) {
 			if !errors.Is(err, mirror.ErrEventTooLarge) || !errors.As(err, &tl) {
 				t.Fatalf("Publish error = %v, want mirror.EventTooLargeError", err)
 			}
-			if tl.Limit != 1<<20 || !strings.Contains(tl.Hint, "SINK_KAFKA_MAX_MESSAGE_BYTES") {
-				t.Errorf("error fields = %+v", tl)
+			wantLimit := 0 // a broker rejection reports no limit
+			if name == "client" {
+				wantLimit = 1 << 20
+			}
+			if tl.Limit != wantLimit || !strings.Contains(tl.Hint, "SINK_KAFKA_MAX_MESSAGE_BYTES") {
+				t.Errorf("error fields = %+v, want limit %d", tl, wantLimit)
 			}
 		})
 	}

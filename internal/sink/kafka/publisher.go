@@ -240,13 +240,19 @@ func (p *Publisher) publish(ctx context.Context, topic string, ev event.Event, c
 	}
 	if err := p.w.WriteMessages(ctx, msg); err != nil {
 		if tooLarge(err) {
-			err = &mirror.EventTooLargeError{
-				Sink:  SinkName,
-				Size:  len(msg.Key) + len(msg.Value),
-				Limit: int(p.maxBytes),
+			tl := &mirror.EventTooLargeError{
+				Sink: SinkName,
+				Size: len(msg.Key) + len(msg.Value),
 				Hint: maxMessageBytesEnv + " on the adapter and message.max.bytes on the broker " +
 					"(and max.message.bytes on the topic)",
 			}
+			// Only the client-side check knows the limit it applied; a broker
+			// rejection reports none, and the producer limit would mislead.
+			var clientSide kafkago.MessageTooLargeError
+			if errors.As(err, &clientSide) {
+				tl.Limit = int(p.maxBytes)
+			}
+			err = tl
 		}
 		return fmt.Errorf("kafka: publish to topic %q: %w", topic, err)
 	}
