@@ -315,8 +315,12 @@ func Load() (*Config, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	if err := cfg.Source.applyCollectionAlias(trimmed("SOURCE_COLLECTION")); err != nil {
-		return nil, err
+	// PostgreSQL reads fixed tables and ignores all collection settings, so a
+	// conflicting pair there is harmless and must not block the start.
+	if cfg.Source.Type == SourceMongoDB {
+		if err := cfg.Source.applyCollectionAlias(trimmed("SOURCE_COLLECTION")); err != nil {
+			return nil, err
+		}
 	}
 	return cfg, nil
 }

@@ -506,3 +506,18 @@ func TestLoad_BlankCollectionAliasIsIgnored(t *testing.T) {
 		t.Errorf("CollectionFor(submodel) = %q", got)
 	}
 }
+
+// PostgreSQL ignores the collection settings, so a conflicting pair must not
+// block the start.
+func TestLoad_CollectionAliasConflictIgnoredForPostgres(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SOURCE_TYPE", "postgresql")
+	t.Setenv("SOURCE_URI", "postgres://localhost:5432/aas")
+	t.Setenv("SOURCE_ENTITY", "submodel")
+	t.Setenv("SOURCE_SM_COLLECTION", "one")
+	t.Setenv("SOURCE_COLLECTION", "two")
+
+	if _, err := config.Load(); err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+}
