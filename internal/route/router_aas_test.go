@@ -154,7 +154,7 @@ func TestAwait_AasEvent_NoOp(t *testing.T) {
 	}
 }
 
-// aasChangeKindOf orders routed events by their native granularity, which
+// TestAasChangeKindOf: aasChangeKindOf orders routed events by their native granularity, which
 // differs from the wire change type for SmRefDeleted: it sorts as a delete so
 // a reference removal precedes the additions of the same write, although it
 // goes out as Updated.

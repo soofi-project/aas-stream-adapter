@@ -50,8 +50,8 @@ func (t AasEventType) String() string {
 // AasEvent represents a change observed on an AAS repository.
 //
 // Depending on Type the relevant payload fields differ:
-//   - AasDeleted:                         AAS is an id-only shell that only
-//     identifies the removed shell; the wire payload stays empty.
+//   - AasDeleted:                         AAS identifies the removed shell (id-only
+//     unless the source has a pre-image); the wire payload stays empty.
 //   - every other type:                   AAS carries the full current shell
 //     (after the change). A source that cannot read the shell back may fall
 //     back to an id-only one.
