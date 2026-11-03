@@ -206,7 +206,7 @@ type SourceConfig struct {
 	// Empty means "use the source's default" (aas-repo, submodel-repo,
 	// cd-repo). Read them through CollectionFor.
 	//
-	// The legacy SOURCE_COLLECTION is resolved once in Load: it is folded into
+	// The alias SOURCE_COLLECTION is resolved once in Load: it is folded into
 	// the field of the entity named by SOURCE_ENTITY and nowhere else, so a
 	// copy of this struct with Entity switched (as cmd/bridge does for its AAS
 	// and ConceptDescription sources) never inherits it.

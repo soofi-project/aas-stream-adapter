@@ -468,18 +468,41 @@ func TestLoad_CollectionAliasWithOtherEntityVariable(t *testing.T) {
 }
 
 func TestLoad_CollectionAliasConflictNamesBothVariables(t *testing.T) {
-	setRequired(t)
-	t.Setenv("SOURCE_ENTITY", "conceptdescription")
-	t.Setenv("SOURCE_CD_COLLECTION", "one")
-	t.Setenv("SOURCE_COLLECTION", "two")
+	for entity, perEntity := range map[string]string{
+		"aas":                "SOURCE_AAS_COLLECTION",
+		"submodel":           "SOURCE_SM_COLLECTION",
+		"conceptdescription": "SOURCE_CD_COLLECTION",
+	} {
+		t.Run(entity, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("SOURCE_ENTITY", entity)
+			t.Setenv(perEntity, "one")
+			t.Setenv("SOURCE_COLLECTION", "two")
 
-	_, err := config.Load()
-	if err == nil {
-		t.Fatal("Load() = nil, want conflict error")
+			_, err := config.Load()
+			if err == nil {
+				t.Fatal("Load() = nil, want conflict error")
+			}
+			for _, want := range []string{perEntity, "SOURCE_COLLECTION"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not name %s", err, want)
+				}
+			}
+		})
 	}
-	for _, want := range []string{"SOURCE_CD_COLLECTION", "SOURCE_COLLECTION"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not name %s", err, want)
-		}
+}
+
+func TestLoad_BlankCollectionAliasIsIgnored(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SOURCE_ENTITY", "submodel")
+	t.Setenv("SOURCE_SM_COLLECTION", "my-sm")
+	t.Setenv("SOURCE_COLLECTION", "   ")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if got := cfg.Source.CollectionFor(config.EntitySubmodel); got != "my-sm" {
+		t.Errorf("CollectionFor(submodel) = %q", got)
 	}
 }
