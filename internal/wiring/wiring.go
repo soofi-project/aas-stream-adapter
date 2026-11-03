@@ -94,7 +94,7 @@ func NewWholeEntitySubmodelSource(ctx context.Context, cfg config.SourceConfig, 
 		return submodel.New(ctx, submodel.Config{
 			URI:               cfg.URI,
 			DatabaseName:      cfg.Database,
-			CollectionName:    cfg.Collection,
+			CollectionName:    cfg.CollectionFor(config.EntitySubmodel),
 			Logger:            logger,
 			WholeEntityEvents: true,
 			Metrics:           spans,
@@ -128,7 +128,7 @@ func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 		return aas.New(ctx, aas.Config{
 			URI:              cfg.URI,
 			DatabaseName:     cfg.Database,
-			CollectionName:   cfg.Collection,
+			CollectionName:   cfg.CollectionFor(config.EntityAAS),
 			Logger:           logger,
 			DisablePreImages: disablePreImages,
 		})
@@ -136,7 +136,7 @@ func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 		return submodel.New(ctx, submodel.Config{
 			URI:              cfg.URI,
 			DatabaseName:     cfg.Database,
-			CollectionName:   cfg.Collection,
+			CollectionName:   cfg.CollectionFor(config.EntitySubmodel),
 			Logger:           logger,
 			DisablePreImages: disablePreImages,
 			Metrics:          spans,
@@ -145,7 +145,7 @@ func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 		return conceptdescription.New(ctx, conceptdescription.Config{
 			URI:            cfg.URI,
 			DatabaseName:   cfg.Database,
-			CollectionName: cfg.Collection,
+			CollectionName: cfg.CollectionFor(config.EntityConceptDescription),
 			Logger:         logger,
 		})
 	default:

@@ -306,14 +306,22 @@ func TestMongoPreImageToggle(t *testing.T) {
 				// off and cannot pass just because nothing ran.
 				seedPreImagesOn(t, db, tc.coll)
 
-				src, err := wiring.NewSource(ctx, config.SourceConfig{
-					Type:       config.SourceMongoDB,
-					Entity:     tc.entity,
-					URI:        uri,
-					Database:   db,
-					Collection: tc.coll,
-					PreImages:  tc.preImages,
-				}, discardLogger(), nil)
+				srcCfg := config.SourceConfig{
+					Type:      config.SourceMongoDB,
+					Entity:    tc.entity,
+					URI:       uri,
+					Database:  db,
+					PreImages: tc.preImages,
+				}
+				switch tc.entity {
+				case config.EntityAAS:
+					srcCfg.AASCollection = tc.coll
+				case config.EntitySubmodel:
+					srcCfg.SMCollection = tc.coll
+				case config.EntityConceptDescription:
+					srcCfg.CDCollection = tc.coll
+				}
+				src, err := wiring.NewSource(ctx, srcCfg, discardLogger(), nil)
 				if err != nil {
 					t.Fatalf("wiring.NewSource: %v", err)
 				}

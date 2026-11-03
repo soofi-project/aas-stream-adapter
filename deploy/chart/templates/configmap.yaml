@@ -10,6 +10,15 @@ data:
   {{- if .Values.config.source.database }}
   SOURCE_DATABASE: {{ .Values.config.source.database | quote }}
   {{- end }}
+  {{- if .Values.config.source.aasCollection }}
+  SOURCE_AAS_COLLECTION: {{ .Values.config.source.aasCollection | quote }}
+  {{- end }}
+  {{- if .Values.config.source.smCollection }}
+  SOURCE_SM_COLLECTION: {{ .Values.config.source.smCollection | quote }}
+  {{- end }}
+  {{- if .Values.config.source.cdCollection }}
+  SOURCE_CD_COLLECTION: {{ .Values.config.source.cdCollection | quote }}
+  {{- end }}
   {{- if .Values.config.source.collection }}
   SOURCE_COLLECTION: {{ .Values.config.source.collection | quote }}
   {{- end }}
