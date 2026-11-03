@@ -28,7 +28,7 @@ import (
 
 const (
 	itestDatabase   = "aas-itest"
-	itestCollection = "submodel-service"
+	itestCollection = "submodel-repo"
 )
 
 // tryFindNATSMessage is a non-fatal probe for a JetStream message on subject:
@@ -114,6 +114,18 @@ func connectColl(ctx context.Context, t *testing.T, uri string) *mongo.Collectio
 	return client.Database(itestDatabase).Collection(itestCollection)
 }
 
+// watchRun runs the bridge and delivers its result on errCh. A run() that
+// returns while the test is still running (runCtx not cancelled) can never
+// serve the test, so it is reported at once with its error instead of leaving
+// the test to time out on a symptom such as a missing stream.
+func watchRun(t *testing.T, runCtx context.Context, cfg *config.Config, logger *slog.Logger, errCh chan<- error) {
+	err := run(runCtx, cfg, logger)
+	if runCtx.Err() == nil {
+		t.Errorf("bridge run returned while the test was still running: %v", err)
+	}
+	errCh <- err
+}
+
 // TestBridgeRoutesSubscribedChanges proves the full cmd/bridge composition
 // against real MongoDB and NATS: the scan-built index routes a change of a
 // subscribed submodel to the BasicEventElement's messageTopic; a submodel
@@ -146,11 +158,10 @@ func TestBridgeRoutesSubscribedChanges(t *testing.T) {
 	t.Setenv("INDEX_CHECKPOINT_PATH", filepath.Join(t.TempDir(), "index-checkpoint"))
 	cfg := &config.Config{
 		Source: config.SourceConfig{
-			Type:       config.SourceMongoDB,
-			Entity:     config.EntitySubmodel,
-			URI:        mongoURI,
-			Database:   itestDatabase,
-			Collection: itestCollection,
+			Type:     config.SourceMongoDB,
+			Entity:   config.EntitySubmodel,
+			URI:      mongoURI,
+			Database: itestDatabase,
 		},
 		Sink:       config.SinkConfig{Type: config.SinkNATS, URL: natsURL, Topic: defaultSubject},
 		Checkpoint: config.CheckpointConfig{Type: config.SinkNATS, Topic: "bridge-itest-checkpoints"},
@@ -160,7 +171,7 @@ func TestBridgeRoutesSubscribedChanges(t *testing.T) {
 	runCtx, stop := context.WithCancel(ctx)
 	errCh := make(chan error, 1)
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	go func() { errCh <- run(runCtx, cfg, logger) }()
+	go watchRun(t, runCtx, cfg, logger, errCh)
 	t.Cleanup(func() {
 		stop()
 		select {
