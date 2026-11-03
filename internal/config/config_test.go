@@ -521,3 +521,20 @@ func TestLoad_CollectionAliasConflictIgnoredForPostgres(t *testing.T) {
 		t.Fatalf("Load() returned error: %v", err)
 	}
 }
+
+// With PostgreSQL the alias is not applied at all.
+func TestLoad_CollectionAliasNotAppliedForPostgres(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SOURCE_TYPE", "postgresql")
+	t.Setenv("SOURCE_URI", "postgres://localhost:5432/aas")
+	t.Setenv("SOURCE_ENTITY", "submodel")
+	t.Setenv("SOURCE_COLLECTION", "alias")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if got := cfg.Source.CollectionFor(config.EntitySubmodel); got != "" {
+		t.Errorf("CollectionFor(submodel) = %q, want empty", got)
+	}
+}
