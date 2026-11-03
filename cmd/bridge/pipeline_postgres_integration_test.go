@@ -182,6 +182,49 @@ func setupBridgeSchema(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 			UNIQUE(reference_id, position)
 		)`,
 
+		// The bridge also builds an AAS and a ConceptDescription source, which
+		// publish and verify their tables at startup. Empty tables with the
+		// columns those sources read are enough: no AAS or CD event is driven.
+		`DROP TABLE IF EXISTS aas_submodel_reference_key, aas_submodel_reference, asset_information,
+			aas_payload, aas, concept_description CASCADE`,
+		`CREATE TABLE aas (
+			id         BIGSERIAL PRIMARY KEY,
+			aas_id     varchar(2048) UNIQUE NOT NULL,
+			id_short   varchar(128),
+			category   varchar(128)
+		)`,
+		`CREATE TABLE aas_payload (
+			aas_id                              BIGINT PRIMARY KEY REFERENCES aas(id) ON DELETE CASCADE,
+			description_payload                 JSONB,
+			displayname_payload                 JSONB,
+			administrative_information_payload  JSONB,
+			embedded_data_specification_payload JSONB,
+			extensions_payload                  JSONB,
+			derived_from_payload                JSONB
+		)`,
+		`CREATE TABLE asset_information (
+			asset_information_id BIGINT PRIMARY KEY REFERENCES aas(id) ON DELETE CASCADE,
+			asset_kind           int,
+			global_asset_id      TEXT,
+			asset_type           TEXT
+		)`,
+		`CREATE TABLE aas_submodel_reference (
+			id     BIGSERIAL PRIMARY KEY,
+			aas_id BIGINT NOT NULL REFERENCES aas(id) ON DELETE CASCADE,
+			type   int
+		)`,
+		`CREATE TABLE aas_submodel_reference_key (
+			id           BIGSERIAL PRIMARY KEY,
+			reference_id BIGINT NOT NULL REFERENCES aas_submodel_reference(id) ON DELETE CASCADE,
+			position     INTEGER NOT NULL,
+			type         int NOT NULL,
+			value        TEXT NOT NULL
+		)`,
+		`CREATE TABLE concept_description (
+			id     BIGSERIAL PRIMARY KEY,
+			cd_id  varchar(2048) UNIQUE NOT NULL
+		)`,
+
 		// Seed: one submodel, two top-level Properties (model_type 11), two
 		// BasicEventElements (model_type 20) sharing message_topic
 		// "bee.itest.shared" but observing different Properties.
@@ -366,7 +409,7 @@ func TestBridgePostgresTwoBEEsSharedTopicProduceDistinctEvents(t *testing.T) {
 	runCtx, stop := context.WithCancel(ctx)
 	errCh := make(chan error, 1)
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	go func() { errCh <- run(runCtx, cfg, logger) }()
+	go watchRun(t, runCtx, cfg, logger, errCh)
 	t.Cleanup(func() {
 		stop()
 		select {
@@ -507,7 +550,7 @@ func TestBridgePostgresPipelineSourceDoesNotCollideWithAdapterSlot(t *testing.T)
 	runCtx, stop := context.WithCancel(ctx)
 	errCh := make(chan error, 1)
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	go func() { errCh <- run(runCtx, cfg, logger) }()
+	go watchRun(t, runCtx, cfg, logger, errCh)
 	t.Cleanup(func() {
 		stop()
 		select {
