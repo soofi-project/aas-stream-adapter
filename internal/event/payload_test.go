@@ -85,6 +85,7 @@ func TestToIDTAPayload_AasDifferentialEventsCarryTheShell(t *testing.T) {
 		typ      AasEventType
 		wantSemC string
 	}{
+		{"shell updated", AasUpdated, "U"},
 		{"submodel reference added", SmRefAdded, "C"},
 		{"submodel reference deleted", SmRefDeleted, "U"},
 		{"asset information set", AssetInformationSet, "U"},

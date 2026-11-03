@@ -153,3 +153,28 @@ func TestAwait_AasEvent_NoOp(t *testing.T) {
 		t.Fatalf("Await = %v, want nil (no-op for AAS events)", err)
 	}
 }
+
+// TestAasChangeKindOf: aasChangeKindOf orders routed events by their native granularity, which
+// differs from the wire change type for SmRefDeleted: it sorts as a delete so
+// a reference removal precedes the additions of the same write, although it
+// goes out as Updated.
+func TestAasChangeKindOf(t *testing.T) {
+	cases := []struct {
+		typ  event.AasEventType
+		want changeKind
+	}{
+		{event.AasCreated, kindCreated},
+		{event.SmRefAdded, kindCreated},
+		{event.AasDeleted, kindDeleted},
+		{event.SmRefDeleted, kindDeleted},
+		{event.AasUpdated, kindUpdated},
+		{event.AssetInformationSet, kindUpdated},
+	}
+	for _, tc := range cases {
+		t.Run(tc.typ.String(), func(t *testing.T) {
+			if got := aasChangeKindOf(tc.typ); got != tc.want {
+				t.Errorf("aasChangeKindOf(%s) = %v, want %v", tc.typ, got, tc.want)
+			}
+		})
+	}
+}

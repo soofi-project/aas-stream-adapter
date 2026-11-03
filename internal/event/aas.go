@@ -50,11 +50,15 @@ func (t AasEventType) String() string {
 // AasEvent represents a change observed on an AAS repository.
 //
 // Depending on Type the relevant payload fields differ:
-//   - AasCreated, AasUpdated, AasDeleted: AAS carries the affected shell.
-//   - SmRefAdded, SmRefDeleted:           AAS identifies the parent shell,
-//     SubmodelRef the affected Submodel reference.
-//   - AssetInformationSet:                AAS identifies the parent shell,
-//     AssetInformation the new value.
+//   - AasDeleted:                         AAS identifies the removed shell (id-only
+//     unless the source has a pre-image); the wire payload stays empty.
+//   - every other type:                   AAS carries the full current shell
+//     (after the change). A source that cannot read the shell back may fall
+//     back to an id-only one.
+//   - SmRefAdded, SmRefDeleted:           additionally SubmodelRef, the
+//     affected Submodel reference.
+//   - AssetInformationSet:                additionally AssetInformation, the
+//     new value.
 type AasEvent struct {
 	Type             AasEventType
 	AAS              aastypes.IAssetAdministrationShell
