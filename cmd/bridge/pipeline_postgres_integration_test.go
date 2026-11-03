@@ -183,8 +183,9 @@ func setupBridgeSchema(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 		)`,
 
 		// The bridge also builds an AAS and a ConceptDescription source, which
-		// publish and verify their tables at startup. Empty tables with the
-		// columns those sources read are enough: no AAS or CD event is driven.
+		// publish and verify their tables at startup. The tables stay empty and
+		// carry the columns the sources read when they rebuild an entity; no AAS or
+		// CD event is driven here.
 		`DROP TABLE IF EXISTS aas_submodel_reference_key, aas_submodel_reference, asset_information,
 			aas_payload, aas, concept_description CASCADE`,
 		`CREATE TABLE aas (
@@ -209,9 +210,10 @@ func setupBridgeSchema(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 			asset_type           TEXT
 		)`,
 		`CREATE TABLE aas_submodel_reference (
-			id     BIGSERIAL PRIMARY KEY,
-			aas_id BIGINT NOT NULL REFERENCES aas(id) ON DELETE CASCADE,
-			type   int
+			id       BIGSERIAL PRIMARY KEY,
+			aas_id   BIGINT NOT NULL REFERENCES aas(id) ON DELETE CASCADE,
+			position INTEGER,
+			type     int
 		)`,
 		`CREATE TABLE aas_submodel_reference_key (
 			id           BIGSERIAL PRIMARY KEY,
@@ -221,8 +223,8 @@ func setupBridgeSchema(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 			value        TEXT NOT NULL
 		)`,
 		`CREATE TABLE concept_description (
-			id     BIGSERIAL PRIMARY KEY,
-			cd_id  varchar(2048) UNIQUE NOT NULL
+			id   varchar(2048) PRIMARY KEY,
+			data JSONB
 		)`,
 
 		// Seed: one submodel, two top-level Properties (model_type 11), two

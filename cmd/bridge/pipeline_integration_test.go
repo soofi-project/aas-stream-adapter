@@ -114,12 +114,6 @@ func connectColl(ctx context.Context, t *testing.T, uri string) *mongo.Collectio
 	return client.Database(itestDatabase).Collection(itestCollection)
 }
 
-// TestBridgeRoutesSubscribedChanges proves the full cmd/bridge composition
-// against real MongoDB and NATS: the scan-built index routes a change of a
-// subscribed submodel to the BasicEventElement's messageTopic; a submodel
-// without a BasicEventElement is dropped (nothing lands on the default
-// subject); a BasicEventElement created at runtime is picked up live by the
-// maintainer and its submodel's changes are routed from then on.
 // watchRun runs the bridge and delivers its result on errCh. A run() that
 // returns while the test is still running (runCtx not cancelled) can never
 // serve the test, so it is reported at once with its error instead of leaving
@@ -132,6 +126,12 @@ func watchRun(t *testing.T, runCtx context.Context, cfg *config.Config, logger *
 	errCh <- err
 }
 
+// TestBridgeRoutesSubscribedChanges proves the full cmd/bridge composition
+// against real MongoDB and NATS: the scan-built index routes a change of a
+// subscribed submodel to the BasicEventElement's messageTopic; a submodel
+// without a BasicEventElement is dropped (nothing lands on the default
+// subject); a BasicEventElement created at runtime is picked up live by the
+// maintainer and its submodel's changes are routed from then on.
 func TestBridgeRoutesSubscribedChanges(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
