@@ -20,7 +20,10 @@ config:
     entity: aas # SOURCE_ENTITY: aas | submodel | conceptdescription
     uri: "" # SOURCE_URI (sensitive — will move into a Secret)
     database: "" # SOURCE_DATABASE (optional, derived if empty)
-    collection: "" # SOURCE_COLLECTION (optional, source default if empty)
+    aasCollection: "" # SOURCE_AAS_COLLECTION (optional, MongoDB only, source default if empty)
+    smCollection: "" # SOURCE_SM_COLLECTION (optional, MongoDB only, source default if empty)
+    cdCollection: "" # SOURCE_CD_COLLECTION (optional, MongoDB only, source default if empty)
+    collection: "" # SOURCE_COLLECTION: alias for the collection of `entity` (optional, MongoDB only)
     mongoPreImages: "on" # SOURCE_MONGO_PRE_IMAGES: on | off
 
   # sink: message-broker sink (SINK_*). MQTT has no bundled subchart in this

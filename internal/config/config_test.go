@@ -50,8 +50,8 @@ func TestLoad_AllValuesSet(t *testing.T) {
 	if cfg.Source.Database != "aas" {
 		t.Errorf("Source.Database = %q", cfg.Source.Database)
 	}
-	if cfg.Source.Collection != "aas-repo" {
-		t.Errorf("Source.Collection = %q", cfg.Source.Collection)
+	if got := cfg.Source.CollectionFor(config.EntityAAS); got != "aas-repo" {
+		t.Errorf("CollectionFor(aas) = %q", got)
 	}
 	if cfg.Sink.Type != config.SinkNATS {
 		t.Errorf("Sink.Type = %q, want %q", cfg.Sink.Type, config.SinkNATS)
@@ -90,8 +90,9 @@ func TestLoad_Defaults(t *testing.T) {
 	if cfg.LogLevel != slog.LevelInfo {
 		t.Errorf("LogLevel default = %v, want %v", cfg.LogLevel, slog.LevelInfo)
 	}
-	if cfg.Source.Database != "" || cfg.Source.Collection != "" {
-		t.Errorf("Source name overrides should be empty, got db=%q coll=%q", cfg.Source.Database, cfg.Source.Collection)
+	if cfg.Source.Database != "" || cfg.Source.AASCollection != "" || cfg.Source.SMCollection != "" || cfg.Source.CDCollection != "" {
+		t.Errorf("Source name overrides should be empty, got db=%q aas=%q sm=%q cd=%q",
+			cfg.Source.Database, cfg.Source.AASCollection, cfg.Source.SMCollection, cfg.Source.CDCollection)
 	}
 	if cfg.Checkpoint.Topic != "" {
 		t.Errorf("Checkpoint.Topic default = %q, want empty (no config default)", cfg.Checkpoint.Topic)
@@ -362,5 +363,178 @@ func TestLoad_Errors(t *testing.T) {
 				t.Errorf("error = %q, want it to contain %q", err.Error(), tc.wantSub)
 			}
 		})
+	}
+}
+
+func TestLoad_CollectionAliasFollowsSourceEntity(t *testing.T) {
+	for _, entity := range []config.SourceEntity{config.EntityAAS, config.EntitySubmodel, config.EntityConceptDescription} {
+		t.Run(string(entity), func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("SOURCE_ENTITY", string(entity))
+			t.Setenv("SOURCE_COLLECTION", "  custom  ")
+
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatalf("Load() returned error: %v", err)
+			}
+			for _, e := range []config.SourceEntity{config.EntityAAS, config.EntitySubmodel, config.EntityConceptDescription} {
+				want := ""
+				if e == entity {
+					want = "custom"
+				}
+				if got := cfg.Source.CollectionFor(e); got != want {
+					t.Errorf("CollectionFor(%s) = %q, want %q", e, got, want)
+				}
+			}
+		})
+	}
+}
+
+// A copy of the source config with Entity switched (what cmd/bridge does for
+// its AAS and ConceptDescription sources) must not inherit the alias.
+func TestLoad_CollectionAliasDoesNotLeakIntoSwitchedEntity(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SOURCE_ENTITY", "submodel")
+	t.Setenv("SOURCE_COLLECTION", "submodel-service")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	sw := cfg.Source
+	sw.Entity = config.EntityAAS
+	if got := sw.CollectionFor(sw.Entity); got != "" {
+		t.Errorf("switched to aas: CollectionFor = %q, want empty", got)
+	}
+	if got := cfg.Source.CollectionFor(config.EntitySubmodel); got != "submodel-service" {
+		t.Errorf("CollectionFor(submodel) = %q", got)
+	}
+}
+
+func TestLoad_PerEntityCollections(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SOURCE_ENTITY", "submodel")
+	t.Setenv("SOURCE_AAS_COLLECTION", "my-aas")
+	t.Setenv("SOURCE_SM_COLLECTION", "my-sm")
+	t.Setenv("SOURCE_CD_COLLECTION", " my-cd ")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	for e, want := range map[config.SourceEntity]string{
+		config.EntityAAS: "my-aas", config.EntitySubmodel: "my-sm", config.EntityConceptDescription: "my-cd",
+	} {
+		if got := cfg.Source.CollectionFor(e); got != want {
+			t.Errorf("CollectionFor(%s) = %q, want %q", e, got, want)
+		}
+	}
+}
+
+func TestLoad_CollectionAliasSameValueIsNoConflict(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SOURCE_ENTITY", "submodel")
+	t.Setenv("SOURCE_SM_COLLECTION", "same")
+	t.Setenv("SOURCE_COLLECTION", "same")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if got := cfg.Source.CollectionFor(config.EntitySubmodel); got != "same" {
+		t.Errorf("CollectionFor(submodel) = %q", got)
+	}
+}
+
+// The alias only concerns the SOURCE_ENTITY entity: another entity's variable
+// next to it is the normal shared-block case, not a conflict, and wins for
+// its own entity.
+func TestLoad_CollectionAliasWithOtherEntityVariable(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SOURCE_ENTITY", "submodel")
+	t.Setenv("SOURCE_COLLECTION", "sm-alias")
+	t.Setenv("SOURCE_AAS_COLLECTION", "my-aas")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if got := cfg.Source.CollectionFor(config.EntityAAS); got != "my-aas" {
+		t.Errorf("CollectionFor(aas) = %q", got)
+	}
+	if got := cfg.Source.CollectionFor(config.EntitySubmodel); got != "sm-alias" {
+		t.Errorf("CollectionFor(submodel) = %q", got)
+	}
+}
+
+func TestLoad_CollectionAliasConflictNamesBothVariables(t *testing.T) {
+	for entity, perEntity := range map[string]string{
+		"aas":                "SOURCE_AAS_COLLECTION",
+		"submodel":           "SOURCE_SM_COLLECTION",
+		"conceptdescription": "SOURCE_CD_COLLECTION",
+	} {
+		t.Run(entity, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("SOURCE_ENTITY", entity)
+			t.Setenv(perEntity, "one")
+			t.Setenv("SOURCE_COLLECTION", "two")
+
+			_, err := config.Load()
+			if err == nil {
+				t.Fatal("Load() = nil, want conflict error")
+			}
+			for _, want := range []string{perEntity, "SOURCE_COLLECTION"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not name %s", err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestLoad_BlankCollectionAliasIsIgnored(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SOURCE_ENTITY", "submodel")
+	t.Setenv("SOURCE_SM_COLLECTION", "my-sm")
+	t.Setenv("SOURCE_COLLECTION", "   ")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if got := cfg.Source.CollectionFor(config.EntitySubmodel); got != "my-sm" {
+		t.Errorf("CollectionFor(submodel) = %q", got)
+	}
+}
+
+// PostgreSQL ignores the collection settings, so a conflicting pair must not
+// block the start.
+func TestLoad_CollectionAliasConflictIgnoredForPostgres(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SOURCE_TYPE", "postgresql")
+	t.Setenv("SOURCE_URI", "postgres://localhost:5432/aas")
+	t.Setenv("SOURCE_ENTITY", "submodel")
+	t.Setenv("SOURCE_SM_COLLECTION", "one")
+	t.Setenv("SOURCE_COLLECTION", "two")
+
+	if _, err := config.Load(); err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+}
+
+// With PostgreSQL the alias is not applied at all.
+func TestLoad_CollectionAliasNotAppliedForPostgres(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SOURCE_TYPE", "postgresql")
+	t.Setenv("SOURCE_URI", "postgres://localhost:5432/aas")
+	t.Setenv("SOURCE_ENTITY", "submodel")
+	t.Setenv("SOURCE_COLLECTION", "alias")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if got := cfg.Source.CollectionFor(config.EntitySubmodel); got != "" {
+		t.Errorf("CollectionFor(submodel) = %q, want empty", got)
 	}
 }

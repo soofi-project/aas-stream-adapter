@@ -3,8 +3,9 @@
 //
 // The adapter defaults to the "submodel-repo" collection used by the BaSyx
 // AAS Environment (Spring Data repository name). The standalone BaSyx
-// submodel-service uses "submodel-service" — override via SOURCE_COLLECTION
-// when deploying against that service. From a change-stream perspective the
+// submodel-service uses "submodel-service" — override via
+// SOURCE_SM_COLLECTION (or SOURCE_COLLECTION) when deploying against that
+// service. From a change-stream perspective the
 // two collections are identical, so the adapter is collection-agnostic and
 // mirrors the AAS repository adapter, emitting event.SubmodelEvent instead
 // of event.AasEvent.
@@ -48,8 +49,8 @@ import (
 
 // DefaultCollectionName is the submodel repository collection used by the
 // BaSyx AAS Environment. The standalone submodel-service uses
-// "submodel-service" instead — override via SOURCE_COLLECTION when deploying
-// against that service.
+// "submodel-service" instead — override via SOURCE_SM_COLLECTION (or
+// SOURCE_COLLECTION) when deploying against that service.
 const DefaultCollectionName = "submodel-repo"
 
 // SourceName is returned by Adapter.Name() for logging and metrics.

@@ -17,8 +17,8 @@ import (
 )
 
 // DefaultCollectionName is the submodel repository collection used by the
-// BaSyx AAS Environment. Override via SOURCE_COLLECTION for the standalone
-// submodel-service ("submodel-service").
+// BaSyx AAS Environment. Override via SOURCE_SM_COLLECTION (or
+// SOURCE_COLLECTION) for the standalone submodel-service ("submodel-service").
 const DefaultCollectionName = "submodel-repo"
 
 // Config configures the MongoDB BasicEventElement scanner.

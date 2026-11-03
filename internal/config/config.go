@@ -200,9 +200,21 @@ type SourceConfig struct {
 	// Database overrides the database name. Empty means "derive from URI /
 	// use the adapter default".
 	Database string
-	// Collection overrides the collection/table name. Empty means "use the
-	// adapter default".
-	Collection string
+	// AASCollection, SMCollection and CDCollection override the MongoDB
+	// collection of the AAS, submodel and concept-description source
+	// (SOURCE_AAS_COLLECTION, SOURCE_SM_COLLECTION, SOURCE_CD_COLLECTION).
+	// Empty means "use the source's default" (aas-repo, submodel-repo,
+	// cd-repo). Read them through CollectionFor.
+	//
+	// The alias SOURCE_COLLECTION is resolved once in Load: it is folded into
+	// the field of the entity named by SOURCE_ENTITY and nowhere else, so a
+	// copy of this struct with Entity switched (as cmd/bridge does for its AAS
+	// and ConceptDescription sources) never inherits it.
+	//
+	// Ignored by the PostgreSQL sources, which read fixed tables.
+	AASCollection string
+	SMCollection  string
+	CDCollection  string
 	// PreImages selects the change-stream pre-image state the MongoDB source
 	// asserts on its collection (SOURCE_MONGO_PRE_IMAGES). Defaults to PreImagesOn.
 	// Ignored by the PostgreSQL source, which has no equivalent mechanism.
@@ -256,12 +268,14 @@ type CheckpointConfig struct {
 func Load() (*Config, error) {
 	cfg := &Config{
 		Source: SourceConfig{
-			Type:       SourceType(enum("SOURCE_TYPE")),
-			Entity:     SourceEntity(enum("SOURCE_ENTITY")),
-			URI:        trimmed("SOURCE_URI"),
-			Database:   trimmed("SOURCE_DATABASE"),
-			Collection: trimmed("SOURCE_COLLECTION"),
-			PreImages:  PreImages(enumDefault("SOURCE_MONGO_PRE_IMAGES", string(PreImagesOn))),
+			Type:          SourceType(enum("SOURCE_TYPE")),
+			Entity:        SourceEntity(enum("SOURCE_ENTITY")),
+			URI:           trimmed("SOURCE_URI"),
+			Database:      trimmed("SOURCE_DATABASE"),
+			AASCollection: trimmed("SOURCE_AAS_COLLECTION"),
+			SMCollection:  trimmed("SOURCE_SM_COLLECTION"),
+			CDCollection:  trimmed("SOURCE_CD_COLLECTION"),
+			PreImages:     PreImages(enumDefault("SOURCE_MONGO_PRE_IMAGES", string(PreImagesOn))),
 
 			IdentityIndexDir: trimmedDefault("IDENTITY_INDEX_DIR", DefaultIdentityIndexDir),
 			IdentityIndex:    IdentityIndex(enumDefault("IDENTITY_INDEX", string(IdentityIndexOn))),
@@ -301,7 +315,54 @@ func Load() (*Config, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
+	// PostgreSQL reads fixed tables and ignores all collection settings, so a
+	// conflicting pair there is harmless and must not block the start.
+	if cfg.Source.Type == SourceMongoDB {
+		if err := cfg.Source.applyCollectionAlias(trimmed("SOURCE_COLLECTION")); err != nil {
+			return nil, err
+		}
+	}
 	return cfg, nil
+}
+
+// CollectionFor returns the collection override for the given entity, or ""
+// when the source should use its default.
+func (s SourceConfig) CollectionFor(e SourceEntity) string {
+	switch e {
+	case EntityAAS:
+		return s.AASCollection
+	case EntitySubmodel:
+		return s.SMCollection
+	case EntityConceptDescription:
+		return s.CDCollection
+	}
+	return ""
+}
+
+// applyCollectionAlias folds the legacy SOURCE_COLLECTION into the per-entity
+// field of s.Entity. If that field is also set to a different value, the
+// configuration is ambiguous and rejected. Must run after Entity is validated.
+func (s *SourceConfig) applyCollectionAlias(alias string) error {
+	if alias == "" {
+		return nil
+	}
+	var field *string
+	var name string
+	switch s.Entity {
+	case EntityAAS:
+		field, name = &s.AASCollection, "SOURCE_AAS_COLLECTION"
+	case EntitySubmodel:
+		field, name = &s.SMCollection, "SOURCE_SM_COLLECTION"
+	case EntityConceptDescription:
+		field, name = &s.CDCollection, "SOURCE_CD_COLLECTION"
+	default:
+		return nil
+	}
+	if *field != "" && *field != alias {
+		return fmt.Errorf("config: %s=%q conflicts with SOURCE_COLLECTION=%q (SOURCE_COLLECTION is the alias for SOURCE_ENTITY=%s); set only one", name, *field, alias, s.Entity)
+	}
+	*field = alias
+	return nil
 }
 
 // validate checks required fields and enum values.

@@ -273,3 +273,106 @@ func TestBridgeRoutesSubscribedChanges(t *testing.T) {
 		t.Fatal("timed out waiting for bridge to stop")
 	}
 }
+
+// TestBridgeCollectionSettings proves that the bridge's three sources each
+// watch their own collection. The alias case is the regression: SOURCE_COLLECTION
+// names the submodel collection (SOURCE_ENTITY is always submodel in the bridge)
+// and must not reach the AAS and ConceptDescription sources, which would
+// otherwise fail the mapping or silently attach to the wrong collection.
+func TestBridgeCollectionSettings(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+		// smColl / aasColl are the collections the test writes to.
+		smColl, aasColl string
+	}{
+		{
+			name:   "alias names the submodel collection only",
+			env:    map[string]string{"SOURCE_COLLECTION": "submodel-service"},
+			smColl: "submodel-service", aasColl: "aas-repo",
+		},
+		{
+			name: "per-entity names for all three collections",
+			env: map[string]string{
+				"SOURCE_AAS_COLLECTION": "my-aas",
+				"SOURCE_SM_COLLECTION":  "my-sm",
+				"SOURCE_CD_COLLECTION":  "my-cd",
+			},
+			smColl: "my-sm", aasColl: "my-aas",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+			defer cancel()
+			mongoURI := itest.StartMongo(ctx, t)
+			natsURL := itest.StartNATS(ctx, t)
+			client, err := mongo.Connect(options.Client().ApplyURI(mongoURI))
+			if err != nil {
+				t.Fatalf("mongo.Connect: %v", err)
+			}
+			t.Cleanup(func() { _ = client.Disconnect(context.Background()) })
+			db := client.Database(itestDatabase)
+			smColl, aasColl := db.Collection(tc.smColl), db.Collection(tc.aasColl)
+
+			const (
+				smID  = "https://example.com/sm/coll-a"
+				aasID = "https://example.com/aas/coll-a"
+				topic = "bee.itest.collections"
+			)
+			// Submodel collection non-empty at startup (the scan finds the BEE).
+			// With the bug the AAS source would watch this collection and
+			// abort the start with the mapping error.
+			if _, err := smColl.InsertOne(ctx, itest.SubmodelWithBEEDoc(t, smID, "Temperature", topic)); err != nil {
+				t.Fatalf("InsertOne submodel: %v", err)
+			}
+			if tc.aasColl != "aas-repo" {
+				if _, err := aasColl.InsertOne(ctx, itest.AASShellDoc(t, aasID)); err != nil {
+					t.Fatalf("InsertOne aas: %v", err)
+				}
+			}
+
+			t.Setenv("SOURCE_TYPE", "mongodb")
+			t.Setenv("SOURCE_ENTITY", "submodel")
+			t.Setenv("SOURCE_URI", mongoURI)
+			t.Setenv("SOURCE_DATABASE", itestDatabase)
+			t.Setenv("SINK_TYPE", "nats")
+			t.Setenv("SINK_URL", natsURL)
+			t.Setenv("SINK_TOPIC", "bridge-events-itest")
+			t.Setenv("CHECKPOINT_TOPIC", "bridge-itest-checkpoints")
+			t.Setenv("INDEX_CHECKPOINT_PATH", filepath.Join(t.TempDir(), "index-checkpoint"))
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatalf("config.Load: %v", err)
+			}
+
+			runCtx, stop := context.WithCancel(ctx)
+			errCh := make(chan error, 1)
+			logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			go watchRun(t, runCtx, cfg, logger, errCh)
+			t.Cleanup(func() {
+				stop()
+				select {
+				case <-errCh:
+				case <-time.After(15 * time.Second):
+				}
+			})
+
+			// run() stays up (watchRun reports an early end) and a change of
+			// the submodel is routed from the configured collection.
+			touch := 0
+			itest.Eventually(t, 90*time.Second, func() error {
+				touch++
+				if _, err := smColl.UpdateOne(ctx, bson.D{{Key: "_id", Value: smID}},
+					bson.D{{Key: "$set", Value: bson.D{{Key: "submodelElements.0.value", Value: fmt.Sprint(touch)}}}}); err != nil {
+					return err
+				}
+				_, err := tryFindNATSMessage(natsURL, topic, 2*time.Second)
+				return err
+			})
+		})
+	}
+}

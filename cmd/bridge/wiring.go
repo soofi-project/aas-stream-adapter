@@ -291,7 +291,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		beeScanner, err = mongoscanner.New(ctx, mongoscanner.Config{
 			URI:            cfg.Source.URI,
 			DatabaseName:   cfg.Source.Database,
-			CollectionName: cfg.Source.Collection,
+			CollectionName: cfg.Source.CollectionFor(config.EntitySubmodel),
 			Logger:         logger,
 		})
 	case config.SourcePostgreSQL:
@@ -371,7 +371,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 			seedReader, err = mongoSubmodel.NewSeedReader(ctx, mongoSubmodel.Config{
 				URI:            cfg.Source.URI,
 				DatabaseName:   cfg.Source.Database,
-				CollectionName: cfg.Source.Collection,
+				CollectionName: cfg.Source.CollectionFor(config.EntitySubmodel),
 				Logger:         logger,
 			})
 		case config.SourcePostgreSQL:

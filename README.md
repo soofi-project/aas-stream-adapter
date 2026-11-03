@@ -69,7 +69,8 @@ the process refuses to start on an invalid configuration.
 | `SOURCE_ENTITY`     | yes      | —             | AAS entity to watch: `aas`, `submodel` or `conceptdescription`.             |
 | `SOURCE_URI`        | yes      | —             | Backend connection string (e.g. `mongodb://user:pass@host:27017/db`).       |
 | `SOURCE_DATABASE`   | no       | derived       | Database name. Empty: derived from the URI / source default.                |
-| `SOURCE_COLLECTION` | no       | source default| Collection/table to watch. Empty: the source adapter's default.             |
+| `SOURCE_AAS_COLLECTION`, `SOURCE_SM_COLLECTION`, `SOURCE_CD_COLLECTION` | no | source default | MongoDB collection of the AAS, submodel and concept-description source (defaults `aas-repo`, `submodel-repo`, `cd-repo`). The bridge runs all three sources in one process, so each has its own setting. Ignored with PostgreSQL (fixed tables). |
+| `SOURCE_COLLECTION` | no       | source default| Alias for the setting of the entity named by `SOURCE_ENTITY` (for the bridge: the submodel collection). Never applies to the other entities. If both are set to different values, the process refuses to start (MongoDB only). |
 | `SINK_TYPE`         | yes      | —             | Message broker: `nats`, `mqtt` or `kafka`.                                  |
 | `SINK_URL`          | yes      | —             | Broker connection URL (e.g. `nats://host:4222`).                            |
 | `SINK_TOPIC`        | no       | sink default  | Subject/topic/stream to publish to. Empty: the sink's default.             |
