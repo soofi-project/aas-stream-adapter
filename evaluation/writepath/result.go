@@ -14,8 +14,12 @@ import (
 // table. Amplification stays nil here — the amplification probe fills that slot with per-arm
 // write-amplification counters without changing this schema.
 type Result struct {
-	Config        string         `json:"config"`
-	Timestamp     time.Time      `json:"timestamp"`
+	Config    string    `json:"config"`
+	Timestamp time.Time `json:"timestamp"`
+	// AdapterCommit is the adapter commit the run was made at, taken from
+	// CAMPAIGN_COMMIT (evaluation/compose/campaign-env.sh) when the file is
+	// written. Empty in files written before the campaign recorded it.
+	AdapterCommit string         `json:"adapter_commit,omitempty"`
 	Ops           int            `json:"ops"`
 	WarmupOps     int            `json:"warmup_ops"`
 	WorkingSet    int            `json:"working_set"`
@@ -63,6 +67,9 @@ func (c CellResult) MarshalJSON() ([]byte, error) {
 func WriteResult(dir string, r Result) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("writepath: create results dir: %w", err)
+	}
+	if r.AdapterCommit == "" {
+		r.AdapterCommit = os.Getenv("CAMPAIGN_COMMIT")
 	}
 	data, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {

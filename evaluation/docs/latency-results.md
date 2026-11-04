@@ -33,7 +33,7 @@ The decomposition below is the adapter's own *pipeline* time — what a change c
 | Container limits | BaSyx 4 CPU / 4 GiB, database 4 CPU / 8 GiB, Kafka 2 CPU / 2 GiB, adapter 2 CPU / 1 GiB |
 | BaSyx Java | 2.0.0-milestone-10 |
 | BaSyx Go | 1.0.0-rc.6 |
-| Adapter commit | d447314 |
+| Adapter commit | d447314 (MongoDB arms), d3f9bd1 (PostgreSQL arms); both have source tree fdb7700 |
 
 ## mongo-kafka-c2a (mongodb, kafka)
 

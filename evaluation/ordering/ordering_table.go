@@ -1,0 +1,89 @@
+package ordering
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// RenderOrderingTable renders the paper's ordering table from a set of repeats
+// of one run label: per concurrency level, the baseline's loss and inversions
+// over the repeats, and the worst defect count of the pipeline arm.
+//
+// It is the single source of the paper's tab:ordering. Every figure is a
+// median over the repeats, with the min-max range in parentheses when the
+// repeats disagree, because the Kafka baseline is deterministic enough to
+// quote as one number and the MQTT baseline (QoS 0, so message counts vary)
+// is not.
+//
+// results must all carry the same Config; the caller groups them.
+func RenderOrderingTable(results []Result) string {
+	if len(results) == 0 {
+		return "_No runs._\n"
+	}
+	loss := map[int][]int{}
+	inv := map[int][]int{}
+	rate := map[int][]float64{}
+	pipelineWorst := map[int]int{}
+	commits := map[int]int{}
+	var levels []int
+	for _, r := range results {
+		for _, c := range r.Cells {
+			if _, ok := loss[c.Concurrency]; !ok {
+				levels = append(levels, c.Concurrency)
+				loss[c.Concurrency] = nil
+			}
+			commits[c.Concurrency] = c.TruthEvents
+			for _, a := range c.Arms {
+				d := a.Defects
+				if isPipelineArm(a.Arm) {
+					worst := d.Lost + d.Stale + d.InvertedPairs + d.Misaddressed + d.Unexpected
+					if worst > pipelineWorst[c.Concurrency] {
+						pipelineWorst[c.Concurrency] = worst
+					}
+					continue
+				}
+				loss[c.Concurrency] = append(loss[c.Concurrency], d.Lost)
+				inv[c.Concurrency] = append(inv[c.Concurrency], d.InvertedPairs)
+				rate[c.Concurrency] = append(rate[c.Concurrency], d.InversionRate*100)
+			}
+		}
+	}
+	sort.Ints(levels)
+
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Run label `%s`, %d repeats. Median over repeats, range in parentheses when the repeats differ.\n\n", results[0].Config, len(results))
+	sb.WriteString("| N | Commits | Baseline loss | Baseline inversions; rate | Pipeline arm: worst defect count |\n|---:|---:|---:|---:|---:|\n")
+	for _, n := range levels {
+		fmt.Fprintf(&sb, "| %d | %d | %s | %s; %s | %d |\n", n, commits[n],
+			spreadInts(loss[n]), spreadInts(inv[n]), spreadFloats(rate[n]), pipelineWorst[n])
+	}
+	sb.WriteString("\n")
+	return sb.String()
+}
+
+func spreadInts(v []int) string {
+	if len(v) == 0 {
+		return "—"
+	}
+	s := append([]int(nil), v...)
+	sort.Ints(s)
+	med := s[len(s)/2]
+	if s[0] == s[len(s)-1] {
+		return fmt.Sprint(med)
+	}
+	return fmt.Sprintf("%d (%d–%d)", med, s[0], s[len(s)-1])
+}
+
+func spreadFloats(v []float64) string {
+	if len(v) == 0 {
+		return "—"
+	}
+	s := append([]float64(nil), v...)
+	sort.Float64s(s)
+	med := s[len(s)/2]
+	if s[0] == s[len(s)-1] {
+		return fmt.Sprintf("%.3f%%", med)
+	}
+	return fmt.Sprintf("%.3f%% (%.3f–%.3f%%)", med, s[0], s[len(s)-1])
+}

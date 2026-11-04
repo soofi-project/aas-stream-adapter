@@ -38,7 +38,7 @@ import (
 // evaluation module must not import internal/* (black-box-only).
 
 const (
-	basyxImage     = "eclipsebasyx/aas-environment:2.0.0-milestone-11"
+	basyxImage     = "eclipsebasyx/aas-environment:2.0.0-milestone-10"
 	basyxPort      = "8081/tcp"
 	basyxDB        = "aas-itest"
 	basyxSMColl    = "submodel-repo"

@@ -24,7 +24,7 @@ import (
 // An immutable milestone tag is pinned (rather than the moving 2.0.0-SNAPSHOT)
 // so the contract test is reproducible. Bump deliberately when validating a newer
 // BaSyx release.
-const BasyxImage = "eclipsebasyx/aas-environment:2.0.0-milestone-11"
+const BasyxImage = "eclipsebasyx/aas-environment:2.0.0-milestone-10"
 
 const basyxPort = "8081/tcp"
 
