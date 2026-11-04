@@ -4,7 +4,7 @@
 # Checkpoints: shared compacted topic aas-stream-adapter.checkpoints, keyed by
 # source. Wired by `up.sh --source postgresql --sink kafka`. Single builder
 # (adapter-aas) + two image-only services: one binary differs only by
-# SOURCE_ENTITY/SINK_TOPIC. No SOURCE_MONGO_PRE_IMAGES — Postgres has no
+# SOURCE_ENTITY/SINK_TOPIC. No MongoDB pre-image requirement — Postgres has no
 # change-stream pre-image concept.
 # AAS_REPO_URL / SM_REPO_URL point at the BaSyx Go environment (port 8082 in the
 # container network) so downstream consumers (e.g. the Neo4j Kafka Connect

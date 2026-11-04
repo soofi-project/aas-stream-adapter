@@ -117,12 +117,12 @@ func NewWholeEntitySubmodelSource(ctx context.Context, cfg config.SourceConfig, 
 
 // newMongoSource selects the MongoDB adapter for the configured AAS entity.
 //
-// SOURCE_MONGO_PRE_IMAGES=off (config.PreImagesOff) has both adapters turn
-// pre-images off on their collection, degrading them to whole-entity events.
-// The conceptdescription adapter has no differential expansion and so no
-// pre-images either way.
+// The adapters require change-stream pre-images and refuse to start without
+// them. EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES=true is the one exception: it turns
+// pre-images off on their collection for the write-path evaluation, degrading
+// them to whole-entity events read back at fetch time, which loses values.
 func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger, spans measure.Recorder) (mirror.SourceAdapter, error) {
-	disablePreImages := cfg.PreImages == config.PreImagesOff
+	lossy := cfg.EvaluationOnlyLossyNoPreImages
 	switch cfg.Entity {
 	case config.EntityAAS:
 		return aas.New(ctx, aas.Config{
@@ -130,7 +130,7 @@ func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 			DatabaseName:     cfg.Database,
 			CollectionName:   cfg.CollectionFor(config.EntityAAS),
 			Logger:           logger,
-			DisablePreImages: disablePreImages,
+			LossyNoPreImages: lossy,
 		})
 	case config.EntitySubmodel:
 		return submodel.New(ctx, submodel.Config{
@@ -138,15 +138,16 @@ func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 			DatabaseName:     cfg.Database,
 			CollectionName:   cfg.CollectionFor(config.EntitySubmodel),
 			Logger:           logger,
-			DisablePreImages: disablePreImages,
+			LossyNoPreImages: lossy,
 			Metrics:          spans,
 		})
 	case config.EntityConceptDescription:
 		return conceptdescription.New(ctx, conceptdescription.Config{
-			URI:            cfg.URI,
-			DatabaseName:   cfg.Database,
-			CollectionName: cfg.CollectionFor(config.EntityConceptDescription),
-			Logger:         logger,
+			URI:              cfg.URI,
+			DatabaseName:     cfg.Database,
+			CollectionName:   cfg.CollectionFor(config.EntityConceptDescription),
+			Logger:           logger,
+			LossyNoPreImages: lossy,
 		})
 	default:
 		return nil, fmt.Errorf("unknown source entity %q", cfg.Entity)

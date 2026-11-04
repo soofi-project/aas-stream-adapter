@@ -6,4 +6,3 @@ config:
     type: mongodb
     entity: aas
     # uri is set via --set or .env (sensitive)
-    mongoPreImages: "on"

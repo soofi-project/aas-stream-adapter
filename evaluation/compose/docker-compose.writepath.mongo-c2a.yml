@@ -10,6 +10,12 @@
 # persists on the collection — a C2b run followed by a C2a run on a reused
 # Mongo volume would otherwise still be paying the pre-image cost, and C2a
 # would silently measure C2b.
+#
+# The two arms also differ in how the change stream reads the post-image
+# (fetch-time lookup here, the recorded image in C2b); that belongs to the
+# mechanism being compared. Never reuse a checkpoint or a volume between the
+# arms: C2b resumes with required images and stops on writes that never had
+# them, hence `down -v` between arms.
 
 name: aas-stream-adapter
 
@@ -17,4 +23,6 @@ services:
 
   adapter-submodel:
     environment:
-      SOURCE_MONGO_PRE_IMAGES: "off"
+      # Measurement-only: the adapter refuses to start without pre-images
+      # unless this is set, and it then loses values under concurrent writes.
+      EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES: "true"

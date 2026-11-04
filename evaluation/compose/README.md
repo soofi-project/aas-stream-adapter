@@ -44,8 +44,8 @@ knob to toggle.
 | `docker-compose.writepath.preimage-retention.yml` | all Mongo arms | Fixes `expireAfterSeconds=3600` |
 | `docker-compose.writepath.mongo-c1.yml` | mongo-C1 | Turns on BaSyx's own Kafka eventing |
 | `docker-compose.writepath.mongo-adapter.yml` | mongo-C2a, mongo-C2b | Adapter shaping shared by both C2 arms |
-| `docker-compose.writepath.mongo-c2a.yml` | mongo-C2a | `SOURCE_MONGO_PRE_IMAGES=off` |
-| `docker-compose.writepath.mongo-c2b.yml` | mongo-C2b | `SOURCE_MONGO_PRE_IMAGES=on` |
+| `docker-compose.writepath.mongo-c2a.yml` | mongo-C2a | `EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES=true` |
+| `docker-compose.writepath.mongo-c2b.yml` | mongo-C2b | no override (pre-images required) |
 | `docker-compose.writepath.postgres-c0.yml` | postgres-C0 | `wal_level=replica` |
 | `docker-compose.writepath.postgres-c2.yml` | postgres-C2 | Introduces the PostgreSQL adapter service |
 | `docker-compose.writepath.dataset.yml` | all six, opt-in | Mounts `${WRITEPATH_DATASET_DIR}` as the AASX seed |

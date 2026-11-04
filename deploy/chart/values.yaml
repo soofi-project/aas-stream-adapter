@@ -24,7 +24,6 @@ config:
     smCollection: "" # SOURCE_SM_COLLECTION (optional, MongoDB only, source default if empty)
     cdCollection: "" # SOURCE_CD_COLLECTION (optional, MongoDB only, source default if empty)
     collection: "" # SOURCE_COLLECTION: alias for the collection of `entity` (optional, MongoDB only)
-    mongoPreImages: "on" # SOURCE_MONGO_PRE_IMAGES: on | off
 
   # sink: message-broker sink (SINK_*). MQTT has no bundled subchart in this
   # repository — there is no canonical, actively maintained community Helm

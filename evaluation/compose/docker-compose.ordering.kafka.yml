@@ -29,8 +29,8 @@
 #   -f evaluation/compose/docker-compose.ordering.kafka.yml
 #
 # mongo-adapter.yml disables the aas and conceptdescription adapters and moves
-# the `build:` onto adapter-submodel; mongo-c2b.yml turns pre-images on, so the
-# adapter emits element-granular SmeUpdated events rather than whole-submodel
+# the `build:` onto adapter-submodel; mongo-c2b.yml leaves the adapter at its
+# default, which requires pre-images, so it emits element-granular SmeUpdated events rather than whole-submodel
 # fallbacks. Both payload shapes are readable by the harness (see extract.go),
 # but the element-granular one is the configuration the project actually ships.
 
