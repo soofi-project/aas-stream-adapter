@@ -99,3 +99,18 @@ func TestWriteResult_CreatesOutDir(t *testing.T) {
 		t.Errorf("file name = %q, want prefix x_", entries[0].Name())
 	}
 }
+
+func TestWriteResultRecordsCampaignCommit(t *testing.T) {
+	t.Setenv("CAMPAIGN_COMMIT", "abc1234")
+	path, err := WriteResult(t.TempDir(), Result{Config: "c", Timestamp: time.Unix(1, 0).UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"adapter_commit": "abc1234"`) {
+		t.Fatalf("commit not recorded:\n%s", data)
+	}
+}
