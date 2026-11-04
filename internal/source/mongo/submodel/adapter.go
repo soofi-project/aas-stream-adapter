@@ -81,15 +81,19 @@ type Config struct {
 	// differential pipeline source against the same collection, and the
 	// pipeline depends on the pre-images the maintainer does not want.
 	WholeEntityEvents bool
-	// DisablePreImages turns changeStreamPreAndPostImages off on the
-	// collection, degrading to whole-entity SmUpdated events. Distinct from
+	// LossyNoPreImages is a measurement-only switch. It turns
+	// changeStreamPreAndPostImages off on the collection, degrading to
+	// whole-entity SmUpdated events built from a document read back when the
+	// event is fetched, which returns the state of now, not of the commit, so
+	// values are lost under concurrent writes. Distinct from
 	// WholeEntityEvents on purpose: that one is the bridge's index-maintainer
-	// requirement and only declines pre-images for itself, whereas this
-	// is the write-path evaluation's knob and must actually stop the
-	// database paying the pre-image write cost — see cdc.DisablePreImages for
-	// why "don't enable" is not the same as "off". Do not merge the two: a
-	// bridge maintainer that disabled pre-images would break its own sibling.
-	DisablePreImages bool
+	// requirement and only declines pre-images for itself, whereas this is
+	// the write-path evaluation's knob and must actually stop the database
+	// paying the pre-image write cost — see cdc.DisablePreImages for why
+	// "don't enable" is not the same as "off". A deployment must never set
+	// it. Do not merge the two: a bridge maintainer that disabled pre-images
+	// would break its own sibling.
+	LossyNoPreImages bool
 	// Metrics receives per-change timing spans (receive, reconstruct, handoff)
 	// when set; nil (the default) records nothing and keeps the hot path
 	// unchanged. The composition root derives it from EVENT_METRICS.
@@ -147,23 +151,19 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	}
 
 	db := client.Database(cfg.DatabaseName)
-	// Three-way, and the middle case is the subtle one. Best-effort either way:
-	// pre-images only decide differential vs whole-entity events.
-	//
-	// preImages records whether this source left the collection with
-	// changeStreamPreAndPostImages enabled, which is exactly the condition
-	// under which update events carry a recorded post-image and
-	// fullDocument=whenAvailable may be used. When this source does not
-	// enable pre-images, whenAvailable would deliver an empty fullDocument and
-	// the mapping would drop the event, so those configurations keep the
-	// fetch-time UpdateLookup.
+	// Three-way, and the middle case is the subtle one. Pre-images are a
+	// requirement for the differential pipeline source: they are what lets an
+	// event's value come from the log instead of a read-back, so that source
+	// does not start without them.
 	preImages := false
 	switch {
-	case cfg.DisablePreImages:
+	case cfg.LossyNoPreImages:
+		logger.Warn("mongo/submodel: MEASUREMENT-ONLY mode: pre-images are disabled and events are read back at fetch time; values are lost under concurrent writes")
 		// Actively clear the persistent option, so a previous run cannot leave
 		// the pre-image write cost being paid behind our back.
 		if err := cdc.DisablePreImages(ctx, db, cfg.CollectionName); err != nil {
-			logger.Warn("mongo/submodel: could not disable change-stream pre-images; they may still be captured", "error", err)
+			_ = client.Disconnect(ctx)
+			return nil, fmt.Errorf("mongo/submodel: %w", err)
 		}
 	case cfg.WholeEntityEvents:
 		// Neither enable nor disable: this source does not want pre-images, but
@@ -171,11 +171,11 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 		// differential pipeline source on the *same* collection, and disabling
 		// here would switch them off underneath that sibling.
 	default:
-		if err := cdc.EnablePreImages(ctx, db, cfg.CollectionName); err != nil {
-			logger.Warn("mongo/submodel: could not enable change-stream pre-images; differential SME events disabled", "error", err)
-		} else {
-			preImages = true
+		if err := cdc.RequirePreImages(ctx, db, cfg.CollectionName); err != nil {
+			_ = client.Disconnect(ctx)
+			return nil, fmt.Errorf("mongo/submodel: %w", err)
 		}
+		preImages = true
 	}
 
 	coll := db.Collection(cfg.CollectionName)
@@ -217,23 +217,21 @@ func (a *Adapter) Name() string { return SourceName }
 // The returned channel is closed when ctx is cancelled or the underlying
 // change stream terminates irrecoverably.
 func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
-	// WhenAvailable delivers the post-image recorded for the commit — exact
-	// per-commit fidelity no matter when the adapter fetches the event, unlike
-	// UpdateLookup, which resolves the document at fetch time and so trails
-	// the write flow. But a recorded image only exists where this
-	// source enabled changeStreamPreAndPostImages: without one, whenAvailable
-	// returns an empty fullDocument (there is no lookup fallback), and the
-	// mapping would drop the event outright. Configurations without pre-images
-	// therefore keep the fetch-time UpdateLookup.
-	fullDocument := options.UpdateLookup
+	// With pre-images the post-image is the one recorded for the commit:
+	// exact per-commit fidelity no matter when the adapter fetches the event.
+	// Required, not WhenAvailable, makes a missing image an error that ends
+	// the stream: MongoDB expires images by TTL independent of any reader, and
+	// an expired one must stop the adapter, not silently drop the event.
+	// Without pre-images (the bridge's whole-entity maintainer, which only
+	// rebuilds an index, and the measurement-only mode) there is no recorded
+	// image, so the fetch-time UpdateLookup is the only option.
+	fullDocument, beforeChange := options.UpdateLookup, options.WhenAvailable
 	if a.preImages {
-		fullDocument = options.WhenAvailable
+		fullDocument, beforeChange = options.Required, options.Required
 	}
 	opts := options.ChangeStream().
 		SetFullDocument(fullDocument).
-		// WhenAvailable (not Required): events without a pre-image degrade to
-		// whole-entity SmUpdated instead of erroring the stream.
-		SetFullDocumentBeforeChange(options.WhenAvailable)
+		SetFullDocumentBeforeChange(beforeChange)
 	if len(from) > 0 {
 		var tok any
 		if err := bson.Unmarshal(from, &tok); err != nil {

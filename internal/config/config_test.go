@@ -154,28 +154,51 @@ func TestLoad_IdentityIndexDir(t *testing.T) {
 	}
 }
 
-func TestLoad_PreImagesDefaultsToOn(t *testing.T) {
-	setRequired(t) // no SOURCE_MONGO_PRE_IMAGES
+// Pre-images are a requirement, so a plain start is the loss-free one and the
+// lossy measurement mode is opt-in under a name that says what it is.
+func TestLoad_LossyNoPreImagesIsOffByDefault(t *testing.T) {
+	setRequired(t)
 
 	cfg, err := config.Load()
 	if err != nil {
 		t.Fatalf("Load() returned error: %v", err)
 	}
-	if cfg.Source.PreImages != config.PreImagesOn {
-		t.Errorf("Source.PreImages default = %q, want %q", cfg.Source.PreImages, config.PreImagesOn)
+	if cfg.Source.EvaluationOnlyLossyNoPreImages {
+		t.Error("EvaluationOnlyLossyNoPreImages is on by default; a plain start must keep pre-images")
 	}
 }
 
-func TestLoad_PreImagesOffAccepted(t *testing.T) {
+func TestLoad_LossyNoPreImagesAccepted(t *testing.T) {
 	setRequired(t)
-	t.Setenv("SOURCE_MONGO_PRE_IMAGES", "  OFF ")
+	t.Setenv("EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES", "  TRUE ")
 
 	cfg, err := config.Load()
 	if err != nil {
 		t.Fatalf("Load() returned error: %v", err)
 	}
-	if cfg.Source.PreImages != config.PreImagesOff {
-		t.Errorf("Source.PreImages = %q, want %q (case-insensitive)", cfg.Source.PreImages, config.PreImagesOff)
+	if !cfg.Source.EvaluationOnlyLossyNoPreImages {
+		t.Error("EvaluationOnlyLossyNoPreImages = false, want true (case-insensitive)")
+	}
+}
+
+// A deployment that still sets the old switch must be told its meaning
+// changed, not have the variable silently ignored.
+func TestLoad_LegacyPreImagesSettingIsRejected(t *testing.T) {
+	for _, v := range []string{"on", "off"} {
+		t.Run(v, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("SOURCE_MONGO_PRE_IMAGES", v)
+
+			_, err := config.Load()
+			if err == nil {
+				t.Fatalf("Load() accepted SOURCE_MONGO_PRE_IMAGES=%s", v)
+			}
+			for _, want := range []string{"SOURCE_MONGO_PRE_IMAGES", "no longer supported", "EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not mention %q", err, want)
+				}
+			}
+		})
 	}
 }
 
@@ -344,7 +367,7 @@ func TestLoad_Errors(t *testing.T) {
 		{"invalid encoding", map[string]string{"PAYLOAD_ENCODING": "xml"}, "invalid PAYLOAD_ENCODING"},
 		{"invalid perspective", map[string]string{"EVENT_PERSPECTIVE": "both"}, "invalid EVENT_PERSPECTIVE"},
 		{"invalid metrics", map[string]string{"EVENT_METRICS": "statsd"}, "invalid EVENT_METRICS"},
-		{"invalid pre-images", map[string]string{"SOURCE_MONGO_PRE_IMAGES": "yes"}, "invalid SOURCE_MONGO_PRE_IMAGES"},
+		{"invalid lossy switch", map[string]string{"EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES": "yes"}, "invalid EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES"},
 		{"invalid log level", map[string]string{"LOG_LEVEL": "verbose"}, "invalid LOG_LEVEL"},
 	}
 

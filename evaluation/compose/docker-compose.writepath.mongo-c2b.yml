@@ -8,14 +8,12 @@
 # cost "retention plus a one-time administrative privilege". Retention is fixed
 # at 3600 s by docker-compose.writepath.preimage-retention.yml.
 #
-# "on" is the adapter's default; it is set explicitly anyway. This file is
-# read as the definition of the arm, and an arm defined by the absence of a
-# line is one nobody can check.
+# Pre-images are no longer a setting: the adapter requires them and refuses to
+# start without. C2b is therefore the adapter with no override, and this file
+# is the empty overlay that names the arm.
 
 name: aas-stream-adapter
 
 services:
 
-  adapter-submodel:
-    environment:
-      SOURCE_MONGO_PRE_IMAGES: "on"
+  adapter-submodel: {}

@@ -71,29 +71,10 @@ const (
 	PerspectiveObservable Perspective = "observable"
 )
 
-// PreImages selects the state the MongoDB source puts change-stream pre-images
-// into on the collection it watches (SOURCE_MONGO_PRE_IMAGES). It is authoritative in
-// both directions: the setting is a persistent collection option, so the source
-// asserts it at startup rather than assuming whatever a previous run left.
-type PreImages string
-
-const (
-	// PreImagesOn (default): enable changeStreamPreAndPostImages, so
-	// update/replace changes are diffed against their pre-image into
-	// differential events.
-	PreImagesOn PreImages = "on"
-	// PreImagesOff: disable changeStreamPreAndPostImages, degrading to
-	// whole-entity events and stopping the database writing a pre-image on
-	// every update. The write-path evaluation toggles this to attribute
-	// the cost that capture imposes on the AAS service's own writes.
-	PreImagesOff PreImages = "off"
-)
-
 // IdentityIndex selects whether the PostgreSQL submodel source keeps its
-// identity index (IDENTITY_INDEX). Same shape as PreImages, and for the same
-// reason: both name a capture mechanism the source needs in order to describe a
-// change the way it was at commit time, and both can be turned off to measure
-// what happens without it.
+// identity index (IDENTITY_INDEX). It names a capture mechanism the source needs
+// in order to describe a change the way it was at commit time, and it can be
+// turned off to measure what happens without it.
 type IdentityIndex string
 
 const (
@@ -215,10 +196,16 @@ type SourceConfig struct {
 	AASCollection string
 	SMCollection  string
 	CDCollection  string
-	// PreImages selects the change-stream pre-image state the MongoDB source
-	// asserts on its collection (SOURCE_MONGO_PRE_IMAGES). Defaults to PreImagesOn.
-	// Ignored by the PostgreSQL source, which has no equivalent mechanism.
-	PreImages PreImages
+	// EvaluationOnlyLossyNoPreImages (EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES=true)
+	// is a measurement-only switch. The MongoDB sources require change-stream
+	// pre-images and refuse to start without them; this switch clears them on
+	// purpose, so the write-path evaluation can attribute their cost. The
+	// sources then read each document back when the event is fetched, which
+	// returns the state of now, not of the commit, and lose values under
+	// concurrent writes. It must never be set in a deployment, and it is
+	// absent from the chart and the deployment compose files. Ignored by the
+	// PostgreSQL source.
+	EvaluationOnlyLossyNoPreImages bool
 	// IdentityIndexDir is the directory holding the PostgreSQL submodel
 	// source's identity index (IDENTITY_INDEX_DIR). Defaults to "data"; the
 	// container image pins it to /data, the same writable location the
@@ -268,14 +255,14 @@ type CheckpointConfig struct {
 func Load() (*Config, error) {
 	cfg := &Config{
 		Source: SourceConfig{
-			Type:          SourceType(enum("SOURCE_TYPE")),
-			Entity:        SourceEntity(enum("SOURCE_ENTITY")),
-			URI:           trimmed("SOURCE_URI"),
-			Database:      trimmed("SOURCE_DATABASE"),
-			AASCollection: trimmed("SOURCE_AAS_COLLECTION"),
-			SMCollection:  trimmed("SOURCE_SM_COLLECTION"),
-			CDCollection:  trimmed("SOURCE_CD_COLLECTION"),
-			PreImages:     PreImages(enumDefault("SOURCE_MONGO_PRE_IMAGES", string(PreImagesOn))),
+			Type:                           SourceType(enum("SOURCE_TYPE")),
+			Entity:                         SourceEntity(enum("SOURCE_ENTITY")),
+			URI:                            trimmed("SOURCE_URI"),
+			Database:                       trimmed("SOURCE_DATABASE"),
+			AASCollection:                  trimmed("SOURCE_AAS_COLLECTION"),
+			SMCollection:                   trimmed("SOURCE_SM_COLLECTION"),
+			CDCollection:                   trimmed("SOURCE_CD_COLLECTION"),
+			EvaluationOnlyLossyNoPreImages: enum("EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES") == "true",
 
 			IdentityIndexDir: trimmedDefault("IDENTITY_INDEX_DIR", DefaultIdentityIndexDir),
 			IdentityIndex:    IdentityIndex(enumDefault("IDENTITY_INDEX", string(IdentityIndexOn))),
@@ -314,6 +301,12 @@ func Load() (*Config, error) {
 
 	if err := cfg.validate(); err != nil {
 		return nil, err
+	}
+	// SOURCE_MONGO_PRE_IMAGES=off used to be a deployment setting. Pre-images are
+	// now required, so an existing deployment that still sets the variable must
+	// learn that its meaning changed rather than have it silently ignored.
+	if _, ok := os.LookupEnv("SOURCE_MONGO_PRE_IMAGES"); ok {
+		return nil, fmt.Errorf("config: SOURCE_MONGO_PRE_IMAGES is no longer supported: the MongoDB sources require change-stream pre-images; remove it (the measurement-only EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES=true switch exists for the write-path evaluation and loses values)")
 	}
 	// PostgreSQL reads fixed tables and ignores all collection settings, so a
 	// conflicting pair there is harmless and must not block the start.
@@ -384,10 +377,10 @@ func (c *Config) validate() error {
 	if c.Source.URI == "" {
 		return fmt.Errorf("config: SOURCE_URI is required")
 	}
-	switch c.Source.PreImages {
-	case PreImagesOn, PreImagesOff:
+	switch enum("EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES") {
+	case "", "true", "false":
 	default:
-		return fmt.Errorf("config: invalid SOURCE_MONGO_PRE_IMAGES %q (want on or off)", c.Source.PreImages)
+		return fmt.Errorf("config: invalid EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES %q (want true or false)", trimmed("EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES"))
 	}
 	switch c.Source.IdentityIndex {
 	case IdentityIndexOn, IdentityIndexOff:

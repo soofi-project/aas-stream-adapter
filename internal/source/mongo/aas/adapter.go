@@ -58,13 +58,16 @@ type Config struct {
 	// Logger receives warnings for change-stream events that could not be
 	// decoded or mapped. Defaults to slog.Default() when nil.
 	Logger *slog.Logger
-	// DisablePreImages turns changeStreamPreAndPostImages off on the
-	// collection, so the adapter emits only whole-entity AasUpdated instead of
-	// differential events. It actively clears the option rather than just
-	// skipping the enable — see cdc.DisablePreImages. The write-path evaluation
-	// sets it to measure what pre-image capture costs the AAS service's own
-	// writes; normal deployments leave it false.
-	DisablePreImages bool
+	// LossyNoPreImages is a measurement-only switch. It turns
+	// changeStreamPreAndPostImages off on the collection, so the adapter
+	// emits whole-entity AasUpdated events built from a document read back
+	// when the event is fetched. That read returns the state of now, not of
+	// the commit, so the source loses values under concurrent writes. It
+	// exists so the write-path evaluation can attribute the cost of
+	// pre-image capture; a deployment must never set it. It actively clears
+	// the option rather than just skipping the enable — see
+	// cdc.DisablePreImages.
+	LossyNoPreImages bool
 }
 
 // Adapter implements mirror.SourceAdapter for the BaSyx Java AAS shells
@@ -75,10 +78,10 @@ type Adapter struct {
 	client *mongo.Client
 	coll   *mongo.Collection
 	log    *slog.Logger
-	// preImages records whether this source actually enabled
+	// preImages records whether this source enabled
 	// changeStreamPreAndPostImages on the collection: only then do update
-	// events carry a post-image recorded for the commit, which is what
-	// fullDocument=whenAvailable returns.
+	// events carry a post-image recorded for the commit. False only in the
+	// measurement-only LossyNoPreImages mode.
 	preImages bool
 }
 
@@ -114,28 +117,26 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	}
 
 	db := client.Database(cfg.DatabaseName)
-	// Best-effort either way: pre-images only decide whether events are
-	// differential or whole-entity, so a failure here must not stop the
-	// adapter starting.
-	//
-	// preImages records whether this source left the collection with
-	// changeStreamPreAndPostImages enabled, which is exactly the condition
-	// under which update events carry a recorded post-image and
-	// fullDocument=whenAvailable may be used. When pre-images are
-	// disabled, whenAvailable would deliver an empty fullDocument and the
-	// mapping would drop the event, so that configuration keeps the fetch-time
-	// UpdateLookup.
+	// Pre-images are a requirement, not an optimisation: they are what lets
+	// an event's value come from the log instead of a read-back. A source
+	// that cannot enable them does not start. The one exception is the
+	// measurement-only LossyNoPreImages switch, which clears the option on
+	// purpose and says so loudly.
 	preImages := false
-	if cfg.DisablePreImages {
+	if cfg.LossyNoPreImages {
+		logger.Warn("mongo/aas: MEASUREMENT-ONLY mode: pre-images are disabled and events are read back at fetch time; values are lost under concurrent writes")
 		// Actively clear the option rather than just skipping the enable — it
 		// persists on the collection, so a previous run could otherwise leave
 		// the pre-image write cost being paid behind our back.
 		if err := cdc.DisablePreImages(ctx, db, cfg.CollectionName); err != nil {
-			logger.Warn("mongo/aas: could not disable change-stream pre-images; they may still be captured", "error", err)
+			_ = client.Disconnect(ctx)
+			return nil, fmt.Errorf("mongo/aas: %w", err)
 		}
-	} else if err := cdc.EnablePreImages(ctx, db, cfg.CollectionName); err != nil {
-		logger.Warn("mongo/aas: could not enable change-stream pre-images; differential events disabled", "error", err)
 	} else {
+		if err := cdc.RequirePreImages(ctx, db, cfg.CollectionName); err != nil {
+			_ = client.Disconnect(ctx)
+			return nil, fmt.Errorf("mongo/aas: %w", err)
+		}
 		preImages = true
 	}
 
@@ -176,23 +177,20 @@ func (a *Adapter) Name() string { return SourceName }
 // The returned channel is closed when ctx is cancelled or the underlying
 // change stream terminates irrecoverably.
 func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
-	// WhenAvailable delivers the post-image recorded for the commit — exact
-	// per-commit fidelity no matter when the adapter fetches the event, unlike
-	// UpdateLookup, which resolves the document at fetch time and so trails
-	// the write flow. But a recorded image only exists where this
-	// source enabled changeStreamPreAndPostImages: without one, whenAvailable
-	// returns an empty fullDocument (there is no lookup fallback), and the
-	// mapping would drop the event outright. The pre-images-off configuration
-	// therefore keeps the fetch-time UpdateLookup.
-	fullDocument := options.UpdateLookup
+	// With pre-images the post-image is the one recorded for the commit:
+	// exact per-commit fidelity no matter when the adapter fetches the event.
+	// Required, not WhenAvailable, makes a missing image an error that ends
+	// the stream: MongoDB expires images by TTL independent of any reader, and
+	// an expired one must stop the adapter, not silently drop the event.
+	// Without pre-images (measurement-only mode) there is no recorded image, so
+	// the fetch-time UpdateLookup is the only option.
+	fullDocument, beforeChange := options.UpdateLookup, options.WhenAvailable
 	if a.preImages {
-		fullDocument = options.WhenAvailable
+		fullDocument, beforeChange = options.Required, options.Required
 	}
 	opts := options.ChangeStream().
 		SetFullDocument(fullDocument).
-		// WhenAvailable (not Required): events without a pre-image degrade to
-		// whole-entity AasUpdated instead of erroring the stream.
-		SetFullDocumentBeforeChange(options.WhenAvailable)
+		SetFullDocumentBeforeChange(beforeChange)
 	if len(from) > 0 {
 		var tok any
 		if err := bson.Unmarshal(from, &tok); err != nil {

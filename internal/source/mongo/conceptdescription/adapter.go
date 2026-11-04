@@ -60,6 +60,12 @@ type Config struct {
 	// Logger receives warnings for change-stream events that could not be
 	// decoded or mapped. Defaults to slog.Default() when nil.
 	Logger *slog.Logger
+	// LossyNoPreImages is a measurement-only switch: it turns
+	// changeStreamPreAndPostImages off on the collection, so updates are
+	// read back when the event is fetched, which returns the state of now,
+	// not of the commit. A deployment must never set it. See
+	// cdc.DisablePreImages.
+	LossyNoPreImages bool
 }
 
 // Adapter implements mirror.SourceAdapter for the BaSyx concept description
@@ -70,6 +76,10 @@ type Adapter struct {
 	client *mongo.Client
 	coll   *mongo.Collection
 	log    *slog.Logger
+	// preImages records whether pre-images are enabled, i.e. whether update
+	// events carry a post-image recorded for the commit. False only in the
+	// measurement-only LossyNoPreImages mode.
+	preImages bool
 }
 
 // Compile-time assertion that Adapter satisfies mirror.SourceAdapter.
@@ -104,12 +114,23 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	}
 
 	db := client.Database(cfg.DatabaseName)
-	// Best-effort: pre-images only decide whether a CdDeleted event carries
-	// the full removed entity or just its id, so a failure here must not
-	// stop the adapter starting (see the aas/submodel adapters, which do the
-	// same for the same reason).
-	if err := cdc.EnablePreImages(ctx, db, cfg.CollectionName); err != nil {
-		logger.Warn("mongo/conceptdescription: could not enable change-stream pre-images; CdDeleted will carry only the id", "error", err)
+	// Pre-images are a requirement: they are what lets an update's value come
+	// from the log instead of a read-back, and they let a CdDeleted event
+	// carry the removed entity. The source does not start without them, except
+	// in the measurement-only LossyNoPreImages mode.
+	preImages := false
+	if cfg.LossyNoPreImages {
+		logger.Warn("mongo/conceptdescription: MEASUREMENT-ONLY mode: pre-images are disabled and events are read back at fetch time; values are lost under concurrent writes")
+		if err := cdc.DisablePreImages(ctx, db, cfg.CollectionName); err != nil {
+			_ = client.Disconnect(ctx)
+			return nil, fmt.Errorf("mongo/conceptdescription: %w", err)
+		}
+	} else {
+		if err := cdc.RequirePreImages(ctx, db, cfg.CollectionName); err != nil {
+			_ = client.Disconnect(ctx)
+			return nil, fmt.Errorf("mongo/conceptdescription: %w", err)
+		}
+		preImages = true
 	}
 
 	coll := db.Collection(cfg.CollectionName)
@@ -126,9 +147,10 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	}
 
 	return &Adapter{
-		client: client,
-		coll:   coll,
-		log:    logger,
+		client:    client,
+		coll:      coll,
+		log:       logger,
+		preImages: preImages,
 	}, nil
 }
 
@@ -148,13 +170,17 @@ func (a *Adapter) Name() string { return SourceName }
 // The returned channel is closed when ctx is cancelled or the underlying
 // change stream terminates irrecoverably.
 func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
-	// WhenAvailable degrades gracefully to an empty pre-image when the
-	// collection does not have changeStreamPreAndPostImages enabled (see
-	// New) — mapping.go's delete case already falls back to a minimal
-	// ConceptDescription in that case.
+	// With pre-images the post-image is the one recorded for the commit, and
+	// Required makes a missing (expired) image an error that ends the stream
+	// instead of a silently dropped or stale event. Without them
+	// (measurement-only mode) the fetch-time UpdateLookup is the only option.
+	fullDocument, beforeChange := options.UpdateLookup, options.WhenAvailable
+	if a.preImages {
+		fullDocument, beforeChange = options.Required, options.Required
+	}
 	opts := options.ChangeStream().
-		SetFullDocument(options.UpdateLookup).
-		SetFullDocumentBeforeChange(options.WhenAvailable)
+		SetFullDocument(fullDocument).
+		SetFullDocumentBeforeChange(beforeChange)
 	if len(from) > 0 {
 		var tok any
 		if err := bson.Unmarshal(from, &tok); err != nil {

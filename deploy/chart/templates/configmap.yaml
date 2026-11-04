@@ -22,7 +22,6 @@ data:
   {{- if .Values.config.source.collection }}
   SOURCE_COLLECTION: {{ .Values.config.source.collection | quote }}
   {{- end }}
-  SOURCE_MONGO_PRE_IMAGES: {{ .Values.config.source.mongoPreImages | quote }}
   {{- if .Values.config.source.identityIndex }}
   IDENTITY_INDEX: {{ .Values.config.source.identityIndex | quote }}
   {{- end }}

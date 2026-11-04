@@ -1,7 +1,7 @@
 //go:build integration
 
 // Package mongo_test holds cross-adapter tests for the MongoDB sources. This
-// file covers the SOURCE_MONGO_PRE_IMAGES toggle, which the write-path
+// file covers the measurement-only EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES switch, which the write-path
 // evaluation needs in order to measure what change-stream pre-image
 // capture costs the AAS service's own writes.
 //
@@ -135,7 +135,7 @@ func TestMongoPreImageToggle(t *testing.T) {
 				db := dbFor(t)
 				a, err := aas.New(ctx, aas.Config{
 					URI: uri, DatabaseName: db, CollectionName: "aas-repo",
-					Logger: discardLogger(), DisablePreImages: tc.disable,
+					Logger: discardLogger(), LossyNoPreImages: tc.disable,
 				})
 				if err != nil {
 					t.Fatalf("aas.New: %v", err)
@@ -151,7 +151,7 @@ func TestMongoPreImageToggle(t *testing.T) {
 				db := dbFor(t)
 				a, err := submodel.New(ctx, submodel.Config{
 					URI: uri, DatabaseName: db, CollectionName: "submodel-repo",
-					Logger: discardLogger(), DisablePreImages: tc.disable,
+					Logger: discardLogger(), LossyNoPreImages: tc.disable,
 				})
 				if err != nil {
 					t.Fatalf("submodel.New: %v", err)
@@ -186,7 +186,7 @@ func TestMongoPreImageToggle(t *testing.T) {
 				db := dbFor(t)
 				a, err := submodel.New(ctx, submodel.Config{
 					URI: uri, DatabaseName: db, CollectionName: "submodel-repo",
-					Logger: discardLogger(), DisablePreImages: tc.disable,
+					Logger: discardLogger(), LossyNoPreImages: tc.disable,
 				})
 				if err != nil {
 					t.Fatalf("submodel.New: %v", err)
@@ -248,7 +248,7 @@ func TestMongoPreImageToggle(t *testing.T) {
 
 			a, err := aas.New(ctx, aas.Config{
 				URI: uri, DatabaseName: db, CollectionName: "aas-repo",
-				Logger: discardLogger(), DisablePreImages: true,
+				Logger: discardLogger(), LossyNoPreImages: true,
 			})
 			if err != nil {
 				t.Fatalf("aas.New: %v", err)
@@ -256,7 +256,7 @@ func TestMongoPreImageToggle(t *testing.T) {
 			t.Cleanup(func() { _ = a.Close() })
 
 			if preImagesEnabled(ctx, t, client.Database(db), "aas-repo") {
-				t.Error("pre-images still enabled after DisablePreImages; off must be authoritative, not passive")
+				t.Error("pre-images still enabled after LossyNoPreImages; off must be authoritative, not passive")
 			}
 		})
 
@@ -266,7 +266,7 @@ func TestMongoPreImageToggle(t *testing.T) {
 
 			a, err := submodel.New(ctx, submodel.Config{
 				URI: uri, DatabaseName: db, CollectionName: "submodel-repo",
-				Logger: discardLogger(), DisablePreImages: true,
+				Logger: discardLogger(), LossyNoPreImages: true,
 			})
 			if err != nil {
 				t.Fatalf("submodel.New: %v", err)
@@ -274,29 +274,29 @@ func TestMongoPreImageToggle(t *testing.T) {
 			t.Cleanup(func() { _ = a.Close() })
 
 			if preImagesEnabled(ctx, t, client.Database(db), "submodel-repo") {
-				t.Error("pre-images still enabled after DisablePreImages; off must be authoritative, not passive")
+				t.Error("pre-images still enabled after LossyNoPreImages; off must be authoritative, not passive")
 			}
 		})
 	})
 
 	// The config -> wiring -> adapter seam is the entire point of the toggle,
 	// and the direct-Config cases above step over it. Dropping the
-	// DisablePreImages threading in wiring.newMongoSource would leave every
-	// other test green while SOURCE_MONGO_PRE_IMAGES=off silently reverted to
+	// LossyNoPreImages threading in wiring.newMongoSource would leave every
+	// other test green while EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES=true silently reverted to
 	// on — and a wrong benchmark number does not announce itself the way a
 	// crash does.
 	t.Run("Wiring", func(t *testing.T) {
 		tests := []struct {
-			name      string
-			preImages config.PreImages
-			entity    config.SourceEntity
-			coll      string
-			want      bool
+			name   string
+			lossy  bool
+			entity config.SourceEntity
+			coll   string
+			want   bool
 		}{
-			{"aas on", config.PreImagesOn, config.EntityAAS, "aas-repo", true},
-			{"aas off", config.PreImagesOff, config.EntityAAS, "aas-repo", false},
-			{"submodel on", config.PreImagesOn, config.EntitySubmodel, "submodel-repo", true},
-			{"submodel off", config.PreImagesOff, config.EntitySubmodel, "submodel-repo", false},
+			{"aas on", false, config.EntityAAS, "aas-repo", true},
+			{"aas off", true, config.EntityAAS, "aas-repo", false},
+			{"submodel on", false, config.EntitySubmodel, "submodel-repo", true},
+			{"submodel off", true, config.EntitySubmodel, "submodel-repo", false},
 		}
 
 		for _, tc := range tests {
@@ -307,11 +307,11 @@ func TestMongoPreImageToggle(t *testing.T) {
 				seedPreImagesOn(t, db, tc.coll)
 
 				srcCfg := config.SourceConfig{
-					Type:      config.SourceMongoDB,
-					Entity:    tc.entity,
-					URI:       uri,
-					Database:  db,
-					PreImages: tc.preImages,
+					Type:                           config.SourceMongoDB,
+					Entity:                         tc.entity,
+					URI:                            uri,
+					Database:                       db,
+					EvaluationOnlyLossyNoPreImages: tc.lossy,
 				}
 				switch tc.entity {
 				case config.EntityAAS:
@@ -332,7 +332,7 @@ func TestMongoPreImageToggle(t *testing.T) {
 				}
 
 				if got := preImagesEnabled(ctx, t, client.Database(db), tc.coll); got != tc.want {
-					t.Errorf("pre-images enabled = %v, want %v for SOURCE_MONGO_PRE_IMAGES=%s", got, tc.want, tc.preImages)
+					t.Errorf("pre-images enabled = %v, want %v for EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES=%v", got, tc.want, tc.lossy)
 				}
 			})
 		}

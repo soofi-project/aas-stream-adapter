@@ -17,4 +17,6 @@ services:
 
   adapter-submodel:
     environment:
-      SOURCE_MONGO_PRE_IMAGES: "off"
+      # Measurement-only: the adapter refuses to start without pre-images
+      # unless this is set, and it then loses values under concurrent writes.
+      EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES: "true"
