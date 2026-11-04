@@ -16,9 +16,15 @@ it is rendered from. Both are regenerated, not hand-edited — `encoding-results
 is overwritten on every render.
 
 It covers three metrics: wire size, encode/decode cost, and producer-to-broker
-publish latency. They come from two entry points, so the directory holds two
+publish latency. They come from two entry points, so a directory holds two
 kinds of file — size + throughput, and size + latency — and the aggregator
-joins them.
+joins them. The aggregator refuses a directory whose runs disagree on a wire
+size, so one directory holds one encoder revision. `encoding-results/` is the
+current set (2026-08-28, all four encodings, no latency rows).
+`encoding-results-20260811.md` / `encoding-results-20260811/` is the earlier
+revision (`json` and `json+blob` only), kept because it holds the only
+publish-latency measurement; it is rendered with its own notes file
+(`encoding-results-20260811-notes.md`) and is not comparable cell by cell.
 
 ### Reproducing a run
 
