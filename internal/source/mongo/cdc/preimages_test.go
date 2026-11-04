@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 // A start without the privilege must fail, and the error must tell the
@@ -25,8 +26,9 @@ func TestRequirePreImages_PrivilegeFailureIsFatalAndNamesPrivilege(t *testing.T)
 			t.Errorf("error %q does not mention %q", err, want)
 		}
 	}
-	if !errors.Is(err, unauthorized) && !errors.As(err, new(mongo.CommandError)) {
-		t.Errorf("error %q does not wrap the server's own error", err)
+	var cmdErr mongo.CommandError
+	if !errors.As(err, &cmdErr) || cmdErr.Code != 13 {
+		t.Errorf("error %q does not wrap the server's own Unauthorized error", err)
 	}
 }
 
@@ -34,5 +36,16 @@ func TestRequirePreImages_SuccessPassesThrough(t *testing.T) {
 	enable := func(context.Context, *mongo.Database, string) error { return nil }
 	if err := requirePreImages(context.Background(), (&mongo.Client{}).Database("aas"), "submodels", enable); err != nil {
 		t.Fatalf("requirePreImages = %v, want nil", err)
+	}
+}
+
+func TestChangeStreamImageModes(t *testing.T) {
+	fd, before := ChangeStreamImageModes(true)
+	if fd != options.Required || before != options.Required {
+		t.Errorf("with pre-images: fullDocument=%v beforeChange=%v, want Required/Required", fd, before)
+	}
+	fd, before = ChangeStreamImageModes(false)
+	if fd != options.UpdateLookup || before != options.WhenAvailable {
+		t.Errorf("without pre-images: fullDocument=%v beforeChange=%v, want UpdateLookup/WhenAvailable", fd, before)
 	}
 }

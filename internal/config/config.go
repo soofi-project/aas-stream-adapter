@@ -253,6 +253,13 @@ type CheckpointConfig struct {
 // and validates it. A non-nil error means the configuration is unusable; the
 // caller must not start the adapter.
 func Load() (*Config, error) {
+	// SOURCE_MONGO_PRE_IMAGES=off used to be a deployment setting. Pre-images are
+	// now required, so an existing deployment that still sets the variable must
+	// learn that its meaning changed rather than have it silently ignored. Checked first so no other
+	// error can hide it; a blank value (compose's `${X:-}`) does not count.
+	if trimmed("SOURCE_MONGO_PRE_IMAGES") != "" {
+		return nil, fmt.Errorf("config: SOURCE_MONGO_PRE_IMAGES is no longer supported: the MongoDB sources require change-stream pre-images; remove it (the measurement-only EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES=true switch exists for the write-path evaluation and loses values)")
+	}
 	cfg := &Config{
 		Source: SourceConfig{
 			Type:                           SourceType(enum("SOURCE_TYPE")),
@@ -301,12 +308,6 @@ func Load() (*Config, error) {
 
 	if err := cfg.validate(); err != nil {
 		return nil, err
-	}
-	// SOURCE_MONGO_PRE_IMAGES=off used to be a deployment setting. Pre-images are
-	// now required, so an existing deployment that still sets the variable must
-	// learn that its meaning changed rather than have it silently ignored.
-	if _, ok := os.LookupEnv("SOURCE_MONGO_PRE_IMAGES"); ok {
-		return nil, fmt.Errorf("config: SOURCE_MONGO_PRE_IMAGES is no longer supported: the MongoDB sources require change-stream pre-images; remove it (the measurement-only EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES=true switch exists for the write-path evaluation and loses values)")
 	}
 	// PostgreSQL reads fixed tables and ignores all collection settings, so a
 	// conflicting pair there is harmless and must not block the start.

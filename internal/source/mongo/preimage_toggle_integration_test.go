@@ -29,6 +29,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/aas"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/conceptdescription"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/submodel"
 	"github.com/soofi-project/aas-stream-adapter/internal/wiring"
 )
@@ -61,7 +62,7 @@ func preImagesEnabled(ctx context.Context, t *testing.T, db *mongo.Database, col
 	return spec.Options.ChangeStreamPreAndPostImages.Enabled
 }
 
-// discardLogger keeps the adapters' best-effort warnings out of test output.
+// discardLogger keeps the adapters' log output out of test output.
 func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
@@ -147,6 +148,22 @@ func TestMongoPreImageToggle(t *testing.T) {
 				}
 			})
 
+			t.Run("conceptdescription/"+tc.name, func(t *testing.T) {
+				db := dbFor(t)
+				a, err := conceptdescription.New(ctx, conceptdescription.Config{
+					URI: uri, DatabaseName: db, CollectionName: "cd-repo",
+					Logger: discardLogger(), LossyNoPreImages: tc.disable,
+				})
+				if err != nil {
+					t.Fatalf("conceptdescription.New: %v", err)
+				}
+				t.Cleanup(func() { _ = a.Close() })
+
+				if got := preImagesEnabled(ctx, t, client.Database(db), "cd-repo"); got != tc.want {
+					t.Errorf("changeStreamPreAndPostImages enabled = %v, want %v", got, tc.want)
+				}
+			})
+
 			t.Run("submodel/"+tc.name, func(t *testing.T) {
 				db := dbFor(t)
 				a, err := submodel.New(ctx, submodel.Config{
@@ -166,10 +183,10 @@ func TestMongoPreImageToggle(t *testing.T) {
 	})
 
 	// fullDocument mode regression: an update must still produce an event
-	// in every pre-image configuration. whenAvailable returns an empty
-	// fullDocument on a collection without recorded pre/post-images, and the
-	// mapping drops such events — so the pre-images-off configurations keep the
-	// fetch-time UpdateLookup. Whichever mode is chosen, the update event must
+	// in every pre-image configuration. A recorded post-image only exists
+	// on a collection with pre-images enabled, and the mapping drops events with
+	// an empty fullDocument — so the pre-images-off (measurement-only)
+	// configuration keeps the fetch-time UpdateLookup. Whichever mode is chosen, the update event must
 	// reach the channel; a silent drop is exactly the regression this guards
 	// against.
 	t.Run("UpdateEventsFlow", func(t *testing.T) {
@@ -297,6 +314,8 @@ func TestMongoPreImageToggle(t *testing.T) {
 			{"aas off", true, config.EntityAAS, "aas-repo", false},
 			{"submodel on", false, config.EntitySubmodel, "submodel-repo", true},
 			{"submodel off", true, config.EntitySubmodel, "submodel-repo", false},
+			{"conceptdescription on", false, config.EntityConceptDescription, "cd-repo", true},
+			{"conceptdescription off", true, config.EntityConceptDescription, "cd-repo", false},
 		}
 
 		for _, tc := range tests {

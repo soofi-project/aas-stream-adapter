@@ -7,6 +7,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 // MongoDB server error codes (https://www.mongodb.com/docs/manual/reference/error-codes/).
@@ -127,4 +128,20 @@ func DisablePreImages(ctx context.Context, db *mongo.Database, collection string
 func isServerErrorCode(err error, code int32) bool {
 	var cmdErr mongo.CommandError
 	return errors.As(err, &cmdErr) && cmdErr.Code == code
+}
+
+// ChangeStreamImageModes returns the fullDocument and fullDocumentBeforeChange
+// modes a source opens its change stream with.
+//
+// With pre-images both are Required: the post-image is the one recorded for
+// the commit, and an image that is missing (expired by TTL, or never recorded)
+// is an error that ends the stream rather than an empty fullDocument the
+// mapping would drop. Without pre-images (the measurement-only lossy mode and
+// the bridge's whole-entity maintainer, which only rebuilds an index) there is
+// no recorded image, so the fetch-time UpdateLookup is the only option.
+func ChangeStreamImageModes(preImages bool) (fullDocument, beforeChange options.FullDocument) {
+	if preImages {
+		return options.Required, options.Required
+	}
+	return options.UpdateLookup, options.WhenAvailable
 }

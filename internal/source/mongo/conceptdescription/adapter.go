@@ -174,10 +174,7 @@ func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mir
 	// Required makes a missing (expired) image an error that ends the stream
 	// instead of a silently dropped or stale event. Without them
 	// (measurement-only mode) the fetch-time UpdateLookup is the only option.
-	fullDocument, beforeChange := options.UpdateLookup, options.WhenAvailable
-	if a.preImages {
-		fullDocument, beforeChange = options.Required, options.Required
-	}
+	fullDocument, beforeChange := cdc.ChangeStreamImageModes(a.preImages)
 	opts := options.ChangeStream().
 		SetFullDocument(fullDocument).
 		SetFullDocumentBeforeChange(beforeChange)

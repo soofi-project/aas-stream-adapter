@@ -25,10 +25,10 @@
 // SubmodelElement-level differential events (SME_CREATED / SME_UPDATED /
 // SME_DELETED) are expanded from update/replace changes via change-stream
 // pre-image diffing: New enables changeStreamPreAndPostImages on the
-// collection (best-effort) and Start opens the stream with
-// fullDocumentBeforeChange, so pre and post document arrive in one event and
-// are diffed per top-level element. Without a pre-image the adapter falls
-// back to whole-entity SmUpdated events.
+// collection (required: the source does not start without it) and Start opens
+// the stream with fullDocumentBeforeChange, so pre and post document arrive in
+// one event and are diffed per top-level element. Only the measurement-only
+// lossy mode falls back to whole-entity SmUpdated events.
 package submodel
 
 import (
@@ -112,10 +112,10 @@ type Adapter struct {
 	// metrics records per-change timing spans when the configuration enabled
 	// them; nil keeps the pump free of timestamp bookkeeping.
 	metrics measure.Recorder
-	// preImages records whether this source actually enabled
+	// preImages records whether this source enabled
 	// changeStreamPreAndPostImages on the collection: only then do update
 	// events carry a post-image recorded for the commit, which is what
-	// fullDocument=whenAvailable returns.
+	// fullDocument=required returns.
 	preImages bool
 }
 
@@ -225,10 +225,7 @@ func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mir
 	// Without pre-images (the bridge's whole-entity maintainer, which only
 	// rebuilds an index, and the measurement-only mode) there is no recorded
 	// image, so the fetch-time UpdateLookup is the only option.
-	fullDocument, beforeChange := options.UpdateLookup, options.WhenAvailable
-	if a.preImages {
-		fullDocument, beforeChange = options.Required, options.Required
-	}
+	fullDocument, beforeChange := cdc.ChangeStreamImageModes(a.preImages)
 	opts := options.ChangeStream().
 		SetFullDocument(fullDocument).
 		SetFullDocumentBeforeChange(beforeChange)

@@ -16,9 +16,10 @@
 // Differential events (SM_REF_ADDED / SM_REF_DELETED / ASSET_INFORMATION_SET)
 // are expanded from update/replace changes via change-stream pre-image
 // diffing: New enables changeStreamPreAndPostImages on the collection
-// (best-effort) and Start opens the stream with fullDocumentBeforeChange, so
-// pre and post document arrive in one event and are diffed. Without a
-// pre-image the adapter falls back to whole-entity AasUpdated events.
+// (required: the source does not start without it) and Start opens the stream
+// with fullDocumentBeforeChange, so pre and post document arrive in one event
+// and are diffed. Only the measurement-only lossy mode falls back to
+// whole-entity AasUpdated events.
 package aas
 
 import (
@@ -184,10 +185,7 @@ func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mir
 	// an expired one must stop the adapter, not silently drop the event.
 	// Without pre-images (measurement-only mode) there is no recorded image, so
 	// the fetch-time UpdateLookup is the only option.
-	fullDocument, beforeChange := options.UpdateLookup, options.WhenAvailable
-	if a.preImages {
-		fullDocument, beforeChange = options.Required, options.Required
-	}
+	fullDocument, beforeChange := cdc.ChangeStreamImageModes(a.preImages)
 	opts := options.ChangeStream().
 		SetFullDocument(fullDocument).
 		SetFullDocumentBeforeChange(beforeChange)

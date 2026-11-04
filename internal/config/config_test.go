@@ -181,6 +181,28 @@ func TestLoad_LossyNoPreImagesAccepted(t *testing.T) {
 	}
 }
 
+// A blank value is what compose's ${X:-} produces; it is not a deployment
+// still relying on the old switch.
+func TestLoad_LegacyPreImagesSettingBlankIsIgnored(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SOURCE_MONGO_PRE_IMAGES", "  ")
+	if _, err := config.Load(); err != nil {
+		t.Fatalf("Load() rejected a blank SOURCE_MONGO_PRE_IMAGES: %v", err)
+	}
+}
+
+// The legacy switch is reported even when something else is also wrong, so the
+// meaning change cannot hide behind an unrelated validation error.
+func TestLoad_LegacyPreImagesSettingWinsOverOtherErrors(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SOURCE_MONGO_PRE_IMAGES", "off")
+	t.Setenv("PAYLOAD_ENCODING", "xml")
+	_, err := config.Load()
+	if err == nil || !strings.Contains(err.Error(), "no longer supported") {
+		t.Fatalf("Load() error = %v, want the legacy-switch error first", err)
+	}
+}
+
 // A deployment that still sets the old switch must be told its meaning
 // changed, not have the variable silently ignored.
 func TestLoad_LegacyPreImagesSettingIsRejected(t *testing.T) {
