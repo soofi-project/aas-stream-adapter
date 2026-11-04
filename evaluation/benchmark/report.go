@@ -64,7 +64,7 @@ func RenderReport(results []Result, c ReportConstants) (string, error) {
 	var sb strings.Builder
 	sb.WriteString("# Payload-encoding benchmark results\n\n")
 	sb.WriteString("Wire size, encode/decode cost, and producer-to-broker publish latency of the ")
-	sb.WriteString("adapter's two payload encoding modes (`json` vs. `json+blob`). Measured with ")
+	sb.WriteString("adapter's payload encoding modes (those present in the result set; `json+blob` is the spec-mandated one). Measured with ")
 	sb.WriteString("`evaluation/benchmark/`; regenerated, not hand-edited.\n\n")
 
 	sb.WriteString(renderProtocol(aggs, c))

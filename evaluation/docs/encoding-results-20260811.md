@@ -1,6 +1,6 @@
 # Payload-encoding benchmark results
 
-Wire size, encode/decode cost, and producer-to-broker publish latency of the adapter's two payload encoding modes (`json` vs. `json+blob`). Measured with `evaluation/benchmark/`; regenerated, not hand-edited.
+Wire size, encode/decode cost, and producer-to-broker publish latency of the adapter's payload encoding modes (those present in the result set; `json+blob` is the spec-mandated one). Measured with `evaluation/benchmark/`; regenerated, not hand-edited.
 
 ## Protocol
 
@@ -153,7 +153,10 @@ is actually paid for.
 
 ## Validity
 
-Measured at repo commit `cadaa63` (the run constant names it). The figures
+The run constant names `cadaa63` (committed 2026-08-11 15:40 local). The five
+throughput runs (15:00) and the first set of five latency runs (15:15-15:20) ran
+on the working tree that led to that commit, before it; the second latency set
+(17:07-17:12) ran after it. The figures
 still hold: the benchmark encodes the wire payload of *pre-built* events and
 measures producer-to-broker publish latency, so the adapter's change-stream
 reconstruction — the code the event-content and identity changes touched — is

@@ -17,9 +17,9 @@ Decode is consistently the more expensive stage, with every range entirely above
 larger cost. Absolute ns/op scatter between runs; quote the ratios.
 
 **Publish latency is not part of this run.** `TestPublishLatency` was not re-run
-after the two new encoding modes changed the wire sizes, so this report has no
-latency rows. The last measurement (`json` vs. `json+blob` only, k = 10, sizes
-464 / 3,115 / 21,598 B) is kept as `encoding-results-20260811.md`, with its own
+after the per-commit correlation identifier was added to the wire format
+(2026-08-15), which changed the wire sizes, so this report has no latency rows. The last measurement (`json` vs. `json+blob` only, k = 10, sizes
+464 / 3,115 / 21,598 B, before that identifier) is kept as `encoding-results-20260811.md`, with its own
 interpretation; it is a measurement of the earlier encoder revision and is not
 comparable cell by cell with the tables above.
 

@@ -65,7 +65,7 @@ checkpoints, autovacuum and other background work. Across the five repeats
 `wal_bytes_per_write` runs 900.8, 892.3, 304.6, 207.1, 207.0 on C0 and 609.6,
 941.1, 585.5, 228.5, 228.0 on C2 — a 4.4x spread *within* one arm, which
 swamps any difference between the arms and even inverts their order in the
-early repeats. The amplification table below reports one arbitrary repeat per
+first repeat. The amplification table below reports one arbitrary repeat per
 arm and should be read as an illustration of that spread, not as a
 measurement. The latency answer does not depend on it.
 
@@ -79,8 +79,9 @@ run-to-run variance — and which, as the two corrections above show, both
 overstated one effect and missed two others.
 
 **Dispersion is not uniform across cells.** Most p50 cells span under 15% of
-their median across the five repeats, but `mongo-c2b` reaches 29% at N=20 and
-N=50 and `mongo-c1` 24% at N=10. Deltas of a few percent against a spread that
+their median across the five repeats. Six of the 36 reach more: `mongo-c2b` 29%
+at N=20 and N=50 and 15% at N=10, `mongo-c1` 24% at N=10, and `mongo-c0` 17% at
+N=50 and 16% at N=1. Deltas of a few percent against a spread that
 wide are not separable; the claims above rest on sign consistency across all six
 concurrency levels, not on any single cell.
 
