@@ -1,10 +1,10 @@
 # Payload-encoding benchmark results
 
-Wire size, encode/decode cost, and producer-to-broker publish latency of the adapter's two payload encoding modes (`json` vs. `json+blob`). Measured with `evaluation/benchmark/`; regenerated, not hand-edited.
+Wire size, encode/decode cost, and producer-to-broker publish latency of the adapter's payload encoding modes (those present in the result set; `json+blob` is the spec-mandated one). Measured with `evaluation/benchmark/`; regenerated, not hand-edited.
 
 ## Protocol
 
-- **Runs loaded:** 15 carrying sizes, 5 carrying encode/decode throughput, 10 carrying publish latency.
+- **Runs loaded:** 5 carrying sizes, 5 carrying encode/decode throughput, 0 carrying publish latency.
   Size+throughput and size+latency come from two different entry points (`TestEncodingComparison` and `TestPublishLatency`), so the counts differ by design.
 - **Sizes are exact**, not medians. They are deterministic to the byte; the aggregator fails rather than reporting a median if repeats disagree.
 - **Every timing cell is the median over its k repeats**, with the min–max range in brackets. A cell resting on a single value prints that value bare: a zero-width range would suggest a dispersion that was never measured. A cell with nothing behind it prints `—` rather than a zero, which would read as a measurement.
@@ -19,12 +19,12 @@ Exact byte counts of the encoded message value. Deterministic: identical in ever
 
 | Fixture | Mode | Bytes | Overhead vs. json | k |
 |---|---|---:|---:|---:|
-| small-property | json | 464 | — | 15 |
-| small-property | json+blob | 579 | +24.8% | 15 |
-| medium-submodel | json | 3115 | — | 15 |
-| medium-submodel | json+blob | 4115 | +32.1% | 15 |
-| large-submodel | json | 21598 | — | 15 |
-| large-submodel | json+blob | 28759 | +33.2% | 15 |
+| small-property | json | 490 | — | 5 |
+| small-property | json+blob | 605 | +23.5% | 5 |
+| medium-submodel | json | 3141 | — | 5 |
+| medium-submodel | json+blob | 4141 | +31.8% | 5 |
+| large-submodel | json | 21624 | — | 5 |
+| large-submodel | json+blob | 28785 | +33.1% | 5 |
 
 ## Encode / decode cost
 
@@ -32,18 +32,30 @@ In-process micro-benchmark, no broker involved. Absolute figures scatter between
 
 | Fixture | Mode | Stage | k | ns/op | MB/s | allocs/op |
 |---|---|---|---:|---:|---:|---:|
-| small-property | json | encode | 5 | 2773 [2665–2814] | 159.6 [157.3–166.0] | 34 [34–34] |
-| small-property | json | decode | 5 | 4734 [4525–4934] | 93.5 [89.7–97.8] | 60 [60–60] |
-| small-property | json+blob | encode | 5 | 3516 [3386–3618] | 157.0 [152.6–163.1] | 38 [38–38] |
-| small-property | json+blob | decode | 5 | 7271 [6906–7390] | 75.9 [74.7–80.0] | 75 [75–75] |
-| medium-submodel | json | encode | 5 | 22891 [22053–23394] | 129.8 [127.0–134.7] | 302 [302–302] |
-| medium-submodel | json | decode | 5 | 29799 [29101–30599] | 99.7 [97.1–102.1] | 456 [456–456] |
-| medium-submodel | json+blob | encode | 5 | 30667 [29516–33977] | 128.0 [115.5–133.0] | 306 [306–306] |
-| medium-submodel | json+blob | decode | 5 | 48819 [45749–50926] | 80.4 [77.1–85.8] | 474 [474–474] |
-| large-submodel | json | encode | 5 | 165500 [161724–168492] | 124.5 [122.2–127.4] | 2192 [2192–2192] |
-| large-submodel | json | decode | 5 | 205974 [198106–212439] | 100.0 [97.0–104.0] | 3249 [3249–3249] |
-| large-submodel | json+blob | encode | 5 | 219622 [214789–226391] | 124.9 [121.1–127.7] | 2196 [2196–2196] |
-| large-submodel | json+blob | decode | 5 | 324871 [311091–329047] | 84.4 [83.4–88.2] | 3267 [3267–3267] |
+| small-property | json | encode | 5 | 2658 [2548–2868] | 175.8 [162.9–183.4] | 34 [34–34] |
+| small-property | json | decode | 5 | 4663 [4557–4880] | 100.2 [95.8–102.5] | 61 [61–61] |
+| small-property | json+string | encode | 5 | 3300 [3093–3384] | 151.4 [147.7–161.6] | 37 [37–37] |
+| small-property | json+string | decode | 5 | 6548 [6507–7083] | 76.3 [70.6–76.8] | 75 [75–75] |
+| small-property | json+base64 | encode | 5 | 3362 [3294–3611] | 159.4 [148.4–162.7] | 38 [38–38] |
+| small-property | json+base64 | decode | 5 | 6928 [6820–7349] | 77.4 [72.9–78.6] | 75 [75–75] |
+| small-property | json+blob | encode | 5 | 3431 [3388–3536] | 168.2 [163.2–170.3] | 38 [38–38] |
+| small-property | json+blob | decode | 5 | 7270 [7013–7664] | 79.4 [75.3–82.3] | 76 [76–76] |
+| medium-submodel | json | encode | 5 | 21902 [21816–24311] | 136.8 [123.2–137.3] | 302 [302–302] |
+| medium-submodel | json | decode | 5 | 28161 [27965–29314] | 106.4 [102.2–107.1] | 457 [457–457] |
+| medium-submodel | json+string | encode | 5 | 27560 [27127–28993] | 123.2 [117.1–125.2] | 305 [305–305] |
+| medium-submodel | json+string | decode | 5 | 46873 [45198–49190] | 72.5 [69.0–75.1] | 474 [474–474] |
+| medium-submodel | json+base64 | encode | 5 | 29951 [29028–31727] | 130.5 [123.2–134.6] | 306 [306–306] |
+| medium-submodel | json+base64 | decode | 5 | 46753 [46213–48669] | 83.6 [80.3–84.6] | 474 [474–474] |
+| medium-submodel | json+blob | encode | 5 | 30582 [29221–31873] | 129.1 [123.9–135.1] | 306 [306–306] |
+| medium-submodel | json+blob | decode | 5 | 48035 [45511–48555] | 82.2 [81.3–86.8] | 475 [475–475] |
+| large-submodel | json | encode | 5 | 156941 [152477–161769] | 131.4 [127.5–135.2] | 2192 [2192–2192] |
+| large-submodel | json | decode | 5 | 199095 [196790–216007] | 103.6 [95.5–104.8] | 3250 [3250–3250] |
+| large-submodel | json+string | encode | 5 | 199589 [197756–217335] | 118.2 [108.6–119.3] | 2195 [2195–2195] |
+| large-submodel | json+string | decode | 5 | 311980 [300430–342563] | 75.6 [68.9–78.5] | 3267 [3267–3267] |
+| large-submodel | json+base64 | encode | 5 | 213695 [203134–221014] | 128.3 [124.0–134.9] | 2196 [2196–2196] |
+| large-submodel | json+base64 | decode | 5 | 330184 [312136–351055] | 83.0 [78.1–87.8] | 3267 [3267–3267] |
+| large-submodel | json+blob | encode | 5 | 211440 [207090–222271] | 129.8 [123.5–132.6] | 2196 [2196–2196] |
+| large-submodel | json+blob | decode | 5 | 313245 [310962–339195] | 87.6 [80.9–88.3] | 3268 [3268–3268] |
 
 ## Encode/decode cost ratio
 
@@ -51,41 +63,20 @@ In-process micro-benchmark, no broker involved. Absolute figures scatter between
 
 | Fixture | Statistic | k | json+blob / json |
 |---|---|---:|---:|
-| small-property | encode | 5 | 1.249 [1.221–1.335] |
-| small-property | decode | 5 | 1.524 [1.459–1.565] |
-| medium-submodel | encode | 5 | 1.338 [1.314–1.524] |
-| medium-submodel | decode | 5 | 1.640 [1.535–1.729] |
-| large-submodel | encode | 5 | 1.340 [1.298–1.378] |
-| large-submodel | decode | 5 | 1.570 [1.540–1.592] |
+| small-property | encode | 5 | 1.291 [1.233–1.330] |
+| small-property | decode | 5 | 1.570 [1.456–1.585] |
+| medium-submodel | encode | 5 | 1.359 [1.202–1.406] |
+| medium-submodel | decode | 5 | 1.656 [1.604–1.730] |
+| large-submodel | encode | 5 | 1.347 [1.283–1.426] |
+| large-submodel | decode | 5 | 1.583 [1.440–1.704] |
 
 ## Producer-to-broker publish latency
 
-Encode + network write + broker ack, against a single-broker Kafka testcontainer with `acks=all`. Each repeat contributes its own percentiles over the measured publishes; the cells below are the median of those across repeats.
-
-| Fixture | Mode | k | ops/run | p50 (µs) | p95 (µs) | p99 (µs) | mean (µs) |
-|---|---|---:|---:|---:|---:|---:|---:|
-| small-property | json | 10 | 500 | 618 [599–718] | 1406 [1264–1998] | 2239 [1695–3340] | 724 [678–922] |
-| small-property | json+blob | 10 | 500 | 620 [605–717] | 1397 [1261–1947] | 2275 [1769–3003] | 722 [691–897] |
-| medium-submodel | json | 10 | 500 | 588 [578–868] | 1162 [1054–1961] | 1767 [1263–3257] | 644 [611–999] |
-| medium-submodel | json+blob | 10 | 500 | 601 [584–1010] | 1149 [1067–2140] | 1736 [1328–3714] | 691 [662–1092] |
-| large-submodel | json | 10 | 500 | 44124 [44059–44199] | 48192 [48035–48315] | 49044 [48632–49599] | 44601 [44469–44725] |
-| large-submodel | json+blob | 10 | 500 | 44106 [44082–44189] | 48230 [48157–48355] | 49103 [48734–50936] | 44621 [44562–44804] |
+_No latency rows in this result set — `TestPublishLatency` was not run, or ran without `BENCH_RUN=1` and silently skipped._
 
 ## Publish-latency ratio
 
-The same per-run construction applied to the publish path. Read the sign before the magnitude: a ratio whose min–max range straddles 1.0, or whose sign flips between runs, is no effect. But a range sitting tight against 1.0 is not automatically agreement either — if the absolute latencies of that fixture are dominated by something common to both arms, the ratio is forced to 1.0 by construction. Check the absolutes in the table above before reading a 1.000 as a null.
-
-| Fixture | Statistic | k | json+blob / json |
-|---|---|---:|---:|
-| small-property | p50 | 10 | 1.011 [0.948–1.037] |
-| small-property | p95 | 10 | 0.995 [0.894–1.108] |
-| small-property | mean | 10 | 1.013 [0.948–1.057] |
-| medium-submodel | p50 | 10 | 1.024 [1.009–1.164] |
-| medium-submodel | p95 | 10 | 1.033 [0.868–1.100] |
-| medium-submodel | mean | 10 | 1.073 [1.026–1.151] |
-| large-submodel | p50 | 10 | 1.000 [0.999–1.003] |
-| large-submodel | p95 | 10 | 1.001 [0.997–1.006] |
-| large-submodel | mean | 10 | 1.001 [0.997–1.006] |
+_Not computable from this result set: no run carried both modes._
 
 ## Run constants
 
@@ -93,69 +84,40 @@ The same per-run construction applied to the publish path. Read the sign before 
 |---|---|
 | Host | _not recorded_ |
 | Broker | confluentinc/confluent-local:7.5.0, single broker, testcontainers, acks=all |
-| Repo commit | cadaa63 |
+| Repo commit | a75cf4c (committed after the run; see Validity) |
 | Warm-up publishes per cell | 50 |
 | Measured publishes per cell | 500 |
 
 ## How to read this
 
-The ten publish-latency runs were collected in two independent sets of five.
-Set A came first; its `medium-submodel` rows suggested a small effect, which on
-five runs alone is a hypothesis, not a result. Set B was then run separately to
-test it. Both sets are folded into the tables above, so the k = 10 cells are not
-ten runs of a single sitting — and the confirmation is stated per fixture below
-rather than inferred from the merged ratio.
+Five runs on 2026-08-28 of the in-process encode/decode micro-benchmark, which
+covers all four payload encodings (`json`, `json+string`, `json+base64`,
+`json+blob`). Wire sizes are exact and identical across the five runs.
 
-**`medium-submodel`: a small producer-side cost, confirmed.** `json+blob` is
-slower in **10 of 10** runs on both p50 and the mean — 5/5 in each set
-separately. Median +2.4 % on p50, +7.3 % on the mean. This is not the run-to-run
-noise the other two fixtures show, and it survived the one test that matters: it
-was predicted from set A and reproduced in set B.
+**Wire size.** `json+blob` adds +23.5 / +31.8 / +33.1 % over `json` on the small,
+medium and large fixture (490 / 3,141 / 21,624 B for `json`), approaching
+base64's 33 % asymptote as the message grows. The object wrapper is nearly the
+whole gap between `json+base64` and `json+blob`; `json+string` pays only the
+JSON-escaping cost.
 
-The magnitude is what the micro-benchmark predicts. The measured encode
-difference at this fixture is +7.8 µs (22.9 µs → 30.7 µs), against a ~584 µs
-round trip — about +1.3 %. The observed +2.4 % is the same order, with the extra
-1000 wire bytes plausibly making up the rest. So the producer-side cost is the
-encode cost becoming visible, not a separate broker effect.
+**Encode/decode cost.** Against `json`, `json+blob` costs 1.29 / 1.36 / 1.35x to
+encode and 1.57 / 1.66 / 1.58x to decode (medians of per-run ratios, k = 5).
+Decode is consistently the more expensive stage, with every range entirely above
+1.0, so a producer that publishes once still leaves every subscriber paying the
+larger cost. Absolute ns/op scatter between runs; quote the ratios.
 
-**`small-property`: no detectable difference.** 7 of 10 runs above 1.0 on p50,
-6 of 10 on the mean, with the range straddling 1.0 in both sets. Consistent with
-the prediction: the encode difference here is 0.7 µs against a ~615 µs round
-trip, i.e. 0.1 % — far below what this setup can resolve.
-
-**`large-submodel`: not measurable, and that is the awkward part.** Its p50 sits
-at ~44 ms against ~0.6 ms for `medium` — a factor of 70 for 7× the message size,
-stable to ±0.1 % across all ten runs. A distribution that tight around a round
-number is the profile of a timer, not of a bandwidth limit; the leading
-**unverified** hypothesis is Nagle against the 40 ms delayed ACK, the large
-message being the only one that spans several TCP segments.
-
-This matters more than a stray artifact would. `large` is precisely where the
-producer-side effect should be **largest** — its encode difference is +54 µs,
-which against a plausible unstalled round trip of a few hundred µs would be a
-double-digit percentage. The 40 ms constant buries it, and both arms equally, so
-the ratio is forced to 1.000 by construction. Read `1.000 [0.999–1.003]` as
-saturation, not as agreement, and do not quote the absolute latency of this row
-at all.
-
-## What this supports
-
-The producer-side cost of `json+blob` is **real but small at realistic message
-sizes, and it grows with payload size** — it is the encode cost, and a broker
-round trip is large enough to hide it below a few kB. It is not zero, and the
-earlier reading of "the modes are indistinguishable on the publish path" was an
-artifact of five runs and one saturated fixture.
-
-The dominant cost remains the consumer's: decode is a consistent **1.52–1.64×**
-across all three fixtures, with every range entirely above 1.0. Together with
-the +24.8 / +32.1 / +33.2 % wire-size overhead, that is where the Blob mapping
-is actually paid for.
+**Publish latency is not part of this run.** `TestPublishLatency` was not re-run
+after the per-commit correlation identifier was added to the wire format
+(2026-08-15), which changed the wire sizes, so this report has no latency rows. The last measurement (`json` vs. `json+blob` only, k = 10, sizes
+464 / 3,115 / 21,598 B, before that identifier) is kept as `encoding-results-20260811.md`, with its own
+interpretation; it is a measurement of the earlier encoder revision and is not
+comparable cell by cell with the tables above.
 
 ## Validity
 
-Measured at repo commit `cadaa63` (the run constant names it). The figures
-still hold: the benchmark encodes the wire payload of *pre-built* events and
-measures producer-to-broker publish latency, so the adapter's change-stream
-reconstruction — the code the event-content and identity changes touched — is
-never on its path.
+The runs started at 09:01 local on 2026-08-28, from the working tree that commit
+`a75cf4c` (09:19 local) then committed, so the commit constant names the commit
+that contains the measured code, not a build that existed during the run. The
+benchmark encodes the wire payload of *pre-built* events, so the adapter's
+change-stream reconstruction is never on its path.
 

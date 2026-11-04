@@ -131,5 +131,5 @@ misaddressed, zero inversions). Stands.
 | Ordering defect counts, MongoDB | per-run `README.md` in the result dirs | `../ordering/results/` | `../ordering/results/RUN-CONSTANTS.md` |
 | Event-semantics divergence | `semantics-divergence-generated.md` | harness-written, overwritten | `semantics-divergence-measured.md` |
 | Write-path | `writepath-results.md` | `writepath-results/` | embedded in the report |
-| Encoding benchmark | `encoding-results.md` | `encoding-results/` | embedded in the report |
+| Encoding benchmark | `encoding-results.md` (current), `encoding-results-20260811.md` (earlier revision, publish latency) | `encoding-results/`, `encoding-results-20260811/` | embedded in the report |
 | Observed-state cache latency | `observed-cache-latency-results.md` | `observed-cache-latency-results/` | embedded in the report |
