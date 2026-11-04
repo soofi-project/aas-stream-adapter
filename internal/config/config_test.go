@@ -191,6 +191,16 @@ func TestLoad_LegacyPreImagesSettingBlankIsIgnored(t *testing.T) {
 	}
 }
 
+// PostgreSQL has no pre-image concept, so a leftover variable there is harmless.
+func TestLoad_LegacyPreImagesSettingIgnoredForPostgres(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SOURCE_TYPE", "postgresql")
+	t.Setenv("SOURCE_MONGO_PRE_IMAGES", "off")
+	if _, err := config.Load(); err != nil {
+		t.Fatalf("Load() rejected the legacy variable for a PostgreSQL source: %v", err)
+	}
+}
+
 // The legacy switch is reported even when something else is also wrong, so the
 // meaning change cannot hide behind an unrelated validation error.
 func TestLoad_LegacyPreImagesSettingWinsOverOtherErrors(t *testing.T) {

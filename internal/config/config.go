@@ -257,7 +257,7 @@ func Load() (*Config, error) {
 	// now required, so an existing deployment that still sets the variable must
 	// learn that its meaning changed rather than have it silently ignored. Checked first so no other
 	// error can hide it; a blank value (compose's `${X:-}`) does not count.
-	if trimmed("SOURCE_MONGO_PRE_IMAGES") != "" {
+	if trimmed("SOURCE_MONGO_PRE_IMAGES") != "" && enum("SOURCE_TYPE") != string(SourcePostgreSQL) {
 		return nil, fmt.Errorf("config: SOURCE_MONGO_PRE_IMAGES is no longer supported: the MongoDB sources require change-stream pre-images; remove it (the measurement-only EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES=true switch exists for the write-path evaluation and loses values)")
 	}
 	cfg := &Config{

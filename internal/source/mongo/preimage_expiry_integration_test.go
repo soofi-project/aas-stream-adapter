@@ -4,6 +4,7 @@ package mongo_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,13 +26,11 @@ import (
 // commit never had.
 //
 // The scenario is the real one: record a resume position, write twice while no
-// adapter runs, let the retention lapse, then resume. Observed on MongoDB 7:
-// resuming usually fails with NoMatchingDocument (the pre-image was not
-// found), which Start returns and the process exits on. In some runs the
-// server still served the recorded image after the purge, so the test accepts
-// both outcomes and pins the property that matters: the first update must
-// never be published with the second update's value, which is what a
-// read-back would produce.
+// adapter runs, let the retention lapse, then resume. The test waits a few
+// seconds after config.system.preimages reads empty before resuming: for
+// well under a second after that the server can still serve the recorded
+// image (it then delivers the correct commit values, never a read-back), and
+// resuming inside that window is not the scenario under test.
 func TestMongoPreImageExpiryHaltsTheSource(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -91,34 +90,34 @@ func TestMongoPreImageExpiryHaltsTheSource(t *testing.T) {
 		return nil
 	})
 
+	// Settling time, see the comment above the test.
+	time.Sleep(3 * time.Second)
+
 	ch, err := a.Start(ctx, checkpoint)
 	if err != nil {
-		// Loud halt: mirror.Run returns this error and the process exits non-zero.
-		t.Logf("source refused to resume over expired images: %v", err)
+		// The server refuses to open the stream; mirror.Run returns this error
+		// and the process exits non-zero.
+		if !strings.Contains(err.Error(), "pre-image") {
+			t.Fatalf("Start failed, but not on the missing pre-image: %v", err)
+		}
 		return
 	}
 
-	var got []string
+	// If opening succeeded, the error may arrive on the first read instead: the
+	// channel must close without delivering an update event, which the pipeline
+	// turns into ErrSourceTerminated and a non-zero exit.
 	timeout := time.After(30 * time.Second)
-	for len(got) < 2 {
+	for {
 		select {
 		case it, ok := <-ch:
 			if !ok {
-				t.Logf("stream ended after %d update events; the pipeline reports ErrSourceTerminated", len(got))
 				return
 			}
-			ae, isAAS := it.Event.(*event.AasEvent)
-			if it.CheckpointOnly || !isAAS || ae.Type != event.AasUpdated {
-				continue
+			if ae, isAAS := it.Event.(*event.AasEvent); isAAS && ae.Type == event.AasUpdated {
+				t.Fatalf("source delivered an update after its pre-image expired (idShort %q); it must stop instead", *ae.AAS.IDShort())
 			}
-			got = append(got, *ae.AAS.IDShort())
 		case <-timeout:
-			t.Fatalf("source neither stopped nor delivered both updates within 30s; got %v", got)
-		}
-	}
-	for n, v := range []string{"changed1", "changed2"} {
-		if got[n] != v {
-			t.Fatalf("update %d published with %q, want %q: the value was read back, not taken from the commit", n+1, got[n], v)
+			t.Fatal("source neither stopped nor failed within 30s of resuming over expired images")
 		}
 	}
 }

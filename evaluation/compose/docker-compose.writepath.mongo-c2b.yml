@@ -2,7 +2,10 @@
 #
 # Layered on docker-compose.writepath.mongo-adapter.yml, which carries
 # everything C2a and C2b have in common. Identical to C2a but for the toggle
-# below, so C2b − C2a isolates the pre-image cost.
+# below, so C2b − C2a isolates the pre-image cost (and the read mode that
+# comes with it: the recorded image instead of a fetch-time lookup). Never
+# reuse a checkpoint or volume from a C2a run: required images do not exist for
+# those writes and the adapter would stop, hence `down -v` between arms.
 #
 # This is the arm that puts a number on the paper's §6.2 claim that pre-images
 # cost "retention plus a one-time administrative privilege". Retention is fixed
