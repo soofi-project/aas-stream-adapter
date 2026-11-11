@@ -298,6 +298,22 @@ func TestRoute_ObservableMode_ChangeTypeIRIRestrictsTranslatedLifecycle(t *testi
 	}
 }
 
+// An unrestricted BEE next to restricted ones on the same observable and
+// destination still receives every kind of change: a restricted BEE that does
+// not admit the event never claims the shared dedup key.
+func TestRoute_ObservableMode_UnrestrictedBEEBesideRestrictedOnes(t *testing.T) {
+	regs := append(dpBEEs("SMC_1"), beeElem("urn:sm:1", "SMC_1", "OnAny", "t"))
+	r := &BasicEventElementRouter{Index: indexWith(regs...), Perspective: PerspectiveObservable}
+	created := &event.SubmodelEvent{
+		Type: event.SmeCreated, SubmodelID: "urn:sm:1", ElementIDShortPath: "SMC_1",
+		Element: buildSMC("SMC_1", buildProp("P")), Timestamp: time.Now(),
+	}
+	got := routedBEEs(routeDests(t, r, created))
+	if len(got) != 1 || (got[0] != "urn:sm:1/OnCreate" && got[0] != "urn:sm:1/OnAny") {
+		t.Errorf("create routed to %v, want exactly one event, from OnCreate or OnAny", got)
+	}
+}
+
 // The adapter's configured vocabulary restricts a BEE just like the
 // Discussion Paper's IRIs do.
 func TestRoute_ConfiguredChangeTypeIRIRestrictsBEE(t *testing.T) {

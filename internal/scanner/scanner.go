@@ -106,8 +106,9 @@ type DiscoveredEventElement struct {
 	// SemanticID is the BasicEventElement's own semanticId, as a canonical
 	// Reference map; nil when the BEE has none. It is copied verbatim into
 	// the event's sourceSemanticId (Part 1: "semanticId of the source event
-	// element, if available") and never interpreted: the change type travels
-	// in its own field.
+	// element, if available"). The change type travels in its own field; the
+	// router reads the semanticId only to restrict a BEE whose semanticId is a
+	// recognised change-type IRI to that kind (route.changeTypeVocabulary).
 	SemanticID map[string]any
 
 	// EventElementIDShortPath is the idShort path of the BasicEventElement

@@ -27,8 +27,9 @@ type IDTAEventPayload struct {
 	// SourceSemanticID is the BasicEventElement's own semanticId, copied
 	// verbatim as a Reference (Part 1: "semanticId of the source event
 	// element, if available"). Omitted when the BEE has none and in the
-	// passthrough case, where no BEE exists. The adapter never interprets
-	// it; the change type travels in ChangeType.
+	// passthrough case, where no BEE exists. The change type travels in
+	// ChangeType; the two agree whenever the BEE's semanticId is itself a
+	// recognised change-type IRI, because such a BEE only receives that kind.
 	SourceSemanticID map[string]any `json:"sourceSemanticId,omitempty"`
 
 	// ChangeType names what happened -- create, update or delete -- as an IRI
