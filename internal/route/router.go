@@ -89,6 +89,15 @@ type BasicEventElementRouter struct {
 	// downstream waiter, ConfirmRouted is a no-op).
 	Routed *Watermark
 
+	// ChangeTypes is the adapter's change-type vocabulary. A BasicEventElement
+	// whose semanticId is one of these IRIs (or one of the Discussion Paper's
+	// DiscussionPaperEvent* IRIs) reports only that kind of change; every other
+	// BEE reports all changes. Zero loads the vocabulary from the environment
+	// (event.LoadChangeTypeSemantics), as the publishers do.
+	ChangeTypes event.ChangeTypeSemantics
+	vocabOnce   sync.Once
+	vocab       changeTypeVocabulary
+
 	// warnedBrokers gates the unmapped-messageBroker warning to once per
 	// distinct reference, so a hot submodel does not flood the log.
 	warnedBrokers sync.Map
@@ -420,7 +429,7 @@ func (r *BasicEventElementRouter) warnUnmappedBroker(ctx context.Context, broker
 // unknown share the empty identity and collapse per destination, with
 // `source` omitted.
 func (r *BasicEventElementRouter) emitChange(ctx context.Context, sme *event.SubmodelEvent, submodelID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
-	return r.emitToDestinations(ctx, submodelID, regs, log, changeKindOf(sme.Type), sme.ElementIDShortPath,
+	return r.emitToDestinations(ctx, submodelID, regs, log, changeKindOf(sme.Type), changeKindOf(sme.Type), sme.ElementIDShortPath,
 		func(src, srcSem map[string]any) event.Event {
 			if src == nil {
 				return sme
@@ -441,7 +450,9 @@ func (r *BasicEventElementRouter) emitChange(ctx context.Context, sme *event.Sub
 // submodels sharing a template — and duplicate registrations of the same BEE
 // collapse. Registrations whose BEE path is unknown share the empty identity
 // and collapse per destination. withSource is called once per surviving
-// registration with sourceReference(reg) (nil when the BEE identity is
+// registration that admits the event's wire change kind (changeTypeVocabulary:
+// a BEE whose semanticId names a change type reports only that kind) with
+// sourceReference(reg) (nil when the BEE identity is
 // unknown) and the BEE's own semanticId, and must return the event to emit:
 // the original, unmodified event when src is nil, or a per-registration
 // shallow copy with SourceReference and SourceSemanticID set otherwise (the
@@ -452,13 +463,20 @@ func (r *BasicEventElementRouter) emitToDestinations(
 	regs []scanner.DiscoveredEventElement,
 	log *slog.Logger,
 	kind changeKind,
+	wire changeKind,
 	elementIDShortPath string,
 	withSource func(src, srcSem map[string]any) event.Event,
 ) []routedEvent {
 	type changeKey struct{ topic, broker, beeSubmodelID, beePath string }
 	seen := make(map[changeKey]struct{}, len(regs))
 	out := make([]routedEvent, 0, len(regs))
+	vocab := r.vocabulary()
 	for _, reg := range regs {
+		// Filter before dedup, so a BEE restricted to another kind can never
+		// claim the identity a matching duplicate would have used.
+		if !vocab.admits(reg, wire) {
+			continue
+		}
 		k := changeKey{topic: reg.MessageTopic, broker: reg.MessageBroker, beeSubmodelID: reg.SubmodelID, beePath: reg.EventElementIDShortPath}
 		if _, dup := seen[k]; dup {
 			continue
@@ -490,6 +508,7 @@ func (r *BasicEventElementRouter) emitObservable(ctx context.Context, sme *event
 	type observableKey struct{ topic, broker, observedPath string }
 	seen := make(map[observableKey]struct{}, len(regs))
 	out := make([]routedEvent, 0, len(regs))
+	vocab := r.vocabulary()
 	for _, reg := range regs {
 		if unroutableObservedKind(reg.ObservedKind) {
 			continue
@@ -498,12 +517,20 @@ func (r *BasicEventElementRouter) emitObservable(ctx context.Context, sme *event
 		if _, dup := seen[k]; dup {
 			continue
 		}
-		seen[k] = struct{}{}
 
 		translated := translateObservable(sme, submodelID, changePath, reg, r.Cache)
 		if translated == nil {
 			continue
 		}
+		// Filter on the observable's translated lifecycle, not the raw change
+		// (a child's delete is an update of the observed container), and
+		// before claiming the dedup key: BEEs modelled per change type
+		// (create/update/delete) on one observable and destination share that
+		// key, and the one that matches must not lose it to one that does not.
+		if !vocab.admits(reg, changeKindOf(translated.Type)) {
+			continue
+		}
+		seen[k] = struct{}{}
 		translated.SourceReference = sourceReference(reg)
 		// sourceSemanticId describes the BEE that `source` names, so it only
 		// travels with a known `source` -- the same rule emitChange follows.

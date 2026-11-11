@@ -41,7 +41,7 @@ func (r *BasicEventElementRouter) routeConceptDescriptionEvent(ctx context.Conte
 // collapse.
 func (r *BasicEventElementRouter) emitConceptDescriptionChange(ctx context.Context, cdEv *event.ConceptDescriptionEvent, cdID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
 	sortRegistrations(regs)
-	return r.emitToDestinations(ctx, cdID, regs, log, cdChangeKindOf(cdEv.Type), "",
+	return r.emitToDestinations(ctx, cdID, regs, log, cdChangeKindOf(cdEv.Type), cdChangeKindOf(cdEv.Type), "",
 		func(src, srcSem map[string]any) event.Event {
 			if src == nil {
 				return cdEv

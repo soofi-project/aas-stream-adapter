@@ -284,8 +284,12 @@ BasicEventElement `OnChange` that observes the collection:
   vocabulary: `.../Created`, `.../Updated`, `.../Deleted`, configurable through
   `AAS_EVENT_SEMID_CREATED`, `AAS_EVENT_SEMID_UPDATED` and
   `AAS_EVENT_SEMID_DELETED`. Part 1 gives the BasicEventElement no attribute
-  that selects a kind of change, so every BasicEventElement reports all
-  changes of its observed element; consumers filter on this field.
+  that selects a kind of change, so a BasicEventElement reports all changes
+  of its observed element and consumers filter on this field. The one
+  exception follows the IDTA Discussion Paper "Understanding AAS Events": a
+  BasicEventElement whose semanticId is a change-type IRI — one of the three
+  above or `https://www.AAS.io/Event/{create,update,delete}` — reports only
+  that kind of change.
 - **`sourceSemanticId`** is the BasicEventElement's own semanticId, copied
   verbatim as a Reference, and omitted when it has none. The passthrough
   adapter has no BasicEventElement and emits neither `source` nor

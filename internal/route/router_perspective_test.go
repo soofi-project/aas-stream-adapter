@@ -9,6 +9,7 @@ import (
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
 
@@ -208,24 +209,111 @@ func TestRoute_ChangeMode_NoObservableSemanticIDFromRegistration(t *testing.T) {
 	}
 }
 
-// Both perspectives copy the matched BEE's own semanticId into the event,
-// and every BEE fires for every change type regardless of that semanticId.
+// Both perspectives copy the matched BEE's own semanticId into the event. A
+// semanticId that names no change type (here a domain meaning) restricts
+// nothing: the BEE fires for every kind of change, including a delete.
 func TestRoute_SourceSemanticIDIsTheBEEsInBothPerspectives(t *testing.T) {
 	for _, persp := range []Perspective{PerspectiveChange, PerspectiveObservable} {
-		reg := beeElem("urn:sm:1", "Prop_A", "OnUpdate", "t")
-		reg.SemanticID = semRefMap("https://www.AAS.io/Event/update")
+		reg := beeElem("urn:sm:1", "Prop_A", "OnOverTemperature", "t")
+		reg.SemanticID = semRefMap("urn:sem:OverTemperature")
 		r := &BasicEventElementRouter{Index: indexWith(reg), Perspective: persp}
 		del := smeEventWithPath("urn:sm:1", "Prop_A")
 		del.Type = event.SmeDeleted
-		del.Element = nil
 		out := routeDests(t, r, del)
 		if len(out) != 1 {
-			t.Fatalf("%s: Route = %v, want 1 routed event (no change-type filter)", persp, out)
+			t.Fatalf("%s: Route = %v, want 1 routed event (a domain semanticId restricts nothing)", persp, out)
 		}
 		got := out[0].Event.(*event.SubmodelEvent)
 		if !reflect.DeepEqual(got.SourceSemanticID, reg.SemanticID) {
 			t.Errorf("%s: SourceSemanticID = %v, want the BEE's semanticId", persp, got.SourceSemanticID)
 		}
+	}
+}
+
+// dpBEEs models one observed element the Discussion Paper way: one BEE per
+// change type, all towards the same destination.
+func dpBEEs(observedPath string) []scanner.DiscoveredEventElement {
+	var regs []scanner.DiscoveredEventElement
+	for _, c := range []struct{ bee, iri string }{
+		{"OnCreate", DiscussionPaperEventCreate},
+		{"OnUpdate", DiscussionPaperEventUpdate},
+		{"OnDelete", DiscussionPaperEventDelete},
+	} {
+		reg := beeElem("urn:sm:1", observedPath, c.bee, "t")
+		reg.SemanticID = semRefMap(c.iri)
+		regs = append(regs, reg)
+	}
+	return regs
+}
+
+func routedBEEs(out []mirror.RoutedEvent) []string {
+	var got []string
+	for _, re := range out {
+		src := re.Event.(*event.SubmodelEvent).SourceReference
+		got = append(got, event.ObservableReferenceID(src))
+	}
+	return got
+}
+
+// A BEE whose semanticId is a recognised change-type IRI reports only that
+// kind of change (change perspective), so no event pairs a "delete" change
+// type with an "update" sourceSemanticId.
+func TestRoute_ChangeMode_ChangeTypeIRIRestrictsBEE(t *testing.T) {
+	for _, tc := range []struct {
+		typ  event.SubmodelEventType
+		want string
+	}{
+		{event.SmeCreated, "urn:sm:1/OnCreate"},
+		{event.SmeUpdated, "urn:sm:1/OnUpdate"},
+		{event.SmeDeleted, "urn:sm:1/OnDelete"},
+	} {
+		r := &BasicEventElementRouter{Index: indexWith(dpBEEs("Prop_A")...)}
+		ev := smeEventWithPath("urn:sm:1", "Prop_A")
+		ev.Type = tc.typ
+		if got := routedBEEs(routeDests(t, r, ev)); !reflect.DeepEqual(got, []string{tc.want}) {
+			t.Errorf("%v: routed to %v, want only %s", tc.typ, got, tc.want)
+		}
+	}
+}
+
+// In the observable perspective the restriction applies to the translated
+// lifecycle, and it is checked before the per-(observable, destination)
+// dedup: the three DP-style BEEs share that dedup key, so a dedup-first
+// router would let OnCreate (first in sort order) claim it and then drop the
+// event. A child change below the observed container is an update of it.
+func TestRoute_ObservableMode_ChangeTypeIRIRestrictsTranslatedLifecycle(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(dpBEEs("SMC_1")...), Perspective: PerspectiveObservable}
+	child := &event.SubmodelEvent{
+		Type: event.SmeDeleted, SubmodelID: "urn:sm:1", ElementIDShortPath: "SMC_1.P", Timestamp: time.Now(),
+	}
+	if got := routedBEEs(routeDests(t, r, child)); !reflect.DeepEqual(got, []string{"urn:sm:1/OnUpdate"}) {
+		t.Errorf("child delete below the observable routed to %v, want only OnUpdate (the container was updated)", got)
+	}
+
+	gone := &event.SubmodelEvent{
+		Type: event.SmeDeleted, SubmodelID: "urn:sm:1", ElementIDShortPath: "SMC_1", Timestamp: time.Now(),
+	}
+	if got := routedBEEs(routeDests(t, r, gone)); !reflect.DeepEqual(got, []string{"urn:sm:1/OnDelete"}) {
+		t.Errorf("observable deleted, routed to %v, want only OnDelete", got)
+	}
+}
+
+// The adapter's configured vocabulary restricts a BEE just like the
+// Discussion Paper's IRIs do.
+func TestRoute_ConfiguredChangeTypeIRIRestrictsBEE(t *testing.T) {
+	reg := beeElem("urn:sm:1", "Prop_A", "OnDeleted", "t")
+	reg.SemanticID = semRefMap("urn:ct:Deleted")
+	r := &BasicEventElementRouter{
+		Index:       indexWith(reg),
+		ChangeTypes: event.ChangeTypeSemantics{Created: "urn:ct:Created", Updated: "urn:ct:Updated", Deleted: "urn:ct:Deleted"},
+	}
+	if out := routeDests(t, r, smeEventWithPath("urn:sm:1", "Prop_A")); len(out) != 0 {
+		t.Errorf("update routed to a BEE restricted to deletes: %v", out)
+	}
+	del := smeEventWithPath("urn:sm:1", "Prop_A")
+	del.Type = event.SmeDeleted
+	if out := routeDests(t, r, del); len(out) != 1 {
+		t.Errorf("delete not routed to the BEE restricted to deletes: %v", out)
 	}
 }
 
