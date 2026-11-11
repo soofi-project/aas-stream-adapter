@@ -46,6 +46,12 @@ type CommitIDCapturer interface {
 
 // DiscoveredEventElement carries the relevant fields of a BasicEventElement
 // that the router needs to make subscription decisions.
+//
+// Its slices and maps (ObservedKeys, EventElementKeys, SemanticID,
+// ObservedSemanticID) are shared: the route index hands the same values to
+// every event it emits for the registration, without copying. Treat them as
+// immutable -- a consumer that changes one in place would corrupt the index
+// and race with other destinations.
 type DiscoveredEventElement struct {
 	// SubmodelID is the identifier of the Submodel that contains this
 	// BasicEventElement.

@@ -505,7 +505,11 @@ func (r *BasicEventElementRouter) emitObservable(ctx context.Context, sme *event
 			continue
 		}
 		translated.SourceReference = sourceReference(reg)
-		translated.SourceSemanticID = reg.SemanticID
+		// sourceSemanticId describes the BEE that `source` names, so it only
+		// travels with a known `source` -- the same rule emitChange follows.
+		if translated.SourceReference != nil {
+			translated.SourceSemanticID = reg.SemanticID
+		}
 		r.warnUnmappedBroker(ctx, k.broker, submodelID, log)
 		out = append(out, newRoutedEvent(
 			mirror.RoutedEvent{Event: translated, Topic: k.topic, BrokerRef: k.broker},

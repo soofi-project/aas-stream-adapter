@@ -307,7 +307,12 @@ func (s *postgresScanner) resolveEventElementKeys(ctx context.Context, smeID int
 	if rows.Err() != nil {
 		return nil
 	}
-	return keysFromPathAndTypes(idShortPath, types)
+	keys := keysFromPathAndTypes(idShortPath, types)
+	if keys == nil {
+		s.log.Warn("postgres/scanner: BasicEventElement ancestor chain does not match its idshort_path; source falls back to untyped ancestors",
+			"sme_id", smeID, "idshort_path", idShortPath, "chain_length", len(types))
+	}
+	return keys
 }
 
 // keysFromPathAndTypes zips an idShort path's levels (idShorts and list

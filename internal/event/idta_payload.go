@@ -1,6 +1,9 @@
 package event
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // IDTAEventPayload is the external wire-format payload published to message
 // brokers, aligned with the IDTA whitepaper "Events on the Asset Administration
@@ -81,4 +84,37 @@ type IDTAEventPayload struct {
 	// applies to []byte fields. The json+blob encoder marshals and base64-
 	// encodes it separately.
 	Payload any `json:"payload,omitempty"`
+}
+
+// UnmarshalJSON decodes the wire shape and also accepts records written before
+// the change type got its own field, in which sourceSemanticId was a plain
+// string carrying the change-type IRI. Such a string is read as ChangeType (an
+// explicit changeType wins), so a replayed retained topic or an older producer
+// still reaches the IN path instead of failing to decode.
+func (p *IDTAEventPayload) UnmarshalJSON(data []byte) error {
+	type plain IDTAEventPayload
+	var aux struct {
+		plain
+		SourceSemanticID json.RawMessage `json:"sourceSemanticId,omitempty"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*p = IDTAEventPayload(aux.plain)
+	p.SourceSemanticID = nil
+	raw := aux.SourceSemanticID
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	if raw[0] == '"' {
+		var legacy string
+		if err := json.Unmarshal(raw, &legacy); err != nil {
+			return err
+		}
+		if p.ChangeType == "" {
+			p.ChangeType = legacy
+		}
+		return nil
+	}
+	return json.Unmarshal(raw, &p.SourceSemanticID)
 }
