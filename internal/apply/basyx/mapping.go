@@ -43,7 +43,7 @@ type Operation struct {
 
 // MapOperation maps an IDTA wire payload to the BaSyx REST operation that
 // re-applies the change — the inverse of event.ToIDTAPayload. sem supplies
-// the change-type IRIs matched against SourceSemanticID. Events that cannot
+// the change-type IRIs matched against ChangeType. Events that cannot
 // be mapped return an error wrapping ErrSkip.
 //
 // Mapping table (entity × change):
@@ -56,7 +56,7 @@ type Operation struct {
 // parent-path arithmetic (and is the seam for differential SME events).
 func MapOperation(p event.IDTAEventPayload, sem event.ChangeTypeSemantics) (Operation, error) {
 	var change string
-	switch p.SourceSemanticID {
+	switch p.ChangeType {
 	case sem.Created:
 		change = ChangeCreated
 	case sem.Updated:
@@ -64,7 +64,7 @@ func MapOperation(p event.IDTAEventPayload, sem event.ChangeTypeSemantics) (Oper
 	case sem.Deleted:
 		change = ChangeDeleted
 	default:
-		return Operation{}, fmt.Errorf("%w: unknown change-type semanticId %q", ErrSkip, p.SourceSemanticID)
+		return Operation{}, fmt.Errorf("%w: unknown changeType %q", ErrSkip, p.ChangeType)
 	}
 
 	keys := referenceKeys(p.ObservableReference)

@@ -8,7 +8,7 @@
 //
 // Subject = SINK_TOPIC config value (e.g. "aas-events"). Entity-type separation
 // is achieved by running one adapter instance per entity type, each with its own
-// SINK_TOPIC. Change type and entity ID live in the payload (sourceSemanticId,
+// SINK_TOPIC. Change type and entity ID live in the payload (changeType,
 // observableReference). This mirrors the Kafka design: one subject, ordering
 // guaranteed by the sequential change stream and JetStream sequence numbers.
 package nats

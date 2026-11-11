@@ -70,6 +70,10 @@ type AasEvent struct {
 	// typed Reference to the BasicEventElement whose registration matched
 	// this event. Mirrors SubmodelEvent.SourceReference.
 	SourceReference map[string]any
+
+	// SourceSemanticID, when set, is emitted as the payload's
+	// `sourceSemanticId` (the matched BasicEventElement's own semanticId).
+	SourceSemanticID map[string]any
 }
 
 // ChangeType implements Event.

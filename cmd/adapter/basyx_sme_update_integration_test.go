@@ -127,16 +127,16 @@ func TestBasyxSubmodelElementUpdate(t *testing.T) {
 	if err := json.Unmarshal(updateMsg.Value, &payload); err != nil {
 		t.Fatalf("decode IDTA payload: %v", err)
 	}
-	if !strings.HasSuffix(payload.SourceSemanticID, "/Updated") {
-		t.Errorf("SourceSemanticID = %q, want the Updated change-type IRI", payload.SourceSemanticID)
+	if !strings.HasSuffix(payload.ChangeType, "/Updated") {
+		t.Errorf("ChangeType = %q, want the Updated change-type IRI", payload.ChangeType)
 	}
 	keys, _ := payload.ObservableReference["keys"].([]any)
 	wantKeys := []struct{ typ, val string }{
 		{"Submodel", smID},
-		{"SubmodelElement", "BatteryLevel"},
+		{"Property", "BatteryLevel"},
 	}
 	if len(keys) != len(wantKeys) {
-		t.Fatalf("ObservableReference keys = %+v, want [Submodel:%s, SubmodelElement:BatteryLevel]", keys, smID)
+		t.Fatalf("ObservableReference keys = %+v, want [Submodel:%s, Property:BatteryLevel]", keys, smID)
 	}
 	for i, want := range wantKeys {
 		key, _ := keys[i].(map[string]any)

@@ -5,15 +5,28 @@
       "fixture": "small-property",
       "mode": "json",
       "payload": {
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
               "type": "Submodel",
               "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "Property",
+              "value": "Prop1"
             }
           ],
           "type": "ModelReference"
+        },
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://example.com/props/Prop1"
+            }
+          ],
+          "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
         "commitId": "1700000000_1",
@@ -34,22 +47,35 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 490,
-      "sha256": "3c923b4c2637e1d39502591b13fbf13b9de202942ecb5958a01023c779f7721f"
+      "bytes": 650,
+      "sha256": "3408a0b45b8c63cf94d56cf01a4f352a1ea7f0362350df49f5ec65e22ec20407"
     },
     {
       "fixture": "small-property",
       "mode": "json+string",
       "payload": {
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
               "type": "Submodel",
               "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "Property",
+              "value": "Prop1"
             }
           ],
           "type": "ModelReference"
+        },
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://example.com/props/Prop1"
+            }
+          ],
+          "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
         "commitId": "1700000000_1",
@@ -70,22 +96,35 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 524,
-      "sha256": "f05c7e55e1fae93bedc699716c88f7eeede00b2f2f6c3fa19e47d205efdb3524"
+      "bytes": 684,
+      "sha256": "99ec04b896c1e539d412dac92f53d5173083b6a456bd0f50b99932d566db6708"
     },
     {
       "fixture": "small-property",
       "mode": "json+base64",
       "payload": {
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
               "type": "Submodel",
               "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "Property",
+              "value": "Prop1"
             }
           ],
           "type": "ModelReference"
+        },
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://example.com/props/Prop1"
+            }
+          ],
+          "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
         "commitId": "1700000000_1",
@@ -106,22 +145,35 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 562,
-      "sha256": "8d328a039a53b9b2fa026cd13f2e0ac55aeeb31b4121bbd782aa3b8b3498b3fb"
+      "bytes": 722,
+      "sha256": "2651a75b656b5f3852f81bef97496a967b5299065eb175222aac21d5bd3a2312"
     },
     {
       "fixture": "small-property",
       "mode": "json+blob",
       "payload": {
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
               "type": "Submodel",
               "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "Property",
+              "value": "Prop1"
             }
           ],
           "type": "ModelReference"
+        },
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://example.com/props/Prop1"
+            }
+          ],
+          "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
         "commitId": "1700000000_1",
@@ -142,14 +194,14 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 605,
-      "sha256": "436b4e2182afb66cf4db09786eb95f81069df68e57d3d2faacd8657ac5ea5e41"
+      "bytes": 765,
+      "sha256": "20a95dbe9d664e06c531a17e3fb69ca6e2fbb8a144e85e6167fcdd67b6c3f96a"
     },
     {
       "fixture": "medium-submodel",
       "mode": "json",
       "payload": {
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
@@ -158,6 +210,15 @@
             }
           ],
           "type": "ModelReference"
+        },
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+            }
+          ],
+          "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
         "commitId": "1700000000_1",
@@ -371,14 +432,14 @@
           ]
         }
       },
-      "bytes": 3141,
-      "sha256": "16febca44edefcfc68e366520cb500d75cf8fee44b54d2123527d10ab1c1a452"
+      "bytes": 3285,
+      "sha256": "d5bef163e62336a650e554018b830c19645e3c668f2469144769434308f0f761"
     },
     {
       "fixture": "medium-submodel",
       "mode": "json+string",
       "payload": {
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
@@ -387,6 +448,15 @@
             }
           ],
           "type": "ModelReference"
+        },
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+            }
+          ],
+          "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
         "commitId": "1700000000_1",
@@ -600,14 +670,14 @@
           ]
         }
       },
-      "bytes": 3561,
-      "sha256": "e2df151875c9ed35891b94d1751d1f2e1566b44d7e085f6a9031f6a5bbfbb3ee"
+      "bytes": 3705,
+      "sha256": "2d1ae95779f7c7bbc76c6ea49a8f4e8fe5da098109714e116db669bd83372166"
     },
     {
       "fixture": "medium-submodel",
       "mode": "json+base64",
       "payload": {
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
@@ -616,6 +686,15 @@
             }
           ],
           "type": "ModelReference"
+        },
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+            }
+          ],
+          "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
         "commitId": "1700000000_1",
@@ -829,14 +908,14 @@
           ]
         }
       },
-      "bytes": 4098,
-      "sha256": "0586a740c218dbd9cd79952944dabc55ebc21c96eacceb03f70a9f0c7c287f36"
+      "bytes": 4242,
+      "sha256": "5b18f8f42f5e9ca3f44f07b3e413e2909a17aab1da78e6e64e95187f7643217f"
     },
     {
       "fixture": "medium-submodel",
       "mode": "json+blob",
       "payload": {
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
@@ -845,6 +924,15 @@
             }
           ],
           "type": "ModelReference"
+        },
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+            }
+          ],
+          "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
         "commitId": "1700000000_1",
@@ -1058,14 +1146,14 @@
           ]
         }
       },
-      "bytes": 4141,
-      "sha256": "e3b5fa094c8cf4c2cac5ef90d993c69d5aab286f2e2b5f3dd32cf74738f99a1c"
+      "bytes": 4285,
+      "sha256": "7393746d669acaa61cc610c698b0844d1992cdb7a832014d5d88c87b2a8166cd"
     },
     {
       "fixture": "large-submodel",
       "mode": "json",
       "payload": {
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
@@ -1074,6 +1162,15 @@
             }
           ],
           "type": "ModelReference"
+        },
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+            }
+          ],
+          "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
         "commitId": "1700000000_1",
@@ -2637,14 +2734,14 @@
           ]
         }
       },
-      "bytes": 21624,
-      "sha256": "501b1b54f37fdac8bb00fcda1983e0bc3abb91b3a467a32b8194b71b7874c529"
+      "bytes": 21768,
+      "sha256": "cf0192c01d8e00d007fe47f4241c27c16d45f4cb630db26cb91a3c4cfec62a30"
     },
     {
       "fixture": "large-submodel",
       "mode": "json+string",
       "payload": {
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
@@ -2653,6 +2750,15 @@
             }
           ],
           "type": "ModelReference"
+        },
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+            }
+          ],
+          "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
         "commitId": "1700000000_1",
@@ -4216,14 +4322,14 @@
           ]
         }
       },
-      "bytes": 24744,
-      "sha256": "38abd801ad12e376039eda7abfb53f2f56c93d9e64c73a66e5dc2a41dae6d185"
+      "bytes": 24888,
+      "sha256": "4491e8de94c25bee1daca9bb60c5b07e351c479d08a3e23882444e562a5f8808"
     },
     {
       "fixture": "large-submodel",
       "mode": "json+base64",
       "payload": {
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
@@ -4232,6 +4338,15 @@
             }
           ],
           "type": "ModelReference"
+        },
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+            }
+          ],
+          "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
         "commitId": "1700000000_1",
@@ -5795,14 +5910,14 @@
           ]
         }
       },
-      "bytes": 28742,
-      "sha256": "e23ffeadbc8f6cd49007634866d95a8ff6f997d012ee0478d79d944be9c5b67e"
+      "bytes": 28886,
+      "sha256": "60d9526a5b5c73178e7ed02b87816fbd2ffcd92bbeb2db4b28a4a68be53de16a"
     },
     {
       "fixture": "large-submodel",
       "mode": "json+blob",
       "payload": {
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
@@ -5811,6 +5926,15 @@
             }
           ],
           "type": "ModelReference"
+        },
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+            }
+          ],
+          "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
         "commitId": "1700000000_1",
@@ -7374,8 +7498,8 @@
           ]
         }
       },
-      "bytes": 28785,
-      "sha256": "26f09d8e0180e959b001bdb1a043a2942b1e01b1378a8064099f5a8248daa8a4"
+      "bytes": 28929,
+      "sha256": "09f6b328bcc9e4469399bc5ac45d40eaa299e71ed545436d1a1e1229acf8a4b7"
     },
     {
       "fixture": "full-envelope",
@@ -7384,23 +7508,48 @@
         "source": {
           "keys": [
             {
-              "type": "SubmodelElement",
-              "value": "urn:bee:bench:1"
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "BasicEventElement",
+              "value": "OnChange"
             }
           ],
           "type": "ModelReference"
         },
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "sourceSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://example.com/events/bench"
+            }
+          ],
+          "type": "ExternalReference"
+        },
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
               "type": "Submodel",
               "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "Property",
+              "value": "Prop1"
             }
           ],
           "type": "ModelReference"
         },
-        "observableSemanticId": "https://admin-shell.io/idta/nameplate/3/0/Nameplate",
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+            }
+          ],
+          "type": "ExternalReference"
+        },
         "topic": "aas.events.submodel",
         "subjectId": "urn:subject:bench:1",
         "commitId": "1700000000_1",
@@ -7421,8 +7570,8 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 698,
-      "sha256": "3e27c76381a968dc17352db0c1264f581718e142954568f16c4046853be393ef"
+      "bytes": 974,
+      "sha256": "da89e7a2cf55bf08d4561f56ec6f73f8a3541478534aa8ee93ead4da084250bb"
     },
     {
       "fixture": "full-envelope",
@@ -7431,23 +7580,48 @@
         "source": {
           "keys": [
             {
-              "type": "SubmodelElement",
-              "value": "urn:bee:bench:1"
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "BasicEventElement",
+              "value": "OnChange"
             }
           ],
           "type": "ModelReference"
         },
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "sourceSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://example.com/events/bench"
+            }
+          ],
+          "type": "ExternalReference"
+        },
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
               "type": "Submodel",
               "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "Property",
+              "value": "Prop1"
             }
           ],
           "type": "ModelReference"
         },
-        "observableSemanticId": "https://admin-shell.io/idta/nameplate/3/0/Nameplate",
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+            }
+          ],
+          "type": "ExternalReference"
+        },
         "topic": "aas.events.submodel",
         "subjectId": "urn:subject:bench:1",
         "commitId": "1700000000_1",
@@ -7468,8 +7642,8 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 732,
-      "sha256": "89f3ed012e26ceda18373361e2587993558752e946d305c16e29c3b53519bfaa"
+      "bytes": 1008,
+      "sha256": "a4c92c7b89cf9af16b8c4e01dc0deec131fc5b8958e43f94826d552ff08f31d5"
     },
     {
       "fixture": "full-envelope",
@@ -7478,23 +7652,48 @@
         "source": {
           "keys": [
             {
-              "type": "SubmodelElement",
-              "value": "urn:bee:bench:1"
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "BasicEventElement",
+              "value": "OnChange"
             }
           ],
           "type": "ModelReference"
         },
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "sourceSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://example.com/events/bench"
+            }
+          ],
+          "type": "ExternalReference"
+        },
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
               "type": "Submodel",
               "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "Property",
+              "value": "Prop1"
             }
           ],
           "type": "ModelReference"
         },
-        "observableSemanticId": "https://admin-shell.io/idta/nameplate/3/0/Nameplate",
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+            }
+          ],
+          "type": "ExternalReference"
+        },
         "topic": "aas.events.submodel",
         "subjectId": "urn:subject:bench:1",
         "commitId": "1700000000_1",
@@ -7515,8 +7714,8 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 770,
-      "sha256": "cc7a8aaa99920cf0ccc7e881c7937a2f01f1fd8106c9256c4eb06ca7119a5b39"
+      "bytes": 1046,
+      "sha256": "fa1ddf86fd6a7ccfd2661259bd60477f851544219ef4ba9aefdab547291cd7e8"
     },
     {
       "fixture": "full-envelope",
@@ -7525,23 +7724,48 @@
         "source": {
           "keys": [
             {
-              "type": "SubmodelElement",
-              "value": "urn:bee:bench:1"
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "BasicEventElement",
+              "value": "OnChange"
             }
           ],
           "type": "ModelReference"
         },
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "sourceSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://example.com/events/bench"
+            }
+          ],
+          "type": "ExternalReference"
+        },
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
               "type": "Submodel",
               "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "Property",
+              "value": "Prop1"
             }
           ],
           "type": "ModelReference"
         },
-        "observableSemanticId": "https://admin-shell.io/idta/nameplate/3/0/Nameplate",
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+            }
+          ],
+          "type": "ExternalReference"
+        },
         "topic": "aas.events.submodel",
         "subjectId": "urn:subject:bench:1",
         "commitId": "1700000000_1",
@@ -7562,8 +7786,8 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 813,
-      "sha256": "004b91180a63dad9d0d87e8bcf1b7de3484273aba3100a4a58a4dcbdb3954676"
+      "bytes": 1089,
+      "sha256": "4d7e319b365316cbce1d6d259fd50f32009676513b3e7ac930965f17da46abaa"
     },
     {
       "fixture": "delete-no-payload",
@@ -7572,30 +7796,55 @@
         "source": {
           "keys": [
             {
-              "type": "SubmodelElement",
-              "value": "urn:bee:bench:1"
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "BasicEventElement",
+              "value": "OnChange"
             }
           ],
           "type": "ModelReference"
         },
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "sourceSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://example.com/events/bench"
+            }
+          ],
+          "type": "ExternalReference"
+        },
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
               "type": "Submodel",
               "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "Property",
+              "value": "Prop1"
             }
           ],
           "type": "ModelReference"
         },
-        "observableSemanticId": "https://admin-shell.io/idta/nameplate/3/0/Nameplate",
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+            }
+          ],
+          "type": "ExternalReference"
+        },
         "topic": "aas.events.submodel",
         "subjectId": "urn:subject:bench:1",
         "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z"
       },
-      "bytes": 477,
-      "sha256": "2d324f3db8c0fe2157b2f3d32e2b5905bacd84e10e0010e22e13f1c588c2dfa0"
+      "bytes": 753,
+      "sha256": "fa765a53bdf4da60ac5b3cefa62e1685a76c37f5f200274d18f4ef78fa432b43"
     },
     {
       "fixture": "delete-no-payload",
@@ -7604,30 +7853,55 @@
         "source": {
           "keys": [
             {
-              "type": "SubmodelElement",
-              "value": "urn:bee:bench:1"
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "BasicEventElement",
+              "value": "OnChange"
             }
           ],
           "type": "ModelReference"
         },
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "sourceSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://example.com/events/bench"
+            }
+          ],
+          "type": "ExternalReference"
+        },
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
               "type": "Submodel",
               "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "Property",
+              "value": "Prop1"
             }
           ],
           "type": "ModelReference"
         },
-        "observableSemanticId": "https://admin-shell.io/idta/nameplate/3/0/Nameplate",
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+            }
+          ],
+          "type": "ExternalReference"
+        },
         "topic": "aas.events.submodel",
         "subjectId": "urn:subject:bench:1",
         "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z"
       },
-      "bytes": 477,
-      "sha256": "2d324f3db8c0fe2157b2f3d32e2b5905bacd84e10e0010e22e13f1c588c2dfa0"
+      "bytes": 753,
+      "sha256": "fa765a53bdf4da60ac5b3cefa62e1685a76c37f5f200274d18f4ef78fa432b43"
     },
     {
       "fixture": "delete-no-payload",
@@ -7636,30 +7910,55 @@
         "source": {
           "keys": [
             {
-              "type": "SubmodelElement",
-              "value": "urn:bee:bench:1"
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "BasicEventElement",
+              "value": "OnChange"
             }
           ],
           "type": "ModelReference"
         },
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "sourceSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://example.com/events/bench"
+            }
+          ],
+          "type": "ExternalReference"
+        },
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
               "type": "Submodel",
               "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "Property",
+              "value": "Prop1"
             }
           ],
           "type": "ModelReference"
         },
-        "observableSemanticId": "https://admin-shell.io/idta/nameplate/3/0/Nameplate",
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+            }
+          ],
+          "type": "ExternalReference"
+        },
         "topic": "aas.events.submodel",
         "subjectId": "urn:subject:bench:1",
         "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z"
       },
-      "bytes": 477,
-      "sha256": "2d324f3db8c0fe2157b2f3d32e2b5905bacd84e10e0010e22e13f1c588c2dfa0"
+      "bytes": 753,
+      "sha256": "fa765a53bdf4da60ac5b3cefa62e1685a76c37f5f200274d18f4ef78fa432b43"
     },
     {
       "fixture": "delete-no-payload",
@@ -7668,30 +7967,55 @@
         "source": {
           "keys": [
             {
-              "type": "SubmodelElement",
-              "value": "urn:bee:bench:1"
+              "type": "Submodel",
+              "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "BasicEventElement",
+              "value": "OnChange"
             }
           ],
           "type": "ModelReference"
         },
-        "sourceSemanticId": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "sourceSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://example.com/events/bench"
+            }
+          ],
+          "type": "ExternalReference"
+        },
+        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
         "observableReference": {
           "keys": [
             {
               "type": "Submodel",
               "value": "urn:submodel:bench:1"
+            },
+            {
+              "type": "Property",
+              "value": "Prop1"
             }
           ],
           "type": "ModelReference"
         },
-        "observableSemanticId": "https://admin-shell.io/idta/nameplate/3/0/Nameplate",
+        "observableSemanticId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+            }
+          ],
+          "type": "ExternalReference"
+        },
         "topic": "aas.events.submodel",
         "subjectId": "urn:subject:bench:1",
         "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z"
       },
-      "bytes": 477,
-      "sha256": "2d324f3db8c0fe2157b2f3d32e2b5905bacd84e10e0010e22e13f1c588c2dfa0"
+      "bytes": 753,
+      "sha256": "fa765a53bdf4da60ac5b3cefa62e1685a76c37f5f200274d18f4ef78fa432b43"
     }
   ]
 }

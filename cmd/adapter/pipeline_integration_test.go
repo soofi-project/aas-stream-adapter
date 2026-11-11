@@ -201,8 +201,8 @@ func TestPipelineDeliversInsert(t *testing.T) {
 	if got := event.ObservableReferenceID(payload.ObservableReference); got != shellID {
 		t.Errorf("ObservableReference = %s, want %s", got, shellID)
 	}
-	if payload.SourceSemanticID == "" {
-		t.Error("SourceSemanticID is empty, want the change-type IRI")
+	if payload.ChangeType == "" {
+		t.Error("ChangeType is empty, want the change-type IRI")
 	}
 
 	// The serialized shell must round-trip: the SDK-emitted payload carries the

@@ -82,9 +82,10 @@ func TestLoadChangeTypeSemantics_PartialOverride(t *testing.T) {
 func TestIDTAEventPayload_JSONTags(t *testing.T) {
 	p := IDTAEventPayload{
 		Source:               ModelReference("Submodel", "urn:sm:src", "BasicEventElement", "Evt"),
-		SourceSemanticID:     "ssId",
+		SourceSemanticID:     map[string]any{"type": "ExternalReference"},
+		ChangeType:           IRIChangeTypeUpdated,
 		ObservableReference:  ModelReference("AssetAdministrationShell", "obs"),
-		ObservableSemanticID: "osId",
+		ObservableSemanticID: map[string]any{"type": "ExternalReference"},
 		Topic:                "top",
 		SubjectID:            "sub",
 		Timestamp:            time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -99,6 +100,7 @@ func TestIDTAEventPayload_JSONTags(t *testing.T) {
 
 	for _, key := range []string{
 		`"sourceSemanticId"`,
+		`"changeType"`,
 		`"observableSemanticId"`,
 		`"subjectId"`,
 	} {

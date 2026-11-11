@@ -111,7 +111,7 @@ func TestPublishEncodesIDTAPayloadAsJSON(t *testing.T) {
 	if err := json.Unmarshal(fake.calls[0].payload, &got); err != nil {
 		t.Fatalf("published payload is not valid IDTA JSON: %v", err)
 	}
-	if got.SourceSemanticID != event.IRIChangeTypeCreated {
+	if got.ChangeType != event.IRIChangeTypeCreated {
 		t.Errorf("SourceSemanticID = %q, want created IRI", got.SourceSemanticID)
 	}
 	if got := event.ObservableReferenceID(got.ObservableReference); got != "urn:aas:1" {

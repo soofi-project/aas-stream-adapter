@@ -1,11 +1,14 @@
 package route
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
@@ -69,9 +72,16 @@ func wantType(t *testing.T, got *event.SubmodelEvent, wantType event.SubmodelEve
 	}
 	if got.ObservableOverride == nil {
 		t.Error("ObservableOverride is nil, want the registered observable")
-	} else if ref := event.ObservableReferenceID(got.ObservableOverride); reg.ObservedIDShortPath != "" && ref != "urn:sm:1/"+reg.ObservedIDShortPath {
-		t.Errorf("ObservableOverride = %q, want urn:sm:1/%s", ref, reg.ObservedIDShortPath)
+	} else if ref := event.ObservableReferenceID(got.ObservableOverride); reg.ObservedIDShortPath != "" && ref != "urn:sm:1/"+perLevel(reg.ObservedIDShortPath) {
+		t.Errorf("ObservableOverride = %q, want urn:sm:1/%s (one key per level)", ref, perLevel(reg.ObservedIDShortPath))
 	}
+}
+
+// perLevel renders an idShort path the way ObservableReferenceID joins a
+// reference with one key per level: "SMC_1.P" -> "SMC_1/P",
+// "SML_1[1]" -> "SML_1/1".
+func perLevel(path string) string {
+	return strings.NewReplacer(".", "/", "[", "/", "]", "").Replace(path)
 }
 
 func TestTranslate_Case01_ExactCreated(t *testing.T) {
@@ -329,35 +339,100 @@ func TestTranslate_MissingPostImage_CountsAsAbsent(t *testing.T) {
 	wantType(t, gotSm, event.SmeDeleted, regDeep)
 }
 
-// The translated event carries the registered observable's semantic ID from
-// the observed reference's referredSemanticId — including deleted
+func semRefMap(iri string) map[string]any {
+	return map[string]any{"type": "ExternalReference", "keys": []any{map[string]any{"type": "GlobalReference", "value": iri}}}
+}
+
+// Without the observable's own semanticId at hand, the translated event
+// carries the observed reference's referredSemanticId -- including deleted
 // lifecycles, where the registration is the only surviving source.
 func TestTranslate_ObservableSemanticID_FromRegistration(t *testing.T) {
 	reg := regObserving("P")
-	semID := "urn:sem:observable"
-	reg.ObservedSemanticID = &semID
+	reg.ObservedSemanticID = semRefMap("urn:sem:observable")
 
 	got := translateObservable(smeChange(event.SmeUpdated, "P", buildProp("P")), "urn:sm:1", "P", reg, nil)
-	if got.ObservableSemanticID != semID {
-		t.Errorf("ObservableSemanticID = %q, want %q", got.ObservableSemanticID, semID)
+	if !reflect.DeepEqual(got.ObservableSemanticID, reg.ObservedSemanticID) {
+		t.Errorf("ObservableSemanticID = %v, want the registration's", got.ObservableSemanticID)
 	}
 
 	gotDel := translateObservable(smeChange(event.SmeDeleted, "P", nil), "urn:sm:1", "P", reg, nil)
-	if gotDel.ObservableSemanticID != semID {
-		t.Errorf("deleted lifecycle: ObservableSemanticID = %q, want %q", gotDel.ObservableSemanticID, semID)
+	if !reflect.DeepEqual(gotDel.ObservableSemanticID, reg.ObservedSemanticID) {
+		t.Errorf("deleted lifecycle: ObservableSemanticID = %v, want the registration's", gotDel.ObservableSemanticID)
+	}
+}
+
+// The observable's own semanticId (Part 1: of the referable that defines the
+// event's scope) wins over the registration's referredSemanticId.
+func TestTranslate_ObservableSemanticID_FromObservableItself(t *testing.T) {
+	reg := regObserving("P")
+	reg.ObservedSemanticID = semRefMap("urn:sem:declared")
+	prop := buildProp("P")
+	prop.SetSemanticID(aastypes.NewReference(aastypes.ReferenceTypesExternalReference,
+		[]aastypes.IKey{aastypes.NewKey(aastypes.KeyTypesGlobalReference, "urn:sem:actual")}))
+
+	got := translateObservable(smeChange(event.SmeUpdated, "P", prop), "urn:sm:1", "P", reg, nil)
+	if !reflect.DeepEqual(got.ObservableSemanticID, semRefMap("urn:sem:actual")) {
+		t.Errorf("ObservableSemanticID = %v, want the observable's own semanticId", got.ObservableSemanticID)
 	}
 }
 
 func TestTranslate_ObservableSemanticID_AbsentStaysEmpty(t *testing.T) {
 	got := translateObservable(smeChange(event.SmeUpdated, "P", buildProp("P")), "urn:sm:1", "P", regObserving("P"), nil)
-	if got.ObservableSemanticID != "" {
-		t.Errorf("ObservableSemanticID = %q, want empty without a registered semantic ID", got.ObservableSemanticID)
+	if got.ObservableSemanticID != nil {
+		t.Errorf("ObservableSemanticID = %v, want nil without any semantic ID", got.ObservableSemanticID)
+	}
+}
+
+// The observable perspective emits the BEE's observed keys exactly as the
+// model author wrote them: one key per level, concrete types.
+func TestObservableReference_UsesObservedKeys(t *testing.T) {
+	reg := regObserving("SMC_1.P")
+	reg.ObservedKeys = []aasref.Key{
+		{Type: "Submodel", Value: "urn:sm:1"},
+		{Type: "SubmodelElementCollection", Value: "SMC_1"},
+		{Type: "Property", Value: "P"},
+	}
+	want := event.ModelReference("Submodel", "urn:sm:1", "SubmodelElementCollection", "SMC_1", "Property", "P")
+	if got := observableReference(reg); !reflect.DeepEqual(got, want) {
+		t.Errorf("observableReference = %v, want %v", got, want)
+	}
+}
+
+// source addresses the BEE one key per level from its typed key chain, and
+// falls back to path-derived keys when a backend could not reconstruct it.
+func TestSourceReference_KeyChainAndFallback(t *testing.T) {
+	reg := scanner.DiscoveredEventElement{
+		SubmodelID:              "urn:sm:1",
+		EventElementIDShortPath: "Events.Hooks[0]",
+		EventElementKeys: []aasref.Key{
+			{Type: "SubmodelElementCollection", Value: "Events"},
+			{Type: "SubmodelElementList", Value: "Hooks"},
+			{Type: "BasicEventElement", Value: "0"},
+		},
+	}
+	want := event.ModelReference("Submodel", "urn:sm:1", "SubmodelElementCollection", "Events",
+		"SubmodelElementList", "Hooks", "BasicEventElement", "0")
+	if got := sourceReference(reg); !reflect.DeepEqual(got, want) {
+		t.Errorf("sourceReference = %v, want %v", got, want)
+	}
+
+	reg.EventElementKeys = nil
+	got := sourceReference(reg)
+	wantFb := event.ModelReference("Submodel", "urn:sm:1", "SubmodelElement", "Events",
+		"SubmodelElementList", "Hooks", "BasicEventElement", "0")
+	if !reflect.DeepEqual(got, wantFb) {
+		t.Errorf("sourceReference fallback = %v, want %v", got, wantFb)
+	}
+
+	reg.EventElementIDShortPath = ""
+	if got := sourceReference(reg); got != nil {
+		t.Errorf("sourceReference without path or keys = %v, want nil", got)
 	}
 }
 
 func TestObservableReference_RegisteredObservable(t *testing.T) {
-	if ref := event.ObservableReferenceID(observableReference(regObserving("SMC_1.P"))); ref != "urn:sm:1/SMC_1.P" {
-		t.Errorf("observableReference = %q, want urn:sm:1/SMC_1.P", ref)
+	if ref := event.ObservableReferenceID(observableReference(regObserving("SMC_1.P"))); ref != "urn:sm:1/SMC_1/P" {
+		t.Errorf("observableReference = %q, want urn:sm:1/SMC_1/P", ref)
 	}
 	if ref := event.ObservableReferenceID(observableReference(regObserving(""))); ref != "urn:sm:1" {
 		t.Errorf("observableReference = %q, want urn:sm:1 (whole submodel)", ref)

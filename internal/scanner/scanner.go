@@ -7,6 +7,8 @@ package scanner
 
 import (
 	"context"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 )
 
 // BasicEventElementScanner discovers all BasicEventElements from a database
@@ -44,6 +46,12 @@ type CommitIDCapturer interface {
 
 // DiscoveredEventElement carries the relevant fields of a BasicEventElement
 // that the router needs to make subscription decisions.
+//
+// Its slices and maps (ObservedKeys, EventElementKeys, SemanticID,
+// ObservedSemanticID) are shared: the route index hands the same values to
+// every event it emits for the registration, without copying. Treat them as
+// immutable -- a consumer that changes one in place would corrupt the index
+// and race with other destinations.
 type DiscoveredEventElement struct {
 	// SubmodelID is the identifier of the Submodel that contains this
 	// BasicEventElement.
@@ -73,9 +81,17 @@ type DiscoveredEventElement struct {
 	// is not yet implemented.
 	ObservedTargetID string
 
-	// ObservedSemanticID is the semantic ID of the observed element, if the
-	// BasicEventElement carries one on its "observed" reference. May be nil.
-	ObservedSemanticID *string
+	// ObservedKeys are the keys of the BasicEventElement's "observed"
+	// reference exactly as the model author wrote them (one key per level,
+	// concrete key types). The observable perspective emits them as the
+	// event's observableReference. Nil when the reference carries no keys.
+	ObservedKeys []aasref.Key
+
+	// ObservedSemanticID is the referredSemanticId of the BasicEventElement's
+	// "observed" reference, as a canonical Reference map. Nil when absent.
+	// The observable perspective falls back to it for observableSemanticId
+	// when the observable's own state is not at hand (deletes).
+	ObservedSemanticID map[string]any
 
 	// MessageTopic is the value of the BasicEventElement's "messageTopic"
 	// attribute, specifying the topic to which events about the observed
@@ -87,9 +103,13 @@ type DiscoveredEventElement struct {
 	// format is backend-specific.
 	MessageBroker string
 
-	// ObservableSemanticID is the semantic ID of the observable element, if
-	// the BasicEventElement carries one. May be nil.
-	ObservableSemanticID *string
+	// SemanticID is the BasicEventElement's own semanticId, as a canonical
+	// Reference map; nil when the BEE has none. It is copied verbatim into
+	// the event's sourceSemanticId (Part 1: "semanticId of the source event
+	// element, if available"). The change type travels in its own field; the
+	// router reads the semanticId only to restrict a BEE whose semanticId is a
+	// recognised change-type IRI to that kind (route.changeTypeVocabulary).
+	SemanticID map[string]any
 
 	// EventElementIDShortPath is the idShort path of the BasicEventElement
 	// itself within its Submodel (AASd-128 bracket notation for
@@ -98,6 +118,14 @@ type DiscoveredEventElement struct {
 	// when the backend cannot reconstruct it — `source` is then omitted on
 	// the wire.
 	EventElementIDShortPath string
+
+	// EventElementKeys address the BasicEventElement within its Submodel, one
+	// key per level from the top-level element down to the BEE, each with its
+	// concrete key type; a key following a SubmodelElementList key carries the
+	// item's position (AASd-128). Together with a leading Submodel key they
+	// form the event's `source` reference. Nil when the backend could not
+	// reconstruct them.
+	EventElementKeys []aasref.Key
 }
 
 // ResumeToken is an opaque, backend-specific marker representing a position

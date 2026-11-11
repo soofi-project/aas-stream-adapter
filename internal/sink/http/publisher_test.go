@@ -82,7 +82,7 @@ func TestPublishPostsIDTAPayloadAsJSON(t *testing.T) {
 	if err := json.Unmarshal(got.body, &payload); err != nil {
 		t.Fatalf("posted body is not valid IDTA JSON: %v", err)
 	}
-	if payload.SourceSemanticID != event.IRIChangeTypeCreated {
+	if payload.ChangeType != event.IRIChangeTypeCreated {
 		t.Errorf("SourceSemanticID = %q, want created IRI", payload.SourceSemanticID)
 	}
 	if got := event.ObservableReferenceID(payload.ObservableReference); got != "urn:aas:1" {

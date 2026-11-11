@@ -84,7 +84,7 @@ func TestAdapterMongoMatrix(t *testing.T) {
 // registrations — every observed change fires exactly as the MongoDB source
 // emits it. See the test header for the rationale.
 type adapterExpectation struct {
-	// changeType is the suffix of SourceSemanticID after the last '/'
+	// changeType is the suffix of the payload's changeType after the last '/'
 	// ("Created" / "Updated" / "Deleted"). Empty for noEvent scenarios.
 	changeType string
 	// keySuffix is appended to the submodelID to form the Kafka key of the
@@ -92,7 +92,7 @@ type adapterExpectation struct {
 	// (key == submodelID).
 	keySuffix string
 	// elementIDShort, when non-empty, asserts the ObservableReference ends
-	// with a SubmodelElement key carrying this idShort and the payload is
+	// with a key of the element's concrete type carrying this idShort and the payload is
 	// the single element (no submodelElements wrapper). Empty means
 	// whole-submodel event: ObservableReference is just the Submodel key,
 	// payload carries submodelElements.

@@ -6,16 +6,18 @@ import (
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 )
 
 // ToIDTAPayload maps an internal change Event to the IDTA wire-format
 // IDTAEventPayload for the passthrough / DB-mirror case.
 //
 // In the mirror case there is no BasicEventElement subscription driving the
-// change, so Source (the reference to the EventElement) is left empty while
-// SourceSemanticID still carries the change-type IRI. The selective,
-// BasicEventElement-driven enrichment (Source, ObservableSemanticID, Topic)
-// is layered on top later; this core never drops an event.
+// change, so Source and SourceSemanticID (both describe the EventElement) are
+// left empty, while ChangeType always carries the change-type IRI. The
+// BasicEventElement-driven router sets the event's SourceReference and
+// SourceSemanticID per matched registration; this core never drops an event.
 //
 // sem supplies the change-type IRIs (see LoadChangeTypeSemantics).
 func ToIDTAPayload(ev Event, sem ChangeTypeSemantics) (IDTAEventPayload, error) {
@@ -57,7 +59,8 @@ func aasPayload(e *AasEvent, sem ChangeTypeSemantics) (IDTAEventPayload, error) 
 
 	return IDTAEventPayload{
 		Source:              e.SourceReference,
-		SourceSemanticID:    semID,
+		SourceSemanticID:    e.SourceSemanticID,
+		ChangeType:          semID,
 		ObservableReference: aasObservableRef(e),
 		Timestamp:           e.OccurredAt(),
 		Payload:             payload,
@@ -122,9 +125,10 @@ func submodelPayload(e *SubmodelEvent, sem ChangeTypeSemantics) (IDTAEventPayloa
 
 	return IDTAEventPayload{
 		Source:               e.SourceReference,
-		SourceSemanticID:     semID,
+		SourceSemanticID:     e.SourceSemanticID,
+		ChangeType:           semID,
 		ObservableReference:  submodelObservableRef(e),
-		ObservableSemanticID: e.ObservableSemanticID,
+		ObservableSemanticID: submodelObservableSemanticID(e),
 		Timestamp:            e.OccurredAt(),
 		Payload:              payload,
 	}, nil
@@ -137,34 +141,33 @@ func submodelObservableRef(e *SubmodelEvent) map[string]any {
 		return e.ObservableOverride
 	}
 	switch e.Type {
-	case SmeCreated, SmeUpdated:
+	case SmeCreated, SmeUpdated, SmeDeleted:
 		// Prefer the full idShort path: for a deep element the leaf idShort
 		// alone would collapse "SMC_1.P" to "P" and misaddress the reference.
-		if e.ElementIDShortPath != "" {
-			return ModelReference("Submodel", e.SubmodelID, "SubmodelElement", e.ElementIDShortPath)
-		}
-		// This fallback addresses the reference correctly, but it does NOT make
-		// an empty ElementIDShortPath harmless: it only hides one. The bridge's
-		// router reads SubmodelEvent.ElementIDShortPath directly as the event's
-		// change path, with no fallback, and an empty one degrades an element
-		// change into a submodel-level event that fans out to every
-		// BasicEventElement registration. A source that leaves the field unset
-		// therefore looks perfectly healthy on the wire while breaking routing
-		// — exactly how an earlier PostgreSQL bug that left the path empty
-		// survived undetected. Sources must set the path; this stays because the
-		// observable-perspective translation stage (internal/route/perspective.go)
-		// synthesizes events that legitimately rely on it.
-		if e.Element != nil {
-			if idShort := e.Element.IDShort(); idShort != nil && *idShort != "" {
-				return ModelReference("Submodel", e.SubmodelID, "SubmodelElement", *idShort)
+		path := e.ElementIDShortPath
+		if path == "" && e.Type != SmeDeleted && e.Element != nil {
+			// This fallback addresses the reference correctly, but it does NOT
+			// make an empty ElementIDShortPath harmless: it only hides one. The
+			// bridge's router reads SubmodelEvent.ElementIDShortPath directly
+			// as the event's change path, with no fallback, and an empty one
+			// degrades an element change into a submodel-level event that fans
+			// out to every BasicEventElement registration. A source that leaves
+			// the field unset therefore looks perfectly healthy on the wire
+			// while breaking routing -- exactly how an earlier PostgreSQL bug
+			// that left the path empty survived undetected. Sources must set
+			// the path; this stays because the observable-perspective
+			// translation stage (internal/route/perspective.go) synthesizes
+			// events that legitimately rely on it.
+			if idShort := e.Element.IDShort(); idShort != nil {
+				path = *idShort
 			}
 		}
-		return ModelReference("Submodel", e.SubmodelID)
-	case SmeDeleted:
-		if e.ElementIDShortPath != "" {
-			return ModelReference("Submodel", e.SubmodelID, "SubmodelElement", e.ElementIDShortPath)
+		if path == "" {
+			return ModelReference("Submodel", e.SubmodelID)
 		}
-		return ModelReference("Submodel", e.SubmodelID)
+		keys := append([]aasref.Key{{Type: "Submodel", Value: e.SubmodelID}},
+			ElementPathKeys(path, elementKeyType(e))...)
+		return aasref.ModelReference(keys)
 	default:
 		// SmCreated, SmUpdated, SmDeleted. Synthesized events may carry
 		// only the submodel ID, not the full submodel.
@@ -173,6 +176,82 @@ func submodelObservableRef(e *SubmodelEvent) map[string]any {
 		}
 		return ModelReference("Submodel", e.SubmodelID)
 	}
+}
+
+// elementKeyType resolves the concrete key type of an element event's
+// element: from the element itself, else from its pre-image, else from the
+// type the source recorded, else the abstract "SubmodelElement".
+func elementKeyType(e *SubmodelEvent) string {
+	switch {
+	case e.Element != nil:
+		return aasref.ElementKeyType(e.Element)
+	case e.PriorElement != nil:
+		return aasref.ElementKeyType(e.PriorElement)
+	case e.ElementKeyType != "":
+		return e.ElementKeyType
+	default:
+		return aasref.GenericSubmodelElementKeyType
+	}
+}
+
+// ElementPathKeys turns an idShort path within a submodel ("SMC_1.P",
+// "SML_1[0].P") into reference keys, one per level (AAS Part 1): each idShort
+// is a key, and each list position is a key of its own whose value is the
+// integer index (AASd-128). leafType types the last key. The path alone only
+// reveals the leaf's class, so an ancestor directly followed by a position is
+// typed SubmodelElementList and any other ancestor gets the abstract
+// "SubmodelElement". In practice change events address top-level elements,
+// where the path is a single idShort and the only key is the typed leaf.
+func ElementPathKeys(path, leafType string) []aasref.Key {
+	var keys []aasref.Key
+	for _, seg := range strings.Split(path, ".") {
+		name := seg
+		var idx []string
+		if i := strings.IndexByte(seg, '['); i >= 0 {
+			name = seg[:i]
+			for _, part := range strings.Split(seg[i+1:], "[") {
+				idx = append(idx, strings.TrimSuffix(part, "]"))
+			}
+		}
+		if name != "" {
+			keys = append(keys, aasref.Key{Type: aasref.GenericSubmodelElementKeyType, Value: name})
+		}
+		for _, n := range idx {
+			if len(keys) > 0 {
+				keys[len(keys)-1].Type = "SubmodelElementList"
+			}
+			keys = append(keys, aasref.Key{Type: aasref.GenericSubmodelElementKeyType, Value: n})
+		}
+	}
+	if len(keys) > 0 {
+		keys[len(keys)-1].Type = leafType
+	}
+	return keys
+}
+
+// submodelObservableSemanticID resolves observableSemanticId: what the
+// translation stage set when it overrode the reference, otherwise the
+// semanticId of the element observableReference names -- the changed
+// element (its pre-image for a delete) or the submodel.
+func submodelObservableSemanticID(e *SubmodelEvent) map[string]any {
+	if e.ObservableOverride != nil {
+		return e.ObservableSemanticID
+	}
+	switch e.Type {
+	case SmeCreated, SmeUpdated:
+		if e.Element != nil {
+			return aasref.ReferenceJSON(e.Element.SemanticID())
+		}
+	case SmeDeleted:
+		if e.PriorElement != nil {
+			return aasref.ReferenceJSON(e.PriorElement.SemanticID())
+		}
+	default:
+		if e.Submodel != nil {
+			return aasref.ReferenceJSON(e.Submodel.SemanticID())
+		}
+	}
+	return nil
 }
 
 func submodelChangeSemantic(t SubmodelEventType, sem ChangeTypeSemantics) (string, error) {
@@ -190,19 +269,13 @@ func submodelChangeSemantic(t SubmodelEventType, sem ChangeTypeSemantics) (strin
 
 // ModelReference builds a typed AAS Reference map with type "ModelReference"
 // and a keys array. keyTypesAndValues alternates between key type and key value
-// (e.g. "Submodel", "urn:sm:1", "SubmodelElement", "temperature").
+// (e.g. "Submodel", "urn:sm:1", "Property", "temperature").
 func ModelReference(keyTypesAndValues ...string) map[string]any {
-	keys := make([]any, len(keyTypesAndValues)/2)
-	for i := 0; i < len(keyTypesAndValues); i += 2 {
-		keys[i/2] = map[string]any{
-			"type":  keyTypesAndValues[i],
-			"value": keyTypesAndValues[i+1],
-		}
+	keys := make([]aasref.Key, len(keyTypesAndValues)/2)
+	for i := 0; i+1 < len(keyTypesAndValues); i += 2 {
+		keys[i/2] = aasref.Key{Type: keyTypesAndValues[i], Value: keyTypesAndValues[i+1]}
 	}
-	return map[string]any{
-		"type": "ModelReference",
-		"keys": keys,
-	}
+	return aasref.ModelReference(keys)
 }
 
 // ObservableReferenceID extracts a string identifier from an observable
@@ -247,7 +320,8 @@ func conceptDescriptionPayload(e *ConceptDescriptionEvent, sem ChangeTypeSemanti
 
 	return IDTAEventPayload{
 		Source:              e.SourceReference,
-		SourceSemanticID:    semID,
+		SourceSemanticID:    e.SourceSemanticID,
+		ChangeType:          semID,
 		ObservableReference: conceptDescriptionObservableRef(e),
 		Timestamp:           e.OccurredAt(),
 		Payload:             payload,

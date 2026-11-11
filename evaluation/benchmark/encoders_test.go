@@ -119,7 +119,7 @@ func TestEncodeRejectsUnknownMode(t *testing.T) {
 	}
 }
 
-// Decode must round-trip the SourceSemanticID and the payload's modelType
+// Decode must round-trip the ChangeType and the payload's modelType
 // for both modes — the consumer-facing invariant the benchmark's decode loop
 // relies on.
 func TestDecodeRoundTrip(t *testing.T) {
@@ -134,8 +134,8 @@ func TestDecodeRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Decode: %v", err)
 			}
-			if got.SourceSemanticID != p.SourceSemanticID {
-				t.Errorf("SourceSemanticID = %q, want %q", got.SourceSemanticID, p.SourceSemanticID)
+			if got.ChangeType != p.ChangeType {
+				t.Errorf("ChangeType = %q, want %q", got.ChangeType, p.ChangeType)
 			}
 			if got.Payload["modelType"] != "Submodel" {
 				t.Errorf("decoded payload modelType = %v, want Submodel", got.Payload["modelType"])

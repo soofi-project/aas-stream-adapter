@@ -35,7 +35,7 @@ func TestSplitBrokers(t *testing.T) {
 func TestDecodeIDTAPayload(t *testing.T) {
 	ts := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
 	payload := event.IDTAEventPayload{
-		SourceSemanticID:    event.IRIChangeTypeUpdated,
+		ChangeType:          event.IRIChangeTypeUpdated,
 		ObservableReference: map[string]any{"type": "ModelReference", "keys": []any{}},
 		Timestamp:           ts,
 	}
@@ -48,7 +48,7 @@ func TestDecodeIDTAPayload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decodeIDTAPayload() error: %v", err)
 	}
-	if got.SourceSemanticID != event.IRIChangeTypeUpdated {
+	if got.ChangeType != event.IRIChangeTypeUpdated {
 		t.Errorf("SourceSemanticID = %q, want %q", got.SourceSemanticID, event.IRIChangeTypeUpdated)
 	}
 }

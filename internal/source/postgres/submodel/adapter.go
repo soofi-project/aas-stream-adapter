@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/measure"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
@@ -564,6 +566,11 @@ type resolvedElement struct {
 	smID        string
 	typ         cdc.ChangeType
 	idShortPath string
+	// keyType is the root element's concrete key type as recorded in its
+	// own WAL tuple (model_type); empty when the commit did not carry the
+	// root row. Deletes use it to type the reference key of an element
+	// that can no longer be read.
+	keyType string
 }
 
 // smeRowInfo is the owner information a submodel_element tuple carries in the
@@ -573,6 +580,7 @@ type smeRowInfo struct {
 	submodelSurrogate string
 	rootID            string
 	idShortPath       string
+	keyType           string
 }
 
 // handleElementChanges resolves WAL changes on SubmodelElement-family tables
@@ -700,6 +708,7 @@ func (a *Adapter) resolveTouchedRoots(ctx context.Context, tg cdc.TxGroup) []res
 				submodelSurrogate: surrogate,
 				rootID:            rootOfSMETuple(id, c.Columns["root_sme_id"]),
 				idShortPath:       string(c.Columns["idshort_path"]),
+				keyType:           keyTypeOfSMETuple(c.Columns["model_type"]),
 			}
 		}
 	}
@@ -757,9 +766,21 @@ func (a *Adapter) resolveTouchedRoots(ctx context.Context, tg cdc.TxGroup) []res
 		result = append(result, resolvedElement{
 			rootID: rootID, smID: smID, typ: typ,
 			idShortPath: path,
+			keyType:     rowInfo[rootID].keyType,
 		})
 	}
 	return result
+}
+
+// keyTypeOfSMETuple maps a submodel_element tuple's model_type column (the
+// SDK's integer ModelType, as text) to its reference key type. Empty when the
+// column is absent or not an integer.
+func keyTypeOfSMETuple(raw []byte) string {
+	n, err := strconv.Atoi(string(raw))
+	if err != nil {
+		return ""
+	}
+	return aasref.ModelTypeKeyType(aastypes.ModelType(n))
 }
 
 // resolveSMEOwner resolves a changed submodel_element.id to its owning
@@ -845,6 +866,7 @@ func (a *Adapter) handleElementChange(ctx context.Context, re resolvedElement, t
 			Type:               event.SmeDeleted,
 			SubmodelID:         re.smID,
 			ElementIDShortPath: re.idShortPath,
+			ElementKeyType:     re.keyType,
 			Timestamp:          ts,
 		}, nil
 	}

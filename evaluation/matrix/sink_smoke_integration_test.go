@@ -225,10 +225,10 @@ func matchesS1(t *testing.T, submodelID string) func([]byte) bool {
 		if keys[0].Type != "Submodel" || keys[0].Value != submodelID {
 			return false
 		}
-		if keys[1].Type != "SubmodelElement" || keys[1].Value != exp.elementIDShort {
+		if keys[1].Type != segmentType(exp.elementIDShort) || keys[1].Value != exp.elementIDShort {
 			return false
 		}
-		return strings.HasSuffix(p.SourceSemanticID, "/"+exp.changeType)
+		return strings.HasSuffix(p.ChangeType, "/"+exp.changeType)
 	}
 }
 
@@ -241,21 +241,21 @@ func assertS1Payload(t *testing.T, p idtaPayload, submodelID string) {
 
 	// Logged so a passing run shows WHICH message was matched — the subtests
 	// are fast enough that a silent pass is hard to tell from a vacuous one.
-	t.Logf("matched: semanticId=%s observable=%v", p.SourceSemanticID, observableKeys(p.Observable))
+	t.Logf("matched: changeType=%s observable=%v", p.ChangeType, observableKeys(p.Observable))
 
-	if !strings.HasSuffix(p.SourceSemanticID, "/"+exp.changeType) {
-		t.Errorf("SourceSemanticID = %q, want suffix /%s", p.SourceSemanticID, exp.changeType)
+	if !strings.HasSuffix(p.ChangeType, "/"+exp.changeType) {
+		t.Errorf("changeType = %q, want suffix /%s", p.ChangeType, exp.changeType)
 	}
 	keys := observableKeys(p.Observable)
 	if len(keys) != 2 {
-		t.Fatalf("ObservableReference len = %d, want 2 (Submodel + SubmodelElement)", len(keys))
+		t.Fatalf("ObservableReference len = %d, want 2 (Submodel + the element)", len(keys))
 	}
 	if keys[0].Type != "Submodel" || keys[0].Value != submodelID {
 		t.Errorf("ObservableReference[0] = %s:%s, want Submodel:%s", keys[0].Type, keys[0].Value, submodelID)
 	}
-	if keys[1].Type != "SubmodelElement" || keys[1].Value != exp.elementIDShort {
-		t.Errorf("ObservableReference[1] = %s:%s, want SubmodelElement:%s",
-			keys[1].Type, keys[1].Value, exp.elementIDShort)
+	if want := segmentType(exp.elementIDShort); keys[1].Type != want || keys[1].Value != exp.elementIDShort {
+		t.Errorf("ObservableReference[1] = %s:%s, want %s:%s (concrete key type)",
+			keys[1].Type, keys[1].Value, want, exp.elementIDShort)
 	}
 
 	body, ok := p.Payload.(map[string]any)

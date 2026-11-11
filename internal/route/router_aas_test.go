@@ -41,7 +41,7 @@ func TestRoute_ChangeMode_AasEventRoutedToMatchingBEE(t *testing.T) {
 		t.Errorf("Topic = %q, want aas/topic", out[0].Topic)
 	}
 	got := out[0].Event.(*event.AasEvent)
-	want := event.ModelReference("Submodel", "urn:sm:A", "BasicEventElement", "Events.Evt")
+	want := event.ModelReference("Submodel", "urn:sm:A", "SubmodelElement", "Events", "BasicEventElement", "Evt")
 	if !reflect.DeepEqual(got.SourceReference, want) {
 		t.Errorf("SourceReference = %v, want %v (the BEE lives in submodel A)", got.SourceReference, want)
 	}
@@ -176,5 +176,26 @@ func TestAasChangeKindOf(t *testing.T) {
 				t.Errorf("aasChangeKindOf(%s) = %v, want %v", tc.typ, got, tc.want)
 			}
 		})
+	}
+}
+
+// An AAS event is filtered by the kind it carries on the wire, not the kind it
+// sorts by: a removed submodel reference sorts as a delete but is an update of
+// the shell, so a BEE restricted to updates receives it and one restricted to
+// deletes does not.
+func TestRoute_AasEvent_ChangeTypeRestrictionUsesWireKind(t *testing.T) {
+	onUpdate := aasBeeElem("urn:sm:A", "urn:aas:1", "OnUpdate", "aas/topic")
+	onUpdate.SemanticID = semRefMap(DiscussionPaperEventUpdate)
+	onDelete := aasBeeElem("urn:sm:A", "urn:aas:1", "OnDelete", "aas/topic")
+	onDelete.SemanticID = semRefMap(DiscussionPaperEventDelete)
+	r := &BasicEventElementRouter{Index: indexWith(onUpdate, onDelete)}
+
+	out := routeDests(t, r, aasEv("urn:aas:1", event.SmRefDeleted))
+	if len(out) != 1 {
+		t.Fatalf("Route = %v, want exactly the update-restricted BEE", out)
+	}
+	got := event.ObservableReferenceID(out[0].Event.(*event.AasEvent).SourceReference)
+	if got != "urn:sm:A/OnUpdate" {
+		t.Errorf("routed to %s, want urn:sm:A/OnUpdate", got)
 	}
 }

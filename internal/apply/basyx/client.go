@@ -114,7 +114,7 @@ type Config struct {
 	// LoadSuppressNoop to derive this field from the environment.
 	DisableSuppressNoop bool
 	// Semantics supplies the change-type IRIs matched against incoming
-	// SourceSemanticIDs. When zero, the values are loaded from the environment
+	// changeType values. When zero, the values are loaded from the environment
 	// via event.LoadChangeTypeSemantics.
 	Semantics event.ChangeTypeSemantics
 	// Logger receives warnings. Defaults to slog.Default() when nil.
@@ -197,7 +197,7 @@ func (a *Applier) Publish(ctx context.Context, ev event.Event, _ string) error {
 		if errors.Is(err, ErrSkip) {
 			a.log.Warn("basyx apply: skipping unmappable event",
 				"reason", err,
-				"sourceSemanticId", ie.Payload.SourceSemanticID,
+				"changeType", ie.Payload.ChangeType,
 				"observable", event.ObservableReferenceID(ie.Payload.ObservableReference))
 			return nil
 		}

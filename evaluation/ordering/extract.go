@@ -331,28 +331,48 @@ func joinElementPath(prefix, idShort string, index int) string {
 }
 
 // idtaElementAddress reads the element address off an IDTA event's
-// observableReference: the value of its trailing SubmodelElement key. That
-// reference is the adapter's own statement of what changed, which is why it and
-// not the payload is what gets compared against the commit's recorded path.
+// observableReference: the idShort path its element keys spell out, one key
+// per level below the Submodel key, with a key following a
+// SubmodelElementList key rendered as a [position] (AASd-128). An older wire
+// format that put the whole dotted path into a single key reads the same way.
+// That reference is the adapter's own statement of what changed, which is why
+// it and not the payload is what gets compared against the commit's recorded
+// path.
 func idtaElementAddress(msg map[string]any) (string, bool) {
 	ref, _ := msg["observableReference"].(map[string]any)
 	if ref == nil {
 		return "", false
 	}
 	keys, _ := ref["keys"].([]any)
-	for i := len(keys) - 1; i >= 0; i-- {
-		key, ok := keys[i].(map[string]any)
+	var b strings.Builder
+	listItemNext := false
+	found := false
+	for _, k := range keys {
+		key, ok := k.(map[string]any)
 		if !ok {
 			continue
 		}
-		if t, _ := key["type"].(string); t != "SubmodelElement" {
+		t, _ := key["type"].(string)
+		v, _ := key["value"].(string)
+		if v == "" {
 			continue
 		}
-		if v, _ := key["value"].(string); v != "" {
-			return v, true
+		switch t {
+		case "", "Submodel", "AssetAdministrationShell", "ConceptDescription", "GlobalReference":
+			continue
 		}
+		if listItemNext {
+			b.WriteString("[" + v + "]")
+		} else {
+			if found {
+				b.WriteByte('.')
+			}
+			b.WriteString(v)
+		}
+		found = true
+		listItemNext = t == "SubmodelElementList"
 	}
-	return "", false
+	return b.String(), found
 }
 
 // propertyValue parses a Property's value as the integer probe value. AAS JSON

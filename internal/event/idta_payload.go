@@ -1,6 +1,9 @@
 package event
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // IDTAEventPayload is the external wire-format payload published to message
 // brokers, aligned with the IDTA whitepaper "Events on the Asset Administration
@@ -21,24 +24,35 @@ type IDTAEventPayload struct {
 	// exists (DB-mirror case) or its idShort path is unknown.
 	Source map[string]any `json:"source,omitempty"`
 
-	// SourceSemanticID carries the change-type IRI (create/update/delete),
-	// i.e. the HasSemantics of the EventElement. Always set, even when
-	// Source is empty.
-	SourceSemanticID string `json:"sourceSemanticId,omitempty"`
+	// SourceSemanticID is the BasicEventElement's own semanticId, copied
+	// verbatim as a Reference (Part 1: "semanticId of the source event
+	// element, if available"). Omitted when the BEE has none and in the
+	// passthrough case, where no BEE exists. The change type travels in
+	// ChangeType; the two agree whenever the BEE's semanticId is itself a
+	// recognised change-type IRI, because such a BEE only receives that kind.
+	SourceSemanticID map[string]any `json:"sourceSemanticId,omitempty"`
+
+	// ChangeType names what happened -- create, update or delete -- as an IRI
+	// from the platform's fixed vocabulary (ChangeTypeSemantics). Adapter
+	// extension: EventPayload has no field for the change type, and Part 1
+	// gives the BasicEventElement no attribute to select one, so every BEE
+	// reports all changes of its observed element and a consumer filters on
+	// this field. Always set by the mappers.
+	ChangeType string `json:"changeType,omitempty"`
 
 	// ObservableReference is the Reference to the actually changed AAS
-	// element ("the actual new fact"). Serialised as a typed AAS Reference
-	// (type + keys array) so downstream consumers can disambiguate the
-	// entity type (AAS, Submodel, SubmodelElement, ConceptDescription)
-	// without relying on URL path heuristics.
+	// element ("the actual new fact"): a typed ModelReference with one key
+	// per hierarchy level and the concrete key type of each level, so
+	// consumers can tell the entity type (AAS, Submodel, the
+	// SubmodelElement's class, ConceptDescription) without URL heuristics.
 	ObservableReference map[string]any `json:"observableReference"`
 
-	// ObservableSemanticID carries the semantic ID of the element
-	// ObservableReference points at (not the change type). Set by
-	// the observable-perspective translation stage from the registration's
-	// observed reference; empty in change mode and passthrough, where
-	// the changed element's own semanticId lives in Payload.
-	ObservableSemanticID string `json:"observableSemanticId,omitempty"`
+	// ObservableSemanticID is the semanticId, as a Reference, of the element
+	// ObservableReference names: the changed element in change perspective
+	// and passthrough, the observed element in observable perspective.
+	// Omitted when that element has none or is not known (e.g. a delete
+	// without a pre-image).
+	ObservableSemanticID map[string]any `json:"observableSemanticId,omitempty"`
 
 	// Topic names the logical topic the event belongs to. Broker-specific
 	// routing may override or extend this.
@@ -71,4 +85,37 @@ type IDTAEventPayload struct {
 	// applies to []byte fields. The json+blob encoder marshals and base64-
 	// encodes it separately.
 	Payload any `json:"payload,omitempty"`
+}
+
+// UnmarshalJSON decodes the wire shape and also accepts records written before
+// the change type got its own field, in which sourceSemanticId was a plain
+// string carrying the change-type IRI. Such a string is read as ChangeType (an
+// explicit changeType wins), so a replayed retained topic or an older producer
+// still reaches the IN path instead of failing to decode.
+func (p *IDTAEventPayload) UnmarshalJSON(data []byte) error {
+	type plain IDTAEventPayload
+	var aux struct {
+		plain
+		SourceSemanticID json.RawMessage `json:"sourceSemanticId,omitempty"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*p = IDTAEventPayload(aux.plain)
+	p.SourceSemanticID = nil
+	raw := aux.SourceSemanticID
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	if raw[0] == '"' {
+		var legacy string
+		if err := json.Unmarshal(raw, &legacy); err != nil {
+			return err
+		}
+		if p.ChangeType == "" {
+			p.ChangeType = legacy
+		}
+		return nil
+	}
+	return json.Unmarshal(raw, &p.SourceSemanticID)
 }

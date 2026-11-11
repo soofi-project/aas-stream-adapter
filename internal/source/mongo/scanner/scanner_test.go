@@ -2,10 +2,12 @@ package scanner
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 )
 
@@ -74,11 +76,18 @@ func TestElementToDiscovered(t *testing.T) {
 	if d.ObservedTargetID != "http://example.com/sm/1" {
 		t.Errorf("ObservedTargetID = %q, want %q", d.ObservedTargetID, "http://example.com/sm/1")
 	}
-	if d.ObservableSemanticID == nil || *d.ObservableSemanticID != semID {
-		t.Errorf("ObservableSemanticID = %v, want %q", d.ObservableSemanticID, semID)
+	if got := aasref.ExtractReferenceID(d.SemanticID); got != semID {
+		t.Errorf("SemanticID = %v, want %q", d.SemanticID, semID)
+	}
+	if d.SemanticID["type"] != "ExternalReference" {
+		t.Errorf("SemanticID type = %v, want ExternalReference (inferred from the GlobalReference key)", d.SemanticID["type"])
 	}
 	if d.ObservedSemanticID != nil {
 		t.Errorf("ObservedSemanticID = %v, want nil", d.ObservedSemanticID)
+	}
+	wantKeys := []aasref.Key{{Type: "Submodel", Value: "http://example.com/sm/1"}, {Type: "Property", Value: "P"}}
+	if !reflect.DeepEqual(d.ObservedKeys, wantKeys) {
+		t.Errorf("ObservedKeys = %v, want %v", d.ObservedKeys, wantKeys)
 	}
 }
 
@@ -104,8 +113,8 @@ func TestElementToDiscovered_WithObservedSemanticID(t *testing.T) {
 	if d.ObservedSemanticID == nil {
 		t.Fatal("expected ObservedSemanticID, got nil")
 	}
-	if *d.ObservedSemanticID != obsSemID {
-		t.Errorf("ObservedSemanticID = %q, want %q", *d.ObservedSemanticID, obsSemID)
+	if got := aasref.ExtractReferenceID(d.ObservedSemanticID); got != obsSemID {
+		t.Errorf("ObservedSemanticID = %v, want %q", d.ObservedSemanticID, obsSemID)
 	}
 	if d.ObservedKind != "SubmodelElement" {
 		t.Errorf("ObservedKind = %q, want %q", d.ObservedKind, "SubmodelElement")
@@ -225,8 +234,8 @@ func TestElementToDiscovered_Minimal(t *testing.T) {
 	if d.ObservedIDShortPath != "" {
 		t.Errorf("unexpected ObservedIDShortPath: %q", d.ObservedIDShortPath)
 	}
-	if d.ObservableSemanticID != nil {
-		t.Errorf("unexpected ObservableSemanticID: %v", d.ObservableSemanticID)
+	if d.SemanticID != nil {
+		t.Errorf("unexpected SemanticID: %v", d.SemanticID)
 	}
 }
 
@@ -235,17 +244,46 @@ func TestElementToDiscovered_Minimal(t *testing.T) {
 // result signals a walker bug (e.g. descending into a leaf it should skip).
 func idShorts(elems []any) []string {
 	var got []string
-	walkBasicEventElements(elems, "", func(_ string, m map[string]any) {
+	walkBasicEventElements(elems, "", nil, func(_ string, _ []aasref.Key, m map[string]any) {
 		s, _ := m["idShort"].(string)
 		got = append(got, s)
 	})
 	return got
 }
 
+// TestWalkBasicEventElements_KeyChain pins the typed key chain the walker
+// hands to visit: one key per level with each container's concrete type, and
+// a list item keyed by its position (AASd-128) with the item's own type.
+func TestWalkBasicEventElements_KeyChain(t *testing.T) {
+	elems := []any{
+		map[string]any{"idShort": "Events", "modelType": "SubmodelElementCollection", "value": []any{
+			map[string]any{"idShort": "OnTop", "modelType": "BasicEventElement"},
+			map[string]any{"idShort": "Hooks", "modelType": "SubmodelElementList", "value": []any{
+				map[string]any{"modelType": "BasicEventElement"},
+			}},
+		}},
+	}
+	got := map[string][]aasref.Key{}
+	walkBasicEventElements(elems, "", nil, func(path string, keys []aasref.Key, _ map[string]any) {
+		got[path] = keys
+	})
+	want := map[string][]aasref.Key{
+		"Events.OnTop": {{Type: "SubmodelElementCollection", Value: "Events"}, {Type: "BasicEventElement", Value: "OnTop"}},
+		"Events.Hooks[0]": {
+			{Type: "SubmodelElementCollection", Value: "Events"},
+			{Type: "SubmodelElementList", Value: "Hooks"},
+			{Type: "BasicEventElement", Value: "0"},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("key chains = %v, want %v", got, want)
+	}
+}
+
 // beePaths collects the idShort path of every BEE the walker visits.
 func beePaths(elems []any) []string {
 	var got []string
-	walkBasicEventElements(elems, "", func(path string, _ map[string]any) {
+	walkBasicEventElements(elems, "", nil, func(path string, _ []aasref.Key, _ map[string]any) {
 		got = append(got, path)
 	})
 	return got
@@ -427,7 +465,7 @@ func TestWalkBasicEventElements_EmptyAndNonArray(t *testing.T) {
 	// branch (the field is absent from the normalised map).
 	for _, v := range []any{nil, []any{}, "not an array", 42} {
 		var got []string
-		walkBasicEventElements(v, "", func(_ string, m map[string]any) {
+		walkBasicEventElements(v, "", nil, func(_ string, _ []aasref.Key, m map[string]any) {
 			s, _ := m["idShort"].(string)
 			got = append(got, s)
 		})

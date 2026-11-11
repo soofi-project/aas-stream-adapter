@@ -1,7 +1,9 @@
 package ordering
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -11,17 +13,23 @@ import (
 // defect class it was extended for.
 
 // idtaAddressedEvent is the adapter's differential payload with its
-// observableReference — the shape whose trailing SubmodelElement key is the
-// address the adapter resolved the change to, and therefore the address that
-// can be wrong.
+// observableReference — the shape whose element keys, one per level, spell out
+// the address the adapter resolved the change to, and therefore the address
+// that can be wrong.
 func idtaAddressedEvent(addressedAs string, value int64) []byte {
+	keys := `{"type":"Submodel","value":"urn:sm:probe"}`
+	segments := strings.Split(addressedAs, ".")
+	for i, seg := range segments {
+		typ := "SubmodelElementCollection"
+		if i == len(segments)-1 {
+			typ = "Property"
+		}
+		keys += fmt.Sprintf(`,{"type":%q,"value":%q}`, typ, seg)
+	}
 	return []byte(fmt.Sprintf(`{
-		"observableReference":{"type":"ModelReference","keys":[
-			{"type":"Submodel","value":"urn:sm:probe"},
-			{"type":"SubmodelExtractElement","value":"ignored"},
-			{"type":"SubmodelElement","value":%q}]},
+		"observableReference":{"type":"ModelReference","keys":[%s]},
 		"payload":{"idShort":%q,"modelType":"Property","value":"%d"}}`,
-		addressedAs, lastPathSegment(addressedAs), value))
+		keys, lastPathSegment(addressedAs), value))
 }
 
 // idtaWholeSubmodelEvent is the fallback shape: no per-element claim, the whole
@@ -42,14 +50,14 @@ func idtaWholeSubmodelEvent(collection string, value int64) []byte {
 // idtaCollectionRootedEvent is the shape both adapters emit for a change inside
 // a collection: the payload is the collection itself — idShort is the
 // collection's name, value is its children array — and the observableReference
-// trailing key is the root the source indexed the change by, not the dotted
-// path. It is the shape the rename workload's commits arrive in, so an
+// names only that root, the level the source indexed the change by, not the
+// probe's full path. It is the shape the rename workload's commits arrive in, so an
 // extractor that does not descend into it scores the whole arm as silent.
 func idtaCollectionRootedEvent(collection string, value int64) []byte {
 	return []byte(fmt.Sprintf(`{
 		"observableReference":{"type":"ModelReference","keys":[
 			{"type":"Submodel","value":"urn:sm:probe"},
-			{"type":"SubmodelElement","value":%q}]},
+			{"type":"SubmodelElementCollection","value":%q}]},
 		"payload":{"idShort":%q,"modelType":"SubmodelElementCollection","value":[
 			{"idShort":"OrderingProbe","modelType":"Property","value":"%d"}]}}`,
 		collection, collection, value))
@@ -292,5 +300,32 @@ func TestDefectsClean_CountsMisaddressing(t *testing.T) {
 	}
 	if !(Defects{AddressUnverifiable: 10}).Clean() {
 		t.Error("an arm that cannot be address-checked must still be able to pass the gate on its other classes")
+	}
+}
+
+// The address is read one key per level, with list positions in brackets, and
+// the older single-key dotted form still reads the same.
+func TestIDTAElementAddress_PerLevelKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name, keys, want string
+	}{
+		{"per level", `{"type":"Submodel","value":"urn:sm"},{"type":"SubmodelElementCollection","value":"Nest"},{"type":"Property","value":"P"}`, "Nest.P"},
+		{"list position", `{"type":"Submodel","value":"urn:sm"},{"type":"SubmodelElementList","value":"L"},{"type":"SubmodelElementCollection","value":"2"},{"type":"Property","value":"P"}`, "L[2].P"},
+		{"legacy dotted", `{"type":"Submodel","value":"urn:sm"},{"type":"SubmodelElement","value":"Nest.P"}`, "Nest.P"},
+	} {
+		var msg map[string]any
+		raw := `{"observableReference":{"type":"ModelReference","keys":[` + tc.keys + `]}}`
+		if err := json.Unmarshal([]byte(raw), &msg); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		got, ok := idtaElementAddress(msg)
+		if !ok || got != tc.want {
+			t.Errorf("%s: idtaElementAddress = (%q, %v), want (%q, true)", tc.name, got, ok, tc.want)
+		}
+	}
+	var whole map[string]any
+	_ = json.Unmarshal([]byte(`{"observableReference":{"type":"ModelReference","keys":[{"type":"Submodel","value":"urn:sm"}]}}`), &whole)
+	if got, ok := idtaElementAddress(whole); ok {
+		t.Errorf("whole-submodel reference yielded an element address %q", got)
 	}
 }
