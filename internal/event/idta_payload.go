@@ -21,24 +21,34 @@ type IDTAEventPayload struct {
 	// exists (DB-mirror case) or its idShort path is unknown.
 	Source map[string]any `json:"source,omitempty"`
 
-	// SourceSemanticID carries the change-type IRI (create/update/delete),
-	// i.e. the HasSemantics of the EventElement. Always set, even when
-	// Source is empty.
-	SourceSemanticID string `json:"sourceSemanticId,omitempty"`
+	// SourceSemanticID is the BasicEventElement's own semanticId, copied
+	// verbatim as a Reference (Part 1: "semanticId of the source event
+	// element, if available"). Omitted when the BEE has none and in the
+	// passthrough case, where no BEE exists. The adapter never interprets
+	// it; the change type travels in ChangeType.
+	SourceSemanticID map[string]any `json:"sourceSemanticId,omitempty"`
+
+	// ChangeType names what happened -- create, update or delete -- as an IRI
+	// from the platform's fixed vocabulary (ChangeTypeSemantics). Adapter
+	// extension: EventPayload has no field for the change type, and Part 1
+	// gives the BasicEventElement no attribute to select one, so every BEE
+	// reports all changes of its observed element and a consumer filters on
+	// this field. Always set by the mappers.
+	ChangeType string `json:"changeType,omitempty"`
 
 	// ObservableReference is the Reference to the actually changed AAS
-	// element ("the actual new fact"). Serialised as a typed AAS Reference
-	// (type + keys array) so downstream consumers can disambiguate the
-	// entity type (AAS, Submodel, SubmodelElement, ConceptDescription)
-	// without relying on URL path heuristics.
+	// element ("the actual new fact"): a typed ModelReference with one key
+	// per hierarchy level and the concrete key type of each level, so
+	// consumers can tell the entity type (AAS, Submodel, the
+	// SubmodelElement's class, ConceptDescription) without URL heuristics.
 	ObservableReference map[string]any `json:"observableReference"`
 
-	// ObservableSemanticID carries the semantic ID of the element
-	// ObservableReference points at (not the change type). Set by
-	// the observable-perspective translation stage from the registration's
-	// observed reference; empty in change mode and passthrough, where
-	// the changed element's own semanticId lives in Payload.
-	ObservableSemanticID string `json:"observableSemanticId,omitempty"`
+	// ObservableSemanticID is the semanticId, as a Reference, of the element
+	// ObservableReference names: the changed element in change perspective
+	// and passthrough, the observed element in observable perspective.
+	// Omitted when that element has none or is not known (e.g. a delete
+	// without a pre-image).
+	ObservableSemanticID map[string]any `json:"observableSemanticId,omitempty"`
 
 	// Topic names the logical topic the event belongs to. Broker-specific
 	// routing may override or extend this.

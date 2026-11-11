@@ -41,7 +41,7 @@ func TestRoute_ChangeMode_AasEventRoutedToMatchingBEE(t *testing.T) {
 		t.Errorf("Topic = %q, want aas/topic", out[0].Topic)
 	}
 	got := out[0].Event.(*event.AasEvent)
-	want := event.ModelReference("Submodel", "urn:sm:A", "BasicEventElement", "Events.Evt")
+	want := event.ModelReference("Submodel", "urn:sm:A", "SubmodelElement", "Events", "BasicEventElement", "Evt")
 	if !reflect.DeepEqual(got.SourceReference, want) {
 		t.Errorf("SourceReference = %v, want %v (the BEE lives in submodel A)", got.SourceReference, want)
 	}

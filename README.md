@@ -246,16 +246,57 @@ chart exists for it) and must always be an externally managed broker.
 
 ## Event Format
 
-Events follow the IDTA AAS Part 1 metamodel structure and are published as JSON payloads:
+Events follow the `EventPayload` of AAS Part 1 and are published as JSON. A
+value change of a property inside a collection, delivered by the bridge for a
+BasicEventElement `OnChange` that observes the collection:
 
 ```json
 {
-  "type": "ValueChanged",
-  "source": "urn:example:asset-123",
-  "time": "2026-06-16T10:00:00Z",
-  "payload": { ... }
+  "source": {
+    "type": "ModelReference",
+    "keys": [
+      { "type": "Submodel", "value": "urn:ex:sm:swn" },
+      { "type": "BasicEventElement", "value": "OnChange" }
+    ]
+  },
+  "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Updated",
+  "observableReference": {
+    "type": "ModelReference",
+    "keys": [
+      { "type": "Submodel", "value": "urn:ex:sm:swn" },
+      { "type": "SubmodelElementCollection", "value": "SoftwareNameplateInstance" }
+    ]
+  },
+  "observableSemanticId": {
+    "type": "ExternalReference",
+    "keys": [{ "type": "GlobalReference", "value": "https://admin-shell.io/idta/SoftwareNameplate/1/0/SoftwareNameplateInstance" }]
+  },
+  "commitId": "1786386845_3",
+  "timestamp": "2026-08-10T18:34:15.533Z",
+  "payload": { "idShort": "SoftwareNameplateInstance", "modelType": "SubmodelElementCollection", "value": [ ... ] }
 }
 ```
+
+- **References** carry one key per level of the AAS hierarchy, each with its
+  concrete key type; below a `SubmodelElementList` key the next key's value is
+  the item's position.
+- **`changeType`** (adapter extension) names what happened, from a fixed
+  vocabulary: `.../Created`, `.../Updated`, `.../Deleted`, configurable through
+  `AAS_EVENT_SEMID_CREATED`, `AAS_EVENT_SEMID_UPDATED` and
+  `AAS_EVENT_SEMID_DELETED`. Part 1 gives the BasicEventElement no attribute
+  that selects a kind of change, so every BasicEventElement reports all
+  changes of its observed element; consumers filter on this field.
+- **`sourceSemanticId`** is the BasicEventElement's own semanticId, copied
+  verbatim as a Reference, and omitted when it has none. The passthrough
+  adapter has no BasicEventElement and emits neither `source` nor
+  `sourceSemanticId`.
+- **`observableSemanticId`** is the semanticId of the element
+  `observableReference` names, as a Reference.
+- **`commitId`** (adapter extension) identifies the database commit; all
+  events of one commit share it.
+- **`payload`** is the changed element after the change, embedded as a JSON
+  object (see `PAYLOAD_ENCODING` for the Blob-typed alternatives); deletes
+  carry none.
 
 ## Dependencies
 

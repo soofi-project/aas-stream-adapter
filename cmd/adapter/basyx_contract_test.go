@@ -172,8 +172,8 @@ func runBasyxContractCase(ctx context.Context, t *testing.T, c basyxEntityCase, 
 	if got := event.ObservableReferenceID(payload.ObservableReference); got != c.entityID {
 		t.Errorf("ObservableReference = %s, want %s", got, c.entityID)
 	}
-	if payload.SourceSemanticID == "" {
-		t.Error("SourceSemanticID is empty, want the change-type IRI")
+	if payload.ChangeType == "" {
+		t.Error("ChangeType is empty, want the change-type IRI")
 	}
 	entity, ok := payload.Payload.(map[string]any)
 	if !ok {

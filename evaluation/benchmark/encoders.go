@@ -62,9 +62,10 @@ var Modes = []Mode{ModeJSON, ModeJSONString, ModeJSONBase64, ModeJSONBlob}
 // bytes match exactly.
 type Payload struct {
 	Source               map[string]any `json:"source,omitempty"`
-	SourceSemanticID     string         `json:"sourceSemanticId,omitempty"`
+	SourceSemanticID     map[string]any `json:"sourceSemanticId,omitempty"`
+	ChangeType           string         `json:"changeType,omitempty"`
 	ObservableReference  map[string]any `json:"observableReference"`
-	ObservableSemanticID string         `json:"observableSemanticId,omitempty"`
+	ObservableSemanticID map[string]any `json:"observableSemanticId,omitempty"`
 	Topic                string         `json:"topic,omitempty"`
 	SubjectID            string         `json:"subjectId,omitempty"`
 	CommitID             string         `json:"commitId,omitempty"`
@@ -82,9 +83,10 @@ type Payload struct {
 // transport-neutral.
 type stringEnvelope struct {
 	Source               map[string]any `json:"source,omitempty"`
-	SourceSemanticID     string         `json:"sourceSemanticId,omitempty"`
+	SourceSemanticID     map[string]any `json:"sourceSemanticId,omitempty"`
+	ChangeType           string         `json:"changeType,omitempty"`
 	ObservableReference  map[string]any `json:"observableReference"`
-	ObservableSemanticID string         `json:"observableSemanticId,omitempty"`
+	ObservableSemanticID map[string]any `json:"observableSemanticId,omitempty"`
 	Topic                string         `json:"topic,omitempty"`
 	SubjectID            string         `json:"subjectId,omitempty"`
 	CommitID             string         `json:"commitId,omitempty"`
@@ -97,9 +99,10 @@ type stringEnvelope struct {
 // so Payload stays transport-neutral — mirrors the adapter exactly.
 type blobEnvelope struct {
 	Source               map[string]any `json:"source,omitempty"`
-	SourceSemanticID     string         `json:"sourceSemanticId,omitempty"`
+	SourceSemanticID     map[string]any `json:"sourceSemanticId,omitempty"`
+	ChangeType           string         `json:"changeType,omitempty"`
 	ObservableReference  map[string]any `json:"observableReference"`
-	ObservableSemanticID string         `json:"observableSemanticId,omitempty"`
+	ObservableSemanticID map[string]any `json:"observableSemanticId,omitempty"`
 	Topic                string         `json:"topic,omitempty"`
 	SubjectID            string         `json:"subjectId,omitempty"`
 	CommitID             string         `json:"commitId,omitempty"`
@@ -121,6 +124,7 @@ func Encode(mode Mode, p Payload) ([]byte, error) {
 		env := stringEnvelope{
 			Source:               p.Source,
 			SourceSemanticID:     p.SourceSemanticID,
+			ChangeType:           p.ChangeType,
 			ObservableReference:  p.ObservableReference,
 			ObservableSemanticID: p.ObservableSemanticID,
 			Topic:                p.Topic,
@@ -146,6 +150,7 @@ func Encode(mode Mode, p Payload) ([]byte, error) {
 		env := blobEnvelope{
 			Source:               p.Source,
 			SourceSemanticID:     p.SourceSemanticID,
+			ChangeType:           p.ChangeType,
 			ObservableReference:  p.ObservableReference,
 			ObservableSemanticID: p.ObservableSemanticID,
 			Topic:                p.Topic,
@@ -175,7 +180,7 @@ func Encode(mode Mode, p Payload) ([]byte, error) {
 // Decode performs those steps so the benchmark measures the realistic
 // end-to-end consumer decode cost, not just the outer parse.
 type Decoded struct {
-	SourceSemanticID    string
+	ChangeType          string
 	ObservableReference map[string]any
 	Payload             map[string]any
 }
@@ -191,7 +196,7 @@ func Decode(mode Mode, wire []byte) (Decoded, error) {
 			return Decoded{}, fmt.Errorf("benchmark: decode json: %w", err)
 		}
 		return Decoded{
-			SourceSemanticID:    env.SourceSemanticID,
+			ChangeType:          env.ChangeType,
 			ObservableReference: env.ObservableReference,
 			Payload:             asMap(env.Payload),
 		}, nil
@@ -201,7 +206,7 @@ func Decode(mode Mode, wire []byte) (Decoded, error) {
 			return Decoded{}, fmt.Errorf("benchmark: decode %s envelope: %w", mode, err)
 		}
 		out := Decoded{
-			SourceSemanticID:    env.SourceSemanticID,
+			ChangeType:          env.ChangeType,
 			ObservableReference: env.ObservableReference,
 		}
 		if env.Payload != nil {
@@ -226,7 +231,7 @@ func Decode(mode Mode, wire []byte) (Decoded, error) {
 			return Decoded{}, fmt.Errorf("benchmark: decode json+blob envelope: %w", err)
 		}
 		out := Decoded{
-			SourceSemanticID:    env.SourceSemanticID,
+			ChangeType:          env.ChangeType,
 			ObservableReference: env.ObservableReference,
 		}
 		if env.Payload != nil {

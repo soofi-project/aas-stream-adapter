@@ -3,6 +3,7 @@ package route
 import (
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
@@ -24,17 +25,20 @@ const (
 )
 
 // sourceReference builds the typed `source` Reference to the registration's
-// BasicEventElement. Nil when the backend could not reconstruct the BEE's own
-// idShort path (see scanner.DiscoveredEventElement.EventElementIDShortPath) —
-// `source` is then omitted on the wire.
+// BasicEventElement: the Submodel key, then one key per level down to the BEE
+// (scanner.DiscoveredEventElement.EventElementKeys). When a backend could not
+// reconstruct the typed chain, the keys are derived from the BEE's idShort
+// path instead. Nil when the path is unknown too — `source` is then omitted
+// on the wire.
 func sourceReference(reg scanner.DiscoveredEventElement) map[string]any {
-	if reg.EventElementIDShortPath == "" {
-		return nil
+	keys := reg.EventElementKeys
+	if len(keys) == 0 {
+		if reg.EventElementIDShortPath == "" {
+			return nil
+		}
+		keys = event.ElementPathKeys(reg.EventElementIDShortPath, "BasicEventElement")
 	}
-	return event.ModelReference(
-		"Submodel", reg.SubmodelID,
-		"BasicEventElement", reg.EventElementIDShortPath,
-	)
+	return aasref.ModelReference(append([]aasref.Key{{Type: "Submodel", Value: reg.SubmodelID}}, keys...))
 }
 
 // unroutableObservedKind reports whether a registration's resolved
@@ -61,17 +65,20 @@ func unroutableObservedKind(kind string) bool {
 	return kind == "" || kind == "AssetAdministrationShell" || kind == "ConceptDescription"
 }
 
-// observableReference builds the typed Reference to the REGISTERED observable
-// (submodel ID + observed path); an empty observed path observes the whole
-// submodel.
+// observableReference builds the typed Reference to the REGISTERED observable:
+// the BEE's `observed` keys exactly as the model author wrote them (one key per
+// level, concrete types). Without usable keys it falls back to the submodel ID
+// plus keys derived from the observed path; an empty observed path observes
+// the whole submodel.
 func observableReference(reg scanner.DiscoveredEventElement) map[string]any {
+	if len(reg.ObservedKeys) > 0 {
+		return aasref.ModelReference(reg.ObservedKeys)
+	}
 	if reg.ObservedIDShortPath == "" {
 		return event.ModelReference("Submodel", reg.SubmodelID)
 	}
-	return event.ModelReference(
-		"Submodel", reg.SubmodelID,
-		"SubmodelElement", reg.ObservedIDShortPath,
-	)
+	return aasref.ModelReference(append([]aasref.Key{{Type: "Submodel", Value: reg.SubmodelID}},
+		event.ElementPathKeys(reg.ObservedIDShortPath, aasref.GenericSubmodelElementKeyType)...))
 }
 
 // changeKind collapses the six SubmodelEventTypes into the matrix's three
@@ -168,11 +175,10 @@ func translateObservable(sme *event.SubmodelEvent, submodelID, changePath string
 		ElementIDShortPath: reg.ObservedIDShortPath,
 		Timestamp:          sme.Timestamp,
 		ObservableOverride: observableReference(reg),
-	}
-	// The registered observable's semantic ID (observed.referredSemanticId)
-	// survives deletes, so even deleted lifecycles carry it.
-	if reg.ObservedSemanticID != nil {
-		out.ObservableSemanticID = *reg.ObservedSemanticID
+		// Default for observableSemanticId: the observed reference's
+		// referredSemanticId, which survives deletes. Replaced below by the
+		// observable's own semanticId wherever its state is at hand.
+		ObservableSemanticID: reg.ObservedSemanticID,
 	}
 
 	smLevel := reg.ObservedIDShortPath == ""
@@ -202,19 +208,41 @@ func translateObservable(sme *event.SubmodelEvent, submodelID, changePath string
 	case relExact:
 		out.Submodel = sme.Submodel
 		out.Element = sme.Element
+		setObservableSemanticID(out, out.Submodel, out.Element)
 	case relChangeBelow:
 		state, ok := cache.Get(reg.ObservedKind, reg.ObservedTargetID, reg.ObservedIDShortPath)
 		if ok && (state.submodel != nil || state.element != nil) {
 			out.Submodel = state.submodel
 			out.Element = state.element
+			setObservableSemanticID(out, out.Submodel, out.Element)
 		} else {
 			// Cold start / disabled cache, or a hit whose observed path never
 			// resolved against the cached document (dangling registration):
 			// preserve today's fallback rather than emit an empty payload.
+			// The payload is then the changed child, not the observable, so
+			// observableSemanticId keeps the registration's default.
 			out.Element = sme.Element
 		}
 	case relChangeAbove:
 		out.Element = extracted
+		setObservableSemanticID(out, nil, extracted)
 	}
 	return out
+}
+
+// setObservableSemanticID sets observableSemanticId from the observable's own
+// state (Part 1: the semanticId of the referable that defines the event's
+// scope). An observable without a semanticId leaves the registration's
+// default in place.
+func setObservableSemanticID(out *event.SubmodelEvent, sm aastypes.ISubmodel, el aastypes.ISubmodelElement) {
+	var ref aastypes.IReference
+	switch {
+	case el != nil:
+		ref = el.SemanticID()
+	case sm != nil:
+		ref = sm.SemanticID()
+	}
+	if m := aasref.ReferenceJSON(ref); m != nil {
+		out.ObservableSemanticID = m
+	}
 }

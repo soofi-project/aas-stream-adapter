@@ -30,7 +30,7 @@ func ref(keyTypesAndValues ...string) map[string]any {
 
 func payload(semID string, observable map[string]any, body any) event.IDTAEventPayload {
 	return event.IDTAEventPayload{
-		SourceSemanticID:    semID,
+		ChangeType:          semID,
 		ObservableReference: observable,
 		Payload:             body,
 	}

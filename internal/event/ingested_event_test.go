@@ -9,7 +9,7 @@ func TestIngestedEvent(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	payload := IDTAEventPayload{
 		Source:              ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt"),
-		SourceSemanticID:    IRIChangeTypeCreated,
+		ChangeType:          IRIChangeTypeCreated,
 		ObservableReference: map[string]any{"type": "ModelReference", "keys": []any{map[string]any{"type": "Submodel", "value": "urn:sm:1"}}},
 		Topic:               "aas-events",
 		Timestamp:           now,

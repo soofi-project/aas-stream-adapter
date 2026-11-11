@@ -42,7 +42,7 @@ func (r *BasicEventElementRouter) routeConceptDescriptionEvent(ctx context.Conte
 func (r *BasicEventElementRouter) emitConceptDescriptionChange(ctx context.Context, cdEv *event.ConceptDescriptionEvent, cdID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
 	sortRegistrations(regs)
 	return r.emitToDestinations(ctx, cdID, regs, log, cdChangeKindOf(cdEv.Type), "",
-		func(src map[string]any) event.Event {
+		func(src, srcSem map[string]any) event.Event {
 			if src == nil {
 				return cdEv
 			}
@@ -50,6 +50,7 @@ func (r *BasicEventElementRouter) emitConceptDescriptionChange(ctx context.Conte
 			// mutated across destinations.
 			cp := *cdEv
 			cp.SourceReference = src
+			cp.SourceSemanticID = srcSem
 			return &cp
 		})
 }

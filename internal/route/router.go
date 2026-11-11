@@ -421,7 +421,7 @@ func (r *BasicEventElementRouter) warnUnmappedBroker(ctx context.Context, broker
 // `source` omitted.
 func (r *BasicEventElementRouter) emitChange(ctx context.Context, sme *event.SubmodelEvent, submodelID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
 	return r.emitToDestinations(ctx, submodelID, regs, log, changeKindOf(sme.Type), sme.ElementIDShortPath,
-		func(src map[string]any) event.Event {
+		func(src, srcSem map[string]any) event.Event {
 			if src == nil {
 				return sme
 			}
@@ -429,6 +429,7 @@ func (r *BasicEventElementRouter) emitChange(ctx context.Context, sme *event.Sub
 			// mutated across destinations.
 			cp := *sme
 			cp.SourceReference = src
+			cp.SourceSemanticID = srcSem
 			return &cp
 		})
 }
@@ -441,10 +442,10 @@ func (r *BasicEventElementRouter) emitChange(ctx context.Context, sme *event.Sub
 // collapse. Registrations whose BEE path is unknown share the empty identity
 // and collapse per destination. withSource is called once per surviving
 // registration with sourceReference(reg) (nil when the BEE identity is
-// unknown) and must return the event to emit: the original, unmodified event
-// when src is nil, or a per-registration shallow copy with SourceReference
-// set otherwise (the shared event must never be mutated across
-// destinations).
+// unknown) and the BEE's own semanticId, and must return the event to emit:
+// the original, unmodified event when src is nil, or a per-registration
+// shallow copy with SourceReference and SourceSemanticID set otherwise (the
+// shared event must never be mutated across destinations).
 func (r *BasicEventElementRouter) emitToDestinations(
 	ctx context.Context,
 	containingID string,
@@ -452,7 +453,7 @@ func (r *BasicEventElementRouter) emitToDestinations(
 	log *slog.Logger,
 	kind changeKind,
 	elementIDShortPath string,
-	withSource func(src map[string]any) event.Event,
+	withSource func(src, srcSem map[string]any) event.Event,
 ) []routedEvent {
 	type changeKey struct{ topic, broker, beeSubmodelID, beePath string }
 	seen := make(map[changeKey]struct{}, len(regs))
@@ -465,7 +466,7 @@ func (r *BasicEventElementRouter) emitToDestinations(
 		seen[k] = struct{}{}
 		r.warnUnmappedBroker(ctx, k.broker, containingID, log)
 
-		ev := withSource(sourceReference(reg))
+		ev := withSource(sourceReference(reg), reg.SemanticID)
 		out = append(out, newRoutedEvent(
 			mirror.RoutedEvent{Event: ev, Topic: k.topic, BrokerRef: k.broker},
 			kind, elementIDShortPath, reg.ObservedIDShortPath))
@@ -504,6 +505,7 @@ func (r *BasicEventElementRouter) emitObservable(ctx context.Context, sme *event
 			continue
 		}
 		translated.SourceReference = sourceReference(reg)
+		translated.SourceSemanticID = reg.SemanticID
 		r.warnUnmappedBroker(ctx, k.broker, submodelID, log)
 		out = append(out, newRoutedEvent(
 			mirror.RoutedEvent{Event: translated, Topic: k.topic, BrokerRef: k.broker},
@@ -574,6 +576,24 @@ func snapshotFromSubmodel(sm aastypes.ISubmodel) (*submodelSnapshot, error) {
 		snap.elements[*id] = data
 	}
 	return snap, nil
+}
+
+// element decodes the cached JSON of the element idShort back into an SDK
+// element. Nil when the snapshot does not hold it or it no longer decodes.
+func (s *submodelSnapshot) element(idShort string) aastypes.ISubmodelElement {
+	data, ok := s.elements[idShort]
+	if !ok {
+		return nil
+	}
+	var m any
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil
+	}
+	el, err := jsonization.SubmodelElementFromJsonable(m)
+	if err != nil {
+		return nil
+	}
+	return el
 }
 
 // EvictSubmodelSnapshot drops the cached snapshot of submodelID, if any. It
@@ -738,6 +758,9 @@ func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *even
 		}
 		if smEvent.Element == nil {
 			smEvent.Type = event.SmeDeleted
+			// The cached snapshot is the deleted element's pre-image: it types
+			// the reference key and supplies the semanticId.
+			smEvent.PriorElement = prev.element(idShort)
 		}
 		routed := r.routeToDestinations(ctx, smEvent, submodelID, idShort, false, log)
 		out = append(out, routed...)

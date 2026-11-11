@@ -75,9 +75,10 @@ func JSONEncoder(p event.IDTAEventPayload) ([]byte, error) {
 // so IDTAEventPayload stays transport-neutral.
 type stringEnvelope struct {
 	Source               map[string]any `json:"source,omitempty"`
-	SourceSemanticID     string         `json:"sourceSemanticId,omitempty"`
+	SourceSemanticID     map[string]any `json:"sourceSemanticId,omitempty"`
+	ChangeType           string         `json:"changeType,omitempty"`
 	ObservableReference  map[string]any `json:"observableReference"`
-	ObservableSemanticID string         `json:"observableSemanticId,omitempty"`
+	ObservableSemanticID map[string]any `json:"observableSemanticId,omitempty"`
 	Topic                string         `json:"topic,omitempty"`
 	SubjectID            string         `json:"subjectId,omitempty"`
 	CommitID             string         `json:"commitId,omitempty"`
@@ -89,6 +90,7 @@ func stringEnvelopeFrom(p event.IDTAEventPayload) stringEnvelope {
 	return stringEnvelope{
 		Source:               p.Source,
 		SourceSemanticID:     p.SourceSemanticID,
+		ChangeType:           p.ChangeType,
 		ObservableReference:  p.ObservableReference,
 		ObservableSemanticID: p.ObservableSemanticID,
 		Topic:                p.Topic,
@@ -137,9 +139,10 @@ func JSONBase64Encoder(p event.IDTAEventPayload) ([]byte, error) {
 // Kept local to the encoder so IDTAEventPayload stays transport-neutral.
 type blobEnvelope struct {
 	Source               map[string]any `json:"source,omitempty"`
-	SourceSemanticID     string         `json:"sourceSemanticId,omitempty"`
+	SourceSemanticID     map[string]any `json:"sourceSemanticId,omitempty"`
+	ChangeType           string         `json:"changeType,omitempty"`
 	ObservableReference  map[string]any `json:"observableReference"`
-	ObservableSemanticID string         `json:"observableSemanticId,omitempty"`
+	ObservableSemanticID map[string]any `json:"observableSemanticId,omitempty"`
 	Topic                string         `json:"topic,omitempty"`
 	SubjectID            string         `json:"subjectId,omitempty"`
 	CommitID             string         `json:"commitId,omitempty"`
@@ -189,6 +192,7 @@ func JSONBlobEncoder(p event.IDTAEventPayload) ([]byte, error) {
 	env := blobEnvelope{
 		Source:               p.Source,
 		SourceSemanticID:     p.SourceSemanticID,
+		ChangeType:           p.ChangeType,
 		ObservableReference:  p.ObservableReference,
 		ObservableSemanticID: p.ObservableSemanticID,
 		Topic:                p.Topic,

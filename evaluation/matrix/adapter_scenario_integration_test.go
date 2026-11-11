@@ -100,9 +100,9 @@ func runAdapterScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p *ada
 
 	payload := decodePayload(t, msg)
 
-	// SourceSemanticID ends with /<changeType>.
-	if !strings.HasSuffix(payload.SourceSemanticID, "/"+exp.changeType) {
-		t.Errorf("%s: SourceSemanticID = %q, want suffix /%s", sc.ID, payload.SourceSemanticID, exp.changeType)
+	// changeType ends with /<changeType>.
+	if !strings.HasSuffix(payload.ChangeType, "/"+exp.changeType) {
+		t.Errorf("%s: changeType = %q, want suffix /%s", sc.ID, payload.ChangeType, exp.changeType)
 	}
 
 	// ObservableReference shape.
@@ -116,10 +116,10 @@ func runAdapterScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p *ada
 	switch {
 	case exp.elementIDShort != "":
 		if len(keys) != 2 {
-			t.Errorf("%s: ObservableReference len = %d, want 2 (Submodel + SubmodelElement)", sc.ID, len(keys))
-		} else if keys[1].Type != "SubmodelElement" || keys[1].Value != exp.elementIDShort {
-			t.Errorf("%s: ObservableReference[1] = %s:%s, want SubmodelElement:%s",
-				sc.ID, keys[1].Type, keys[1].Value, exp.elementIDShort)
+			t.Errorf("%s: ObservableReference len = %d, want 2 (Submodel + the element)", sc.ID, len(keys))
+		} else if want := segmentType(exp.elementIDShort); keys[1].Type != want || keys[1].Value != exp.elementIDShort {
+			t.Errorf("%s: ObservableReference[1] = %s:%s, want %s:%s (concrete key type)",
+				sc.ID, keys[1].Type, keys[1].Value, want, exp.elementIDShort)
 		}
 	default:
 		if len(keys) != 1 {

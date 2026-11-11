@@ -47,7 +47,7 @@ func TestConsumer_Integration(t *testing.T) {
 	}
 
 	payload := event.IDTAEventPayload{
-		SourceSemanticID:    event.IRIChangeTypeCreated,
+		ChangeType:          event.IRIChangeTypeCreated,
 		ObservableReference: map[string]any{"type": "ModelReference", "keys": []any{map[string]any{"type": "Submodel", "value": "urn:test:1"}}},
 		Timestamp:           time.Now().UTC(),
 		Payload:             map[string]any{"id": "urn:test:1"},
@@ -84,7 +84,7 @@ func TestConsumer_Integration(t *testing.T) {
 		if !ok {
 			t.Fatalf("expected *event.IngestedEvent, got %T", item.Event)
 		}
-		if ingested.Payload.SourceSemanticID != event.IRIChangeTypeCreated {
+		if ingested.Payload.ChangeType != event.IRIChangeTypeCreated {
 			t.Errorf("SourceSemanticID = %q, want %q", ingested.Payload.SourceSemanticID, event.IRIChangeTypeCreated)
 		}
 		// Checkpoint should be the stream sequence.
@@ -152,7 +152,7 @@ func TestConsumer_Integration_ResumeDoesNotReplay(t *testing.T) {
 	publish := func(id string) {
 		t.Helper()
 		data, err := json.Marshal(event.IDTAEventPayload{
-			SourceSemanticID:    event.IRIChangeTypeCreated,
+			ChangeType:          event.IRIChangeTypeCreated,
 			ObservableReference: map[string]any{"type": "ModelReference", "keys": []any{map[string]any{"type": "Submodel", "value": id}}},
 			Timestamp:           time.Now().UTC(),
 			Payload:             map[string]any{"id": id},

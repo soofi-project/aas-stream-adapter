@@ -75,12 +75,27 @@ type SubmodelEvent struct {
 	// the registered observable instead of the actually changed element.
 	ObservableOverride map[string]any
 
-	// ObservableSemanticID, when set, is emitted as the payload's
-	// `observableSemanticId`. The observable-perspective translation stage
-	// fills it with the registered observable's semantic ID (the
-	// observed reference's referredSemanticId); empty in change mode and
-	// passthrough, where the field is omitted on the wire.
-	ObservableSemanticID string
+	// SourceSemanticID, when set, is emitted as the payload's
+	// `sourceSemanticId`: the matched BasicEventElement's own semanticId.
+	// Set by the router alongside SourceReference; nil in passthrough.
+	SourceSemanticID map[string]any
+
+	// ObservableSemanticID, when ObservableOverride is set, is emitted as the
+	// payload's `observableSemanticId` as is (nil omits it): the translation
+	// stage decides which element it belongs to. Without an override the
+	// payload layer derives it from the changed element itself.
+	ObservableSemanticID map[string]any
+
+	// PriorElement is the element as it was before the change. Only deletes
+	// carry it, and only where the source has a pre-image; it never becomes
+	// payload (deletes are payload-less) but supplies the deleted element's
+	// key type and semanticId to the wire references.
+	PriorElement aastypes.ISubmodelElement
+
+	// ElementKeyType is the concrete key type of the changed element when
+	// neither Element nor PriorElement is available but the source knows the
+	// type anyway (PostgreSQL deletes read it from the WAL tuple).
+	ElementKeyType string
 }
 
 // ChangeType implements Event.

@@ -40,7 +40,7 @@ func TestRoute_ChangeMode_SourceReferencesBEE(t *testing.T) {
 		t.Fatalf("Route = %v, want 1 routed event", out)
 	}
 	got := out[0].Event.(*event.SubmodelEvent).SourceReference
-	want := event.ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Events.Evt")
+	want := event.ModelReference("Submodel", "urn:sm:1", "SubmodelElement", "Events", "BasicEventElement", "Evt")
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("SourceReference = %v, want %v", got, want)
 	}
@@ -94,8 +94,9 @@ func TestRoute_ChangeMode_NativeGranularityUntouched(t *testing.T) {
 }
 
 func TestRoute_ChangeMode_MissingBEEPathOmitsSourceAndKeepsEvent(t *testing.T) {
-	// mkElem leaves EventElementIDShortPath empty (Postgres-style discovery):
-	// `source` is omitted and the original event is reused unmodified.
+	// mkElem leaves the BEE's own path and key chain empty, as a backend that
+	// cannot reconstruct them would: `source` is omitted and the original event
+	// is reused unmodified.
 	r := &BasicEventElementRouter{Index: indexWith(mkElem("urn:sm:1", "", "t"))}
 	ev := smEvent("urn:sm:1")
 	out := routeDests(t, r, ev)
@@ -176,34 +177,55 @@ func TestRoute_ObservableMode_DedupesPerObservableAndDestination(t *testing.T) {
 }
 
 // Observable mode enriches the translated event with the registered
-// observable's semantic ID; change mode leaves the field empty.
+// observable's semantic ID when the observable carries none itself.
 func TestRoute_ObservableMode_CarriesObservableSemanticID(t *testing.T) {
 	reg := beeElem("urn:sm:1", "Prop_A", "Evt", "t")
-	semID := "urn:sem:observable"
-	reg.ObservedSemanticID = &semID
+	reg.ObservedSemanticID = semRefMap("urn:sem:observable")
 	r := &BasicEventElementRouter{Index: indexWith(reg), Perspective: PerspectiveObservable}
 	out := routeDests(t, r, smeEventWithPath("urn:sm:1", "Prop_A"))
 	if len(out) != 1 {
 		t.Fatalf("Route = %v, want 1 routed event", out)
 	}
 	got := out[0].Event.(*event.SubmodelEvent)
-	if got.ObservableSemanticID != semID {
-		t.Errorf("ObservableSemanticID = %q, want %q", got.ObservableSemanticID, semID)
+	if !reflect.DeepEqual(got.ObservableSemanticID, reg.ObservedSemanticID) {
+		t.Errorf("ObservableSemanticID = %v, want the registration's", got.ObservableSemanticID)
 	}
 }
 
-func TestRoute_ChangeMode_NoObservableSemanticID(t *testing.T) {
+// Change mode never takes observableSemanticId from the registration: the
+// payload layer derives it from the changed element itself.
+func TestRoute_ChangeMode_NoObservableSemanticIDFromRegistration(t *testing.T) {
 	reg := beeElem("urn:sm:1", "Prop_A", "Evt", "t")
-	semID := "urn:sem:observable"
-	reg.ObservedSemanticID = &semID
+	reg.ObservedSemanticID = semRefMap("urn:sem:observable")
 	r := &BasicEventElementRouter{Index: indexWith(reg)}
 	out := routeDests(t, r, smeEventWithPath("urn:sm:1", "Prop_A"))
 	if len(out) != 1 {
 		t.Fatalf("Route = %v, want 1 routed event", out)
 	}
 	got := out[0].Event.(*event.SubmodelEvent)
-	if got.ObservableSemanticID != "" {
-		t.Errorf("ObservableSemanticID = %q, want empty in change mode", got.ObservableSemanticID)
+	if got.ObservableSemanticID != nil {
+		t.Errorf("ObservableSemanticID = %v, want nil in change mode", got.ObservableSemanticID)
+	}
+}
+
+// Both perspectives copy the matched BEE's own semanticId into the event,
+// and every BEE fires for every change type regardless of that semanticId.
+func TestRoute_SourceSemanticIDIsTheBEEsInBothPerspectives(t *testing.T) {
+	for _, persp := range []Perspective{PerspectiveChange, PerspectiveObservable} {
+		reg := beeElem("urn:sm:1", "Prop_A", "OnUpdate", "t")
+		reg.SemanticID = semRefMap("https://www.AAS.io/Event/update")
+		r := &BasicEventElementRouter{Index: indexWith(reg), Perspective: persp}
+		del := smeEventWithPath("urn:sm:1", "Prop_A")
+		del.Type = event.SmeDeleted
+		del.Element = nil
+		out := routeDests(t, r, del)
+		if len(out) != 1 {
+			t.Fatalf("%s: Route = %v, want 1 routed event (no change-type filter)", persp, out)
+		}
+		got := out[0].Event.(*event.SubmodelEvent)
+		if !reflect.DeepEqual(got.SourceSemanticID, reg.SemanticID) {
+			t.Errorf("%s: SourceSemanticID = %v, want the BEE's semanticId", persp, got.SourceSemanticID)
+		}
 	}
 }
 
@@ -245,7 +267,7 @@ func TestRoute_ObservableMode_ParentUpdateViaSMEExpansion(t *testing.T) {
 	if got.Element == nil || got.Element.IDShort() == nil || *got.Element.IDShort() != "P" {
 		t.Errorf("payload element = %v, want the extracted observable P", got.Element)
 	}
-	want := event.ModelReference("Submodel", "urn:sm:1", "SubmodelElement", "SMC_1.P")
+	want := event.ModelReference("Submodel", "urn:sm:1", "SubmodelElement", "SMC_1", "SubmodelElement", "P")
 	if !reflect.DeepEqual(got.ObservableOverride, want) {
 		t.Errorf("ObservableOverride = %v, want %v", got.ObservableOverride, want)
 	}
@@ -433,7 +455,7 @@ func TestRoute_CrossSubmodel_EndToEnd(t *testing.T) {
 			t.Fatalf("Route = %v, want 1 routed event", out)
 		}
 		got := out[0].Event.(*event.SubmodelEvent).SourceReference
-		want := event.ModelReference("Submodel", "urn:sm:A", "BasicEventElement", "Events.Evt")
+		want := event.ModelReference("Submodel", "urn:sm:A", "SubmodelElement", "Events", "BasicEventElement", "Evt")
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("SourceReference = %v, want %v (the containing submodel A, not the observed target B)", got, want)
 		}

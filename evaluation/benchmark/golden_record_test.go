@@ -68,8 +68,8 @@ type GoldenSubject struct {
 // not enough on their own, and the reason is worth stating because it is easy
 // to re-introduce.
 //
-// Seven of the envelope's nine fields are `omitempty`, and the fixtures leave
-// three of them — Source, ObservableSemanticID, SubjectID — empty. An empty
+// Eight of the envelope's ten fields are `omitempty`, and the fixtures leave
+// three of them — Source, SourceSemanticID, SubjectID — empty. An empty
 // omitempty field emits no key at all, so neither its JSON tag nor its position
 // among the struct fields reaches the wire. Renaming or moving any of those
 // three in one copy and not the other produces byte-identical output for every
@@ -94,10 +94,22 @@ func goldenSubjects() []GoldenSubject {
 	full.Source = map[string]any{
 		"type": "ModelReference",
 		"keys": []any{
-			map[string]any{"type": "SubmodelElement", "value": "urn:bee:bench:1"},
+			map[string]any{"type": "Submodel", "value": benchSubmodelID},
+			map[string]any{"type": "BasicEventElement", "value": "OnChange"},
 		},
 	}
-	full.ObservableSemanticID = "https://admin-shell.io/idta/nameplate/3/0/Nameplate"
+	full.SourceSemanticID = map[string]any{
+		"type": "ExternalReference",
+		"keys": []any{
+			map[string]any{"type": "GlobalReference", "value": "https://example.com/events/bench"},
+		},
+	}
+	full.ObservableSemanticID = map[string]any{
+		"type": "ExternalReference",
+		"keys": []any{
+			map[string]any{"type": "GlobalReference", "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"},
+		},
+	}
 	full.SubjectID = "urn:subject:bench:1"
 	subjects = append(subjects, GoldenSubject{Name: "full-envelope", Payload: full})
 

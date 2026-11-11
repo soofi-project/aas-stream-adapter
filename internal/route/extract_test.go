@@ -1,6 +1,7 @@
 package route
 
 import (
+	"reflect"
 	"testing"
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
@@ -72,8 +73,19 @@ func TestDiscoverFromSubmodel_TopLevelBEE_AllFields(t *testing.T) {
 	if d.ObservedIDShortPath != "SMC_1.Property_1" {
 		t.Errorf("ObservedIDShortPath = %q, want %q", d.ObservedIDShortPath, "SMC_1.Property_1")
 	}
-	if d.ObservedSemanticID == nil || *d.ObservedSemanticID != "urn:sem:observed" {
+	if got := aasref.ExtractReferenceID(d.ObservedSemanticID); got != "urn:sem:observed" {
 		t.Errorf("ObservedSemanticID = %v, want %q", d.ObservedSemanticID, "urn:sem:observed")
+	}
+	wantObserved := []aasref.Key{
+		{Type: "Submodel", Value: "urn:sm:1"},
+		{Type: "SubmodelElementCollection", Value: "SMC_1"},
+		{Type: "Property", Value: "Property_1"},
+	}
+	if !reflect.DeepEqual(d.ObservedKeys, wantObserved) {
+		t.Errorf("ObservedKeys = %v, want %v", d.ObservedKeys, wantObserved)
+	}
+	if want := []aasref.Key{{Type: "BasicEventElement", Value: "TempEvent"}}; !reflect.DeepEqual(d.EventElementKeys, want) {
+		t.Errorf("EventElementKeys = %v, want %v", d.EventElementKeys, want)
 	}
 	if d.MessageTopic != "events/temperature" {
 		t.Errorf("MessageTopic = %q, want %q", d.MessageTopic, "events/temperature")
@@ -81,8 +93,8 @@ func TestDiscoverFromSubmodel_TopLevelBEE_AllFields(t *testing.T) {
 	if d.MessageBroker != "urn:broker:mqtt" {
 		t.Errorf("MessageBroker = %q, want %q", d.MessageBroker, "urn:broker:mqtt")
 	}
-	if d.ObservableSemanticID == nil || *d.ObservableSemanticID != "urn:sem:observable" {
-		t.Errorf("ObservableSemanticID = %v, want %q", d.ObservableSemanticID, "urn:sem:observable")
+	if got := aasref.ExtractReferenceID(d.SemanticID); got != "urn:sem:observable" {
+		t.Errorf("SemanticID = %v, want %q", d.SemanticID, "urn:sem:observable")
 	}
 }
 
@@ -107,6 +119,10 @@ func TestDiscoverFromSubmodel_NestedBEE(t *testing.T) {
 	}
 	if got[0].ObservedIDShortPath != "Inner" {
 		t.Errorf("ObservedIDShortPath = %q, want %q", got[0].ObservedIDShortPath, "Inner")
+	}
+	wantKeys := []aasref.Key{{Type: "SubmodelElementCollection", Value: "Container"}, {Type: "BasicEventElement", Value: "NestedEvent"}}
+	if !reflect.DeepEqual(got[0].EventElementKeys, wantKeys) {
+		t.Errorf("EventElementKeys = %v, want %v", got[0].EventElementKeys, wantKeys)
 	}
 }
 
@@ -136,8 +152,8 @@ func TestDiscoverFromSubmodel_MinimalBEE(t *testing.T) {
 	if d.MessageBroker != "" {
 		t.Errorf("MessageBroker = %q, want empty", d.MessageBroker)
 	}
-	if d.ObservableSemanticID != nil {
-		t.Errorf("ObservableSemanticID = %v, want nil", d.ObservableSemanticID)
+	if d.SemanticID != nil {
+		t.Errorf("SemanticID = %v, want nil", d.SemanticID)
 	}
 }
 

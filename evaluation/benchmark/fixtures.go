@@ -45,25 +45,46 @@ type Fixture struct {
 	Body map[string]any // the affected AAS object (Property / Submodel / ...)
 }
 
-// Envelope wraps a fixture body into a realistic IDTAEventPayload, including
-// the change-type IRI, an observable reference, the per-commit correlation
+// Envelope wraps a fixture body into a realistic IDTAEventPayload as the
+// passthrough adapter emits it: the change type in changeType, no
+// sourceSemanticId (no BasicEventElement is involved), an observable
+// reference with one key per level and the body's concrete type, the body's
+// own semanticId as observableSemanticId, the per-commit correlation
 // identifier (formatted like a MongoDB clusterTime commitID), and a fixed
 // timestamp. The resulting Payload is what gets encoded/decoded by the
 // benchmark loops.
 func (f Fixture) Envelope() Payload {
-	return Payload{
-		SourceSemanticID: "https://fai2.cos.dfki.de/aas/ChangeType/Created",
-		ObservableReference: map[string]any{
-			"type": "ModelReference",
-			"keys": []any{
-				map[string]any{"type": "Submodel", "value": "urn:submodel:bench:1"},
-			},
-		},
-		Topic:     "aas.events.submodel",
-		CommitID:  "1700000000_1",
-		Timestamp: time.Unix(1700000000, 0).UTC(),
-		Payload:   f.Body,
+	var semID map[string]any
+	if m, ok := f.Body["semanticId"].(map[string]any); ok {
+		semID = m
 	}
+	return Payload{
+		ChangeType:           "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+		ObservableReference:  observableReferenceFor(f.Body),
+		ObservableSemanticID: semID,
+		Topic:                "aas.events.submodel",
+		CommitID:             "1700000000_1",
+		Timestamp:            time.Unix(1700000000, 0).UTC(),
+		Payload:              f.Body,
+	}
+}
+
+// benchSubmodelID is the submodel a non-submodel fixture body lives in.
+const benchSubmodelID = "urn:submodel:bench:1"
+
+// observableReferenceFor addresses a fixture body the way the adapter does: a
+// submodel by its id alone, a top-level element by the submodel key plus one
+// key typed with the element's modelType.
+func observableReferenceFor(body map[string]any) map[string]any {
+	keys := []any{map[string]any{"type": "Submodel", "value": benchSubmodelID}}
+	if mt, _ := body["modelType"].(string); mt == "Submodel" {
+		if id, _ := body["id"].(string); id != "" {
+			keys = []any{map[string]any{"type": "Submodel", "value": id}}
+		}
+	} else if idShort, _ := body["idShort"].(string); idShort != "" && mt != "" {
+		keys = append(keys, map[string]any{"type": mt, "value": idShort})
+	}
+	return map[string]any{"type": "ModelReference", "keys": keys}
 }
 
 // AllFixtures returns the three size tiers with their default element counts.

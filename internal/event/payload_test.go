@@ -1,10 +1,13 @@
 package event
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 )
 
 // testSemantics uses short, distinct values so a test can assert which
@@ -24,8 +27,8 @@ func TestToIDTAPayload_AasCreated(t *testing.T) {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
 
-	if p.SourceSemanticID != "C" {
-		t.Errorf("SourceSemanticID = %q, want %q (created)", p.SourceSemanticID, "C")
+	if p.ChangeType != "C" {
+		t.Errorf("ChangeType = %q, want %q (created)", p.ChangeType, "C")
 	}
 	if got := ObservableReferenceID(p.ObservableReference); got != "urn:aas:1" {
 		t.Errorf("ObservableReference = %s, want urn:aas:1", got)
@@ -62,8 +65,8 @@ func TestToIDTAPayload_AasDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
-	if p.SourceSemanticID != "D" {
-		t.Errorf("SourceSemanticID = %q, want %q (deleted)", p.SourceSemanticID, "D")
+	if p.ChangeType != "D" {
+		t.Errorf("ChangeType = %q, want %q (deleted)", p.ChangeType, "D")
 	}
 	if got := ObservableReferenceID(p.ObservableReference); got != "urn:aas:1" {
 		t.Errorf("ObservableReference = %s, want urn:aas:1", got)
@@ -96,8 +99,8 @@ func TestToIDTAPayload_AasDifferentialEventsCarryTheShell(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ToIDTAPayload returned error: %v", err)
 			}
-			if p.SourceSemanticID != tc.wantSemC {
-				t.Errorf("SourceSemanticID = %q, want %q", p.SourceSemanticID, tc.wantSemC)
+			if p.ChangeType != tc.wantSemC {
+				t.Errorf("ChangeType = %q, want %q", p.ChangeType, tc.wantSemC)
 			}
 			if got := ObservableReferenceID(p.ObservableReference); got != "urn:aas:1" {
 				t.Errorf("ObservableReference = %s, want urn:aas:1", got)
@@ -130,8 +133,8 @@ func TestToIDTAPayload_SubmodelCreated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
-	if p.SourceSemanticID != "C" {
-		t.Errorf("SourceSemanticID = %q, want %q (created)", p.SourceSemanticID, "C")
+	if p.ChangeType != "C" {
+		t.Errorf("ChangeType = %q, want %q (created)", p.ChangeType, "C")
 	}
 	if got := ObservableReferenceID(p.ObservableReference); got != "urn:sm:1" {
 		t.Errorf("ObservableReference = %s, want urn:sm:1", got)
@@ -157,8 +160,8 @@ func TestToIDTAPayload_SubmodelDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
-	if p.SourceSemanticID != "D" {
-		t.Errorf("SourceSemanticID = %q, want %q (deleted)", p.SourceSemanticID, "D")
+	if p.ChangeType != "D" {
+		t.Errorf("ChangeType = %q, want %q (deleted)", p.ChangeType, "D")
 	}
 	if got := ObservableReferenceID(p.ObservableReference); got != "urn:sm:1" {
 		t.Errorf("ObservableReference = %s, want urn:sm:1", got)
@@ -184,8 +187,8 @@ func TestToIDTAPayload_SubmodelElementUpdated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
-	if p.SourceSemanticID != "U" {
-		t.Errorf("SourceSemanticID = %q, want %q (updated)", p.SourceSemanticID, "U")
+	if p.ChangeType != "U" {
+		t.Errorf("ChangeType = %q, want %q (updated)", p.ChangeType, "U")
 	}
 	// The changed element is referenced as a two-key Reference.
 	if got := ObservableReferenceID(p.ObservableReference); got != "urn:sm:1/temperature" {
@@ -216,8 +219,8 @@ func TestToIDTAPayload_SubmodelElementDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
-	if p.SourceSemanticID != "D" {
-		t.Errorf("SourceSemanticID = %q, want %q (deleted)", p.SourceSemanticID, "D")
+	if p.ChangeType != "D" {
+		t.Errorf("ChangeType = %q, want %q (deleted)", p.ChangeType, "D")
 	}
 	if got := ObservableReferenceID(p.ObservableReference); got != "urn:sm:1/temperature" {
 		t.Errorf("ObservableReference = %s, want urn:sm:1/temperature", got)
@@ -239,8 +242,8 @@ func TestToIDTAPayload_ConceptDescriptionCreated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
-	if p.SourceSemanticID != "C" {
-		t.Errorf("SourceSemanticID = %q, want %q (created)", p.SourceSemanticID, "C")
+	if p.ChangeType != "C" {
+		t.Errorf("ChangeType = %q, want %q (created)", p.ChangeType, "C")
 	}
 	if got := ObservableReferenceID(p.ObservableReference); got != "urn:cd:1" {
 		t.Errorf("ObservableReference = %s, want urn:cd:1", got)
@@ -266,8 +269,8 @@ func TestToIDTAPayload_ConceptDescriptionDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
-	if p.SourceSemanticID != "D" {
-		t.Errorf("SourceSemanticID = %q, want %q (deleted)", p.SourceSemanticID, "D")
+	if p.ChangeType != "D" {
+		t.Errorf("ChangeType = %q, want %q (deleted)", p.ChangeType, "D")
 	}
 	if p.Payload != nil {
 		t.Errorf("Payload = %v, want nil for a delete", p.Payload)
@@ -350,34 +353,162 @@ func TestToIDTAPayload_ObservableOverrideWins(t *testing.T) {
 	}
 }
 
-func TestToIDTAPayload_ObservableSemanticIDCarriedOver(t *testing.T) {
+// semRef builds an ExternalReference with one GlobalReference key, the shape
+// the SDK serialises a semanticId into.
+func semRef(iri string) aastypes.IReference {
+	return aastypes.NewReference(aastypes.ReferenceTypesExternalReference,
+		[]aastypes.IKey{aastypes.NewKey(aastypes.KeyTypesGlobalReference, iri)})
+}
+
+func wantSemRef(iri string) map[string]any {
+	return map[string]any{"type": "ExternalReference", "keys": []any{map[string]any{"type": "GlobalReference", "value": iri}}}
+}
+
+func namedProperty(idShort string) *aastypes.Property {
+	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+	prop.SetIDShort(&idShort)
+	return prop
+}
+
+func namedCollection(idShort string) *aastypes.SubmodelElementCollection {
+	smc := aastypes.NewSubmodelElementCollection()
+	smc.SetIDShort(&idShort)
+	return smc
+}
+
+// With an observable override the translation stage owns observableSemanticId:
+// it is emitted exactly as set, never re-derived from the payload element.
+func TestToIDTAPayload_ObservableSemanticIDCarriedOverWithOverride(t *testing.T) {
 	ev := &SubmodelEvent{
 		Type:                 SmeUpdated,
 		SubmodelID:           "urn:sm:1",
 		ElementIDShortPath:   "P",
-		ObservableSemanticID: "urn:sem:observable",
+		ObservableOverride:   ModelReference("Submodel", "urn:sm:1", "Property", "P"),
+		ObservableSemanticID: wantSemRef("urn:sem:observable"),
 	}
 
 	p, err := ToIDTAPayload(ev, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
-	if p.ObservableSemanticID != "urn:sem:observable" {
-		t.Errorf("ObservableSemanticID = %q, want urn:sem:observable", p.ObservableSemanticID)
+	if !reflect.DeepEqual(p.ObservableSemanticID, wantSemRef("urn:sem:observable")) {
+		t.Errorf("ObservableSemanticID = %v, want the override's", p.ObservableSemanticID)
 	}
 }
 
-// A deep SME event must reference the element by its full idShort path, not
-// the leaf idShort — otherwise "SMC_1.P" would collapse to "P" and misaddress
-// the reference.
-func TestToIDTAPayload_DeepElementUsesFullPath(t *testing.T) {
-	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
-	idShort := "P"
-	prop.SetIDShort(&idShort)
+// Change perspective and passthrough: observableSemanticId is the changed
+// element's own semanticId as a Reference, and the reference key carries the
+// element's concrete type.
+func TestToIDTAPayload_ChangedElementSemanticIDAndKeyType(t *testing.T) {
+	smc := namedCollection("SoftwareNameplateInstance")
+	smc.SetSemanticID(semRef("urn:sem:swn-instance"))
 	ev := &SubmodelEvent{
 		Type:               SmeUpdated,
 		SubmodelID:         "urn:sm:1",
-		Element:            prop,
+		Element:            smc,
+		ElementIDShortPath: "SoftwareNameplateInstance",
+	}
+
+	p, err := ToIDTAPayload(ev, testSemantics)
+	if err != nil {
+		t.Fatalf("ToIDTAPayload returned error: %v", err)
+	}
+	wantRef := ModelReference("Submodel", "urn:sm:1", "SubmodelElementCollection", "SoftwareNameplateInstance")
+	if !reflect.DeepEqual(p.ObservableReference, wantRef) {
+		t.Errorf("ObservableReference = %v, want %v", p.ObservableReference, wantRef)
+	}
+	if !reflect.DeepEqual(p.ObservableSemanticID, wantSemRef("urn:sem:swn-instance")) {
+		t.Errorf("ObservableSemanticID = %v, want the element's semanticId", p.ObservableSemanticID)
+	}
+	if p.ChangeType != "U" {
+		t.Errorf("ChangeType = %q, want U", p.ChangeType)
+	}
+	if p.SourceSemanticID != nil {
+		t.Errorf("SourceSemanticID = %v, want nil without a BasicEventElement", p.SourceSemanticID)
+	}
+}
+
+// A delete has no element; its pre-image types the key and supplies the
+// semanticId, but never becomes payload.
+func TestToIDTAPayload_DeleteUsesPriorElement(t *testing.T) {
+	prop := namedProperty("Temperature")
+	prop.SetSemanticID(semRef("urn:sem:temp"))
+	ev := &SubmodelEvent{
+		Type:               SmeDeleted,
+		SubmodelID:         "urn:sm:1",
+		ElementIDShortPath: "Temperature",
+		PriorElement:       prop,
+	}
+
+	p, err := ToIDTAPayload(ev, testSemantics)
+	if err != nil {
+		t.Fatalf("ToIDTAPayload returned error: %v", err)
+	}
+	wantRef := ModelReference("Submodel", "urn:sm:1", "Property", "Temperature")
+	if !reflect.DeepEqual(p.ObservableReference, wantRef) {
+		t.Errorf("ObservableReference = %v, want %v", p.ObservableReference, wantRef)
+	}
+	if !reflect.DeepEqual(p.ObservableSemanticID, wantSemRef("urn:sem:temp")) {
+		t.Errorf("ObservableSemanticID = %v, want the pre-image's semanticId", p.ObservableSemanticID)
+	}
+	if p.Payload != nil {
+		t.Errorf("Payload = %v, want nil for a delete", p.Payload)
+	}
+}
+
+// A delete without pre-image uses the key type the source recorded, and
+// falls back to the abstract SubmodelElement only when that is unknown too.
+func TestToIDTAPayload_DeleteKeyTypeFallbacks(t *testing.T) {
+	for _, tc := range []struct{ recorded, want string }{
+		{"MultiLanguageProperty", "MultiLanguageProperty"},
+		{"", "SubmodelElement"},
+	} {
+		ev := &SubmodelEvent{Type: SmeDeleted, SubmodelID: "urn:sm:1", ElementIDShortPath: "Title", ElementKeyType: tc.recorded}
+		p, err := ToIDTAPayload(ev, testSemantics)
+		if err != nil {
+			t.Fatalf("ToIDTAPayload returned error: %v", err)
+		}
+		want := ModelReference("Submodel", "urn:sm:1", tc.want, "Title")
+		if !reflect.DeepEqual(p.ObservableReference, want) {
+			t.Errorf("recorded %q: ObservableReference = %v, want %v", tc.recorded, p.ObservableReference, want)
+		}
+		if p.ObservableSemanticID != nil {
+			t.Errorf("recorded %q: ObservableSemanticID = %v, want nil without a pre-image", tc.recorded, p.ObservableSemanticID)
+		}
+	}
+}
+
+// The router sets the matched BasicEventElement's semanticId; it is copied
+// verbatim into sourceSemanticId and independent of the change type.
+func TestToIDTAPayload_SourceSemanticIDIsTheBEEs(t *testing.T) {
+	beeSem := wantSemRef("urn:sem:over-temperature")
+	ev := &SubmodelEvent{
+		Type:               SmeDeleted,
+		SubmodelID:         "urn:sm:1",
+		ElementIDShortPath: "P",
+		SourceReference:    ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt"),
+		SourceSemanticID:   beeSem,
+	}
+	p, err := ToIDTAPayload(ev, testSemantics)
+	if err != nil {
+		t.Fatalf("ToIDTAPayload returned error: %v", err)
+	}
+	if !reflect.DeepEqual(p.SourceSemanticID, beeSem) {
+		t.Errorf("SourceSemanticID = %v, want the BEE's semanticId", p.SourceSemanticID)
+	}
+	if p.ChangeType != "D" {
+		t.Errorf("ChangeType = %q, want D", p.ChangeType)
+	}
+}
+
+// A deep SME event must reference the element one key per level, not by its
+// leaf idShort -- otherwise "SMC_1.P" would collapse to "P" and misaddress the
+// reference.
+func TestToIDTAPayload_DeepElementUsesOneKeyPerLevel(t *testing.T) {
+	ev := &SubmodelEvent{
+		Type:               SmeUpdated,
+		SubmodelID:         "urn:sm:1",
+		Element:            namedProperty("P"),
 		ElementIDShortPath: "SMC_1.P",
 	}
 
@@ -385,9 +516,37 @@ func TestToIDTAPayload_DeepElementUsesFullPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
-	if got := ObservableReferenceID(p.ObservableReference); got != "urn:sm:1/SMC_1.P" {
-		t.Errorf("ObservableReference = %s, want urn:sm:1/SMC_1.P", got)
+	want := ModelReference("Submodel", "urn:sm:1", "SubmodelElement", "SMC_1", "Property", "P")
+	if !reflect.DeepEqual(p.ObservableReference, want) {
+		t.Errorf("ObservableReference = %v, want %v", p.ObservableReference, want)
 	}
+}
+
+func TestElementPathKeys(t *testing.T) {
+	for _, tc := range []struct {
+		path, leaf string
+		want       []string // alternating type, value
+	}{
+		{"P", "Property", []string{"Property", "P"}},
+		{"SMC_1.P", "Property", []string{"SubmodelElement", "SMC_1", "Property", "P"}},
+		{"SML_1[0].P", "Property", []string{"SubmodelElementList", "SML_1", "SubmodelElement", "0", "Property", "P"}},
+		{"SML_1[3]", "SubmodelElementCollection", []string{"SubmodelElementList", "SML_1", "SubmodelElementCollection", "3"}},
+		{"M[0][1]", "Property", []string{"SubmodelElementList", "M", "SubmodelElementList", "0", "Property", "1"}},
+	} {
+		got := ModelReference(append([]string{}, flattenKeys(ElementPathKeys(tc.path, tc.leaf))...)...)
+		want := ModelReference(tc.want...)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("ElementPathKeys(%q) = %v, want %v", tc.path, got, want)
+		}
+	}
+}
+
+func flattenKeys(keys []aasref.Key) []string {
+	out := make([]string, 0, 2*len(keys))
+	for _, k := range keys {
+		out = append(out, k.Type, k.Value)
+	}
+	return out
 }
 
 // Synthesized Sm* events (observable-perspective translation) carry only

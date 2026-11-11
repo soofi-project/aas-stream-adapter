@@ -39,22 +39,25 @@ func TestDiscoveredEventElement_ZeroValues(t *testing.T) {
 	if d.MessageBroker != "" {
 		t.Errorf("expected empty MessageBroker, got %q", d.MessageBroker)
 	}
-	if d.ObservableSemanticID != nil {
-		t.Errorf("expected nil ObservableSemanticID, got %v", d.ObservableSemanticID)
+	if d.SemanticID != nil {
+		t.Errorf("expected nil SemanticID, got %v", d.SemanticID)
+	}
+	if d.ObservedKeys != nil || d.EventElementKeys != nil {
+		t.Errorf("expected nil key chains, got %v / %v", d.ObservedKeys, d.EventElementKeys)
 	}
 }
 
 func TestDiscoveredEventElement_Construction(t *testing.T) {
-	semID := "https://example.com/semantic/test"
-	obsSemID := "https://example.com/semantic/observable"
+	semID := map[string]any{"type": "ExternalReference", "keys": []any{map[string]any{"type": "GlobalReference", "value": "https://example.com/semantic/test"}}}
+	beeSemID := map[string]any{"type": "ExternalReference", "keys": []any{map[string]any{"type": "GlobalReference", "value": "https://example.com/semantic/bee"}}}
 
 	d := DiscoveredEventElement{
-		SubmodelID:           "http://example.com/submodel/1",
-		ObservedIDShortPath:  "SMC_1.Property_1",
-		ObservedSemanticID:   &semID,
-		MessageTopic:         "aas/events",
-		MessageBroker:        "http://broker.example.com",
-		ObservableSemanticID: &obsSemID,
+		SubmodelID:          "http://example.com/submodel/1",
+		ObservedIDShortPath: "SMC_1.Property_1",
+		ObservedSemanticID:  semID,
+		MessageTopic:        "aas/events",
+		MessageBroker:       "http://broker.example.com",
+		SemanticID:          beeSemID,
 	}
 
 	if d.SubmodelID != "http://example.com/submodel/1" {
@@ -63,8 +66,8 @@ func TestDiscoveredEventElement_Construction(t *testing.T) {
 	if d.ObservedIDShortPath != "SMC_1.Property_1" {
 		t.Errorf("unexpected ObservedIDShortPath: %q", d.ObservedIDShortPath)
 	}
-	if *d.ObservedSemanticID != semID {
-		t.Errorf("unexpected ObservedSemanticID: %q", *d.ObservedSemanticID)
+	if d.ObservedSemanticID["type"] != "ExternalReference" {
+		t.Errorf("unexpected ObservedSemanticID: %v", d.ObservedSemanticID)
 	}
 	if d.MessageTopic != "aas/events" {
 		t.Errorf("unexpected MessageTopic: %q", d.MessageTopic)
@@ -72,19 +75,19 @@ func TestDiscoveredEventElement_Construction(t *testing.T) {
 	if d.MessageBroker != "http://broker.example.com" {
 		t.Errorf("unexpected MessageBroker: %q", d.MessageBroker)
 	}
-	if *d.ObservableSemanticID != obsSemID {
-		t.Errorf("unexpected ObservableSemanticID: %q", *d.ObservableSemanticID)
+	if d.SemanticID["type"] != "ExternalReference" {
+		t.Errorf("unexpected SemanticID: %v", d.SemanticID)
 	}
 }
 
 func TestMockScanner_Scan(t *testing.T) {
 	ctx := context.Background()
-	semID := "https://example.com/semantic/test"
+	semID := map[string]any{"type": "ExternalReference"}
 	token := ResumeToken("lsn/0-12345678")
 
 	elements := []DiscoveredEventElement{
 		{SubmodelID: "sm1", ObservedIDShortPath: "elem1", MessageTopic: "topic1"},
-		{SubmodelID: "sm2", ObservedIDShortPath: "elem2", MessageTopic: "topic2", ObservedSemanticID: &semID},
+		{SubmodelID: "sm2", ObservedIDShortPath: "elem2", MessageTopic: "topic2", ObservedSemanticID: semID},
 	}
 
 	s := &mockScanner{elements: elements, token: token}

@@ -43,7 +43,7 @@ func TestConsumerName(t *testing.T) {
 func TestDecodeIDTAPayload(t *testing.T) {
 	ts := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
 	payload := event.IDTAEventPayload{
-		SourceSemanticID:    event.IRIChangeTypeCreated,
+		ChangeType:          event.IRIChangeTypeCreated,
 		ObservableReference: map[string]any{"type": "ModelReference", "keys": []any{}},
 		Timestamp:           ts,
 	}
@@ -56,7 +56,7 @@ func TestDecodeIDTAPayload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decodeIDTAPayload() error: %v", err)
 	}
-	if got.SourceSemanticID != event.IRIChangeTypeCreated {
+	if got.ChangeType != event.IRIChangeTypeCreated {
 		t.Errorf("SourceSemanticID = %q, want %q", got.SourceSemanticID, event.IRIChangeTypeCreated)
 	}
 }

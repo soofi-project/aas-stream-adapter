@@ -70,7 +70,10 @@ func diffEvents(pre, post aastypes.ISubmodel, ts time.Time) ([]event.Event, erro
 			Type:               event.SmeDeleted,
 			SubmodelID:         submodelID,
 			ElementIDShortPath: id,
-			Timestamp:          ts,
+			// The pre-image types the deleted element's reference key and
+			// supplies its semanticId; it never becomes payload.
+			PriorElement: findElement(pre, id),
+			Timestamp:    ts,
 		})
 	}
 	for _, id := range created {

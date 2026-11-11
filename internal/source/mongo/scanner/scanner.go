@@ -240,9 +240,10 @@ func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEleme
 			s.log.Warn("mongo/scanner: skipping submodel: no string id")
 			continue
 		}
-		walkBasicEventElements(normalized["submodelElements"], "", func(path string, elem map[string]any) {
+		walkBasicEventElements(normalized["submodelElements"], "", nil, func(path string, keys []aasref.Key, elem map[string]any) {
 			d := elementToDiscovered(submodelID, elem)
 			d.EventElementIDShortPath = path
+			d.EventElementKeys = keys
 			discovered = append(discovered, d)
 		})
 	}
@@ -256,13 +257,14 @@ func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEleme
 // children live under a `value` array). It mirrors route.DiscoverFromSubmodel's
 // walkElements traversal so the startup scan and the live change stream
 // agree on which BEEs exist — including the visited element's own idShort path
-// (AASd-128 brackets for SML children), passed to visit alongside the element.
+// (AASd-128 brackets for SML children) and its typed key chain (one key per
+// level, list items keyed by position), passed to visit alongside the element.
 //
 // v is expected to be the post-cdc.DecodeDocument normalised form: plain Go
 // map/slice types with `modelType` synthesised from the Spring `_class` hint.
 // A nil or non-array v (e.g. a submodel with no submodelElements) yields no
 // visits. Leaves that are not BEEs (Property, Range, …) are not descended into.
-func walkBasicEventElements(v any, prefix string, visit func(string, map[string]any)) {
+func walkBasicEventElements(v any, prefix string, prefixKeys []aasref.Key, visit mapVisitor) {
 	elems, ok := v.([]any)
 	if !ok {
 		return
@@ -273,26 +275,49 @@ func walkBasicEventElements(v any, prefix string, visit func(string, map[string]
 			continue
 		}
 		path := prefix
+		keys := prefixKeys
 		if id, _ := elem["idShort"].(string); id != "" {
 			if prefix == "" {
 				path = id
 			} else {
 				path = prefix + "." + id
 			}
+			keys = appendKey(prefixKeys, aasref.Key{Type: mapKeyType(elem), Value: id})
 		}
-		descendMapElement(elem, path, visit)
+		descendMapElement(elem, path, keys, visit)
 	}
+}
+
+// mapVisitor receives each BasicEventElement with its idShort path and typed
+// key chain below the Submodel.
+type mapVisitor func(path string, keys []aasref.Key, elem map[string]any)
+
+// appendKey returns prefix + k in a fresh slice, so sibling branches never
+// share (and overwrite) one backing array.
+func appendKey(prefix []aasref.Key, k aasref.Key) []aasref.Key {
+	out := make([]aasref.Key, len(prefix), len(prefix)+1)
+	copy(out, prefix)
+	return append(out, k)
+}
+
+// mapKeyType is the key type of a decoded element: its (synthesised)
+// modelType, or the abstract "SubmodelElement" when cdc could not classify it.
+func mapKeyType(elem map[string]any) string {
+	if mt, _ := elem["modelType"].(string); mt != "" {
+		return mt
+	}
+	return aasref.GenericSubmodelElementKeyType
 }
 
 // descendMapElement dispatches one decoded element at its resolved path: BEEs
 // are visited, containers are recursed into. SubmodelElementList children have
 // no idShort of their own and are addressed as "parent[i]".
-func descendMapElement(elem map[string]any, path string, visit func(string, map[string]any)) {
+func descendMapElement(elem map[string]any, path string, keys []aasref.Key, visit mapVisitor) {
 	switch elem["modelType"] {
 	case "BasicEventElement":
-		visit(path, elem)
+		visit(path, keys, elem)
 	case "SubmodelElementCollection":
-		walkBasicEventElements(elem["value"], path, visit)
+		walkBasicEventElements(elem["value"], path, keys, visit)
 	case "SubmodelElementList":
 		children, ok := elem["value"].([]any)
 		if !ok {
@@ -303,10 +328,11 @@ func descendMapElement(elem map[string]any, path string, visit func(string, map[
 			if !ok {
 				continue
 			}
-			descendMapElement(child, fmt.Sprintf("%s[%d]", path, i), visit)
+			descendMapElement(child, fmt.Sprintf("%s[%d]", path, i),
+				appendKey(keys, aasref.Key{Type: mapKeyType(child), Value: fmt.Sprintf("%d", i)}), visit)
 		}
 	case "Entity":
-		walkBasicEventElements(elem["statements"], path, visit)
+		walkBasicEventElements(elem["statements"], path, keys, visit)
 	default:
 		// Not a currently-recognized container shape. If it still carries a
 		// "value" or "statements" array — the shape every known container
@@ -341,18 +367,18 @@ func elementToDiscovered(submodelID string, elem map[string]any) scanner.Discove
 		d.MessageBroker = aasref.ExtractReferenceID(ref)
 	}
 
-	if semID := aasref.ExtractSemanticID(elem); semID != "" {
-		s := semID
-		d.ObservableSemanticID = &s
-	}
+	d.SemanticID = aasref.CanonicalReference(elem["semanticId"])
 
 	if observed, ok := elem["observed"].(map[string]any); ok {
 		target := aasref.ExtractObservedTarget(observed)
 		d.ObservedKind = target.Kind
 		d.ObservedTargetID = target.TargetID
 		d.ObservedIDShortPath = target.Path
-		if semID := aasref.ExtractReferenceSemanticID(observed); semID != "" {
-			d.ObservedSemanticID = &semID
+		if canonical := aasref.CanonicalReference(observed); canonical != nil {
+			d.ObservedKeys = aasref.ReferenceKeys(canonical)
+			d.ObservedSemanticID = aasref.CanonicalReference(canonical["referredSemanticId"])
+		} else {
+			d.ObservedKeys = aasref.ReferenceKeys(observed)
 		}
 	}
 

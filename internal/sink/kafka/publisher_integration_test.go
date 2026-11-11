@@ -164,7 +164,7 @@ func TestPublisher_Integration_PublishTo(t *testing.T) {
 	if err := json.Unmarshal(msg.Value, &payload); err != nil {
 		t.Fatalf("routed message is not valid IDTA JSON: %v", err)
 	}
-	if payload.SourceSemanticID != event.IRIChangeTypeCreated {
+	if payload.ChangeType != event.IRIChangeTypeCreated {
 		t.Errorf("SourceSemanticID = %q, want created IRI", payload.SourceSemanticID)
 	}
 

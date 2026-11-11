@@ -795,10 +795,12 @@ func flattenEnv(env map[string]string) []string {
 // idtaPayload mirrors internal/event.IDTAEventPayload's wire shape. Re-declared
 // here so the evaluation module stays free of internal/* imports. JSON tags
 // match idta_payload.go exactly (sourceSemanticId is camelCase, not
-// sourceSemanticID).
+// sourceSemanticID). The change type travels in changeType; sourceSemanticId
+// is the matched BasicEventElement's own semanticId, a Reference.
 type idtaPayload struct {
 	Source           map[string]any `json:"source,omitempty"`
-	SourceSemanticID string         `json:"sourceSemanticId,omitempty"`
+	SourceSemanticID map[string]any `json:"sourceSemanticId,omitempty"`
+	ChangeType       string         `json:"changeType,omitempty"`
 	Observable       map[string]any `json:"observableReference"`
 	Payload          any            `json:"payload,omitempty"`
 }

@@ -2,6 +2,8 @@ package scanner
 
 import (
 	"context"
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
+	"reflect"
 	"testing"
 
 	scanners "github.com/soofi-project/aas-stream-adapter/internal/scanner"
@@ -68,7 +70,7 @@ func TestRowToDiscovered(t *testing.T) {
 				ObservedIDShortPath:     "P",
 				ObservedKind:            "SubmodelElement",
 				ObservedTargetID:        "http://example.com/sm/1",
-				ObservedSemanticID:      &semID,
+				ObservedSemanticID:      map[string]any{"type": "ExternalReference", "keys": []any{map[string]any{"type": "GlobalReference", "value": semID}}},
 				EventElementIDShortPath: "SMC_1.Events[0]",
 			},
 		},
@@ -211,15 +213,8 @@ func TestRowToDiscovered(t *testing.T) {
 			if got.EventElementIDShortPath != c.want.EventElementIDShortPath {
 				t.Errorf("EventElementIDShortPath = %q, want %q", got.EventElementIDShortPath, c.want.EventElementIDShortPath)
 			}
-			if c.want.ObservedSemanticID != nil {
-				if got.ObservedSemanticID == nil {
-					t.Fatalf("expected ObservedSemanticID, got nil")
-				}
-				if *got.ObservedSemanticID != *c.want.ObservedSemanticID {
-					t.Errorf("ObservedSemanticID = %q, want %q", *got.ObservedSemanticID, *c.want.ObservedSemanticID)
-				}
-			} else if got.ObservedSemanticID != nil {
-				t.Errorf("unexpected ObservedSemanticID = %q", *got.ObservedSemanticID)
+			if !reflect.DeepEqual(got.ObservedSemanticID, c.want.ObservedSemanticID) {
+				t.Errorf("ObservedSemanticID = %v, want %v", got.ObservedSemanticID, c.want.ObservedSemanticID)
 			}
 		})
 	}
@@ -241,5 +236,28 @@ func TestPostgresScanner_LastScanCommitID_ReflectsCapturedLSN(t *testing.T) {
 	s.lastScanCommitID = cdc.CommitIDFromLSN(0x16B374D848)
 	if got, want := s.LastScanCommitID(), "16B374D848"; got != want {
 		t.Errorf("LastScanCommitID = %q, want %q", got, want)
+	}
+}
+
+func TestKeysFromPathAndTypes(t *testing.T) {
+	cases := []struct {
+		name  string
+		path  string
+		types []string
+		want  []aasref.Key
+	}{
+		{"top-level", "OnUpdate", []string{"BasicEventElement"},
+			[]aasref.Key{{Type: "BasicEventElement", Value: "OnUpdate"}}},
+		{"nested in list", "Events.Hooks[2]", []string{"SubmodelElementCollection", "SubmodelElementList", "BasicEventElement"},
+			[]aasref.Key{{Type: "SubmodelElementCollection", Value: "Events"}, {Type: "SubmodelElementList", Value: "Hooks"}, {Type: "BasicEventElement", Value: "2"}}},
+		{"chain shorter than path", "Events.OnUpdate", []string{"BasicEventElement"}, nil},
+		{"empty path", "", nil, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := keysFromPathAndTypes(c.path, c.types); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("keysFromPathAndTypes(%q, %v) = %v, want %v", c.path, c.types, got, c.want)
+			}
+		})
 	}
 }

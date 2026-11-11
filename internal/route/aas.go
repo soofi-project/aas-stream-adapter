@@ -40,7 +40,7 @@ func (r *BasicEventElementRouter) routeAasEvent(ctx context.Context, aasEv *even
 func (r *BasicEventElementRouter) emitAasChange(ctx context.Context, aasEv *event.AasEvent, aasID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
 	sortRegistrations(regs)
 	return r.emitToDestinations(ctx, aasID, regs, log, aasChangeKindOf(aasEv.Type), "",
-		func(src map[string]any) event.Event {
+		func(src, srcSem map[string]any) event.Event {
 			if src == nil {
 				return aasEv
 			}
@@ -48,6 +48,7 @@ func (r *BasicEventElementRouter) emitAasChange(ctx context.Context, aasEv *even
 			// mutated across destinations.
 			cp := *aasEv
 			cp.SourceReference = src
+			cp.SourceSemanticID = srcSem
 			return &cp
 		})
 }

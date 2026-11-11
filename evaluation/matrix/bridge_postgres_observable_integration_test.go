@@ -79,7 +79,7 @@ func TestBridgePostgresObservable(t *testing.T) {
 // event in the observable perspective.
 type observableExpectation struct {
 	// changeType is the lifecycle the SPEC matrix derives for the registered
-	// observable, as the trailing segment of sourceSemanticId.
+	// observable, as the trailing segment of changeType.
 	changeType string
 	// observedPath is the registered observable's idShort path; "" means the
 	// whole submodel, i.e. a one-key observableReference.
@@ -256,13 +256,17 @@ func waitForNewNATSMessages(t *testing.T, url, subject string, baseline int, tim
 func assertObservablePayload(t *testing.T, pl idtaPayload, submodelID string, e observableExpectation, what string) {
 	t.Helper()
 
-	if !strings.HasSuffix(pl.SourceSemanticID, "/"+e.changeType) {
-		t.Errorf("%s: sourceSemanticId = %q, want suffix /%s", what, pl.SourceSemanticID, e.changeType)
+	if !strings.HasSuffix(pl.ChangeType, "/"+e.changeType) {
+		t.Errorf("%s: changeType = %q, want suffix /%s", what, pl.ChangeType, e.changeType)
 	}
 
+	// The observable perspective emits the BEE's observed keys as authored:
+	// one key per level, each with the type beeToJSON gave it.
 	wantObservable := []refKey{{Type: "Submodel", Value: submodelID}}
 	if e.observedPath != "" {
-		wantObservable = append(wantObservable, refKey{Type: "SubmodelElement", Value: e.observedPath})
+		for _, seg := range strings.Split(e.observedPath, ".") {
+			wantObservable = append(wantObservable, refKey{Type: segmentType(seg), Value: seg})
+		}
 	}
 	assertRefKeys(t, observableKeys(pl.Observable), wantObservable, what+": observableReference")
 
