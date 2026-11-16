@@ -146,3 +146,35 @@ func TestEmitTransaction_TwoEntitiesTwoEventsCheckpointRule(t *testing.T) {
 		t.Errorf("lastSent = %v, want 200", last)
 	}
 }
+
+// Under REPLICA IDENTITY default a delete tuple carries only the surrogate id.
+// Insert then delete of the same row in one commit must cancel out: the
+// delete is resolved from the insert's tuple, not from the index (which only
+// knows earlier commits).
+func TestEmitTransaction_DefaultIdentityDeleteResolvedFromSameCommit(t *testing.T) {
+	a := newTestAdapter(t)
+	withReadBack(a)
+	del := change("submodel", cdc.Delete, map[string]string{"id": "11"})
+	tg := cdc.TxGroup{CommitLSN: 200, Tables: map[string]bool{"submodel": true}, Changes: []cdc.Change{
+		smRow(cdc.Insert, "11", "sm/x"), del,
+	}}
+	items, _ := emitAll(t, a, tg, 100)
+	if len(items) != 1 || !items[0].CheckpointOnly {
+		t.Fatalf("items = %+v, want one checkpoint-only item", items)
+	}
+}
+
+// A delete of a row from an earlier commit resolves through the index.
+func TestEmitTransaction_DefaultIdentityDeleteResolvedFromIndex(t *testing.T) {
+	a := newTestAdapter(t)
+	putSubmodel(t, a, 100, "sm/old")
+	del := change("submodel", cdc.Delete, map[string]string{"id": "100"})
+	tg := cdc.TxGroup{CommitLSN: 200, Tables: map[string]bool{"submodel": true}, Changes: []cdc.Change{del}}
+	items, _ := emitAll(t, a, tg, 100)
+	if len(items) != 1 {
+		t.Fatalf("got %d items, want 1", len(items))
+	}
+	if typ, id := smTypeAndID(t, items[0]); typ != event.SmDeleted || id != "sm/old" {
+		t.Fatalf("got %v %q, want SmDeleted sm/old", typ, id)
+	}
+}

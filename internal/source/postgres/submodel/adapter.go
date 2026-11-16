@@ -429,16 +429,11 @@ func (a *Adapter) emitTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<-
 	// first change on the root table is not the net effect. Classify per
 	// business identifier; one commit may touch several submodels.
 	var events []event.Event
-	for _, r := range cdc.ClassifyRootChanges(tg.Changes, "submodel", a.rootChangeID) {
+	for _, r := range cdc.ClassifyRootChanges(tg.Changes, "submodel", a.rootChangeIDFunc(tg.Changes)) {
 		switch r.Outcome {
 		case cdc.RootCreated:
 			events = append(events, a.handleRead(ctx, r.ID, event.SmCreated, tg.CommitTime, overlay))
 		case cdc.RootUpdated:
-			if r.Last.Type == cdc.Delete {
-				// Unreachable for a well-formed commit (a trailing delete
-				// classifies as RootDeleted); guard anyway.
-				continue
-			}
 			events = append(events, a.handleRead(ctx, r.ID, event.SmUpdated, tg.CommitTime, overlay))
 		case cdc.RootDeleted:
 			events = append(events, a.handleDelete(r.Last, tg.CommitTime))
@@ -503,20 +498,38 @@ func emitCommitEvents(ctx context.Context, tg cdc.TxGroup, events []event.Event,
 	return nil
 }
 
-// rootChangeID resolves a change on the submodel table to the submodel's
-// business identifier. The tuple carries it; a delete from the backlog under
-// REPLICA IDENTITY default does not, and falls back to the identity index
-// (advanced only after the commit's events are emitted).
-func (a *Adapter) rootChangeID(c cdc.Change) string {
-	if id := string(c.Columns["submodel_identifier"]); id != "" {
-		return id
-	}
-	if c.Type == cdc.Delete {
-		if id, ok := a.indexSubmodelIdentifier(string(c.Columns["id"])); ok {
-			return id
+// rootChangeIDFunc returns the resolver of a submodel change to the
+// submodel's business identifier. The tuple carries it. A delete under
+// REPLICA IDENTITY default does not; it is then resolved from an earlier
+// insert or update of the same surrogate id in this commit, and failing that
+// from the identity index (advanced only after the commit's events are
+// emitted, so it knows rows from earlier commits only).
+func (a *Adapter) rootChangeIDFunc(changes []cdc.Change) func(cdc.Change) string {
+	seen := make(map[string]string)
+	for _, c := range changes {
+		if c.Table != "submodel" {
+			continue
+		}
+		if id := string(c.Columns["submodel_identifier"]); id != "" {
+			seen[string(c.Columns["id"])] = id
 		}
 	}
-	return ""
+	return func(c cdc.Change) string {
+		if id := string(c.Columns["submodel_identifier"]); id != "" {
+			return id
+		}
+		if c.Type != cdc.Delete {
+			return ""
+		}
+		surrogate := string(c.Columns["id"])
+		if id, ok := seen[surrogate]; ok {
+			return id
+		}
+		if id, ok := a.indexSubmodelIdentifier(surrogate); ok {
+			return id
+		}
+		return ""
+	}
 }
 
 // recordSpan records one completed span when metrics are enabled. It is a
