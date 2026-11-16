@@ -178,6 +178,25 @@ func (a *BasyxAPI) DeleteSubmodel(submodelID string) error {
 	return checkStatus(resp, http.StatusOK, http.StatusNoContent, http.StatusNotFound)
 }
 
+// DeleteShell removes the shell. A missing shell is success.
+func (a *BasyxAPI) DeleteShell(shellID string) error {
+	return a.deleteEntity("/shells/" + encodeID(shellID))
+}
+
+// DeleteConceptDescription removes the concept description. A missing one is
+// success.
+func (a *BasyxAPI) DeleteConceptDescription(cdID string) error {
+	return a.deleteEntity("/concept-descriptions/" + encodeID(cdID))
+}
+
+func (a *BasyxAPI) deleteEntity(path string) error {
+	resp, err := a.doJSON(http.MethodDelete, path, nil)
+	if err != nil {
+		return err
+	}
+	return checkStatus(resp, http.StatusOK, http.StatusNoContent, http.StatusNotFound)
+}
+
 // GetElement fetches the submodel element at the dotted path under
 // submodelID.
 func (a *BasyxAPI) GetElement(submodelID string, path ...string) (map[string]any, error) {
