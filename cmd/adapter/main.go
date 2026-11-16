@@ -15,10 +15,18 @@ import (
 	"syscall"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
+	"github.com/soofi-project/aas-stream-adapter/internal/ready"
 	"github.com/soofi-project/aas-stream-adapter/internal/wiring"
 )
 
 func main() {
+	// `adapter healthcheck` is the container health check: it exits 0 once the
+	// readiness marker exists. It runs before configuration loading on purpose,
+	// so it needs nothing but READY_FILE and stays cheap.
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(ready.Healthcheck(os.Getenv))
+	}
+
 	// The configured log level is unknown until config.Load succeeds, but every
 	// log line — including a config error — must still come out as JSON, so
 	// install a JSON handler at the default level up front and reinstall it at

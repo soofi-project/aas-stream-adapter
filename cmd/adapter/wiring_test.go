@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"io"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/ready"
 )
 
 // Constructor dispatch (sources, publishers, checkpoint stores) is covered in
@@ -24,5 +28,62 @@ func TestRunReturnsBuildSourceError(t *testing.T) {
 	err := run(context.Background(), cfg, slog.Default())
 	if err == nil || !strings.Contains(err.Error(), "build source") {
 		t.Fatalf("expected build source error, got %v", err)
+	}
+}
+
+// fakeSource is a minimal source that can signal readiness.
+type fakeSource struct{ ready.Notifier }
+
+func (*fakeSource) Name() string { return "fake" }
+func (*fakeSource) Start(context.Context, mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
+	return nil, nil
+}
+
+// plainSource cannot signal readiness.
+type plainSource struct{}
+
+func (plainSource) Name() string { return "plain" }
+func (plainSource) Start(context.Context, mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
+	return nil, nil
+}
+
+func TestRegisterReadyWritesMarkerOnSignal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ready")
+	src := &fakeSource{}
+	registerReady(src, path, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if ready.Exists(path) {
+		t.Fatal("marker must not exist before the source signals")
+	}
+	src.Signal()
+	if !ready.Exists(path) {
+		t.Fatal("marker missing after the source signalled")
+	}
+}
+
+func TestRegisterReadyLeavesMarkerAbsentForSilentSource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ready")
+	registerReady(plainSource{}, path, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if ready.Exists(path) {
+		t.Fatal("a source that cannot signal must not produce a marker")
+	}
+}
+
+// run removes a stale marker before building anything, so a previous run's file
+// never reports ready.
+func TestRunRemovesStaleMarkerAtStart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ready")
+	if err := ready.Write(path); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		Source:     config.SourceConfig{Type: config.SourcePostgreSQL, Entity: config.EntityAAS, URI: "x"},
+		Sink:       config.SinkConfig{Type: config.SinkKafka, URL: "x"},
+		Checkpoint: config.CheckpointConfig{Type: config.SinkKafka},
+		Encoding:   config.EncodingJSON,
+		ReadyFile:  path,
+	}
+	_ = run(context.Background(), cfg, slog.Default()) // fails to build the source
+	if ready.Exists(path) {
+		t.Fatal("stale marker survived a failed start")
 	}
 }

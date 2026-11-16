@@ -148,6 +148,16 @@ type CheckpointConfirmer interface {
 	ConfirmCheckpoint(cp Checkpoint)
 }
 
+// ReadyNotifier is an optional extension of SourceAdapter for sources that can
+// tell when they are observing changes: the PostgreSQL replication slot exists,
+// or the MongoDB change stream is open. A change a producer commits before that
+// point is not seen, so an orchestrator that starts the producer needs the
+// signal. OnReady registers fn, which the source calls once, from any
+// goroutine; if the source is already ready, fn runs immediately.
+type ReadyNotifier interface {
+	OnReady(fn func())
+}
+
 // Publisher serialises and publishes an Event to the broker, blocking until the
 // broker acknowledges. Encoding (json/json+blob) is the Publisher's concern.
 type Publisher interface {

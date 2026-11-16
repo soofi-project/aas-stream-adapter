@@ -16,6 +16,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/measure"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/ready"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/identity"
 )
@@ -72,6 +73,10 @@ const SourceName = "postgresql-submodel-repo"
 var replicaIdentityFullTables = []string{"submodel", "submodel_element", "multilanguage_property_value"}
 
 type Adapter struct {
+	// Notifier implements mirror.ReadyNotifier; Start signals it once the source
+	// is observing changes.
+	ready.Notifier
+
 	streamer    *cdc.WalStreamer
 	slotName    string
 	publication string
@@ -303,6 +308,9 @@ func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mir
 	if err := a.reconcileIndex(ctx, startLSN); err != nil {
 		return nil, err
 	}
+	// The slot exists (created in New) and the identity index is open and
+	// reconciled: every change from here on is observed and resolvable.
+	a.Signal()
 	// The derived context is what a failed index write cancels; the caller's own
 	// cancellation still propagates through it.
 	streamCtx, cancel := context.WithCancel(ctx)

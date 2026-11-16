@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/itest"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/ready"
 	"github.com/soofi-project/aas-stream-adapter/internal/sink/kafka"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/aas"
 )
@@ -167,6 +170,54 @@ func awaitStreamLive(ctx context.Context, t *testing.T, p *pipeline, coll *mongo
 	})
 }
 
+// awaitReadyMarker replaces the warm-up loop: it registers the readiness marker
+// exactly as run does and waits for the file. The source writes it only once the
+// change stream is open, so a write made after this returns is observed without
+// a single retry.
+func awaitReadyMarker(t *testing.T, p *pipeline) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "ready")
+	registerReady(p.source, path, slog.Default())
+	itest.Eventually(t, 90*time.Second, func() error {
+		select {
+		case err := <-p.errCh:
+			defer func() { p.errCh <- err }()
+			t.Fatalf("pipeline stopped before the source became ready: %v", err)
+		default:
+		}
+		if !ready.Exists(path) {
+			return errors.New("readiness marker not written yet")
+		}
+		return nil
+	})
+}
+
+// TestPipelineDeliversWriteRightAfterReadyMarker proves the readiness contract:
+// a write committed immediately after the marker appears is delivered, with no
+// warm-up writes before it. On a first start the change stream tails from "now",
+// so any write made before the stream is open would be lost.
+func TestPipelineDeliversWriteRightAfterReadyMarker(t *testing.T) {
+	ctx := context.Background()
+	mongoURI := itest.StartMongo(ctx, t)
+	brokers := itest.StartKafka(ctx, t)
+
+	const (
+		eventTopic = "aas-events-ready"
+		cpTopic    = "aas-checkpoints-ready"
+		shellID    = "https://example.com/aas/shell-ready-1"
+	)
+	itest.CreateTopic(t, brokers, eventTopic, 1)
+	coll := connectColl(ctx, t, mongoURI)
+
+	p := startPipeline(ctx, t, mongoURI, brokers, eventTopic, cpTopic)
+	awaitReadyMarker(t, p)
+
+	if _, err := coll.InsertOne(ctx, itest.AASShellDoc(t, shellID)); err != nil {
+		t.Fatalf("InsertOne: %v", err)
+	}
+	itest.FindKafkaMessageByKey(t, brokers, eventTopic, shellID, 30*time.Second)
+}
+
 // TestPipelineDeliversInsert proves the full MongoDB→Kafka path: an inserted AAS
 // shell is decoded, mapped to the IDTA payload, published keyed by its id, and a
 // checkpoint is durably stored.
@@ -184,7 +235,7 @@ func TestPipelineDeliversInsert(t *testing.T) {
 	coll := connectColl(ctx, t, mongoURI)
 
 	p := startPipeline(ctx, t, mongoURI, brokers, eventTopic, cpTopic)
-	awaitStreamLive(ctx, t, p, coll, brokers, eventTopic)
+	awaitReadyMarker(t, p)
 
 	// Insert the representative shell; the stream is now live so its insert
 	// event is captured.

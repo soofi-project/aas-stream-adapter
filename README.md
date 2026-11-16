@@ -81,6 +81,7 @@ the process refuses to start on an invalid configuration.
 | `EVENT_PERSPECTIVE_CACHE` | no | `on`         | `cmd/bridge` only: whether the observable perspective's full observed-subtree cache is materialized — `on` or `off`. Ignored under `EVENT_PERSPECTIVE=change`. See [Event Perspectives](#event-perspectives-cmdbridge). |
 | `EVENT_METRICS`     | no       | `off`         | Per-event timing spans: `off` or `log`. `log` emits one structured line per pipeline phase at level `info`; `off` costs nothing on the hot path. |
 | `LOG_LEVEL`         | no       | `info`        | Log verbosity: `debug`, `info`, `warn` or `error`. `EVENT_METRICS=log` needs this at `info` or lower, or the spans are recorded and then dropped by the handler. |
+| `READY_FILE`        | no       | unset         | `cmd/adapter` only: path of a marker file the adapter writes once its source is observing changes (PostgreSQL: replication slot exists and the index is open; MongoDB: change stream open) and removes at start and shutdown. Unset disables it. `adapter healthcheck` exits 0 while the file exists, for a container health check defined by the consumer. A producer that writes before the marker exists is not observed: there is no initial snapshot. |
 | `SINK_KAFKA_MAX_MESSAGE_BYTES` | no | `10485760` | Kafka sink only: largest message the producer sends, in bytes. Must not exceed the broker's `message.max.bytes`. See [Message size](#message-size). |
 
 Enum values (`*_TYPE`, `SOURCE_ENTITY`, `PAYLOAD_ENCODING`, `EVENT_PERSPECTIVE`,

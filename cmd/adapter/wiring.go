@@ -9,6 +9,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
 	"github.com/soofi-project/aas-stream-adapter/internal/eventing"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/ready"
 	"github.com/soofi-project/aas-stream-adapter/internal/wiring"
 )
 
@@ -20,6 +21,15 @@ import (
 // It returns the first construction or pipeline error so main can exit non-zero
 // and let the orchestrator restart the process from the last stored checkpoint.
 func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
+	// The readiness marker is removed before anything is built, so a stale file
+	// from a previous run never reports ready, and again on the way out.
+	if cfg.ReadyFile != "" {
+		if err := ready.Remove(cfg.ReadyFile); err != nil {
+			return err
+		}
+		defer ready.Remove(cfg.ReadyFile) //nolint:errcheck // best effort at shutdown
+	}
+
 	spans, stopSpans := wiring.NewSpanRecorder(*cfg, logger)
 	defer stopSpans()
 	source, err := wiring.NewSource(ctx, cfg.Source, logger, spans)
@@ -30,6 +40,11 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	// client connection that must be released.
 	if c, ok := source.(io.Closer); ok {
 		defer c.Close()
+	}
+
+	// The marker is written only once the source says it is observing changes.
+	if cfg.ReadyFile != "" {
+		registerReady(source, cfg.ReadyFile, logger)
 	}
 
 	publisher, err := wiring.NewPublisher(cfg.Sink, cfg.Encoding, logger)
@@ -82,4 +97,22 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	}
 	logger.Info("adapter stopped cleanly")
 	return nil
+}
+
+// registerReady makes the source write the marker file once it observes
+// changes. A source that cannot signal never writes it, so a health check on
+// the file fails loudly instead of reporting a readiness it cannot know.
+func registerReady(source mirror.SourceAdapter, path string, logger *slog.Logger) {
+	n, ok := source.(mirror.ReadyNotifier)
+	if !ok {
+		logger.Warn("READY_FILE is set but the source cannot signal readiness", "source", source.Name())
+		return
+	}
+	n.OnReady(func() {
+		if err := ready.Write(path); err != nil {
+			logger.Error("write readiness marker failed", "path", path, "error", err)
+			return
+		}
+		logger.Info("source ready", "source", source.Name(), "marker", path)
+	})
 }
