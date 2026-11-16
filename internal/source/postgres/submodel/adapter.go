@@ -424,22 +424,27 @@ func (a *Adapter) emitTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<-
 		reconstructStart = time.Now()
 	}
 
-	var ev event.Event
-	for _, c := range tg.Changes {
-		if c.Table != "submodel" {
-			continue
+	// BaSyx Go implements a PUT as a delete of the old row plus an insert of
+	// a new one (same business identifier) inside one transaction, so the
+	// first change on the root table is not the net effect. Classify per
+	// business identifier; one commit may touch several submodels.
+	var events []event.Event
+	for _, r := range cdc.ClassifyRootChanges(tg.Changes, "submodel", a.rootChangeID) {
+		switch r.Outcome {
+		case cdc.RootCreated:
+			events = append(events, a.handleRead(ctx, r.ID, event.SmCreated, tg.CommitTime, overlay))
+		case cdc.RootUpdated:
+			if r.Last.Type == cdc.Delete {
+				// Unreachable for a well-formed commit (a trailing delete
+				// classifies as RootDeleted); guard anyway.
+				continue
+			}
+			events = append(events, a.handleRead(ctx, r.ID, event.SmUpdated, tg.CommitTime, overlay))
+		case cdc.RootDeleted:
+			events = append(events, a.handleDelete(r.Last, tg.CommitTime))
 		}
-		switch c.Type {
-		case cdc.Insert:
-			ev = a.handleInsert(ctx, c, tg.CommitTime, overlay)
-		case cdc.Update:
-			ev = a.handleUpdate(ctx, c, tg.CommitTime, overlay)
-		case cdc.Delete:
-			ev = a.handleDelete(c, tg.CommitTime)
-		}
-		break
 	}
-	if ev == nil {
+	if len(events) == 0 {
 		// No event produced for this transaction — emit a checkpoint-only
 		// item so the durable checkpoint advances. Reconstruction found
 		// nothing to build; the span is still recorded (zero or near-zero)
@@ -463,19 +468,55 @@ func (a *Adapter) emitTransaction(ctx context.Context, tg cdc.TxGroup, ch chan<-
 
 	a.recordSpanFrom(measure.SpanReconstruct, tg.CommitTime, cdc.CommitIDFromLSN(tg.CommitLSN), reconstructStart)
 	handoff := time.Now()
-	item := mirror.StreamItem{
-		Event:      ev,
-		Checkpoint: cdc.LSNToCheckpoint(tg.CommitLSN),
-		CommitID:   cdc.CommitIDFromLSN(tg.CommitLSN),
-	}
-	select {
-	case ch <- item:
-		*lastSent = tg.CommitLSN
-	case <-ctx.Done():
-		return ctx.Err()
+	if err := emitCommitEvents(ctx, tg, events, ch, lastSent); err != nil {
+		return err
 	}
 	a.recordSpanFrom(measure.SpanHandoff, tg.CommitTime, cdc.CommitIDFromLSN(tg.CommitLSN), handoff)
 	return nil
+}
+
+// emitCommitEvents hands the events of one commit to the pipeline, one
+// StreamItem each. Only the LAST item carries the commit's own LSN as
+// checkpoint, earlier ones carry the previous item's: mirror.Run durably
+// stores the checkpoint after each publish, so if an earlier item carried
+// tg.CommitLSN, a crash between two items would resume past the commit and
+// drop the rest. A crash mid-commit replays the whole commit (at-least-once).
+func emitCommitEvents(ctx context.Context, tg cdc.TxGroup, events []event.Event, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
+	prevLSN := *lastSent
+	for i, ev := range events {
+		cpLSN := prevLSN
+		if i == len(events)-1 {
+			cpLSN = tg.CommitLSN
+		}
+		item := mirror.StreamItem{
+			Event:      ev,
+			Checkpoint: cdc.LSNToCheckpoint(cpLSN),
+			CommitID:   cdc.CommitIDFromLSN(tg.CommitLSN),
+		}
+		select {
+		case ch <- item:
+			*lastSent = cpLSN
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+// rootChangeID resolves a change on the submodel table to the submodel's
+// business identifier. The tuple carries it; a delete from the backlog under
+// REPLICA IDENTITY default does not, and falls back to the identity index
+// (advanced only after the commit's events are emitted).
+func (a *Adapter) rootChangeID(c cdc.Change) string {
+	if id := string(c.Columns["submodel_identifier"]); id != "" {
+		return id
+	}
+	if c.Type == cdc.Delete {
+		if id, ok := a.indexSubmodelIdentifier(string(c.Columns["id"])); ok {
+			return id
+		}
+	}
+	return ""
 }
 
 // recordSpan records one completed span when metrics are enabled. It is a
@@ -509,26 +550,17 @@ func (a *Adapter) recordSpanFrom(name measure.SpanName, commitTime time.Time, co
 	a.recordSpan(name, commitTime, commitID, begin, time.Now())
 }
 
-func (a *Adapter) handleInsert(ctx context.Context, c cdc.Change, ts time.Time, overlay *walOverlay) event.Event {
-	smID := string(c.Columns["submodel_identifier"])
-
+// handleRead reads the submodel by business identifier and builds a
+// whole-submodel event of the given type. After a PUT the identifier points at
+// the freshly inserted row, so the read-back sees the new state. A failed read
+// degrades to an id-only event.
+func (a *Adapter) handleRead(ctx context.Context, smID string, typ event.SubmodelEventType, ts time.Time, overlay *walOverlay) event.Event {
 	sm, err := a.readFullSubmodel(ctx, smID, overlay)
 	if err != nil {
-		a.log.Error("postgres/submodel: read after insert failed, emitting id-only", "submodel_id", smID, "error", err)
-		return &event.SubmodelEvent{Type: event.SmCreated, Submodel: newMinimalSubmodel(smID), Timestamp: ts}
+		a.log.Error("postgres/submodel: read after write failed, emitting id-only", "submodel_id", smID, "error", err)
+		return &event.SubmodelEvent{Type: typ, Submodel: newMinimalSubmodel(smID), Timestamp: ts}
 	}
-	return &event.SubmodelEvent{Type: event.SmCreated, Submodel: sm, Timestamp: ts}
-}
-
-func (a *Adapter) handleUpdate(ctx context.Context, c cdc.Change, ts time.Time, overlay *walOverlay) event.Event {
-	smID := string(c.Columns["submodel_identifier"])
-
-	sm, err := a.readFullSubmodel(ctx, smID, overlay)
-	if err != nil {
-		a.log.Error("postgres/submodel: read after update failed, emitting id-only", "submodel_id", smID, "error", err)
-		return &event.SubmodelEvent{Type: event.SmUpdated, Submodel: newMinimalSubmodel(smID), Timestamp: ts}
-	}
-	return &event.SubmodelEvent{Type: event.SmUpdated, Submodel: sm, Timestamp: ts}
+	return &event.SubmodelEvent{Type: typ, Submodel: sm, Timestamp: ts}
 }
 
 func (a *Adapter) handleDelete(c cdc.Change, ts time.Time) event.Event {
@@ -648,32 +680,11 @@ func (a *Adapter) handleElementChanges(ctx context.Context, tg cdc.TxGroup, ch c
 		return nil
 	}
 
-	// All events of this commit become distinct StreamItems, but only the LAST
-	// one may carry the commit's own LSN as checkpoint: mirror.Run durably
-	// stores the checkpoint after each publish, so if an earlier item carried
-	// tg.CommitLSN, a crash between two items would resume past the commit and
-	// permanently drop the remaining events. Earlier items carry the previous
-	// item's checkpoint instead; a crash mid-commit then replays the whole
-	// commit, and duplicates are fine under the at-least-once contract.
+	// One StreamItem per event; the checkpoint rule is on emitCommitEvents.
 	a.recordSpanFrom(measure.SpanReconstruct, tg.CommitTime, cdc.CommitIDFromLSN(tg.CommitLSN), reconstructStart)
 	handoff := time.Now()
-	prevLSN := *lastSent
-	for i, ev := range events {
-		cpLSN := prevLSN
-		if i == len(events)-1 {
-			cpLSN = tg.CommitLSN
-		}
-		item := mirror.StreamItem{
-			Event:      ev,
-			Checkpoint: cdc.LSNToCheckpoint(cpLSN),
-			CommitID:   cdc.CommitIDFromLSN(tg.CommitLSN),
-		}
-		select {
-		case ch <- item:
-			*lastSent = cpLSN
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	if err := emitCommitEvents(ctx, tg, events, ch, lastSent); err != nil {
+		return err
 	}
 	a.recordSpanFrom(measure.SpanHandoff, tg.CommitTime, cdc.CommitIDFromLSN(tg.CommitLSN), handoff)
 	return nil

@@ -27,6 +27,27 @@ type Adapter struct {
 	slotName    string
 	publication string
 	log         *slog.Logger
+
+	// read and confirm are seams over the database read-back and the
+	// replication acknowledgement; nil means the real streamer. They exist so
+	// the emit path can be unit-tested without a database.
+	read    func(ctx context.Context, aasID string) (aastypes.IAssetAdministrationShell, error)
+	confirm func(lsn pglogrepl.LSN)
+}
+
+func (a *Adapter) readAAS(ctx context.Context, aasID string) (aastypes.IAssetAdministrationShell, error) {
+	if a.read != nil {
+		return a.read(ctx, aasID)
+	}
+	return readFullAAS(ctx, a.streamer.QueryPool(), aasID)
+}
+
+func (a *Adapter) confirmLSN(lsn pglogrepl.LSN) {
+	if a.confirm != nil {
+		a.confirm(lsn)
+		return
+	}
+	a.streamer.ConfirmLSN(lsn)
 }
 
 type Config struct {
@@ -150,22 +171,22 @@ func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan
 		return a.handleSideTableChanges(ctx, tg, ch, lastSent)
 	}
 
-	var ev event.Event
-	for _, c := range tg.Changes {
-		if c.Table != "aas" {
-			continue
+	// BaSyx Go implements a PUT as a delete of the old row plus an insert of
+	// a new one (same business identifier) inside one transaction, so the
+	// first change on the root table is not the net effect. Classify per
+	// business identifier; one commit may touch several shells.
+	var events []event.Event
+	for _, r := range cdc.ClassifyRootChanges(tg.Changes, "aas", func(c cdc.Change) string { return string(c.Columns["aas_id"]) }) {
+		switch r.Outcome {
+		case cdc.RootCreated:
+			events = append(events, a.handleRead(ctx, r.ID, event.AasCreated, tg.CommitTime))
+		case cdc.RootUpdated:
+			events = append(events, a.handleRead(ctx, r.ID, event.AasUpdated, tg.CommitTime))
+		case cdc.RootDeleted:
+			events = append(events, a.handleDelete(r.Last, tg.CommitTime))
 		}
-		switch c.Type {
-		case cdc.Insert:
-			ev = a.handleInsert(ctx, c, tg.CommitTime)
-		case cdc.Update:
-			ev = a.handleUpdate(ctx, c, tg.CommitTime)
-		case cdc.Delete:
-			ev = a.handleDelete(c, tg.CommitTime)
-		}
-		break
 	}
-	return a.emit(ctx, tg, ev, ch, lastSent)
+	return a.emit(ctx, tg, events, ch, lastSent)
 }
 
 // handleSideTableChanges handles a transaction that did not touch the aas
@@ -177,22 +198,22 @@ func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan
 // resolved to an owning AAS (e.g. a reference-key delete without a
 // resolvable reference_id).
 func (a *Adapter) handleSideTableChanges(ctx context.Context, tg cdc.TxGroup, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
-	var ev event.Event
+	var events []event.Event
 	for _, c := range tg.Changes {
 		aasID, ok := a.resolveAasIDForSideTableChange(ctx, c)
 		if !ok {
 			continue
 		}
-		aas, err := readFullAAS(ctx, a.streamer.QueryPool(), aasID)
+		aas, err := a.readAAS(ctx, aasID)
 		if err != nil {
 			a.log.Error("postgres/aas: read after side-table change failed, emitting id-only", "aas_id", aasID, "error", err)
-			ev = &event.AasEvent{Type: event.AasUpdated, AAS: newMinimalAAS(aasID), Timestamp: tg.CommitTime}
+			events = append(events, &event.AasEvent{Type: event.AasUpdated, AAS: newMinimalAAS(aasID), Timestamp: tg.CommitTime})
 		} else {
-			ev = &event.AasEvent{Type: event.AasUpdated, AAS: aas, Timestamp: tg.CommitTime}
+			events = append(events, &event.AasEvent{Type: event.AasUpdated, AAS: aas, Timestamp: tg.CommitTime})
 		}
 		break
 	}
-	return a.emit(ctx, tg, ev, ch, lastSent)
+	return a.emit(ctx, tg, events, ch, lastSent)
 }
 
 // resolveAasIDForSideTableChange resolves c to the business identifier of
@@ -219,52 +240,58 @@ func (a *Adapter) resolveAasIDForSideTableChange(ctx context.Context, c cdc.Chan
 	return aasID, true
 }
 
-// emit sends ev (an AasUpdated/Created/Deleted event, or nil) as a
-// StreamItem, falling back to a checkpoint-only item when ev is nil so the
-// durable checkpoint still advances for transactions with no mapped event.
-func (a *Adapter) emit(ctx context.Context, tg cdc.TxGroup, ev event.Event, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
-	item := mirror.StreamItem{
-		Checkpoint:     cdc.LSNToCheckpoint(tg.CommitLSN),
-		CheckpointOnly: ev == nil,
-		CommitID:       cdc.CommitIDFromLSN(tg.CommitLSN),
+// emit sends the events of one commit as StreamItems, one each, falling back
+// to a single checkpoint-only item when there are none so the durable
+// checkpoint still advances for transactions with no mapped event.
+//
+// Only the LAST item carries the commit's own LSN as checkpoint, earlier ones
+// carry the previous item's: mirror.Run durably stores the checkpoint after
+// each publish, so a crash between two items must not resume past the commit.
+// A crash mid-commit replays the whole commit (at-least-once).
+func (a *Adapter) emit(ctx context.Context, tg cdc.TxGroup, events []event.Event, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
+	if len(events) == 0 {
+		events = []event.Event{nil}
 	}
-	if ev != nil {
-		item.Event = ev
-	}
-	select {
-	case ch <- item:
-		// The unbuffered channel and mirror.Run's strictly sequential
-		// publish-then-store loop guarantee that once this send is received,
-		// the previously sent item has been published and its checkpoint
-		// durably stored. Only then is its LSN safe to acknowledge to Postgres.
-		a.streamer.ConfirmLSN(*lastSent)
-		*lastSent = tg.CommitLSN
-	case <-ctx.Done():
-		return ctx.Err()
+	prevLSN := *lastSent
+	for i, ev := range events {
+		cpLSN := prevLSN
+		if i == len(events)-1 {
+			cpLSN = tg.CommitLSN
+		}
+		item := mirror.StreamItem{
+			Checkpoint:     cdc.LSNToCheckpoint(cpLSN),
+			CheckpointOnly: ev == nil,
+			CommitID:       cdc.CommitIDFromLSN(tg.CommitLSN),
+		}
+		if ev != nil {
+			item.Event = ev
+		}
+		select {
+		case ch <- item:
+			// The unbuffered channel and mirror.Run's strictly sequential
+			// publish-then-store loop guarantee that once this send is received,
+			// the previously sent item has been published and its checkpoint
+			// durably stored. Only then is its LSN safe to acknowledge to Postgres.
+			a.confirmLSN(*lastSent)
+			*lastSent = cpLSN
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	return nil
 }
 
-func (a *Adapter) handleInsert(ctx context.Context, c cdc.Change, ts time.Time) event.Event {
-	aasID := string(c.Columns["aas_id"])
-
-	aas, err := readFullAAS(ctx, a.streamer.QueryPool(), aasID)
+// handleRead reads the shell by business identifier and builds an event of
+// the given type. After a PUT the identifier points at the freshly inserted
+// row, so the read-back sees the new state. A failed read degrades to an
+// id-only event.
+func (a *Adapter) handleRead(ctx context.Context, aasID string, typ event.AasEventType, ts time.Time) event.Event {
+	aas, err := a.readAAS(ctx, aasID)
 	if err != nil {
-		a.log.Error("postgres/aas: read after insert failed, emitting id-only", "aas_id", aasID, "error", err)
-		return &event.AasEvent{Type: event.AasCreated, AAS: newMinimalAAS(aasID), Timestamp: ts}
+		a.log.Error("postgres/aas: read after write failed, emitting id-only", "aas_id", aasID, "error", err)
+		return &event.AasEvent{Type: typ, AAS: newMinimalAAS(aasID), Timestamp: ts}
 	}
-	return &event.AasEvent{Type: event.AasCreated, AAS: aas, Timestamp: ts}
-}
-
-func (a *Adapter) handleUpdate(ctx context.Context, c cdc.Change, ts time.Time) event.Event {
-	aasID := string(c.Columns["aas_id"])
-
-	aas, err := readFullAAS(ctx, a.streamer.QueryPool(), aasID)
-	if err != nil {
-		a.log.Error("postgres/aas: read after update failed, emitting id-only", "aas_id", aasID, "error", err)
-		return &event.AasEvent{Type: event.AasUpdated, AAS: newMinimalAAS(aasID), Timestamp: ts}
-	}
-	return &event.AasEvent{Type: event.AasUpdated, AAS: aas, Timestamp: ts}
+	return &event.AasEvent{Type: typ, AAS: aas, Timestamp: ts}
 }
 
 func (a *Adapter) handleDelete(c cdc.Change, ts time.Time) event.Event {
