@@ -144,6 +144,11 @@ type Config struct {
 	Encoding   Encoding
 	LogLevel   slog.Level
 
+	// ReadyFile (READY_FILE), when set, is the marker file the adapter writes once
+	// its source is observing changes and removes at start and shutdown. Empty
+	// (the default) disables the signal.
+	ReadyFile string
+
 	// Metrics selects whether the pipeline records per-change timing spans
 	// (EVENT_METRICS). Defaults to MetricsOff.
 	Metrics Metrics
@@ -305,6 +310,7 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	cfg.LogLevel = level
+	cfg.ReadyFile = os.Getenv("READY_FILE")
 
 	if err := cfg.validate(); err != nil {
 		return nil, err

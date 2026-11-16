@@ -33,6 +33,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/ready"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 )
 
@@ -76,6 +77,10 @@ type Config struct {
 //
 // Use New to construct an Adapter; Close releases the underlying client.
 type Adapter struct {
+	// Notifier implements mirror.ReadyNotifier; Start signals it once the source
+	// is observing changes.
+	ready.Notifier
+
 	client *mongo.Client
 	coll   *mongo.Collection
 	log    *slog.Logger
@@ -201,6 +206,10 @@ func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mir
 	if err != nil {
 		return nil, fmt.Errorf("mongo/aas: open change stream: %w", err)
 	}
+
+	// The change stream is open on the server: from here on every change is
+	// observed, so a producer may start writing.
+	a.Signal()
 
 	// stream.ResumeToken() right after opening is the change stream's own
 	// initial position — the resume token it was opened with (SetResumeAfter),

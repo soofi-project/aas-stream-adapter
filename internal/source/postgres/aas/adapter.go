@@ -12,6 +12,7 @@ import (
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/ready"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 )
 
@@ -23,6 +24,10 @@ var monitoredTables = []string{"aas", "aas_payload", "asset_information", "aas_s
 const SourceName = "postgresql-aas-repo"
 
 type Adapter struct {
+	// Notifier implements mirror.ReadyNotifier; Start signals it once the source
+	// is observing changes.
+	ready.Notifier
+
 	streamer    *cdc.WalStreamer
 	slotName    string
 	publication string
@@ -138,6 +143,9 @@ func (a *Adapter) Name() string { return SourceName }
 
 func (a *Adapter) Start(ctx context.Context, from mirror.Checkpoint) (<-chan mirror.StreamItem, error) {
 	startLSN := cdc.LSNFromCheckpoint(from)
+	// The replication slot was created in New, so every change from here on
+	// is retained for the stream: a producer may start writing.
+	a.Signal()
 	ch := make(chan mirror.StreamItem)
 	go a.streamLoop(ctx, startLSN, ch)
 	return ch, nil

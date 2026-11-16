@@ -23,6 +23,13 @@ import (
 )
 
 func main() {
+	// `healthcheck` exists only in the adapter binary. Fail clearly instead of
+	// starting a second full process inside a running container.
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Stderr.WriteString("healthcheck is not supported by this binary\n")
+		os.Exit(2)
+	}
+
 	// The configured log level is unknown until config.Load succeeds, but every
 	// log line — including a config error — must still come out as JSON, so
 	// install a JSON handler at the default level up front and reinstall it at
