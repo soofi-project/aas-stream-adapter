@@ -27,6 +27,27 @@ type Adapter struct {
 	slotName    string
 	publication string
 	log         *slog.Logger
+
+	// read and confirm are seams over the database read-back and the
+	// replication acknowledgement; nil means the real streamer. They exist so
+	// the emit path can be unit-tested without a database.
+	read    func(ctx context.Context, cdID string) (aastypes.IConceptDescription, error)
+	confirm func(lsn pglogrepl.LSN)
+}
+
+func (a *Adapter) readCD(ctx context.Context, cdID string) (aastypes.IConceptDescription, error) {
+	if a.read != nil {
+		return a.read(ctx, cdID)
+	}
+	return readFullConceptDescription(ctx, a.streamer.QueryPool(), cdID)
+}
+
+func (a *Adapter) confirmLSN(lsn pglogrepl.LSN) {
+	if a.confirm != nil {
+		a.confirm(lsn)
+		return
+	}
+	a.streamer.ConfirmLSN(lsn)
 }
 
 type Config struct {
@@ -135,96 +156,76 @@ func (a *Adapter) handleTransaction(ctx context.Context, tg cdc.TxGroup, ch chan
 		return nil
 	}
 
-	var ev event.Event
-	for _, c := range tg.Changes {
-		if c.Table != "concept_description" {
-			continue
+	// BaSyx Go implements a PUT as a delete of the old row plus an insert of
+	// a new one (same id) inside one transaction, so the first change on the
+	// table is not the net effect. Classify per concept description; one
+	// commit may touch several.
+	var events []event.Event
+	for _, r := range cdc.ClassifyRootChanges(tg.Changes, "concept_description", func(c cdc.Change) string { return string(c.Columns["id"]) }) {
+		switch r.Outcome {
+		case cdc.RootCreated:
+			events = append(events, a.handleRead(ctx, r.ID, event.CdCreated, tg.CommitTime))
+		case cdc.RootUpdated:
+			events = append(events, a.handleRead(ctx, r.ID, event.CdUpdated, tg.CommitTime))
+		case cdc.RootDeleted:
+			events = append(events, a.handleDelete(r.Last, tg.CommitTime))
 		}
-		switch c.Type {
-		case cdc.Insert:
-			ev = a.handleInsert(ctx, c, tg.CommitTime)
-		case cdc.Update:
-			ev = a.handleUpdate(ctx, c, tg.CommitTime)
-		case cdc.Delete:
-			ev = a.handleDelete(c, tg.CommitTime)
-		}
-		break
 	}
-	if ev == nil {
-		// No event produced for this transaction — emit a checkpoint-only
-		// item so the durable checkpoint advances.
+	return a.emit(ctx, tg, events, ch, lastSent)
+}
+
+// emit sends the events of one commit as StreamItems, one each, falling back
+// to a single checkpoint-only item when there are none so the durable
+// checkpoint still advances.
+//
+// Only the LAST item carries the commit's own LSN as checkpoint, earlier ones
+// carry the previous item's: mirror.Run durably stores the checkpoint after
+// each publish, so a crash between two items must not resume past the commit.
+// A crash mid-commit replays the whole commit (at-least-once).
+func (a *Adapter) emit(ctx context.Context, tg cdc.TxGroup, events []event.Event, ch chan<- mirror.StreamItem, lastSent *pglogrepl.LSN) error {
+	if len(events) == 0 {
+		events = []event.Event{nil}
+	}
+	prevLSN := *lastSent
+	for i, ev := range events {
+		cpLSN := prevLSN
+		if i == len(events)-1 {
+			cpLSN = tg.CommitLSN
+		}
 		item := mirror.StreamItem{
-			Checkpoint:     cdc.LSNToCheckpoint(tg.CommitLSN),
-			CheckpointOnly: true,
+			Checkpoint:     cdc.LSNToCheckpoint(cpLSN),
+			CheckpointOnly: ev == nil,
 			CommitID:       cdc.CommitIDFromLSN(tg.CommitLSN),
+		}
+		if ev != nil {
+			item.Event = ev
 		}
 		select {
 		case ch <- item:
-			a.streamer.ConfirmLSN(*lastSent)
-			*lastSent = tg.CommitLSN
+			// The unbuffered channel and mirror.Run's strictly sequential
+			// publish-then-store loop guarantee that once this send is received,
+			// the previously sent item has been published and its checkpoint
+			// durably stored. Only then is its LSN safe to acknowledge to Postgres.
+			a.confirmLSN(*lastSent)
+			*lastSent = cpLSN
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		return nil
-	}
-
-	item := mirror.StreamItem{
-		Event:      ev,
-		Checkpoint: cdc.LSNToCheckpoint(tg.CommitLSN),
-		CommitID:   cdc.CommitIDFromLSN(tg.CommitLSN),
-	}
-	select {
-	case ch <- item:
-		// The unbuffered channel and mirror.Run's strictly sequential
-		// publish-then-store loop guarantee that once this send is received,
-		// the previously sent item has been published and its checkpoint
-		// durably stored. Only then is its LSN safe to acknowledge to Postgres.
-		a.streamer.ConfirmLSN(*lastSent)
-		*lastSent = tg.CommitLSN
-	case <-ctx.Done():
-		return ctx.Err()
 	}
 	return nil
 }
 
-func (a *Adapter) handleInsert(ctx context.Context, c cdc.Change, ts time.Time) event.Event {
-	cdID := string(c.Columns["id"])
-
-	cd, err := readFullConceptDescription(ctx, a.streamer.QueryPool(), cdID)
+// handleRead reads the concept description by id and builds an event of the
+// given type. After a PUT the id points at the freshly inserted row. A failed
+// read degrades to an id-only event.
+func (a *Adapter) handleRead(ctx context.Context, cdID string, typ event.ConceptDescriptionEventType, ts time.Time) event.Event {
+	cd, err := a.readCD(ctx, cdID)
 	if err != nil {
-		a.log.Error("postgres/conceptdescription: read after insert failed, emitting id-only",
+		a.log.Error("postgres/conceptdescription: read after write failed, emitting id-only",
 			"cd_id", cdID, "error", err)
-		return &event.ConceptDescriptionEvent{
-			Type:               event.CdCreated,
-			ConceptDescription: newMinimalCD(cdID),
-			Timestamp:          ts,
-		}
+		return &event.ConceptDescriptionEvent{Type: typ, ConceptDescription: newMinimalCD(cdID), Timestamp: ts}
 	}
-	return &event.ConceptDescriptionEvent{
-		Type:               event.CdCreated,
-		ConceptDescription: cd,
-		Timestamp:          ts,
-	}
-}
-
-func (a *Adapter) handleUpdate(ctx context.Context, c cdc.Change, ts time.Time) event.Event {
-	cdID := string(c.Columns["id"])
-
-	cd, err := readFullConceptDescription(ctx, a.streamer.QueryPool(), cdID)
-	if err != nil {
-		a.log.Error("postgres/conceptdescription: read after update failed, emitting id-only",
-			"cd_id", cdID, "error", err)
-		return &event.ConceptDescriptionEvent{
-			Type:               event.CdUpdated,
-			ConceptDescription: newMinimalCD(cdID),
-			Timestamp:          ts,
-		}
-	}
-	return &event.ConceptDescriptionEvent{
-		Type:               event.CdUpdated,
-		ConceptDescription: cd,
-		Timestamp:          ts,
-	}
+	return &event.ConceptDescriptionEvent{Type: typ, ConceptDescription: cd, Timestamp: ts}
 }
 
 func (a *Adapter) handleDelete(c cdc.Change, ts time.Time) event.Event {

@@ -129,8 +129,7 @@ func runAdapterScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p *ada
 
 	if exp.changeType == "Deleted" {
 		// SmDeleted events carry no payload body — the adapter never
-		// re-queries a deleted row. See the S8 comment on
-		// adapterPostgresExpectations for why S8 lands here.
+		// re-queries a deleted row.
 		if payload.Payload != nil {
 			t.Errorf("%s: payload = %v, want nil for a Deleted event", sc.ID, payload.Payload)
 		}

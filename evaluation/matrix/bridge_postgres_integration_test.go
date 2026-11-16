@@ -72,7 +72,7 @@ func TestBridgePostgresMatrix(t *testing.T) {
 // S8 (NonElementChange) expects no routed events, matching MongoDB, but for a
 // different reason: the mutate's PUT upsert is a DELETE+INSERT of the submodel
 // row and its children — including the BasicEventElement rows — in one WAL
-// transaction.
+// transaction; the adapter reports it as one whole-submodel update.
 // The scenario registers no BEEs to begin with, so nothing can fire; what the
 // row exercises here is that the maintainer survives seeing registrations
 // disappear and reappear underneath it. The barrier submodel that follows the

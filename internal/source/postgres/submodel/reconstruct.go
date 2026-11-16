@@ -40,8 +40,8 @@ type submodelRow struct {
 	ID int64
 	// Pointers: submodel.id_short, .category and .kind are all nullable in
 	// base.sql, exactly like their submodel_element counterparts. This
-	// path fails more quietly than the element one — handleInsert/handleUpdate
-	// catch a readFullSubmodel error and emit an id-only stub — so a plain
+	// path fails more quietly than the element one — handleRead
+	// catches a readFullSubmodel error and emits an id-only stub — so a plain
 	// string here strips the content out of every event instead of crashing.
 	IDShort                          *string
 	Category                         *string

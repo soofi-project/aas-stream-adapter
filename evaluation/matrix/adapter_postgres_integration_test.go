@@ -91,8 +91,7 @@ func TestAdapterPostgresConceptDescriptionSmoke(t *testing.T) {
 // the passthrough adapter wired to PostgreSQL (BaSyx Go) -> Kafka.
 // Mirrors TestAdapterMongoMatrix.
 //
-// Granularity for S1-S9 matches MongoDB (S8's changeType classification is the
-// one exception, documented below); traced against
+// Granularity for S1-S9 matches MongoDB; traced against
 // internal/source/postgres/submodel/adapter.go's resolveTouchedRoots /
 // root_sme_id collapsing: PostgreSQL collapses a commit's element changes
 // to their top-level
@@ -106,13 +105,12 @@ func TestAdapterPostgresConceptDescriptionSmoke(t *testing.T) {
 // identical document write). This hypothesis was CONFIRMED empirically
 // (S7 passes as written below).
 //
-// S8 (NonElementChange) is a second, UNANTICIPATED divergence discovered
-// empirically: CreateSubmodel's upsert-via-PUT triggers a
-// DELETE+INSERT of the submodel row/children in one WAL transaction (BaSyx
-// Go replaces rather than updates in place against the normalized schema).
-// The adapter's "first change on the root table wins" rule then classifies
-// the whole commit as SmDeleted, not SmUpdated. See the comment on
-// adapterPostgresExpectations["S8"].
+// S8 (NonElementChange): CreateSubmodel's upsert-via-PUT is a DELETE of the
+// submodel row plus an INSERT of a new row with the same business identifier
+// in one WAL transaction (BaSyx Go replaces rather than updates in place
+// against the normalized schema). The adapter classifies a commit per
+// business identifier by its net effect, so delete-then-insert is reported as
+// SmUpdated, matching MongoDB.
 func TestAdapterPostgresMatrix(t *testing.T) {
 	ctx := context.Background()
 	in := startPostgresInfra(ctx, t)
@@ -171,18 +169,9 @@ var adapterPostgresExpectations = map[string]adapterExpectation{
 	"S5": {changeType: "Created", keySuffix: ""},
 	"S6": {changeType: "Updated", keySuffix: "/Container", elementIDShort: "Container"},
 	"S7": {changeType: "Updated", keySuffix: "/Prop1", elementIDShort: "Prop1"},
-	// S8 empirically diverges from the brief's hypothesis (which assumed
-	// SmUpdated, matching MongoDB). CreateSubmodel's upsert issues a PUT,
-	// which BaSyx Go implements against the normalized schema as a DELETE of
-	// the existing submodel row/children followed by an INSERT of the new
-	// ones, both inside one WAL transaction. The
-	// adapter classifies a commit by the FIRST change observed on the root
-	// table, which is the DELETE — so the mutate emits SmDeleted with a nil
-	// payload (deletes never re-query), not SmUpdated. Confirmed empirically
-	// by draining well past the mutate: exactly two events ever
-	// arrive for the bare submodelID key (seed SmCreated, mutate SmDeleted),
-	// no trailing SmCreated.
-	"S8": {changeType: "Deleted", keySuffix: ""},
+	// S8: a PUT is DELETE+INSERT of the root row in one transaction; the net
+	// effect per business identifier is an update.
+	"S8": {changeType: "Updated", keySuffix: ""},
 	"S9": {changeType: "Updated", keySuffix: "/UnwatchedProp", elementIDShort: "UnwatchedProp"},
 }
 
