@@ -85,3 +85,17 @@ func TestNotifierWithoutCallback(t *testing.T) {
 	var n Notifier
 	n.Signal() // must not panic
 }
+
+func TestCheckWritable(t *testing.T) {
+	dir := t.TempDir()
+	if err := CheckWritable(filepath.Join(dir, "ready")); err != nil {
+		t.Fatalf("writable directory: %v", err)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 0 {
+		t.Fatalf("probe left files behind: %v", entries)
+	}
+	if err := CheckWritable(filepath.Join(dir, "missing", "ready")); err == nil {
+		t.Fatal("want an error for a missing directory")
+	}
+}

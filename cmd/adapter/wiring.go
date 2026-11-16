@@ -27,6 +27,10 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		if err := ready.Remove(cfg.ReadyFile); err != nil {
 			return err
 		}
+		// Fail the start rather than run forever without being able to say so.
+		if err := ready.CheckWritable(cfg.ReadyFile); err != nil {
+			return err
+		}
 		defer ready.Remove(cfg.ReadyFile) //nolint:errcheck // best effort at shutdown
 	}
 

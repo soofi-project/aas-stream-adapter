@@ -80,6 +80,20 @@ func Write(path string) error {
 	return nil
 }
 
+// CheckWritable fails when the marker could not be written later: a missing or
+// read-only directory would otherwise leave the process running but never
+// ready. It creates and removes a temporary file next to the marker, so the
+// marker itself never appears early.
+func CheckWritable(path string) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".ready-probe-*")
+	if err != nil {
+		return fmt.Errorf("ready: marker directory is not writable: %w", err)
+	}
+	name := tmp.Name()
+	tmp.Close()
+	return os.Remove(name)
+}
+
 // Remove deletes the marker; a missing file is not an error.
 func Remove(path string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {

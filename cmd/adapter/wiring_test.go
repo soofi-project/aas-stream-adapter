@@ -87,3 +87,19 @@ func TestRunRemovesStaleMarkerAtStart(t *testing.T) {
 		t.Fatal("stale marker survived a failed start")
 	}
 }
+
+// An unwritable marker location must fail the start instead of leaving the
+// process running but never ready.
+func TestRunFailsWhenMarkerDirectoryIsMissing(t *testing.T) {
+	cfg := &config.Config{
+		Source:     config.SourceConfig{Type: config.SourcePostgreSQL, Entity: config.EntityAAS, URI: "x"},
+		Sink:       config.SinkConfig{Type: config.SinkKafka, URL: "x"},
+		Checkpoint: config.CheckpointConfig{Type: config.SinkKafka},
+		Encoding:   config.EncodingJSON,
+		ReadyFile:  filepath.Join(t.TempDir(), "missing", "ready"),
+	}
+	err := run(context.Background(), cfg, slog.Default())
+	if err == nil || !strings.Contains(err.Error(), "not writable") {
+		t.Fatalf("want a not-writable error, got %v", err)
+	}
+}
