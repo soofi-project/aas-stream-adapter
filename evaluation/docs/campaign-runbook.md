@@ -1,6 +1,6 @@
 # Evaluation campaign: runbook and manifest
 
-One pinned campaign produces every number the paper cites (#214).
+One pinned campaign produces every number the paper cites.
 Run it from the commit tagged `eval-2026-11`; `source evaluation/compose/campaign-env.sh` enforces that and exports the commit to the image tag and to every report renderer.
 
 ## Fixed environment

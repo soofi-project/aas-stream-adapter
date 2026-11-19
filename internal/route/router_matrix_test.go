@@ -6,14 +6,15 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 )
 
-// TestRoute_ChangeMode_SpecMatrix is the end-to-end matrix this repo's #184
-// owes the story #180: three BasicEventElement registrations, modelled on the
-// IDTA Discussion Paper's own examples, share one Index/Router and are routed
-// against in sequence -- the scenario a single scan-then-route session
+// TestRoute_ChangeMode_SpecMatrix is the end-to-end routing matrix for the
+// IDTA observation cases: three BasicEventElement registrations, modelled on
+// the IDTA Discussion Paper's own examples, share one Index/Router and are
+// routed against in sequence -- the scenario a single scan-then-route session
 // actually produces in the running bridge. Each event must fire only for its
 // own observed target; none of the three matching mechanisms (intra-submodel,
 // cross-submodel, AAS-level) may leak into another's event. Change
-// perspective only, per #184's scope.
+// perspective only; the observable perspective is covered in
+// router_perspective_test.go.
 //
 // Registrations (all placed in one dedicated "Subscriptions" submodel, the
 // paper's own placement option for collecting event elements):

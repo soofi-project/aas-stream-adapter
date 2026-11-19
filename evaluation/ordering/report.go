@@ -22,7 +22,7 @@ const (
 	ArmAdapter Arm = "adapter"
 	// ArmBridge is cmd/bridge, the BasicEventElement-driven router: the same
 	// CDC pipeline as ArmAdapter, plus BasicEventElement lookup/routing and
-	// (post-#177) the RoutedConfirmer/delete-barrier synchronization. Only
+	// the RoutedConfirmer/delete-barrier synchronization. Only
 	// present when Config.IncludeBridge is set — see there.
 	ArmBridge Arm = "bridge"
 )
