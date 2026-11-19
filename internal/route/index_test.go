@@ -21,9 +21,9 @@ import (
 // unroutable one (route.unroutableObservedKind, perspective.go).
 // ObservedTargetID defaults to submodelID, i.e. an intra-submodel
 // observation -- the same value the index keyed on before it learned
-// cross-submodel observations, so
-// every existing scenario keeps its original meaning unless a test
-// overrides ObservedTargetID explicitly for a cross-submodel case.
+// cross-submodel observations, so every existing scenario keeps its original
+// meaning unless a test overrides ObservedTargetID explicitly for a
+// cross-submodel case.
 func mkElem(submodelID, observedPath, topic string) scanner.DiscoveredEventElement {
 	kind := "SubmodelElement"
 	if observedPath == "" {

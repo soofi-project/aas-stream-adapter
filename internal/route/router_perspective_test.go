@@ -535,8 +535,8 @@ func TestRoute_ObservableMode_WholeSubmodelObservation_StillEmits(t *testing.T) 
 // crossSubmodelBeeElem builds a registration whose BasicEventElement lives in
 // containingSubmodelID but whose observed reference names a different
 // submodel (targetID) -- the cross-submodel case, matchable end-to-end
-// because the index keys on the observed target. Mirrors beeElem/crossElem (index_test.go) with an explicit
-// target.
+// because the index keys on the observed target. Mirrors beeElem/crossElem
+// (index_test.go) with an explicit target.
 func crossSubmodelBeeElem(containingSubmodelID, targetID, observedPath, beePath, topic string) scanner.DiscoveredEventElement {
 	e := beeElem(containingSubmodelID, observedPath, beePath, topic)
 	e.ObservedTargetID = targetID

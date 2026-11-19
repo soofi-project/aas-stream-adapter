@@ -7,9 +7,9 @@ import (
 )
 
 // TestRoute_ChangeMode_SpecMatrix is the end-to-end routing matrix for the
-// IDTA observation cases: three BasicEventElement registrations, modelled on the
-// IDTA Discussion Paper's own examples, share one Index/Router and are routed
-// against in sequence -- the scenario a single scan-then-route session
+// IDTA observation cases: three BasicEventElement registrations, modelled on
+// the IDTA Discussion Paper's own examples, share one Index/Router and are
+// routed against in sequence -- the scenario a single scan-then-route session
 // actually produces in the running bridge. Each event must fire only for its
 // own observed target; none of the three matching mechanisms (intra-submodel,
 // cross-submodel, AAS-level) may leak into another's event. Change
