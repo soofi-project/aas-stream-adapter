@@ -16,7 +16,7 @@ import (
 // beeElem builds a registration whose BasicEventElement idShort path is known,
 // so change-mode routing can attach a `source` reference. ObservedKind is
 // derived from observedPath ("Submodel" when empty, "SubmodelElement"
-// otherwise), matching what aasref.ExtractObservedTarget/observedTarget (#181)
+// otherwise), matching what aasref.ExtractObservedTarget/observedTarget
 // resolve for a genuine intra-submodel observation. ObservedTargetID defaults
 // to submodelID (intra-submodel observation); see mkElem (index_test.go).
 func beeElem(submodelID, observedPath, beePath, topic string) scanner.DiscoveredEventElement {
@@ -450,11 +450,11 @@ func TestRoute_SMEExpansion_RemovedElementEmitsSmeDeleted(t *testing.T) {
 	}
 }
 
-// TestRoute_ObservableMode_AASLevelObservation_NotRoutable proves the #181
-// follow-up fix: a registration whose observed reference resolves to
-// ObservedKind "AssetAdministrationShell" (the IDTA Sec. 5.3 case) is indexed
-// under the same whole-submodel key as a genuine ObservedKind "Submodel"
-// registration (both have ObservedIDShortPath == ""), but the observable
+// TestRoute_ObservableMode_AASLevelObservation_NotRoutable proves that a
+// registration whose observed reference resolves to ObservedKind
+// "AssetAdministrationShell" (the IDTA Sec. 5.3 case) is indexed under the
+// same whole-submodel key as a genuine ObservedKind "Submodel" registration
+// (both have ObservedIDShortPath == ""), but the observable
 // perspective must not treat it as observing this submodel: it must neither
 // emit its own SmUpdated for an unrelated submodel-level change, nor
 // dedup-shadow the legitimate whole-submodel registration on the same
@@ -534,8 +534,8 @@ func TestRoute_ObservableMode_WholeSubmodelObservation_StillEmits(t *testing.T) 
 
 // crossSubmodelBeeElem builds a registration whose BasicEventElement lives in
 // containingSubmodelID but whose observed reference names a different
-// submodel (targetID) -- the cross-submodel case #182 makes matchable
-// end-to-end. Mirrors beeElem/crossElem (index_test.go) with an explicit
+// submodel (targetID) -- the cross-submodel case, matchable end-to-end
+// because the index keys on the observed target. Mirrors beeElem/crossElem (index_test.go) with an explicit
 // target.
 func crossSubmodelBeeElem(containingSubmodelID, targetID, observedPath, beePath, topic string) scanner.DiscoveredEventElement {
 	e := beeElem(containingSubmodelID, observedPath, beePath, topic)
@@ -543,7 +543,7 @@ func crossSubmodelBeeElem(containingSubmodelID, targetID, observedPath, beePath,
 	return e
 }
 
-// TestRoute_CrossSubmodel_EndToEnd proves the actual routing bug #182 fixes:
+// TestRoute_CrossSubmodel_EndToEnd proves the cross-submodel routing:
 // a BasicEventElement whose BEE lives in submodel A but whose `observed`
 // Reference names submodel B must fire when B changes, in both perspectives
 // -- through the full Route/routeToDestinations/Index.Lookup path, not just

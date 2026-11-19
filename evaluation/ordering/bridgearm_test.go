@@ -3,8 +3,8 @@ package ordering
 import "testing"
 
 // These cover the bridge arm's opt-in plumbing (Config.Arms, topic
-// distinctness, the pipeline-arm predicate/label) — the parts of the #179
-// bridge-benchmark work that need no Docker. The BEE-JSON shape
+// distinctness, the pipeline-arm predicate/label) — the parts of the
+// bridge arm that need no Docker. The BEE-JSON shape
 // (ensureProbeBEE) and the real harness run are exercised by the
 // integration-tagged tests and the real infrastructure run respectively, not
 // here.

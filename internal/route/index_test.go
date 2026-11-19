@@ -15,12 +15,13 @@ import (
 // mkElem builds a registration for tests; MessageTopic doubles as an
 // identity marker to tell registrations apart in assertions. ObservedKind is
 // derived from observedPath ("Submodel" when empty, "SubmodelElement"
-// otherwise), matching what aasref.ExtractObservedTarget/observedTarget (#181)
+// otherwise), matching what aasref.ExtractObservedTarget/observedTarget
 // resolve for a genuine intra-submodel observation -- observable-perspective
 // tests rely on this to distinguish a real whole-submodel registration from an
 // unroutable one (route.unroutableObservedKind, perspective.go).
 // ObservedTargetID defaults to submodelID, i.e. an intra-submodel
-// observation -- the same value the index used to key on before #182, so
+// observation -- the same value the index keyed on before it learned
+// cross-submodel observations, so
 // every existing scenario keeps its original meaning unless a test
 // overrides ObservedTargetID explicitly for a cross-submodel case.
 func mkElem(submodelID, observedPath, topic string) scanner.DiscoveredEventElement {
@@ -527,7 +528,8 @@ func TestOnSubmodelEmptied_ReplaceAll(t *testing.T) {
 }
 
 // crossElem builds a registration whose BEE lives in containingSubmodelID but
-// observes a different target -- the cross-submodel case #182 makes matchable.
+// observes a different target -- the cross-submodel case the index matches
+// by keying on the observed target rather than the containing submodel.
 func crossElem(containingSubmodelID, targetID, observedPath, topic string) scanner.DiscoveredEventElement {
 	e := mkElem(containingSubmodelID, observedPath, topic)
 	e.ObservedTargetID = targetID
