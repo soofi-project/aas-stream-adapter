@@ -189,7 +189,7 @@ esac
 
 step "discarded warmup sweep (NOT a measurement — see the JVM warm-up finding)"
 env "${common[@]}" WRITEPATH_CONFIG="${arm}-warmup" WRITEPATH_OUT="$WARMUP_OUT" \
-  go test ./writepath/ -tags=integration -run TestWritePathSweep -timeout 0 >/dev/null
+  go test ./writepath/ -count=1 -tags=integration -run TestWritePathSweep -timeout 0 >/dev/null
 
 # Each repeat writes its own result file under the same arm label; the
 # aggregator groups them by that label. Nothing is restarted or restored
@@ -212,7 +212,7 @@ for ((i = 1; i <= REPEATS; i++)); do
   # reaches the die below with a usable message instead of aborting silently —
   # and it does still stop the arm, rather than quietly lowering k.
   if ! env "${common[@]}" WRITEPATH_CONFIG="$arm" WRITEPATH_OUT="$run_out" \
-    go test ./writepath/ -tags=integration -run TestWritePathSweep -v -timeout 0 \
+    go test ./writepath/ -count=1 -tags=integration -run TestWritePathSweep -v -timeout 0 \
     | { grep -E "N=|result written|FAIL|^ok" || true; }; then
     die "repeat ${i}/${REPEATS} of ${arm} failed; the ${arm} results so far are in ${run_out} and are NOT a complete set"
   fi

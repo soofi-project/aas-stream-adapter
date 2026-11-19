@@ -15,6 +15,12 @@ this directory is re-rendered on every run; this file is hand-maintained.
 | `mongo-kafka-c2b_20260814T130737Z/` | pre-image arm, latency runs (2026-08-14) | `8a32e7d` |
 | `mongo-kafka-c2a_20260814T131559Z/` | no-pre-image arm, latency runs (2026-08-14) | `8a32e7d` |
 | `postgres-kafka_20260814T185550Z/` | PostgreSQL arm, latency runs (2026-08-14) | `a8062d9` |
+| `mongo-kafka-c2b_20261116T103059Z/` | pre-image arm, six levels (1, 2, 5, 10, 20, 50), 5 repeats, 500 ops (2026-11-16) | `1aaa9ac` (tag `eval-2026-11`, run from a worktree) |
+| `mongo-mqtt-c2b_20261116T104447Z/` | pre-image arm over MQTT, same protocol, adapter pinned to QoS 0 (2026-11-16) | `1aaa9ac` |
+| `mongo-kafka-c2a_20261116T105840Z/` | no-pre-image arm, same protocol (2026-11-16) | `1aaa9ac` |
+| `mongo-kafka-c2b_20261116T122508Z/` | pre-image arm, commit-to-broker latency at N=1 and N=10, 5 repeats, 500 ops, only three idle containers live on the host (2026-11-16, 13:25) | `1aaa9ac` |
+
+The two pre-image sets (`mongo-kafka-c2b`, `mongo-mqtt-c2b`) are the source of the paper's `tab:ordering`. The no-pre-image set (`mongo-kafka-c2a`) is a diagnostic that the paper no longer quotes (rendered to `../../docs/ordering-results.md`). They were run with `GOFLAGS=-count=1`. A first attempt the same day without it produced only 1 (Kafka) and 2 (MQTT) result files instead of 5, because `run-ordering.sh` called `go test` without `-count=1` and Go served the repeats from its test cache while the script still reported "5 measured run(s)". Those partial sets were discarded and `-count=1` is now in the script. Note that the script change moves the tree away from `eval-2026-11`, so a new tag is needed before further curated runs. The `soofi-agent` stack was live in the Docker VM during these runs.
 
 The 2026-08-14 c2a/c2b and PostgreSQL runs are the curated set the commit-to-
 broker latency report (`../../docs/latency-results.md`) renders from; their

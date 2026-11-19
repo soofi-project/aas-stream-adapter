@@ -136,3 +136,18 @@ the logical-decoding cost, which lives on the client path regardless of how the
 adapter resolves identity or takes changed values from the log. The run constants
 name the commits measured, not the current one, so the software under test stays
 identifiable.
+
+## Capture against no eventing (C2b-C0), as quoted in the paper
+
+Computed from `writepath-results/mongo-c0_*.json` and `mongo-c2b_*.json` the same way as the other deltas (median of five sweeps per cell, delta of medians). The paper's `tab:writepath` has three column pairs: C1-C0, C2b-C0 and C2b-C1. The pre-images-off arm (C2a) is a diagnostic and is not in the paper.
+
+| N | p50 | throughput | p95 | p50 ranges overlap |
+|---:|---:|---:|---:|---|
+| 1 | +3.0 % | -0.8 % | -16.2 % | yes |
+| 2 | +5.5 % | -4.7 % | -5.4 % | yes |
+| 5 | +9.6 % | -8.7 % | -0.6 % | no |
+| 10 | +6.6 % | -7.9 % | -6.1 % | yes |
+| 20 | +7.4 % | -7.6 % | +12.8 % | yes |
+| 50 | +23.0 % | -14.8 % | +25.9 % | yes |
+
+The sign is consistent across all six levels for p50 and throughput. The claim rests on that consistency, not on single cells: five of six p50 ranges overlap and the throughput delta at N=1 is -0.8 %. p95 is not consistent in sign and is not quoted.

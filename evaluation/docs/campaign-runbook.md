@@ -74,11 +74,11 @@ Each curated cell directory must hold one run set only (the earlier directory he
 
 | # | Evaluation | Run date | Result files | Notes |
 |---|---|---|---|---|
-| 1 | Encoding size + throughput | | | |
-| 2 | Encoding publish latency | | | |
-| 3 | Matrix | | | |
+| 1 | Encoding size + throughput | 2026-11-16 | `encoding-results/benchmark_20261116T09*` | 5 runs, all four modes in `sizes`; run at `eval-2026-11` plus uncommitted `compare_test.go`; host not isolated, repeat in isolation |
+| 2 | Encoding publish latency | 2026-11-16 | same directory | 10 runs, all four modes; owl-bridge and soofi-agent stacks live, repeat in isolation |
+| 3 | Matrix | 2026-11-16 | `matrix/results/2026-11-16/*.log` | Adapter and Bridge x MongoDB and PostgreSQL, 9/9 scenarios each, `TestSinkSmokes` (NATS, MQTT, HTTP), `TestBridgePostgresObservable`; `TESTCONTAINERS_RYUK_DISABLED=true` |
 | 4 | Semantics divergence | | | |
 | 5 | Write-path | | | |
-| 6 | Ordering / loss | | | |
+| 6 | Ordering / loss | 2026-11-16 | `ordering/results/*_20261116T*` | three arms x 6 levels x 5 repeats at `1aaa9ac`, `GOFLAGS=-count=1` (see `RUN-CONSTANTS.md`) |
 | 7 | Commit-to-broker latency | | | |
 | 8 | Size axis | | | |

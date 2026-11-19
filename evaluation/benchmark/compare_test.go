@@ -54,31 +54,29 @@ func TestEncodingComparison(t *testing.T) {
 func computeSizes(t *testing.T) []SizePoint {
 	t.Helper()
 	fixtures := AllFixtures()
-	pts := make([]SizePoint, 0, len(fixtures)*2)
+	pts := make([]SizePoint, 0, len(fixtures)*len(Modes))
 	for _, fix := range fixtures {
 		p := fix.Envelope()
 		jb, err := Encode(ModeJSON, p)
 		if err != nil {
 			t.Fatalf("encode json %s: %v", fix.Name, err)
 		}
-		bb, err := Encode(ModeJSONBlob, p)
-		if err != nil {
-			t.Fatalf("encode json+blob %s: %v", fix.Name, err)
+		for _, mode := range Modes {
+			b, err := Encode(mode, p)
+			if err != nil {
+				t.Fatalf("encode %s %s: %v", mode, fix.Name, err)
+			}
+			pt := SizePoint{
+				Fixture: fix.Name,
+				Size:    string(fix.Size),
+				Mode:    string(mode),
+				Bytes:   len(b),
+			}
+			if mode != ModeJSON {
+				pt.OverheadPct = float64(len(b)-len(jb)) / float64(len(jb)) * 100.0
+			}
+			pts = append(pts, pt)
 		}
-		overhead := float64(len(bb)-len(jb)) / float64(len(jb)) * 100.0
-		pts = append(pts, SizePoint{
-			Fixture: fix.Name,
-			Size:    string(fix.Size),
-			Mode:    string(ModeJSON),
-			Bytes:   len(jb),
-		})
-		pts = append(pts, SizePoint{
-			Fixture:     fix.Name,
-			Size:        string(fix.Size),
-			Mode:        string(ModeJSONBlob),
-			Bytes:       len(bb),
-			OverheadPct: overhead,
-		})
 	}
 	return pts
 }
