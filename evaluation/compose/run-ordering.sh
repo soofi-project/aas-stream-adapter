@@ -274,7 +274,7 @@ if [[ "${WARMUP:-0}" == "1" ]]; then
   step "discarded warmup run (NOT a measurement)"
   env "${common[@]}" ORDERING_CONFIG="${arm}-warmup" \
     ORDERING_OUT="${TMPDIR:-/tmp}/ordering-warmup-results" \
-    go test ./ordering/ -tags=integration -run TestOrderingRun -timeout 0 >/dev/null
+    go test ./ordering/ -count=1 -tags=integration -run TestOrderingRun -timeout 0 >/dev/null
 fi
 
 # The run label carries the workload when it is not the default, and the size
@@ -309,7 +309,7 @@ for ((i = 1; i <= REPEATS; i++)); do
   # failed repeat reach the die below with a usable message instead of aborting
   # silently — while still stopping the arm rather than quietly lowering k.
   if ! env "${common[@]}" ORDERING_CONFIG="$label" ORDERING_OUT="$run_out" \
-    go test ./ordering/ -tags=integration -run TestOrderingRun -v -timeout 0 \
+    go test ./ordering/ -count=1 -tags=integration -run TestOrderingRun -v -timeout 0 \
     | { grep -E "N=|gate|latency|result written|FAIL|^ok" || true; }; then
     die "repeat ${i}/${REPEATS} of ${label} failed; the ${arm} results so far are in ${run_out} and are NOT a complete set"
   fi

@@ -1,0 +1,208 @@
+{
+  "timestamp": "2026-11-16T13:09:24.8793359+01:00",
+  "sizes": [
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json",
+      "bytes": 650
+    },
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json+string",
+      "bytes": 684,
+      "overhead_pct": 5.230769230769231
+    },
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json+base64",
+      "bytes": 722,
+      "overhead_pct": 11.076923076923077
+    },
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json+blob",
+      "bytes": 765,
+      "overhead_pct": 17.692307692307693
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json",
+      "bytes": 3285
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json+string",
+      "bytes": 3705,
+      "overhead_pct": 12.785388127853881
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json+base64",
+      "bytes": 4242,
+      "overhead_pct": 29.132420091324203
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json+blob",
+      "bytes": 4285,
+      "overhead_pct": 30.441400304414003
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json",
+      "bytes": 21768
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json+string",
+      "bytes": 24888,
+      "overhead_pct": 14.332965821389196
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json+base64",
+      "bytes": 28886,
+      "overhead_pct": 32.699375229694965
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json+blob",
+      "bytes": 28929,
+      "overhead_pct": 32.89691289966924
+    }
+  ],
+  "latencies": [
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json",
+      "n": 500,
+      "p50_us": 597.5,
+      "p95_us": 1121.4,
+      "p99_us": 1510.7,
+      "mean_us": 643.329
+    },
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json+string",
+      "n": 500,
+      "p50_us": 611,
+      "p95_us": 1147,
+      "p99_us": 1544.1,
+      "mean_us": 686.141
+    },
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json+base64",
+      "n": 500,
+      "p50_us": 612.4,
+      "p95_us": 1101.5,
+      "p99_us": 1514.8,
+      "mean_us": 663.931
+    },
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json+blob",
+      "n": 500,
+      "p50_us": 585.8,
+      "p95_us": 1143.7,
+      "p99_us": 1757.8,
+      "mean_us": 651.09
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json",
+      "n": 500,
+      "p50_us": 578.4,
+      "p95_us": 1080.4,
+      "p99_us": 1488.3,
+      "mean_us": 589.244
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json+string",
+      "n": 500,
+      "p50_us": 578.5,
+      "p95_us": 1106.1,
+      "p99_us": 1347.7,
+      "mean_us": 623.23
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json+base64",
+      "n": 500,
+      "p50_us": 584,
+      "p95_us": 1103.9,
+      "p99_us": 1516,
+      "mean_us": 630.586
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json+blob",
+      "n": 500,
+      "p50_us": 587.9,
+      "p95_us": 1231,
+      "p99_us": 1571,
+      "mean_us": 646.86
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json",
+      "n": 500,
+      "p50_us": 44029.7,
+      "p95_us": 45481.1,
+      "p99_us": 48471.1,
+      "mean_us": 44170.25
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json+string",
+      "n": 500,
+      "p50_us": 44064.2,
+      "p95_us": 45210.6,
+      "p99_us": 48128,
+      "mean_us": 44134.463
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json+base64",
+      "n": 500,
+      "p50_us": 44022.1,
+      "p95_us": 45355.1,
+      "p99_us": 48179.2,
+      "mean_us": 44133.539
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json+blob",
+      "n": 500,
+      "p50_us": 44009.2,
+      "p95_us": 45139.8,
+      "p99_us": 47716.6,
+      "mean_us": 44098.508
+    }
+  ]
+}

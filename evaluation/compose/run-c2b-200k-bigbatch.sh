@@ -77,7 +77,7 @@ for i in 1 2 3 4 5; do
       ORDERING_OUT="$out_dir" \
       ORDERING_MONGODB_URI="$mongo_uri" \
       ORDERING_SUBMODEL_ID="urn:synthetic:writepath:submodel:000009:00" \
-    go test ./ordering/ -tags=integration -run TestOrderingRun -v -timeout 0 \
+    go test ./ordering/ -count=1 -tags=integration -run TestOrderingRun -v -timeout 0 \
     | grep -E "N=|gate|latency|result written|FAIL|^ok"
 done
 status=$?
