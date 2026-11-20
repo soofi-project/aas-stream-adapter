@@ -19,13 +19,12 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/pgq"
 )
 
-// Querier is the read surface both a pgx pool and a pgx transaction offer.
-type Querier interface {
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
+// Querier is the read surface of a pgx pool, connection or transaction.
+type Querier = pgq.Querier
 
 // systemTables belong to the replica, not to the stream: BaSyx'
 // configuration service writes them when it migrates the replica, and the
