@@ -1,0 +1,34 @@
+{{- if .Values.replica.migrate.enabled }}
+# Migrates the PostgreSQL source's replica database with BaSyx' own
+# configuration service, so its schema is at the primary's version. The
+# adapter checks both versions at startup and refuses a mismatch.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "aas-stream-adapter.fullname" . }}-replica-migrate
+  labels:
+    {{- include "aas-stream-adapter.labels" . | nindent 4 }}
+spec:
+  backoffLimit: 20
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "aas-stream-adapter.fullname" . }}-replica-migrate
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: configuration-service
+          image: "{{ .Values.replica.migrate.image.repository }}:{{ .Values.replica.migrate.image.tag }}"
+          env:
+            - name: POSTGRES_HOST
+              value: {{ .Values.replica.migrate.host | quote }}
+            - name: POSTGRES_PORT
+              value: {{ .Values.replica.migrate.port | quote }}
+            - name: POSTGRES_DBNAME
+              value: {{ .Values.replica.migrate.dbname | quote }}
+            - name: POSTGRES_USER
+              value: {{ .Values.replica.migrate.user | quote }}
+            - name: POSTGRES_PASSWORD
+              value: {{ .Values.replica.migrate.password | quote }}
+{{- end }}

@@ -95,6 +95,7 @@ collisions (Java `8xxx`, Go `809x`, infra `27017/5432`).
 |                     | AAS GUI                  | 18099 | http://localhost:18099 — browser + editor       |
 | `aas-go-postgres`   | AAS Environment (Go)     | 8091  | http://localhost:8091                            |
 |                     | PostgreSQL               | 5432  | Adminer → http://localhost:8085                   |
+|                     | PostgreSQL replica (adapter) | 5433 | started with a PostgreSQL adapter or bridge  |
 |                     | AAS GUI                  | 18099 | http://localhost:18099 — browser + editor       |
 | `nats`              | NATS                     | 4222  | Monitoring → http://localhost:8222                |
 | `mqtt`              | Mosquitto                | 1883  | WebSocket → localhost:9001                        |
@@ -215,8 +216,9 @@ Adapter environment variables (set in the overlay files):
 | `CHECKPOINT_TYPE`  | Checkpoint backend (defaults to `SINK_TYPE`; **not set for `http`** — eventing has no checkpoint) |
 | `CHECKPOINT_TOPIC` | Checkpoint topic/bucket prefix (broker default when empty) |
 | `LOG_LEVEL`        | Log verbosity: `debug`, `info`, `warn`, `error`  |
-| `IDENTITY_INDEX_DIR` | Directory for the PostgreSQL submodel source's identity index (a bbolt file, fsynced once per source transaction). Defaults to `data`; the image pins it to `/data` (uid 10001), which the adapter overlays mount as the `adapter-identity-postgres` volume. Point it at fast durable storage — the fsync is on the hot path |
-| `IDENTITY_INDEX`   | `on` (default) or `off`. `off` degrades every identity lookup to a live query as of *now*: a commit still in the backlog when a rename or delete lands is resolved against the wrong database, and a change to a deleted element is dropped. A deliberate correctness sacrifice, kept for the ordering evaluation's degraded arm — the adapter logs a warning when it is set |
+| `SOURCE_REPLICA_URI` | PostgreSQL only, required: DSN of the process's **replica database**. Every WAL change is applied to it in commit order, and each commit's events are read from it inside the transaction that applies the commit, so an event carries the state of its commit rather than the primary's state by the time the adapter gets to it. One database per process (a replica stands at one WAL position): the overlays use `replica_aas`, `replica_submodel`, `replica_conceptdescription` and `replica_bridge` on the dedicated `postgresql-replica` instance (host port 5433), each migrated by a `basyx-config-go-replica-*` run at the primary's BaSyx Go version — the adapter refuses a version mismatch. The replica's role needs ownership of its tables and `GRANT SET ON PARAMETER session_replication_role TO <role>` (PostgreSQL 15+) or superuser. At first start the adapter seeds the replica from an exported snapshot (about four minutes and 9 GiB at 40k shells) and logs `postgres: replica ready` |
+| `SOURCE_REPLICA_RESEED` | `1` permits re-seeding a replica that cannot resume — lost or reset replica, dropped slot, a replica from another cluster or behind its slot. Changes committed in between produce **no** events, so without the flag the adapter refuses to start in these cases |
+| `SOURCE_CONTENT_READ` | `replica` (default) or `live`. `live` reads content and identity from the primary at processing time — the read-back the replica removes: a lagging adapter publishes later values, renamed paths, and stops on a commit whose submodel is gone. Measurement mode for the ordering evaluation's degraded arm; the adapter logs a warning. The former `IDENTITY_INDEX` / `IDENTITY_INDEX_DIR` are rejected at startup |
 
 ## Bridge (BasicEventElement-driven)
 

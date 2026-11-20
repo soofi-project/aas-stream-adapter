@@ -159,6 +159,10 @@ MQTT_GATEWAY_FLAGS=()
 if [ "$SOURCE" = "postgres" ] && [ -z "${SOURCE_URI:-}" ]; then
   DEPLOY_POSTGRES="true"
   SOURCE_URI="postgresql://postgres:postgresPassword@${RELEASE_NAME}-postgresql.${NAMESPACE}.svc.cluster.local:5432/aas-env"
+  # The replica every PostgreSQL event is built from: a database of its own on
+  # the same instance (created by values-postgres-db.yaml's initdb script,
+  # migrated by the chart's replica-migrate Job).
+  SOURCE_REPLICA_URI="postgresql://postgres:postgresPassword@${RELEASE_NAME}-postgresql.${NAMESPACE}.svc.cluster.local:5432/replica"
 fi
 
 # MongoDB → deploy if SOURCE_URI not set (single-node replica set subchart;
@@ -279,6 +283,8 @@ HELM_ARGS=(
   --wait
 )
 
+[ "$SOURCE" = "postgres" ] && [ -n "${SOURCE_REPLICA_URI:-}" ] && HELM_ARGS+=(--set "config.source.replicaUri=$SOURCE_REPLICA_URI")
+
 # Add infra values files
 [ -n "$DEPLOY_POSTGRES" ] && HELM_ARGS+=(-f "$CHART_DIR/values-postgres-db.yaml")
 # BaSyx Go Components (official chart) — the "existing service" whose WAL the
@@ -288,6 +294,9 @@ HELM_ARGS=(
 [ -n "$DEPLOY_POSTGRES" ] && HELM_ARGS+=(
   -f "$CHART_DIR/values-basyx-go.yaml"
   --set "basyx.database.external.host=${RELEASE_NAME}-postgresql"
+  --set "replica.migrate.enabled=true"
+  --set "replica.migrate.host=${RELEASE_NAME}-postgresql"
+  --set "replica.migrate.password=postgresPassword"
   --set "basyx.aasEnvironment.environment.GENERAL_EXTERNALURL=http://${RELEASE_NAME}-basyx-aas-environment:8082/aas-environment"
 )
 [ -n "$DEPLOY_NATS" ] && HELM_ARGS+=(-f "$CHART_DIR/values-nats-broker.yaml")

@@ -1,23 +1,27 @@
-# Ordering evaluation — PostgreSQL with the identity index switched OFF.
+# Ordering evaluation — PostgreSQL with content read LIVE instead of from the
+# replica (SOURCE_CONTENT_READ=live). The arm keeps its historical name
+# `postgres-kafka-noindex`, so its labels stay comparable with earlier result
+# sets; what it switches off is no longer an identity index but the replica.
 #
 # The degraded half of a pair. It is not a configuration anyone should deploy;
 # it exists so the same workload can be run twice and the difference reported.
 #
-# Without the index the source resolves an element's owning submodel and its
-# idShort path by querying the database at the moment it processes the event.
-# That query answers as of *now*. For any commit still in the backlog when a
-# rename or a delete lands, now is a different database than the one the commit
-# was made against, so:
+# The replica is still applied and the outbox still used — only the read
+# differs: identity and content come from the primary at the moment the commit
+# is processed, which answers as of *now*. For any commit still in the backlog
+# when a later write, a rename or a delete lands:
 #
-#   * a change committed before a rename is published under the name the element
-#     carries by the time the source gets to it — right value, wrong address;
-#   * a change to an element the cascade of a submodel delete has removed
-#     resolves to nothing and the event is dropped outright.
+#   * a value is published as the later write left it — lost and stale values;
+#   * a change committed before a rename carries the name the element has by
+#     then — right value, wrong address;
+#   * a commit whose submodel has since been deleted cannot be read at all: the
+#     engine stops and the adapter restarts on the same commit — the crash
+#     loop the replica removes.
 #
-# Both are invisible to a measurement that only compares values, which is why
-# this overlay and the address comparison arrived together. Run this arm against
-# the same workload as the indexed one; a harness that reports the same numbers
-# for both has not measured anything.
+# This arm is stricter than the pre-replica adapter, which overlaid a
+# value-only change with the commit's own WAL value. It shows that the harness
+# sees the defect; a "before the fix" figure comes from the earlier result
+# sets, never from this arm.
 #
 # The MongoDB counterpart of this pair needs no new overlay: pre-images off is
 # already an arm (docker-compose.writepath.mongo-c2a.yml), and the same
@@ -43,6 +47,6 @@ services:
 
   adapter-submodel:
     environment:
-      # The adapter logs one warning at startup when this is off, so a result
-      # file can always be traced back to the configuration that produced it.
-      IDENTITY_INDEX: "off"
+      # The adapter logs one warning at startup in this mode, so a result file
+      # can always be traced back to the configuration that produced it.
+      SOURCE_CONTENT_READ: live

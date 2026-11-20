@@ -24,20 +24,15 @@
 #   run-ordering.sh <arm> [submodel-id]
 #
 #   <arm>          mongo-kafka-c2a | mongo-kafka-c2b | mongo-mqtt-c2b
-#                  postgres-kafka | postgres-kafka-noindex | postgres-kafka-tmpfs
+#                  postgres-kafka | postgres-kafka-noindex
 #
 #                  The arms come in pairs whose difference is a correctness
 #                  mechanism, and only the pair means anything:
 #
-#                    postgres-kafka       identity index on   (correct)
-#                    postgres-kafka-noindex  index off        (degraded)
+#                    postgres-kafka       content from the replica (correct)
+#                    postgres-kafka-noindex  content read live     (degraded)
 #                    mongo-kafka-c2b      pre-images on       (correct)
 #                    mongo-kafka-c2a      pre-images off      (degraded)
-#
-#                  postgres-kafka-tmpfs is not part of a pair: it is a
-#                  diagnostic control that keeps the index on and moves it to
-#                  memory, so the identity index's own work can be told apart
-#                  from the cost of the storage its fsync lands on.
 #
 #                  Run the degraded arms with ORDERING_WORKLOAD=rename or
 #                  =delete: the value sweep never renames and never deletes, so
@@ -163,7 +158,7 @@ case "$arm" in
     files=("${base[@]}" "${adapter_base[@]}" "${bridge_base[@]}" "${limits[@]}" "${preimg[@]}"
            "${mongo_adapter[@]}" ${preimage_file} "${ordering_file[@]}" "${dataset[@]}")
     ;;
-  postgres-kafka|postgres-kafka-noindex|postgres-kafka-tmpfs)
+  postgres-kafka|postgres-kafka-noindex)
     backend=postgres
     transport=kafka
     # BaSyx Go publishes 8082 on host port 8091, not 8081.
@@ -173,15 +168,10 @@ case "$arm" in
     files=("${base[@]}" "${limits[@]}"
            -f evaluation/compose/docker-compose.writepath.postgres-c2.yml
            -f evaluation/compose/docker-compose.ordering.postgres.yml "${dataset[@]}")
-    # The degraded half of the PostgreSQL pair: same stack, index off. Appended
-    # last so its IDENTITY_INDEX wins over the base overlay.
+    # The degraded half of the PostgreSQL pair: same stack, content read live.
+    # Appended last so its SOURCE_CONTENT_READ wins over the base overlay.
     if [[ "$arm" == postgres-kafka-noindex ]]; then
       files+=(-f evaluation/compose/docker-compose.ordering.postgres-noindex.yml)
-    fi
-    # The storage control: index on, but on tmpfs. Appended last for the same
-    # reason — its IDENTITY_INDEX_DIR has to win over the image's /data.
-    if [[ "$arm" == postgres-kafka-tmpfs ]]; then
-      files+=(-f evaluation/compose/docker-compose.ordering.postgres-tmpfs.yml)
     fi
     ;;
   *) die "unknown arm '$arm'" ;;
@@ -192,6 +182,22 @@ export ADAPTER_IMAGE_VERSION="${ADAPTER_IMAGE_VERSION:-$(git rev-parse --short H
 export WRITEPATH_DATASET_DIR="$SEED_DIR"
 
 compose() { MSYS_NO_PATHCONV=1 docker compose "${files[@]}" --env-file deploy/compose/.env "${profiles[@]}" "$@"; }
+
+# wait_for_replica blocks until a PostgreSQL adapter/bridge container logged
+# that its replica is ready, failing loudly if the container exits first or
+# the seed takes longer than REPLICA_READY_TIMEOUT seconds.
+wait_for_replica() {
+  local container="$1" deadline=$((SECONDS + ${REPLICA_READY_TIMEOUT:-1800}))
+  step "waiting for $container's replica (cold start)"
+  until docker logs "$container" 2>&1 | grep -q '"msg":"postgres: replica ready"'; do
+    if [[ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null)" != "true" ]]; then
+      docker logs --tail 40 "$container" >&2 || true
+      die "$container stopped before its replica was ready"
+    fi
+    (( SECONDS > deadline )) && die "$container's replica was not ready within ${REPLICA_READY_TIMEOUT:-1800}s"
+    sleep 5
+  done
+}
 
 step "down -v (mandatory between arms: stale broker topics, leftover pre-image flags, retained checkpoints)"
 compose down -v --remove-orphans >/dev/null 2>&1 || true
@@ -213,7 +219,14 @@ if [[ "${INCLUDE_BRIDGE:-0}" == "1" ]]; then
 fi
 step "$step_desc"
 compose up -d --build "${start_services[@]}" >/dev/null
-sleep 15
+if [[ "$backend" == postgres ]]; then
+  # The adapter seeds its replica before it streams — minutes at 40k shells,
+  # so no fixed sleep fits. "replica ready" is logged once the slot exists and
+  # the copy is in place: from then on no commit can be missed.
+  wait_for_replica aas-adapter-submodel
+else
+  sleep 15
+fi
 # The bridge does a full-repository BasicEventElement scan before its index
 # maintainer is ready and pipelines start streaming — against this harness's
 # large synthetic dataset that can take much longer than the adapter's fixed

@@ -24,6 +24,12 @@ config:
     smCollection: "" # SOURCE_SM_COLLECTION (optional, MongoDB only, source default if empty)
     cdCollection: "" # SOURCE_CD_COLLECTION (optional, MongoDB only, source default if empty)
     collection: "" # SOURCE_COLLECTION: alias for the collection of `entity` (optional, MongoDB only)
+    # PostgreSQL only: the log-fed replica every event is built from. A
+    # separate database migrated by BaSyx' configuration service at the
+    # primary's version (see `replica` below for the in-cluster setup).
+    replicaUri: "" # SOURCE_REPLICA_URI (sensitive, stored in the Secret; required for postgresql)
+    replicaReseed: "" # SOURCE_REPLICA_RESEED: "1" permits a re-seed that skips events (emergency only)
+    contentRead: "" # SOURCE_CONTENT_READ: replica (default) | live (measurement mode only)
 
   # sink: message-broker sink (SINK_*). MQTT has no bundled subchart in this
   # repository — there is no canonical, actively maintained community Helm
@@ -101,6 +107,23 @@ secret:
   # existingSecret is set.
   sourceUriKey: "SOURCE_URI"
   sinkUrlKey: "SINK_URL"
+
+# -- Replica migration for the PostgreSQL source. When enabled, a Job runs
+# BaSyx' configuration service against the replica database so its schema is
+# at the primary's version; the adapter refuses to start until it is (and
+# restarts until the Job has finished). The image tag must be the one that
+# migrated the primary — with the bundled basyx chart that is its appVersion.
+replica:
+  migrate:
+    enabled: false
+    image:
+      repository: eclipsebasyx/basyxconfigurationservice-go
+      tag: "1.0.9"
+    host: ""
+    port: "5432"
+    dbname: "replica"
+    user: "postgres"
+    password: ""
 
 # Infrastructure — optional subcharts for in-cluster dev/test.
 # All disabled by default. Enable via values-*.yaml or --set.
