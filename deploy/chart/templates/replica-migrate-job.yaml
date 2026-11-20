@@ -30,5 +30,8 @@ spec:
             - name: POSTGRES_USER
               value: {{ .Values.replica.migrate.user | quote }}
             - name: POSTGRES_PASSWORD
-              value: {{ .Values.replica.migrate.password | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "aas-stream-adapter.secretName" . }}
+                  key: {{ .Values.secret.replicaMigratePasswordKey | default "REPLICA_MIGRATE_PASSWORD" }}
 {{- end }}
