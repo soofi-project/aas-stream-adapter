@@ -43,7 +43,7 @@ func NewSeedReader(ctx context.Context, uri string) (*SeedReader, error) {
 // reconstruction. Returns an error (wrapping pgx.ErrNoRows) if smID does not
 // exist; callers treat every error uniformly as a soft failure.
 func (r *SeedReader) Read(ctx context.Context, smID string) (aastypes.ISubmodel, error) {
-	return readFullSubmodel(ctx, r.pool, smID, nil)
+	return readFullSubmodel(ctx, r.pool, smID)
 }
 
 // Close releases the pool.

@@ -120,7 +120,7 @@ func TestReconstruct_NullableColumns(t *testing.T) {
 	// adapter — it quietly strips the content out of every SM_CREATED /
 	// SM_UPDATED while the events keep flowing.
 	t.Run("assembleSubmodelMap", func(t *testing.T) {
-		sm, err := assembleSubmodelMap(ctx, pool, "urn:sm:nulltest", nil)
+		sm, err := assembleSubmodelMap(ctx, pool, "urn:sm:nulltest")
 		if err != nil {
 			t.Fatalf("assembleSubmodelMap: %v", err)
 		}
@@ -136,7 +136,7 @@ func TestReconstruct_NullableColumns(t *testing.T) {
 	// return a submodel that still carries its elements, since the failure mode
 	// is a caught error degrading to an id-only stub rather than a crash.
 	t.Run("readFullSubmodel", func(t *testing.T) {
-		sm, err := readFullSubmodel(ctx, pool, "urn:sm:nulltest", nil)
+		sm, err := readFullSubmodel(ctx, pool, "urn:sm:nulltest")
 		if err != nil {
 			t.Fatalf("readFullSubmodel: %v", err)
 		}
@@ -154,7 +154,7 @@ func TestReconstruct_NullableColumns(t *testing.T) {
 	// This is the exact call that crashed the adapter: the WAL change carries
 	// the element's numeric id, and the adapter re-queries it.
 	t.Run("assembleSubmodelElementMap", func(t *testing.T) {
-		elem, err := assembleSubmodelElementMap(ctx, pool, "5", nil)
+		elem, err := assembleSubmodelElementMap(ctx, pool, "5")
 		if err != nil {
 			t.Fatalf("assembleSubmodelElementMap: %v", err)
 		}
@@ -168,7 +168,7 @@ func TestReconstruct_NullableColumns(t *testing.T) {
 
 	t.Run("querySubmodelElements", func(t *testing.T) {
 		root := map[string]any{}
-		if err := querySubmodelElements(ctx, pool, "urn:sm:nulltest", root, nil); err != nil {
+		if err := querySubmodelElements(ctx, pool, "urn:sm:nulltest", root); err != nil {
 			t.Fatalf("querySubmodelElements: %v", err)
 		}
 		// Two top-level elements: the Property and the Blob.
@@ -179,7 +179,7 @@ func TestReconstruct_NullableColumns(t *testing.T) {
 	})
 
 	t.Run("blobWithNullContentType", func(t *testing.T) {
-		elem, err := assembleSubmodelElementMap(ctx, pool, "7", nil)
+		elem, err := assembleSubmodelElementMap(ctx, pool, "7")
 		if err != nil {
 			t.Fatalf("assembleSubmodelElementMap(blob): %v", err)
 		}
@@ -189,7 +189,7 @@ func TestReconstruct_NullableColumns(t *testing.T) {
 	})
 
 	t.Run("queryChildElements", func(t *testing.T) {
-		children, err := queryChildElements(ctx, pool, 5, nil)
+		children, err := queryChildElements(ctx, pool, 5)
 		if err != nil {
 			t.Fatalf("queryChildElements: %v", err)
 		}

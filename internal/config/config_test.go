@@ -131,29 +131,6 @@ func TestLoad_MetricsLogAccepted(t *testing.T) {
 	}
 }
 
-// The identity index has no opt-in: an unset IDENTITY_INDEX_DIR still yields a
-// directory, so every deployment gets the index without anyone configuring it.
-// Case and surrounding whitespace are preserved — it is a path, not an enum.
-func TestLoad_IdentityIndexDir(t *testing.T) {
-	setRequired(t) // no IDENTITY_INDEX_DIR
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatalf("Load() returned error: %v", err)
-	}
-	if cfg.Source.IdentityIndexDir != config.DefaultIdentityIndexDir {
-		t.Errorf("IdentityIndexDir default = %q, want %q", cfg.Source.IdentityIndexDir, config.DefaultIdentityIndexDir)
-	}
-
-	t.Setenv("IDENTITY_INDEX_DIR", "  /data/Identity ")
-	cfg, err = config.Load()
-	if err != nil {
-		t.Fatalf("Load() returned error: %v", err)
-	}
-	if cfg.Source.IdentityIndexDir != "/data/Identity" {
-		t.Errorf("IdentityIndexDir = %q, want %q", cfg.Source.IdentityIndexDir, "/data/Identity")
-	}
-}
-
 // Pre-images are a requirement, so a plain start is the loss-free one and the
 // lossy measurement mode is opt-in under a name that says what it is.
 func TestLoad_LossyNoPreImagesIsOffByDefault(t *testing.T) {
@@ -195,6 +172,7 @@ func TestLoad_LegacyPreImagesSettingBlankIsIgnored(t *testing.T) {
 func TestLoad_LegacyPreImagesSettingIgnoredForPostgres(t *testing.T) {
 	setRequired(t)
 	t.Setenv("SOURCE_TYPE", "postgresql")
+	t.Setenv("SOURCE_REPLICA_URI", "postgres://replica/aas-env")
 	t.Setenv("SOURCE_MONGO_PRE_IMAGES", "off")
 	if _, err := config.Load(); err != nil {
 		t.Fatalf("Load() rejected the legacy variable for a PostgreSQL source: %v", err)
@@ -234,41 +212,80 @@ func TestLoad_LegacyPreImagesSettingIsRejected(t *testing.T) {
 	}
 }
 
-// The index is on unless someone turns it off, and turning it off is a
-// measurement mode. Both halves are asserted: a typo in the env name would
-// otherwise leave the switch permanently on and the degraded arm of the
-// evaluation silently measuring the same thing twice.
-func TestLoad_IdentityIndexDefaultsToOn(t *testing.T) {
-	setRequired(t) // no IDENTITY_INDEX
-
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatalf("Load() returned error: %v", err)
-	}
-	if cfg.Source.IdentityIndex != config.IdentityIndexOn {
-		t.Errorf("Source.IdentityIndex default = %q, want %q", cfg.Source.IdentityIndex, config.IdentityIndexOn)
-	}
+func setPostgres(t *testing.T) {
+	t.Helper()
+	setRequired(t)
+	t.Setenv("SOURCE_TYPE", "postgresql")
+	t.Setenv("SOURCE_REPLICA_URI", "postgres://replica/aas-env")
+	t.Setenv("SOURCE_ENTITY", "submodel")
+	t.Setenv("SOURCE_URI", "postgres://primary/aas-env")
+	t.Setenv("SOURCE_REPLICA_URI", "postgres://replica/aas-env")
 }
 
-func TestLoad_IdentityIndexOffAccepted(t *testing.T) {
-	setRequired(t)
-	t.Setenv("IDENTITY_INDEX", "  OFF ")
-
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatalf("Load() returned error: %v", err)
-	}
-	if cfg.Source.IdentityIndex != config.IdentityIndexOff {
-		t.Errorf("Source.IdentityIndex = %q, want %q (case-insensitive)", cfg.Source.IdentityIndex, config.IdentityIndexOff)
-	}
-}
-
-func TestLoad_RejectsUnknownIdentityIndex(t *testing.T) {
-	setRequired(t)
-	t.Setenv("IDENTITY_INDEX", "maybe")
-
+// The replica is not optional for PostgreSQL: without it there is no
+// correct event content, so a missing URI fails at load, not at the first
+// commit.
+func TestLoad_PostgresRequiresReplicaURI(t *testing.T) {
+	setPostgres(t)
+	t.Setenv("SOURCE_REPLICA_URI", "")
 	if _, err := config.Load(); err == nil {
-		t.Fatal("Load() accepted IDENTITY_INDEX=maybe, want an error")
+		t.Fatal("Load() accepted SOURCE_TYPE=postgresql without SOURCE_REPLICA_URI")
+	}
+}
+
+// Content is read from the replica unless the measurement mode is asked
+// for. Both halves are asserted: a typo in the env name would otherwise leave
+// the contrast arm silently measuring the correct path twice.
+func TestLoad_ContentReadDefaultsToReplica(t *testing.T) {
+	setPostgres(t)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if cfg.Source.ContentRead != config.ContentReadReplica || cfg.Source.ReplicaURI != "postgres://replica/aas-env" {
+		t.Errorf("ContentRead = %q, ReplicaURI = %q", cfg.Source.ContentRead, cfg.Source.ReplicaURI)
+	}
+	if cfg.Source.ReplicaReseed {
+		t.Error("re-seed must be off unless SOURCE_REPLICA_RESEED=1")
+	}
+}
+
+func TestLoad_ContentReadLiveAccepted(t *testing.T) {
+	setPostgres(t)
+	t.Setenv("SOURCE_CONTENT_READ", "  LIVE ")
+	t.Setenv("SOURCE_REPLICA_RESEED", "1")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if cfg.Source.ContentRead != config.ContentReadLive || !cfg.Source.ReplicaReseed {
+		t.Errorf("ContentRead = %q, ReplicaReseed = %v", cfg.Source.ContentRead, cfg.Source.ReplicaReseed)
+	}
+}
+
+func TestLoad_RejectsBadReplicaSettings(t *testing.T) {
+	for k, v := range map[string]string{"SOURCE_CONTENT_READ": "maybe", "SOURCE_REPLICA_RESEED": "yes"} {
+		t.Run(k, func(t *testing.T) {
+			setPostgres(t)
+			t.Setenv(k, v)
+			if _, err := config.Load(); err == nil {
+				t.Fatalf("Load() accepted %s=%s", k, v)
+			}
+		})
+	}
+}
+
+// The retired identity-index variables fail loudly and name the replacement.
+func TestLoad_RejectsRetiredIdentityIndex(t *testing.T) {
+	for _, k := range []string{"IDENTITY_INDEX", "IDENTITY_INDEX_DIR"} {
+		t.Run(k, func(t *testing.T) {
+			setPostgres(t)
+			t.Setenv(k, "off")
+			_, err := config.Load()
+			if err == nil || !strings.Contains(err.Error(), "SOURCE_CONTENT_READ") {
+				t.Fatalf("Load() with %s set: %v, want an error naming SOURCE_CONTENT_READ", k, err)
+			}
+		})
 	}
 }
 
@@ -567,6 +584,7 @@ func TestLoad_BlankCollectionAliasIsIgnored(t *testing.T) {
 func TestLoad_CollectionAliasConflictIgnoredForPostgres(t *testing.T) {
 	setRequired(t)
 	t.Setenv("SOURCE_TYPE", "postgresql")
+	t.Setenv("SOURCE_REPLICA_URI", "postgres://replica/aas-env")
 	t.Setenv("SOURCE_URI", "postgres://localhost:5432/aas")
 	t.Setenv("SOURCE_ENTITY", "submodel")
 	t.Setenv("SOURCE_SM_COLLECTION", "one")
@@ -581,6 +599,7 @@ func TestLoad_CollectionAliasConflictIgnoredForPostgres(t *testing.T) {
 func TestLoad_CollectionAliasNotAppliedForPostgres(t *testing.T) {
 	setRequired(t)
 	t.Setenv("SOURCE_TYPE", "postgresql")
+	t.Setenv("SOURCE_REPLICA_URI", "postgres://replica/aas-env")
 	t.Setenv("SOURCE_URI", "postgres://localhost:5432/aas")
 	t.Setenv("SOURCE_ENTITY", "submodel")
 	t.Setenv("SOURCE_COLLECTION", "alias")

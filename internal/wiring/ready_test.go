@@ -5,9 +5,6 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/aas"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/conceptdescription"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/submodel"
-	pgAAS "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/aas"
-	pgCD "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/conceptdescription"
-	pgSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
 )
 
 // Every source the composition root can build must be able to signal
@@ -16,7 +13,7 @@ var (
 	_ mirror.ReadyNotifier = (*aas.Adapter)(nil)
 	_ mirror.ReadyNotifier = (*submodel.Adapter)(nil)
 	_ mirror.ReadyNotifier = (*conceptdescription.Adapter)(nil)
-	_ mirror.ReadyNotifier = (*pgAAS.Adapter)(nil)
-	_ mirror.ReadyNotifier = (*pgSubmodel.Adapter)(nil)
-	_ mirror.ReadyNotifier = (*pgCD.Adapter)(nil)
 )
+
+// The PostgreSQL sources are pgsource drains; pgsource asserts their
+// ReadyNotifier there, since the type is unexported.

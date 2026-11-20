@@ -37,7 +37,7 @@ func TestSeedReader_Read(t *testing.T) {
 	defer r.Close()
 
 	t.Run("existing submodel", func(t *testing.T) {
-		want, err := readFullSubmodel(ctx, setupPool, "urn:sm:nulltest", nil)
+		want, err := readFullSubmodel(ctx, setupPool, "urn:sm:nulltest")
 		if err != nil {
 			t.Fatalf("readFullSubmodel (reference): %v", err)
 		}

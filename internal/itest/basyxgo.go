@@ -12,9 +12,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/network"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -61,6 +64,34 @@ type BasyxGoStack struct {
 	BasyxURL string
 	// API drives the AAS environment.
 	API *BasyxGoAPI
+
+	nw     *testcontainers.DockerNetwork
+	keyPEM []byte
+}
+
+// NewReplicaDatabase creates another database on the replica instance,
+// migrates it with the configuration service and returns its host DSN. Two
+// processes against one primary (adapter and bridge side by side) need one
+// replica database each, since a replica stands at one WAL position.
+func (st BasyxGoStack) NewReplicaDatabase(ctx context.Context, t *testing.T, name string) string {
+	t.Helper()
+	admin, err := pgxpool.New(ctx, st.ReplicaURI)
+	if err != nil {
+		t.Fatalf("itest: replica admin pool: %v", err)
+	}
+	defer admin.Close()
+	if _, err := admin.Exec(ctx, `CREATE DATABASE `+pgx.Identifier{name}.Sanitize()); err != nil {
+		t.Fatalf("itest: create replica database %s: %v", name, err)
+	}
+	env := basyxGoPGEnv(basyxGoReplicaAlias)
+	env["POSTGRES_DBNAME"] = name
+	runBasyxGoConfigServiceEnv(ctx, t, st.nw, env, st.keyPEM)
+	u, err := url.Parse(st.ReplicaURI)
+	if err != nil {
+		t.Fatalf("itest: parse replica URI: %v", err)
+	}
+	u.Path = "/" + name
+	return u.String()
 }
 
 // StartBasyxGoStack boots, on one Docker network and in strict order:
@@ -102,6 +133,8 @@ func StartBasyxGoStack(ctx context.Context, t *testing.T) BasyxGoStack {
 		ReplicaURI: replicaURI,
 		BasyxURL:   baseURL,
 		API:        NewBasyxGoAPI(baseURL),
+		nw:         nw,
+		keyPEM:     keyPEM,
 	}
 }
 
@@ -182,11 +215,17 @@ func basyxGoPGEnv(alias string) map[string]string {
 // alias and fails the test unless it exits 0.
 func runBasyxGoConfigService(ctx context.Context, t *testing.T, nw *testcontainers.DockerNetwork, alias string, keyPEM []byte) {
 	t.Helper()
+	runBasyxGoConfigServiceEnv(ctx, t, nw, basyxGoPGEnv(alias), keyPEM)
+}
+
+func runBasyxGoConfigServiceEnv(ctx context.Context, t *testing.T, nw *testcontainers.DockerNetwork, env map[string]string, keyPEM []byte) {
+	t.Helper()
+	alias := env["POSTGRES_HOST"] + "/" + env["POSTGRES_DBNAME"]
 
 	c, err := testcontainers.Run(ctx,
 		"eclipsebasyx/basyxconfigurationservice-go:"+BasyxGoVersion,
 		network.WithNetwork(nil, nw),
-		testcontainers.WithEnv(basyxGoPGEnv(alias)),
+		testcontainers.WithEnv(env),
 		testcontainers.WithFiles(keyFile(keyPEM)),
 		testcontainers.WithWaitStrategy(wait.ForExit().WithExitTimeout(120*time.Second)),
 	)

@@ -1,0 +1,157 @@
+package aas
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"testing"
+	"time"
+
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/pgq"
+)
+
+type fakeState struct {
+	bySurrogate map[string]string
+	byReference map[string]string
+	shells      map[string]bool
+	reads       []string
+}
+
+func newState() *fakeState {
+	return &fakeState{bySurrogate: map[string]string{}, byReference: map[string]string{}, shells: map[string]bool{}}
+}
+
+func (f *fakeState) aasIDBySurrogate(_ context.Context, s string) (string, bool, error) {
+	id, ok := f.bySurrogate[s]
+	return id, ok, nil
+}
+
+func (f *fakeState) aasIDByReference(_ context.Context, r string) (string, bool, error) {
+	id, ok := f.byReference[r]
+	return id, ok, nil
+}
+
+func (f *fakeState) readShell(_ context.Context, id string) (aastypes.IAssetAdministrationShell, error) {
+	f.reads = append(f.reads, id)
+	if !f.shells[id] {
+		return nil, fmt.Errorf("no shell %s", id)
+	}
+	return newMinimalAAS(id), nil
+}
+
+type tagged struct {
+	pgq.Querier
+	post bool
+}
+
+func derive(t *testing.T, pre, post *fakeState, changes ...cdc.Change) []*event.AasEvent {
+	t.Helper()
+	d := NewDeriver(slog.Default())
+	d.reader = func(q pgq.Querier) stateReader {
+		if q.(tagged).post {
+			return post
+		}
+		return pre
+	}
+	tg := cdc.TxGroup{Changes: changes, Tables: map[string]bool{}, CommitTime: time.Unix(1, 0)}
+	for _, c := range changes {
+		tg.Tables[c.Table] = true
+	}
+	dv, err := d.Resolve(context.Background(), tagged{}, tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := dv.Derive(context.Background(), tagged{post: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]*event.AasEvent, len(evs))
+	for i, e := range evs {
+		out[i] = e.(*event.AasEvent)
+	}
+	return out
+}
+
+func ch(table string, ct cdc.ChangeType, kv ...string) cdc.Change {
+	cols := map[string][]byte{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		cols[kv[i]] = []byte(kv[i+1])
+	}
+	return cdc.Change{Type: ct, Table: table, Columns: cols}
+}
+
+func TestDeriveShellRowClassification(t *testing.T) {
+	post := newState()
+	post.shells["urn:a"] = true
+	cases := []struct {
+		name    string
+		changes []cdc.Change
+		want    []event.AasEventType
+	}{
+		{"PUT is one updated", []cdc.Change{ch("aas", cdc.Delete, "id", "1", "aas_id", "urn:a"), ch("aas", cdc.Insert, "id", "2", "aas_id", "urn:a")}, []event.AasEventType{event.AasUpdated}},
+		{"insert", []cdc.Change{ch("aas", cdc.Insert, "id", "2", "aas_id", "urn:a")}, []event.AasEventType{event.AasCreated}},
+		{"delete", []cdc.Change{ch("aas", cdc.Delete, "id", "1", "aas_id", "urn:a")}, []event.AasEventType{event.AasDeleted}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			evs := derive(t, newState(), post, c.changes...)
+			if len(evs) != len(c.want) || evs[0].Type != c.want[0] {
+				t.Fatalf("events %+v, want %v", evs, c.want)
+			}
+		})
+	}
+}
+
+// A delete tuple without the identifier resolves from the replica before
+// the commit; the shell no longer exists afterwards.
+func TestDeriveShellDeleteResolvesFromPreState(t *testing.T) {
+	pre := newState()
+	pre.bySurrogate["1"] = "urn:a"
+	evs := derive(t, pre, newState(), ch("aas", cdc.Delete, "id", "1"))
+	if len(evs) != 1 || evs[0].Type != event.AasDeleted || evs[0].AAS.ID() != "urn:a" {
+		t.Fatalf("events %+v", evs)
+	}
+}
+
+// Two shells' side tables in one commit: one AasUpdated each. The shipped
+// pre-replica adapter emitted only the first.
+func TestDeriveTwoShellsInOneCommit(t *testing.T) {
+	pre, post := newState(), newState()
+	pre.bySurrogate["1"], pre.bySurrogate["2"] = "urn:a", "urn:b"
+	post.shells["urn:a"], post.shells["urn:b"] = true, true
+	evs := derive(t, pre, post,
+		ch("asset_information", cdc.Update, "asset_information_id", "1"),
+		ch("asset_information", cdc.Update, "asset_information_id", "2"),
+		ch("aas_submodel_reference", cdc.Insert, "id", "9", "aas_id", "1"),
+	)
+	if len(evs) != 2 || evs[0].AAS.ID() != "urn:a" || evs[1].AAS.ID() != "urn:b" {
+		t.Fatalf("events %+v, want one AasUpdated per shell", evs)
+	}
+}
+
+// A removed submodel reference: its row is gone after the commit, but the
+// replica before it still knows the shell.
+func TestDeriveRemovedReferenceResolvesFromPreState(t *testing.T) {
+	pre, post := newState(), newState()
+	pre.byReference["9"] = "urn:a"
+	post.shells["urn:a"] = true
+	evs := derive(t, pre, post, ch("aas_submodel_reference_key", cdc.Delete, "id", "3", "reference_id", "9"))
+	if len(evs) != 1 || evs[0].Type != event.AasUpdated || evs[0].AAS.ID() != "urn:a" {
+		t.Fatalf("events %+v", evs)
+	}
+}
+
+// Keys of a reference this commit created resolve after the commit.
+func TestDeriveNewReferenceKeysResolveAfterTheCommit(t *testing.T) {
+	post := newState()
+	post.byReference["9"] = "urn:a"
+	post.shells["urn:a"] = true
+	evs := derive(t, newState(), post, ch("aas_submodel_reference_key", cdc.Insert, "id", "3", "reference_id", "9"))
+	if len(evs) != 1 || evs[0].AAS.ID() != "urn:a" {
+		t.Fatalf("events %+v", evs)
+	}
+}

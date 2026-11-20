@@ -80,7 +80,7 @@ func TestReconstruct_NumericLexicalForm(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			elem := map[string]any{}
-			if err := fillPropertyElement(ctx, pool, c.id, elem, nil); err != nil {
+			if err := fillPropertyElement(ctx, pool, c.id, elem); err != nil {
 				t.Fatalf("fillPropertyElement: %v", err)
 			}
 			got, ok := elem["value"].(string)

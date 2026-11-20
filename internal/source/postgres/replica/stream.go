@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"math"
 	"sync"
 	"time"
 
@@ -84,17 +85,23 @@ func EncodeCheckpoint(lsn pglogrepl.LSN, seq int32) mirror.Checkpoint {
 }
 
 func decodeCheckpoint(cp mirror.Checkpoint) (position, error) {
-	if cp == nil {
+	switch len(cp) {
+	case 0:
 		return first, nil
+	case 8:
+		// A bare commit LSN: the bridge maintainer's scan position, or a
+		// checkpoint the pre-replica adapter stored. Both mean "everything
+		// up to and including this commit is accounted for", which in outbox
+		// terms is the position after the commit's last row.
+		return position{lsn: pglogrepl.LSN(binary.BigEndian.Uint64(cp)), seq: math.MaxInt32}, nil
+	case 12:
+		return position{
+			lsn: pglogrepl.LSN(binary.BigEndian.Uint64(cp)),
+			seq: int32(binary.BigEndian.Uint32(cp[8:])),
+		}, nil
+	default:
+		return position{}, fmt.Errorf("replica: checkpoint of %d bytes is not an outbox position", len(cp))
 	}
-	if len(cp) != 12 {
-		return position{}, fmt.Errorf("replica: checkpoint of %d bytes is not an outbox position "+
-			"(written by the pre-replica adapter?) — clear the checkpoint store to drain from the first remaining row", len(cp))
-	}
-	return position{
-		lsn: pglogrepl.LSN(binary.BigEndian.Uint64(cp)),
-		seq: int32(binary.BigEndian.Uint32(cp[8:])),
-	}, nil
 }
 
 // Start implements mirror.SourceAdapter.
@@ -102,6 +109,13 @@ func (s *StreamSource) Start(ctx context.Context, from mirror.Checkpoint) (<-cha
 	pos, err := decodeCheckpoint(from)
 	if err != nil {
 		return nil, err
+	}
+	// The caller resumes behind from, so everything up to it is accounted
+	// for. Rows there are deleted now: a resume point ahead of the stream's
+	// remaining rows (the bridge maintainer's scan position) would otherwise
+	// leave them behind for good, since only delivered rows are confirmed.
+	if from != nil {
+		s.deleteUpTo(ctx, pos)
 	}
 	// Subscribe before the first read, so a commit that lands between the
 	// read and the wait still wakes the drain.
@@ -200,10 +214,14 @@ func (s *StreamSource) ConfirmCheckpoint(cp mirror.Checkpoint) {
 		s.log.Warn("replica: confirm: undecodable checkpoint", "stream", s.stream, "error", err)
 		return
 	}
-	if _, err := s.pool.Exec(context.Background(), `
+	s.deleteUpTo(context.Background(), pos)
+}
+
+func (s *StreamSource) deleteUpTo(ctx context.Context, pos position) {
+	if _, err := s.pool.Exec(ctx, `
 		DELETE FROM `+outboxTable+` WHERE stream = $1 AND (lsn, seq) <= ($2::pg_lsn, $3)`,
 		s.stream, pos.lsn.String(), pos.seq); err != nil {
-		// Not fatal: the rows are delivered, a later confirm deletes them.
+		// Not fatal: the rows are accounted for, a later confirm deletes them.
 		s.log.Warn("replica: delete drained outbox rows", "stream", s.stream, "error", err)
 	}
 }

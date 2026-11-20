@@ -120,22 +120,16 @@ func TestRunReturnsBuildSourceError(t *testing.T) {
 	}
 }
 
-// run must reach the bridge's postgres-specific pipeline-source construction
-// path (the pgSubmodel.New call in cmd/bridge/wiring.go's run(), added to
-// give the pipeline source its own "_bridge"-suffixed replication slot,
-// distinct from what a separately-running cmd/adapter instance would
-// use) rather than falling through to
-// wiring.NewSource, which would silently mask a bug where the switch on
-// cfg.Source.Type in run() stops dispatching PostgreSQL correctly. An
-// unreachable host fails fast inside pgSubmodel.New's replication connection
-// setup, without a live database, proving this path is exercised for
-// SOURCE_TYPE=postgresql.
+// run must reach the bridge's postgres-specific construction path — the one
+// replica process all four PostgreSQL sources share — rather than falling
+// through to wiring.NewSource. An unreachable host fails fast inside its
+// replication connection setup, without a live database.
 func TestRunReturnsBuildSourceErrorPostgres(t *testing.T) {
 	cfg := postgresBridgeConfig()
 	cfg.Source.URI = "postgres://localhost:1/nonexistent" // unreachable port, fails fast
 	err := run(context.Background(), cfg, slog.Default())
-	if err == nil || !strings.Contains(err.Error(), "build source") {
-		t.Fatalf("expected build source error, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "build postgres sources") {
+		t.Fatalf("expected build postgres sources error, got %v", err)
 	}
 }
 

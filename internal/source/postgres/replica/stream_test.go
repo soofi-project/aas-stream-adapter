@@ -1,6 +1,7 @@
 package replica
 
 import (
+	"math"
 	"testing"
 
 	"github.com/jackc/pglogrepl"
@@ -15,9 +16,13 @@ func TestCheckpointRoundTrip(t *testing.T) {
 	if p, err := decodeCheckpoint(nil); err != nil || p != first {
 		t.Fatalf("nil checkpoint = %+v, %v; want the position before every row", p, err)
 	}
-	// An 8-byte LSN checkpoint from the pre-replica adapter is refused, not
-	// misread as a position.
-	if _, err := decodeCheckpoint(make([]byte, 8)); err == nil {
-		t.Fatal("a legacy LSN checkpoint must be refused")
+	// A bare 8-byte commit LSN (scan position, pre-replica checkpoint) is
+	// the position after that commit's last row.
+	legacy := EncodeCheckpoint(0x10, 0)[:8]
+	if p, err := decodeCheckpoint(legacy); err != nil || p.lsn != 0x10 || p.seq != math.MaxInt32 {
+		t.Fatalf("legacy checkpoint = %+v, %v", p, err)
+	}
+	if _, err := decodeCheckpoint(make([]byte, 5)); err == nil {
+		t.Fatal("a checkpoint of unknown length must be refused")
 	}
 }
