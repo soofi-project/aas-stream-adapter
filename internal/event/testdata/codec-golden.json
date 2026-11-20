@@ -1,0 +1,543 @@
+{
+  "aas-asset-information": {
+    "v": 1,
+    "kind": "aas",
+    "type": 5,
+    "ts": "2026-11-20T12:00:00.123456789Z",
+    "aas": {
+      "assetInformation": {
+        "assetKind": "Instance",
+        "globalAssetId": "urn:asset",
+        "specificAssetIds": [
+          {
+            "name": "serial",
+            "value": "42"
+          }
+        ]
+      },
+      "id": "urn:codec:aas",
+      "idShort": "aas",
+      "modelType": "AssetAdministrationShell",
+      "submodels": [
+        {
+          "keys": [
+            {
+              "type": "Submodel",
+              "value": "urn:codec:sm"
+            }
+          ],
+          "type": "ModelReference"
+        }
+      ]
+    },
+    "assetInformation": {
+      "assetKind": "Instance",
+      "globalAssetId": "urn:asset",
+      "specificAssetIds": [
+        {
+          "name": "serial",
+          "value": "42"
+        }
+      ]
+    }
+  },
+  "aas-created": {
+    "v": 1,
+    "kind": "aas",
+    "type": 0,
+    "ts": "2026-11-20T12:00:00.123456789Z",
+    "aas": {
+      "assetInformation": {
+        "assetKind": "Instance",
+        "globalAssetId": "urn:asset",
+        "specificAssetIds": [
+          {
+            "name": "serial",
+            "value": "42"
+          }
+        ]
+      },
+      "id": "urn:codec:aas",
+      "idShort": "aas",
+      "modelType": "AssetAdministrationShell",
+      "submodels": [
+        {
+          "keys": [
+            {
+              "type": "Submodel",
+              "value": "urn:codec:sm"
+            }
+          ],
+          "type": "ModelReference"
+        }
+      ]
+    }
+  },
+  "aas-submodel-ref": {
+    "v": 1,
+    "kind": "aas",
+    "type": 3,
+    "ts": "2026-11-20T12:00:00.123456789Z",
+    "aas": {
+      "assetInformation": {
+        "assetKind": "Instance",
+        "globalAssetId": "urn:asset",
+        "specificAssetIds": [
+          {
+            "name": "serial",
+            "value": "42"
+          }
+        ]
+      },
+      "id": "urn:codec:aas",
+      "idShort": "aas",
+      "modelType": "AssetAdministrationShell",
+      "submodels": [
+        {
+          "keys": [
+            {
+              "type": "Submodel",
+              "value": "urn:codec:sm"
+            }
+          ],
+          "type": "ModelReference"
+        }
+      ]
+    },
+    "submodelRef": {
+      "keys": [
+        {
+          "type": "Submodel",
+          "value": "urn:codec:sm"
+        }
+      ],
+      "type": "ModelReference"
+    }
+  },
+  "cd-created": {
+    "v": 1,
+    "kind": "cd",
+    "type": 0,
+    "ts": "2026-11-20T12:00:00.123456789Z",
+    "cd": {
+      "id": "urn:codec:cd",
+      "idShort": "cd",
+      "isCaseOf": [
+        {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "urn:case"
+            }
+          ],
+          "type": "ExternalReference"
+        }
+      ],
+      "modelType": "ConceptDescription"
+    }
+  },
+  "element-deleted": {
+    "v": 1,
+    "kind": "submodel",
+    "type": 5,
+    "ts": "2026-11-20T12:00:00.123456789Z",
+    "submodelId": "urn:codec:sm",
+    "elementPath": "Coll.p",
+    "elementKeyType": "Property"
+  },
+  "element-updated": {
+    "v": 1,
+    "kind": "submodel",
+    "type": 4,
+    "ts": "2026-11-20T12:00:00.123456789Z",
+    "submodel": {
+      "administration": {
+        "revision": "2",
+        "version": "1"
+      },
+      "id": "urn:codec:sm",
+      "idShort": "sm",
+      "kind": "Instance",
+      "modelType": "Submodel",
+      "semanticId": {
+        "keys": [
+          {
+            "type": "GlobalReference",
+            "value": "urn:sem:sm"
+          }
+        ],
+        "type": "ExternalReference"
+      },
+      "submodelElements": [
+        {
+          "idShort": "Coll",
+          "modelType": "SubmodelElementCollection",
+          "value": [
+            {
+              "idShort": "p",
+              "modelType": "Property",
+              "qualifiers": [
+                {
+                  "type": "q",
+                  "value": "x",
+                  "valueType": "xs:string"
+                }
+              ],
+              "value": "1.5",
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "mlp",
+              "modelType": "MultiLanguageProperty",
+              "value": [
+                {
+                  "language": "en",
+                  "text": "hello"
+                },
+                {
+                  "language": "de",
+                  "text": "hallo"
+                }
+              ]
+            },
+            {
+              "idShort": "r",
+              "max": "9",
+              "min": "1",
+              "modelType": "Range",
+              "valueType": "xs:int"
+            }
+          ]
+        },
+        {
+          "idShort": "L",
+          "modelType": "SubmodelElementList",
+          "typeValueListElement": "Property",
+          "value": [
+            {
+              "modelType": "Property",
+              "value": "a",
+              "valueType": "xs:string"
+            }
+          ],
+          "valueTypeListElement": "xs:string"
+        },
+        {
+          "idShort": "ref",
+          "modelType": "ReferenceElement",
+          "value": {
+            "keys": [
+              {
+                "type": "Submodel",
+                "value": "urn:other"
+              }
+            ],
+            "type": "ModelReference"
+          }
+        },
+        {
+          "direction": "output",
+          "idShort": "bee",
+          "modelType": "BasicEventElement",
+          "observed": {
+            "keys": [
+              {
+                "type": "Submodel",
+                "value": "urn:codec:sm"
+              }
+            ],
+            "type": "ModelReference"
+          },
+          "state": "on"
+        }
+      ]
+    },
+    "submodelId": "urn:codec:sm",
+    "element": {
+      "idShort": "Coll",
+      "modelType": "SubmodelElementCollection",
+      "value": [
+        {
+          "idShort": "p",
+          "modelType": "Property",
+          "qualifiers": [
+            {
+              "type": "q",
+              "value": "x",
+              "valueType": "xs:string"
+            }
+          ],
+          "value": "1.5",
+          "valueType": "xs:double"
+        },
+        {
+          "idShort": "mlp",
+          "modelType": "MultiLanguageProperty",
+          "value": [
+            {
+              "language": "en",
+              "text": "hello"
+            },
+            {
+              "language": "de",
+              "text": "hallo"
+            }
+          ]
+        },
+        {
+          "idShort": "r",
+          "max": "9",
+          "min": "1",
+          "modelType": "Range",
+          "valueType": "xs:int"
+        }
+      ]
+    },
+    "elementPath": "Coll"
+  },
+  "routed": {
+    "v": 1,
+    "kind": "submodel",
+    "type": 4,
+    "ts": "2026-11-20T12:00:00.123456789Z",
+    "submodel": {
+      "administration": {
+        "revision": "2",
+        "version": "1"
+      },
+      "id": "urn:codec:sm",
+      "idShort": "sm",
+      "kind": "Instance",
+      "modelType": "Submodel",
+      "semanticId": {
+        "keys": [
+          {
+            "type": "GlobalReference",
+            "value": "urn:sem:sm"
+          }
+        ],
+        "type": "ExternalReference"
+      },
+      "submodelElements": [
+        {
+          "idShort": "Coll",
+          "modelType": "SubmodelElementCollection",
+          "value": [
+            {
+              "idShort": "p",
+              "modelType": "Property",
+              "qualifiers": [
+                {
+                  "type": "q",
+                  "value": "x",
+                  "valueType": "xs:string"
+                }
+              ],
+              "value": "1.5",
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "mlp",
+              "modelType": "MultiLanguageProperty",
+              "value": [
+                {
+                  "language": "en",
+                  "text": "hello"
+                },
+                {
+                  "language": "de",
+                  "text": "hallo"
+                }
+              ]
+            },
+            {
+              "idShort": "r",
+              "max": "9",
+              "min": "1",
+              "modelType": "Range",
+              "valueType": "xs:int"
+            }
+          ]
+        },
+        {
+          "idShort": "L",
+          "modelType": "SubmodelElementList",
+          "typeValueListElement": "Property",
+          "value": [
+            {
+              "modelType": "Property",
+              "value": "a",
+              "valueType": "xs:string"
+            }
+          ],
+          "valueTypeListElement": "xs:string"
+        },
+        {
+          "idShort": "ref",
+          "modelType": "ReferenceElement",
+          "value": {
+            "keys": [
+              {
+                "type": "Submodel",
+                "value": "urn:other"
+              }
+            ],
+            "type": "ModelReference"
+          }
+        },
+        {
+          "direction": "output",
+          "idShort": "bee",
+          "modelType": "BasicEventElement",
+          "observed": {
+            "keys": [
+              {
+                "type": "Submodel",
+                "value": "urn:codec:sm"
+              }
+            ],
+            "type": "ModelReference"
+          },
+          "state": "on"
+        }
+      ]
+    },
+    "submodelId": "urn:codec:sm",
+    "element": {
+      "idShort": "ref",
+      "modelType": "ReferenceElement",
+      "value": {
+        "keys": [
+          {
+            "type": "Submodel",
+            "value": "urn:other"
+          }
+        ],
+        "type": "ModelReference"
+      }
+    },
+    "elementPath": "ref",
+    "sourceReference": {
+      "type": "ModelReference"
+    },
+    "sourceSemanticId": {
+      "type": "ExternalReference"
+    }
+  },
+  "submodel-created": {
+    "v": 1,
+    "kind": "submodel",
+    "type": 0,
+    "ts": "2026-11-20T12:00:00.123456789Z",
+    "submodel": {
+      "administration": {
+        "revision": "2",
+        "version": "1"
+      },
+      "id": "urn:codec:sm",
+      "idShort": "sm",
+      "kind": "Instance",
+      "modelType": "Submodel",
+      "semanticId": {
+        "keys": [
+          {
+            "type": "GlobalReference",
+            "value": "urn:sem:sm"
+          }
+        ],
+        "type": "ExternalReference"
+      },
+      "submodelElements": [
+        {
+          "idShort": "Coll",
+          "modelType": "SubmodelElementCollection",
+          "value": [
+            {
+              "idShort": "p",
+              "modelType": "Property",
+              "qualifiers": [
+                {
+                  "type": "q",
+                  "value": "x",
+                  "valueType": "xs:string"
+                }
+              ],
+              "value": "1.5",
+              "valueType": "xs:double"
+            },
+            {
+              "idShort": "mlp",
+              "modelType": "MultiLanguageProperty",
+              "value": [
+                {
+                  "language": "en",
+                  "text": "hello"
+                },
+                {
+                  "language": "de",
+                  "text": "hallo"
+                }
+              ]
+            },
+            {
+              "idShort": "r",
+              "max": "9",
+              "min": "1",
+              "modelType": "Range",
+              "valueType": "xs:int"
+            }
+          ]
+        },
+        {
+          "idShort": "L",
+          "modelType": "SubmodelElementList",
+          "typeValueListElement": "Property",
+          "value": [
+            {
+              "modelType": "Property",
+              "value": "a",
+              "valueType": "xs:string"
+            }
+          ],
+          "valueTypeListElement": "xs:string"
+        },
+        {
+          "idShort": "ref",
+          "modelType": "ReferenceElement",
+          "value": {
+            "keys": [
+              {
+                "type": "Submodel",
+                "value": "urn:other"
+              }
+            ],
+            "type": "ModelReference"
+          }
+        },
+        {
+          "direction": "output",
+          "idShort": "bee",
+          "modelType": "BasicEventElement",
+          "observed": {
+            "keys": [
+              {
+                "type": "Submodel",
+                "value": "urn:codec:sm"
+              }
+            ],
+            "type": "ModelReference"
+          },
+          "state": "on"
+        }
+      ]
+    },
+    "submodelId": "urn:codec:sm"
+  },
+  "submodel-deleted": {
+    "v": 1,
+    "kind": "submodel",
+    "type": 2,
+    "ts": "2026-11-20T12:00:00.123456789Z",
+    "submodelId": "urn:codec:sm"
+  }
+}
