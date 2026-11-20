@@ -57,6 +57,9 @@ type EngineConfig struct {
 	Live    pgq.Querier
 	Metrics measure.Recorder
 	Logger  *slog.Logger
+	// MaxBatch bounds the commits one replica transaction carries
+	// (0 = DefaultMaxBatch; 1 = one commit per transaction).
+	MaxBatch int
 	// Hooks are test-only failpoints.
 	Hooks Hooks
 }
@@ -85,6 +88,15 @@ type Engine struct {
 	signals map[string][]chan struct{}
 	applied pglogrepl.LSN
 	commits commitTimes
+	// largestBatch is the most commits one transaction carried so far.
+	largestBatch int
+}
+
+// LargestBatch reports the most commits one replica transaction carried.
+func (e *Engine) LargestBatch() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.largestBatch
 }
 
 // committedAt returns when this process committed the replica transaction of
@@ -135,31 +147,93 @@ func (e *Engine) signal(stream string) {
 }
 
 // Run streams from the replica's position and processes every commit until
-// ctx ends or a commit fails. A failed commit stops the engine with its
-// transaction rolled back and the slot unconfirmed past the last good commit,
+// ctx ends or a commit fails. A failed batch stops the engine with its
+// transaction rolled back and the slot unconfirmed past the last good batch,
 // so a restart redelivers it.
+//
+// The WAL is read on its own goroutine into a queue, and the engine takes
+// every commit already waiting — up to MaxBatch — into one replica
+// transaction. Inside it each commit is still resolved, applied and derived
+// on its own, in order, so every derivation sees exactly the state of its
+// commit; what the batch shares is the outbox write, the state update and the
+// commit, and with it the fsync that dominates the cost of a commit. Under
+// light load the queue holds one commit and nothing waits for a batch to fill.
 func (e *Engine) Run(ctx context.Context) error {
-	e.log.Info("replica: engine streaming", "from", e.cfg.StartLSN, "streams", len(e.cfg.Streams))
-	return e.cfg.Streamer.Stream(ctx, e.cfg.StartLSN, func(tg cdc.TxGroup) error {
-		return e.process(ctx, tg)
-	})
+	e.log.Info("replica: engine streaming", "from", e.cfg.StartLSN, "streams", len(e.cfg.Streams),
+		"max_batch", e.maxBatch())
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	queue := make(chan cdc.TxGroup, 4*e.maxBatch())
+	streamDone := make(chan error, 1)
+	go func() {
+		streamDone <- e.cfg.Streamer.Stream(ctx, e.cfg.StartLSN, func(tg cdc.TxGroup) error {
+			select {
+			case queue <- tg:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+	}()
+	for {
+		var first cdc.TxGroup
+		select {
+		case first = <-queue:
+		case err := <-streamDone:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		batch := []cdc.TxGroup{first}
+	fill:
+		for len(batch) < e.maxBatch() {
+			select {
+			case tg := <-queue:
+				batch = append(batch, tg)
+			default:
+				break fill
+			}
+		}
+		if err := e.process(ctx, batch); err != nil {
+			return err
+		}
+	}
 }
 
-// process handles one commit in one replica transaction:
+// DefaultMaxBatch bounds how many commits one replica transaction carries.
+const DefaultMaxBatch = 64
+
+func (e *Engine) maxBatch() int {
+	if e.cfg.MaxBatch > 0 {
+		return e.cfg.MaxBatch
+	}
+	return DefaultMaxBatch
+}
+
+// commitResult is what one commit of a batch produced.
+type commitResult struct {
+	tg                              cdc.TxGroup
+	commitID                        string
+	applyBegin, applyEnd, deriveEnd time.Time
+	written                         map[string]int
+}
+
+// process handles a batch of consecutive commits in one replica transaction.
+// For each commit, in order:
 //
 //  1. LSN guard: a commit at or below the replica's position is already in
 //     it (redelivered after a crash between commit and slot confirm).
 //  2. Resolve against the pre-apply state, per stream.
 //  3. Apply the commit's rows.
 //  4. Derive per stream against the post-apply state.
-//  5. Write the events to the outbox, (stream, lsn, seq).
-//  6. Advance adapter_replica_state.
-//  7. Commit, confirm the slot, wake the drains.
-func (e *Engine) process(ctx context.Context, tg cdc.TxGroup) error {
-	commitID := cdc.CommitIDFromLSN(tg.CommitLSN)
-	written := map[string]int{}
-	var applyBegin, applyEnd, deriveEnd time.Time
-	skipped := false
+//
+// Then, once for the batch: write the events to the outbox, (stream, lsn,
+// seq); advance adapter_replica_state to the last commit; commit; confirm the
+// slot; wake the drains. A crash loses the whole batch together — rows,
+// outbox and position — which the slot redelivers.
+func (e *Engine) process(ctx context.Context, batch []cdc.TxGroup) error {
+	var results []commitResult
+	var last pglogrepl.LSN
 
 	err := e.cfg.DB.InTx(ctx, func(tx *Tx) error {
 		return tx.Raw(func(c *pgx.Conn) error {
@@ -170,58 +244,29 @@ func (e *Engine) process(ctx context.Context, tg cdc.TxGroup) error {
 			if !ok {
 				return fmt.Errorf("replica: the replica holds no state; it was never seeded")
 			}
-			if tg.CommitLSN <= lsn {
-				skipped = true
-				return nil
-			}
-
 			read := pgq.Querier(c)
 			if e.cfg.Live != nil {
 				read = e.cfg.Live
 			}
-
-			applyBegin = time.Now()
-			derivations := make([]Derivation, len(e.cfg.Streams))
-			for i, s := range e.cfg.Streams {
-				d, err := s.Deriver.Resolve(ctx, read, tg)
-				if err != nil {
-					return fmt.Errorf("replica: resolve %s at %s: %w", s.Name, commitID, err)
-				}
-				derivations[i] = d
-			}
-			if err := e.applier.Apply(ctx, c.PgConn(), tg.Changes); err != nil {
-				return fmt.Errorf("replica: apply %s: %w", commitID, err)
-			}
-			applyEnd = time.Now()
-			if h := e.cfg.Hooks.AfterApply; h != nil {
-				if err := h(tg.CommitLSN); err != nil {
-					return err
-				}
-			}
-
-			batch := &pgx.Batch{}
-			for i, s := range e.cfg.Streams {
-				if derivations[i] == nil {
+			out := &pgx.Batch{}
+			for _, tg := range batch {
+				if tg.CommitLSN <= lsn {
 					continue
 				}
-				evs, err := derivations[i].Derive(ctx, read)
+				r, err := e.processCommit(ctx, c, read, tg, out)
 				if err != nil {
-					return fmt.Errorf("replica: derive %s at %s: %w", s.Name, commitID, err)
+					return err
 				}
-				for seq, ev := range evs {
-					payload, err := event.Encode(ev)
-					if err != nil {
-						return fmt.Errorf("replica: encode %s event %d at %s: %w", s.Name, seq, commitID, err)
-					}
-					batch.Queue(`INSERT INTO `+outboxTable+` (stream, lsn, seq, commit_id, payload)
-						VALUES ($1, $2::pg_lsn, $3, $4, $5)`, s.Name, tg.CommitLSN.String(), seq, commitID, payload)
-				}
-				written[s.Name] = len(evs)
+				results = append(results, r)
+				lsn = tg.CommitLSN
 			}
-			deriveEnd = time.Now()
-			batch.Queue(`UPDATE `+stateTable+` SET lsn = $1::pg_lsn WHERE id = 1`, tg.CommitLSN.String())
-			if err := c.SendBatch(ctx, batch).Close(); err != nil {
-				return fmt.Errorf("replica: write outbox and state at %s: %w", commitID, err)
+			last = lsn
+			if len(results) == 0 {
+				return nil
+			}
+			out.Queue(`UPDATE `+stateTable+` SET lsn = $1::pg_lsn WHERE id = 1`, last.String())
+			if err := c.SendBatch(ctx, out).Close(); err != nil {
+				return fmt.Errorf("replica: write outbox and state up to %s: %w", cdc.CommitIDFromLSN(last), err)
 			}
 			return nil
 		})
@@ -231,29 +276,82 @@ func (e *Engine) process(ctx context.Context, tg cdc.TxGroup) error {
 	}
 	commitEnd := time.Now()
 
+	confirm := batch[len(batch)-1].CommitLSN
 	if h := e.cfg.Hooks.AfterCommit; h != nil {
-		if err := h(tg.CommitLSN); err != nil {
+		if err := h(confirm); err != nil {
 			return err
 		}
 	}
-	e.cfg.Streamer.ConfirmLSN(tg.CommitLSN)
-	if skipped {
+	// Every commit of the batch is durable or was already in the replica.
+	e.cfg.Streamer.ConfirmLSN(confirm)
+	if len(results) == 0 {
 		return nil
 	}
 	e.mu.Lock()
-	e.applied = tg.CommitLSN
+	e.applied = last
+	e.largestBatch = max(e.largestBatch, len(results))
 	e.mu.Unlock()
+	e.log.Debug("replica: batch committed", "commits", len(results), "lsn", last)
 
-	e.commits.put(tg.CommitLSN, commitEnd)
-	e.record(measure.SpanApply, tg, commitID, applyBegin, applyEnd)
-	e.record(measure.SpanReconstruct, tg, commitID, applyEnd, deriveEnd)
-	e.record(measure.SpanOutboxCommit, tg, commitID, deriveEnd, commitEnd)
-	for name, n := range written {
-		if n > 0 {
-			e.signal(name)
+	woken := map[string]bool{}
+	for _, r := range results {
+		e.commits.put(r.tg.CommitLSN, commitEnd)
+		e.record(measure.SpanApply, r.tg, r.commitID, r.applyBegin, r.applyEnd)
+		e.record(measure.SpanReconstruct, r.tg, r.commitID, r.applyEnd, r.deriveEnd)
+		// Until durable: a commit early in a batch waits for the rest of it.
+		e.record(measure.SpanOutboxCommit, r.tg, r.commitID, r.deriveEnd, commitEnd)
+		for name, n := range r.written {
+			if n > 0 && !woken[name] {
+				woken[name] = true
+				e.signal(name)
+			}
 		}
 	}
 	return nil
+}
+
+// processCommit resolves, applies and derives one commit inside the batch's
+// transaction and queues its outbox rows on out.
+func (e *Engine) processCommit(ctx context.Context, c *pgx.Conn, read pgq.Querier, tg cdc.TxGroup, out *pgx.Batch) (commitResult, error) {
+	r := commitResult{tg: tg, commitID: cdc.CommitIDFromLSN(tg.CommitLSN), written: map[string]int{}}
+	r.applyBegin = time.Now()
+	derivations := make([]Derivation, len(e.cfg.Streams))
+	for i, s := range e.cfg.Streams {
+		d, err := s.Deriver.Resolve(ctx, read, tg)
+		if err != nil {
+			return r, fmt.Errorf("replica: resolve %s at %s: %w", s.Name, r.commitID, err)
+		}
+		derivations[i] = d
+	}
+	if err := e.applier.Apply(ctx, c.PgConn(), tg.Changes); err != nil {
+		return r, fmt.Errorf("replica: apply %s: %w", r.commitID, err)
+	}
+	r.applyEnd = time.Now()
+	if h := e.cfg.Hooks.AfterApply; h != nil {
+		if err := h(tg.CommitLSN); err != nil {
+			return r, err
+		}
+	}
+	for i, s := range e.cfg.Streams {
+		if derivations[i] == nil {
+			continue
+		}
+		evs, err := derivations[i].Derive(ctx, read)
+		if err != nil {
+			return r, fmt.Errorf("replica: derive %s at %s: %w", s.Name, r.commitID, err)
+		}
+		for seq, ev := range evs {
+			payload, err := event.Encode(ev)
+			if err != nil {
+				return r, fmt.Errorf("replica: encode %s event %d at %s: %w", s.Name, seq, r.commitID, err)
+			}
+			out.Queue(`INSERT INTO `+outboxTable+` (stream, lsn, seq, commit_id, payload)
+				VALUES ($1, $2::pg_lsn, $3, $4, $5)`, s.Name, tg.CommitLSN.String(), seq, r.commitID, payload)
+		}
+		r.written[s.Name] = len(evs)
+	}
+	r.deriveEnd = time.Now()
+	return r, nil
 }
 
 func (e *Engine) record(name measure.SpanName, tg cdc.TxGroup, commitID string, begin, end time.Time) {

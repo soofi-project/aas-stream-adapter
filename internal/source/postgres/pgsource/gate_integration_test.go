@@ -221,6 +221,12 @@ func TestGateDatabaseMovedOn(t *testing.T) {
 	if err := p.Err(); err != nil {
 		t.Fatalf("engine failed: %v", err)
 	}
+	// The backlog was waiting when the engine started, so it went through in
+	// batches: the per-commit states above held inside a shared transaction.
+	if n := p.engine.LargestBatch(); n < 2 {
+		t.Fatalf("largest batch %d: the backlog was not batched, so batching is untested", n)
+	}
+	t.Logf("largest batch: %d commits", p.engine.LargestBatch())
 }
 
 // TestGateLiveModeShowsTheDefect is the contrast: the same backlog read live
