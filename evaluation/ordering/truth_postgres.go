@@ -81,7 +81,7 @@ type PostgresTruth struct {
 	// they arrive, so a property_element update is dated by the paths that were
 	// in force when it committed and not by the ones a later rename installed.
 	//
-	// This is the same invariant the adapter's identity index maintains, and it
+	// This is the same invariant the adapter's replica maintains, and it
 	// is rebuilt here rather than imported on purpose: a yardstick that borrows
 	// the mechanism under test cannot detect that mechanism failing. The two
 	// implementations agreeing is the measurement; the two implementations

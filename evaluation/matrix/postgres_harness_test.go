@@ -45,6 +45,7 @@ const (
 	pgPassword       = "postgres"
 	pgDB             = "aas-env"
 	pgNetworkAlias   = "postgresql"
+	pgReplicaAlias   = "postgresql-replica"
 	basyxGoPort      = "8082/tcp"
 	keyContainerPath = "/keys/rsa-key.pem"
 )
@@ -53,6 +54,7 @@ const (
 // database plus the BaSyx Go environment in front of it.
 type pgStack struct {
 	postgresHostURI string // host-reachable query DSN, sslmode=disable
+	replicaHostURI  string // host-reachable DSN of the adapter's replica database
 	basyxURL        string // host base URL for the BasyxAPI helper
 }
 
@@ -60,6 +62,7 @@ type pgStack struct {
 // cell drives.
 type pgInfra struct {
 	postgresHostURI string // host-reachable query DSN, sslmode=disable
+	replicaHostURI  string // host-reachable DSN of the adapter's replica database
 	brokers         string // host bootstrap-servers (comma-joined) for kafka-go
 	basyxURL        string // host base URL for the BasyxAPI helper
 }
@@ -103,6 +106,7 @@ func startPostgresInfra(ctx context.Context, t *testing.T) pgInfra {
 
 	return pgInfra{
 		postgresHostURI: stack.postgresHostURI,
+		replicaHostURI:  stack.replicaHostURI,
 		brokers:         strings.Join(brokers, ","),
 		basyxURL:        stack.basyxURL,
 	}
@@ -230,6 +234,8 @@ func startPostgresStack(ctx context.Context, t *testing.T) pgStack {
 		t.Fatalf("matrix: basyx-config-go migration exited %d\nlogs: %s", state.ExitCode, logBytes)
 	}
 
+	replicaHostURI := startPostgresReplica(ctx, t, nw)
+
 	envC, err := testcontainers.Run(ctx,
 		"eclipsebasyx/aasenvironment-go:"+basyxGoVersion,
 		testcontainers.WithExposedPorts(basyxGoPort),
@@ -270,8 +276,74 @@ func startPostgresStack(ctx context.Context, t *testing.T) pgStack {
 
 	return pgStack{
 		postgresHostURI: postgresHostURI,
+		replicaHostURI:  replicaHostURI,
 		basyxURL:        fmt.Sprintf("http://%s:%s", envHost, envPort.Port()),
 	}
+}
+
+// startPostgresReplica boots the adapter's replica: a PostgreSQL instance of
+// its own on nw, migrated by the configuration service of the same BaSyx Go
+// version as the primary — the adapter refuses to run on a mismatch. It
+// returns the host DSN. Processes run one after another in a cell share it,
+// together with their slot; two at once would each need their own database.
+func startPostgresReplica(ctx context.Context, t *testing.T, nw *testcontainers.DockerNetwork) string {
+	t.Helper()
+	c, err := testcontainers.Run(ctx, "postgres:16",
+		testcontainers.WithExposedPorts("5432/tcp"),
+		network.WithNetwork([]string{pgReplicaAlias}, nw),
+		testcontainers.WithEnv(map[string]string{
+			"POSTGRES_USER":     pgUser,
+			"POSTGRES_PASSWORD": pgPassword,
+			"POSTGRES_DB":       pgDB,
+		}),
+		testcontainers.WithCmd("postgres", "-c", "wal_level=minimal", "-c", "max_wal_senders=0"),
+		// Second occurrence: see the primary above.
+		testcontainers.WithWaitStrategy(
+			wait.ForAll(
+				wait.ForLog("database system is ready to accept connections").WithOccurrence(2),
+				wait.ForListeningPort("5432/tcp"),
+			).WithDeadline(120*time.Second),
+		),
+	)
+	if err != nil {
+		t.Fatalf("matrix: start postgres replica: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := c.Terminate(context.Background()); err != nil {
+			t.Logf("matrix: terminate postgres replica: %v", err)
+		}
+	})
+	host, err := c.Host(ctx)
+	if err != nil {
+		t.Fatalf("matrix: replica host: %v", err)
+	}
+	port, err := c.MappedPort(ctx, "5432")
+	if err != nil {
+		t.Fatalf("matrix: replica mapped port: %v", err)
+	}
+
+	cfgC, err := testcontainers.Run(ctx,
+		"eclipsebasyx/basyxconfigurationservice-go:"+basyxGoVersion,
+		network.WithNetwork(nil, nw),
+		testcontainers.WithEnv(map[string]string{
+			"POSTGRES_HOST":     pgReplicaAlias,
+			"POSTGRES_PORT":     "5432",
+			"POSTGRES_USER":     pgUser,
+			"POSTGRES_PASSWORD": pgPassword,
+			"POSTGRES_DBNAME":   pgDB,
+		}),
+		testcontainers.WithWaitStrategy(wait.ForExit().WithExitTimeout(120*time.Second)),
+	)
+	if err != nil {
+		t.Fatalf("matrix: migrate replica: %v", err)
+	}
+	t.Cleanup(func() { _ = cfgC.Terminate(context.Background()) })
+	if state, err := cfgC.State(ctx); err != nil || state.ExitCode != 0 {
+		logs, _ := cfgC.Logs(ctx)
+		b, _ := io.ReadAll(logs)
+		t.Fatalf("matrix: replica migration failed (%v), logs: %s", err, b)
+	}
+	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", pgUser, pgPassword, host, port.Port(), pgDB)
 }
 
 // mergeEnv returns a new map containing all entries of base overridden/
@@ -295,9 +367,8 @@ func mergeEnv(base, extra map[string]string) map[string]string {
 // diverge (SOURCE_DATABASE/SOURCE_COLLECTION vs. a bare SOURCE_URI).
 //
 // It blocks until the adapter has logged "adapter starting" — the point at
-// which its Config.Source construction (CreatePublication/
-// EnsureReplicaIdentityFull/CreateSlot, see internal/source/postgres/*/adapter.go)
-// has already completed. Without this, cmd.Start() returns as soon as the OS
+// which its source construction (publication, REPLICA IDENTITY, and the
+// replica's cold start that creates the slot) has already completed. Without this, cmd.Start() returns as soon as the OS
 // has forked the process, but the freshly exec'd binary still has to load and
 // run several round-trip SQL statements before its replication slot exists.
 // A caller that starts mutating BaSyx immediately in that window can win the
@@ -316,6 +387,7 @@ func startPostgresAdapter(ctx context.Context, t *testing.T, bin string, in pgIn
 		"SOURCE_TYPE=postgresql",
 		"SOURCE_ENTITY=" + entity,
 		"SOURCE_URI=" + in.postgresHostURI,
+		"SOURCE_REPLICA_URI=" + in.replicaHostURI,
 		"SINK_TYPE=kafka",
 		"SINK_URL=" + in.brokers,
 		"SINK_TOPIC=" + topic,
@@ -367,11 +439,11 @@ func startPostgresAdapter(ctx context.Context, t *testing.T, bin string, in pgIn
 // test issues too early is unrecoverably lost, not delayed — and no test
 // assertion can distinguish that from the bridge routing nothing.
 //
-// Slot names are hardcoded in cmd/bridge/wiring.go ("..._bridge") and
-// internal/wiring/wiring.go ("..._maintainer"), so two bridge processes
-// against the same database collide. A caller that needs a second bridge
-// (e.g. the observable-perspective run) must give it its own
-// startPostgresStack.
+// The bridge's slot name is fixed (aas_replica_bridge, internal/wiring), and
+// its replica database is the stack's, so two bridge processes against the
+// same stack at once collide. A caller that needs two concurrently must give
+// each its own startPostgresStack; one after another they share slot and
+// replica.
 func startPostgresBridge(ctx context.Context, t *testing.T, bin string, stack pgStack, natsURL, eventSubject, cpSubject string, extraEnv map[string]string) *bridgeProc {
 	t.Helper()
 	runCtx, cancel := context.WithCancel(ctx)
@@ -380,6 +452,7 @@ func startPostgresBridge(ctx context.Context, t *testing.T, bin string, stack pg
 		"SOURCE_TYPE":           "postgresql",
 		"SOURCE_ENTITY":         "submodel",
 		"SOURCE_URI":            stack.postgresHostURI,
+		"SOURCE_REPLICA_URI":    stack.replicaHostURI,
 		"SINK_TYPE":             "nats",
 		"SINK_URL":              natsURL,
 		"SINK_TOPIC":            eventSubject,
