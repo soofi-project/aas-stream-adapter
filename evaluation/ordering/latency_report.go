@@ -210,7 +210,7 @@ func renderSpanCell(cell LatencyCell) string {
 		sp.Commits, renderSpread(sp.Pipeline))
 	sb.WriteString("\n")
 	sb.WriteString("`handoff` is the source waiting for the pipeline to take the item, not work being done — ")
-	sb.WriteString("its share is queue depth. The five phases are sequential *for one commit*, which is why ")
+	sb.WriteString("its share is queue depth. The phases are sequential *for one commit*, which is why ")
 	sb.WriteString("they divide that commit's pipeline time between them; across commits they overlap, because a ")
 	sb.WriteString("commit's handoff is spent on its predecessor's publish and store. The division is not exhaustive: ")
 	sb.WriteString("a little in-memory work sits between the span boundaries and is counted in none of them, so the ")
