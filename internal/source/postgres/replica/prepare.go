@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pglogrepl"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -51,37 +52,59 @@ const (
 	actionReseed
 )
 
-// decideStart maps the two pieces of durable state to an action.
+// startState is the durable state Prepare decides on.
+type startState struct {
+	slotExists   bool
+	statePresent bool
+	// foreignOrigin: the replica was seeded from a different primary cluster
+	// (its system identifier differs). Its LSN is meaningless here, and the
+	// LSN guard would skip every commit below it.
+	foreignOrigin bool
+	// behindSlot: the slot has confirmed a position past the replica's. The
+	// server never resends what a slot confirmed, so the commits in between
+	// are gone — typically a replica restored from an older backup.
+	behindSlot bool
+	reseed     bool
+}
+
+// decideStart maps the durable state to an action.
 //
 //	slot  state
 //	no    no     first start: seed
-//	yes   yes    resume from the replica's position
+//	yes   yes    resume from the replica's position — unless the state comes
+//	             from another cluster or stands behind the slot
 //	yes   no     the replica was lost, reset or never finished its seed while
 //	             the slot kept going: re-seed, only with permission
 //	no    yes    the slot was dropped while the replica stands at some LSN; a
 //	             new slot starts later: re-seed, only with permission
 //
-// The two refusals are the emergency path. A re-seed cannot know which
-// commits happened between the replica's state and the new slot, so it cannot
-// emit their events; it has to be a decision someone took, not something the
+// Every refusal is the emergency path. A re-seed cannot know which commits
+// happened between the replica's state and the new slot, so it cannot emit
+// their events; it has to be a decision someone took, not something the
 // adapter does on its own after a restart.
-func decideStart(slotExists, statePresent, reseed bool) (startAction, error) {
+func decideStart(s startState) (startAction, error) {
+	const hint = " Set SOURCE_REPLICA_RESEED=1 to re-seed; changes committed since the replica's " +
+		"last position will then produce no events"
 	switch {
-	case !slotExists && !statePresent:
+	case !s.slotExists && !s.statePresent:
 		return actionSeed, nil
-	case slotExists && statePresent:
+	case s.slotExists && s.statePresent && !s.foreignOrigin && !s.behindSlot:
 		return actionResume, nil
-	case reseed:
+	case s.reseed:
 		return actionReseed, nil
-	case slotExists:
+	case s.slotExists && s.statePresent && s.foreignOrigin:
+		return 0, fmt.Errorf("%w: the replica was seeded from a different PostgreSQL cluster than "+
+			"this primary (system identifiers differ), so its position means nothing here."+hint, ErrReseedRequired)
+	case s.slotExists && s.statePresent:
+		return 0, fmt.Errorf("%w: the replication slot has confirmed a position past the replica's "+
+			"(the replica was likely restored from an older copy); the commits in between are no "+
+			"longer in the log."+hint, ErrReseedRequired)
+	case s.slotExists:
 		return 0, fmt.Errorf("%w: the replication slot exists but the replica holds no position "+
-			"(lost, reset, or a seed that did not finish). Set SOURCE_REPLICA_RESEED=1 to re-seed; "+
-			"changes committed since the replica's last position will then produce no events",
-			ErrReseedRequired)
+			"(lost, reset, or a seed that did not finish)."+hint, ErrReseedRequired)
 	default:
 		return 0, fmt.Errorf("%w: the replica holds a position but its replication slot is gone, "+
-			"so the changes after that position are no longer in the log. Set SOURCE_REPLICA_RESEED=1 "+
-			"to re-seed; those changes will then produce no events", ErrReseedRequired)
+			"so the changes after that position are no longer in the log."+hint, ErrReseedRequired)
 	}
 }
 
@@ -124,7 +147,7 @@ func Prepare(ctx context.Context, cfg PrepareConfig) (Prepared, error) {
 		return out, err
 	}
 
-	slotExists, err := slotExists(ctx, cfg.Primary, cfg.SlotName)
+	slotExists, confirmed, err := slotPosition(ctx, cfg.Primary, cfg.SlotName)
 	if err != nil {
 		return out, err
 	}
@@ -132,7 +155,20 @@ func Prepare(ctx context.Context, cfg PrepareConfig) (Prepared, error) {
 	if err != nil {
 		return out, err
 	}
-	action, err := decideStart(slotExists, statePresent, cfg.Reseed)
+	st := startState{slotExists: slotExists, statePresent: statePresent, reseed: cfg.Reseed}
+	if statePresent {
+		origin, err := ReadOrigin(ctx, cfg.Replica)
+		if err != nil {
+			return out, err
+		}
+		sysID, err := primarySystemID(ctx, cfg.PrimaryReplURI)
+		if err != nil {
+			return out, err
+		}
+		st.foreignOrigin = origin != sysID
+		st.behindSlot = slotExists && confirmed > lsn
+	}
+	action, err := decideStart(st)
 	if err != nil {
 		return out, err
 	}
@@ -172,13 +208,41 @@ func Prepare(ctx context.Context, cfg PrepareConfig) (Prepared, error) {
 	return out, nil
 }
 
-func slotExists(ctx context.Context, q Querier, slot string) (bool, error) {
-	var exists bool
-	if err := q.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = $1)`, slot).Scan(&exists); err != nil {
-		return false, fmt.Errorf("replica: check slot %q: %w", slot, err)
+// slotPosition reports whether the slot exists and its confirmed_flush_lsn
+// (0 while it has confirmed nothing).
+func slotPosition(ctx context.Context, q Querier, slot string) (bool, pglogrepl.LSN, error) {
+	var confirmed *string
+	err := q.QueryRow(ctx,
+		`SELECT confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = $1`, slot).Scan(&confirmed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, 0, nil
 	}
-	return exists, nil
+	if err != nil {
+		return false, 0, fmt.Errorf("replica: check slot %q: %w", slot, err)
+	}
+	if confirmed == nil {
+		return true, 0, nil
+	}
+	lsn, err := pglogrepl.ParseLSN(*confirmed)
+	if err != nil {
+		return false, 0, fmt.Errorf("replica: parse confirmed_flush_lsn %q of slot %q: %w", *confirmed, slot, err)
+	}
+	return true, lsn, nil
+}
+
+// primarySystemID returns the primary cluster's system identifier, read with
+// IDENTIFY_SYSTEM over a short-lived replication connection.
+func primarySystemID(ctx context.Context, replURI string) (string, error) {
+	c, err := pgconn.Connect(ctx, replURI)
+	if err != nil {
+		return "", fmt.Errorf("replica: replication connect: %w", err)
+	}
+	defer c.Close(context.Background())
+	sys, err := pglogrepl.IdentifySystem(ctx, c)
+	if err != nil {
+		return "", fmt.Errorf("replica: identify primary: %w", err)
+	}
+	return sys.SystemID, nil
 }
 
 // ensurePublication creates the publication for tables, or aligns an existing

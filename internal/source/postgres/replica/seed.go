@@ -45,6 +45,8 @@ type SeedResult struct {
 	// ConsistentPoint is the slot's consistent point: the replica holds the
 	// primary's state as of exactly this LSN, and streaming resumes from it.
 	ConsistentPoint pglogrepl.LSN
+	// SystemID is the primary cluster's system identifier.
+	SystemID        string
 	Tables          int
 	Indexes         int
 	CopyDuration    time.Duration
@@ -95,6 +97,12 @@ func Seed(ctx context.Context, cfg SeedConfig) (SeedResult, error) {
 	}
 	defer replConn.Close(context.Background())
 
+	sys, err := pglogrepl.IdentifySystem(ctx, replConn)
+	if err != nil {
+		return res, fmt.Errorf("replica: seed: identify primary: %w", err)
+	}
+	res.SystemID = sys.SystemID
+
 	slot, err := pglogrepl.CreateReplicationSlot(ctx, replConn, cfg.SlotName, "pgoutput",
 		pglogrepl.CreateReplicationSlotOptions{
 			Mode:           pglogrepl.LogicalReplication,
@@ -121,6 +129,9 @@ func Seed(ctx context.Context, cfg SeedConfig) (SeedResult, error) {
 	_ = replConn.Close(ctx)
 
 	idxStart := time.Now()
+	if err := reindexPrimaryKeys(ctx, cfg.Replica, cfg.Tables, workers, log); err != nil {
+		return res, err
+	}
 	n, err := rebuildIndexes(ctx, cfg.Replica, workers, log)
 	if err != nil {
 		return res, err
@@ -139,7 +150,7 @@ func Seed(ctx context.Context, cfg SeedConfig) (SeedResult, error) {
 		return res, fmt.Errorf("replica: seed: begin state write: %w", err)
 	}
 	defer tx.Rollback(context.Background())
-	if err := writeState(ctx, tx, res.ConsistentPoint); err != nil {
+	if err := writeSeedState(ctx, tx, res.ConsistentPoint, res.SystemID); err != nil {
 		return res, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -212,6 +223,16 @@ func dropSecondaryIndexes(ctx context.Context, pool *pgxpool.Pool, tables []stri
 	}
 	defer tx.Rollback(context.Background())
 
+	// Unique constraints other than the primary key go first, for good. The
+	// primary enforces them; the replica only mirrors rows the primary already
+	// accepted, in the order it accepted them, so they can never reject a row
+	// there. What they do cost is size: maintained row by row during the copy,
+	// the two sibling constraints on submodel_element alone come to 2.2 GB at
+	// 40k shells.
+	if err := dropUniqueConstraints(ctx, tx, tables); err != nil {
+		return err
+	}
+
 	// cols is NULL for an index with an expression column; such an index is
 	// never on the read path.
 	rows, err := tx.Query(ctx, `
@@ -258,6 +279,107 @@ func dropSecondaryIndexes(ctx context.Context, pool *pgxpool.Pool, tables []stri
 		return fmt.Errorf("replica: seed: commit index drop: %w", err)
 	}
 	return nil
+}
+
+func dropUniqueConstraints(ctx context.Context, tx pgx.Tx, tables []string) error {
+	rows, err := tx.Query(ctx, `
+		SELECT t.relname, c.conname
+		FROM pg_constraint c
+		JOIN pg_class t ON t.oid = c.conrelid
+		JOIN pg_namespace n ON n.oid = t.relnamespace
+		WHERE n.nspname = 'public' AND c.contype = 'u' AND t.relname = ANY($1)`, tables)
+	if err != nil {
+		return fmt.Errorf("replica: seed: list unique constraints: %w", err)
+	}
+	type con struct{ table, name string }
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (con, error) {
+		var c con
+		err := r.Scan(&c.table, &c.name)
+		return c, err
+	})
+	if err != nil {
+		return fmt.Errorf("replica: seed: list unique constraints: %w", err)
+	}
+	for _, c := range list {
+		if _, err := tx.Exec(ctx, "ALTER TABLE "+pgx.Identifier{c.table}.Sanitize()+
+			" DROP CONSTRAINT "+pgx.Identifier{c.name}.Sanitize()); err != nil {
+			return fmt.Errorf("replica: seed: drop unique constraint %s on %s: %w", c.name, c.table, err)
+		}
+	}
+	return nil
+}
+
+// reindexPrimaryKeys rebuilds the primary-key index of every non-empty table
+// after the copy. COPY has to maintain it row by row (the apply upserts on
+// it, so it cannot be dropped), which leaves it about 75 % larger than a
+// sorted build; REINDEX replaces it with the compact one.
+func reindexPrimaryKeys(ctx context.Context, pool *pgxpool.Pool, tables []string, workers int, log *slog.Logger) error {
+	rows, err := pool.Query(ctx, `
+		SELECT i.relname
+		FROM pg_index x
+		JOIN pg_class i ON i.oid = x.indexrelid
+		JOIN pg_class t ON t.oid = x.indrelid
+		JOIN pg_namespace n ON n.oid = t.relnamespace
+		WHERE n.nspname = 'public' AND x.indisprimary AND t.relname = ANY($1)
+		  AND t.relpages > 0
+		ORDER BY pg_relation_size(i.oid) DESC`, tables)
+	if err != nil {
+		return fmt.Errorf("replica: seed: list primary keys: %w", err)
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("replica: seed: list primary keys: %w", err)
+	}
+	return parallel(ctx, names, workers, func(name string) error {
+		t0 := time.Now()
+		if _, err := pool.Exec(ctx, "REINDEX INDEX "+pgx.Identifier{name}.Sanitize()); err != nil {
+			return fmt.Errorf("replica: seed: reindex %s: %w", name, err)
+		}
+		log.Debug("replica: primary key reindexed", "index", name, "took", time.Since(t0))
+		return nil
+	})
+}
+
+// parallel runs fn over items on up to workers goroutines and returns the
+// first error; once one fails, the remaining items are skipped.
+func parallel[T any](ctx context.Context, items []T, workers int, fn func(T) error) error {
+	queue := make(chan T, len(items))
+	for _, it := range items {
+		queue <- it
+	}
+	close(queue)
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+	)
+	for range min(max(workers, 1), max(len(items), 1)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for it := range queue {
+				mu.Lock()
+				stop := firstErr != nil
+				mu.Unlock()
+				if stop || ctx.Err() != nil {
+					return
+				}
+				if err := fn(it); err != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					mu.Unlock()
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr == nil {
+		firstErr = ctx.Err()
+	}
+	return firstErr
 }
 
 // truncateAll empties every copied table and forgets the replica's position
@@ -434,48 +556,20 @@ func rebuildIndexes(ctx context.Context, pool *pgxpool.Pool, workers int, log *s
 		return 0, fmt.Errorf("replica: seed: read saved indexes: %w", err)
 	}
 
-	queue := make(chan idx, len(list))
-	for _, i := range list {
-		queue <- i
-	}
-	close(queue)
-	var (
-		wg       sync.WaitGroup
-		mu       sync.Mutex
-		firstErr error
-	)
-	for range min(workers, max(len(list), 1)) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := range queue {
-				mu.Lock()
-				stop := firstErr != nil
-				mu.Unlock()
-				if stop {
-					return
-				}
-				t0 := time.Now()
-				// IF NOT EXISTS: an interrupted rebuild may have built this one
-				// already and died before forgetting it.
-				def := strings.Replace(i.def, "CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1)
-				def = strings.Replace(def, "CREATE UNIQUE INDEX ", "CREATE UNIQUE INDEX IF NOT EXISTS ", 1)
-				_, err := pool.Exec(ctx, def+"; DELETE FROM "+seedIndexTable+" WHERE index_name = '"+
-					strings.ReplaceAll(i.name, "'", "''")+"'")
-				if err != nil {
-					mu.Lock()
-					if firstErr == nil {
-						firstErr = fmt.Errorf("replica: seed: rebuild index %s: %w", i.name, err)
-					}
-					mu.Unlock()
-					return
-				}
-				log.Debug("replica: index rebuilt", "index", i.name, "took", time.Since(t0))
-			}
-		}()
-	}
-	wg.Wait()
-	return len(list), firstErr
+	err = parallel(ctx, list, workers, func(i idx) error {
+		t0 := time.Now()
+		// IF NOT EXISTS: an interrupted rebuild may have built this one
+		// already and died before forgetting it.
+		def := strings.Replace(i.def, "CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1)
+		def = strings.Replace(def, "CREATE UNIQUE INDEX ", "CREATE UNIQUE INDEX IF NOT EXISTS ", 1)
+		if _, err := pool.Exec(ctx, def+"; DELETE FROM "+seedIndexTable+" WHERE index_name = '"+
+			strings.ReplaceAll(i.name, "'", "''")+"'"); err != nil {
+			return fmt.Errorf("replica: seed: rebuild index %s: %w", i.name, err)
+		}
+		log.Debug("replica: index rebuilt", "index", i.name, "took", time.Since(t0))
+		return nil
+	})
+	return len(list), err
 }
 
 func quoteList(names []string) string {

@@ -9,6 +9,7 @@ func TestDecideStart(t *testing.T) {
 	cases := []struct {
 		name               string
 		slot, state, flag  bool
+		foreign, behind    bool
 		want               startAction
 		wantReseedRequired bool
 	}{
@@ -20,10 +21,14 @@ func TestDecideStart(t *testing.T) {
 		{name: "replica lost, flag", slot: true, flag: true, want: actionReseed},
 		{name: "slot lost", state: true, wantReseedRequired: true},
 		{name: "slot lost, flag", state: true, flag: true, want: actionReseed},
+		{name: "foreign origin", slot: true, state: true, foreign: true, wantReseedRequired: true},
+		{name: "foreign origin, flag", slot: true, state: true, foreign: true, flag: true, want: actionReseed},
+		{name: "replica behind slot", slot: true, state: true, behind: true, wantReseedRequired: true},
+		{name: "replica behind slot, flag", slot: true, state: true, behind: true, flag: true, want: actionReseed},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := decideStart(c.slot, c.state, c.flag)
+			got, err := decideStart(startState{slotExists: c.slot, statePresent: c.state, reseed: c.flag, foreignOrigin: c.foreign, behindSlot: c.behind})
 			if c.wantReseedRequired {
 				if !errors.Is(err, ErrReseedRequired) {
 					t.Fatalf("err = %v, want ErrReseedRequired", err)

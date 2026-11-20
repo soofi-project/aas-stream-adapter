@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ import (
 // in its own replica transaction, guarded by the replica's LSN. It is the bare
 // apply path, without reconstruction or outbox, so a divergence it shows is
 // the apply's alone.
-func startApplyLoop(ctx context.Context, t *testing.T, st itest.BasyxGoStack, replica *pgxpool.Pool, slot, pub string, from pglogrepl.LSN) {
+func startApplyLoop(ctx context.Context, t *testing.T, st itest.BasyxGoStack, replica *pgxpool.Pool, slot, pub string, from pglogrepl.LSN, unchanged *atomic.Int64) {
 	t.Helper()
 	streamer, err := cdc.NewWalStreamer(ctx, cdc.WalStreamerConfig{
 		ReplURI: st.Primary.ReplURI, QueryURI: st.Primary.QueryURI,
@@ -46,6 +47,13 @@ func startApplyLoop(ctx context.Context, t *testing.T, st itest.BasyxGoStack, re
 		}
 		if ok && tg.CommitLSN <= lsn {
 			return nil
+		}
+		for _, c := range tg.Changes {
+			for _, st := range c.States {
+				if st == cdc.ColumnUnchanged {
+					unchanged.Add(1)
+				}
+			}
 		}
 		if err := applier.Apply(ctx, conn.Conn().PgConn(), tg.Changes); err != nil {
 			return err
@@ -89,13 +97,21 @@ func TestApplyKeepsReplicaEqualToPrimary(t *testing.T) {
 	must(t, err)
 	t.Cleanup(replica.Close)
 
+	// As deployed: the adapter sets REPLICA IDENTITY FULL on these, so their
+	// UPDATEs carry old tuples and their DELETEs whole rows.
+	for _, tbl := range []string{"submodel", "submodel_element", "multilanguage_property_value"} {
+		_, err := primary.Exec(ctx, "ALTER TABLE "+tbl+" REPLICA IDENTITY FULL")
+		must(t, err)
+	}
+
 	const slot, pub = "itest_apply", "itest_apply_pub"
 	p, err := Prepare(ctx, PrepareConfig{
 		PrimaryReplURI: st.Primary.ReplURI, Primary: primary, Replica: replica,
 		SlotName: slot, Publication: pub, SeedWorkers: 2, Logger: testLogger(),
 	})
 	must(t, err)
-	startApplyLoop(ctx, t, st, replica, slot, pub, p.StartLSN)
+	var unchanged atomic.Int64
+	startApplyLoop(ctx, t, st, replica, slot, pub, p.StartLSN, &unchanged)
 
 	api := st.API
 	sm := "urn:itest:apply:sm"
@@ -148,6 +164,13 @@ func TestApplyKeepsReplicaEqualToPrimary(t *testing.T) {
 	if toasted != 1 {
 		t.Fatalf("large values on the primary: %d, want 1", toasted)
 	}
+
+	itest.Eventually(t, 30*time.Second, func() error {
+		if unchanged.Load() == 0 {
+			return fmt.Errorf("no unchanged-TOAST column reached the apply yet")
+		}
+		return nil
+	})
 
 	diff := func() []string {
 		var out []string

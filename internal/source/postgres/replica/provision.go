@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pglogrepl"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
@@ -26,7 +27,8 @@ const (
 //     (lsn, seq) order. A commit producing no event writes no row.
 //   - adapter_replica_state holds the commit LSN the replica stands at. It is
 //     written in the same transaction as the rows and the outbox, so the three
-//     can never disagree.
+//     can never disagree. system_id is the primary cluster's system
+//     identifier at seed time: an LSN means nothing on another cluster.
 //   - adapter_seed_index keeps the secondary index definitions the seed
 //     dropped for the bulk copy, so a seed that dies before rebuilding them
 //     can still restore them on the next attempt.
@@ -40,8 +42,9 @@ CREATE TABLE IF NOT EXISTS ` + outboxTable + ` (
 	PRIMARY KEY (stream, lsn, seq)
 );
 CREATE TABLE IF NOT EXISTS ` + stateTable + ` (
-	id   int    PRIMARY KEY CHECK (id = 1),
-	lsn  pg_lsn NOT NULL
+	id         int    PRIMARY KEY CHECK (id = 1),
+	lsn        pg_lsn NOT NULL,
+	system_id  text   NOT NULL
 );
 CREATE TABLE IF NOT EXISTS ` + seedIndexTable + ` (
 	index_name  text PRIMARY KEY,
@@ -169,13 +172,46 @@ func ReadState(ctx context.Context, q cdc.RowQuerier) (pglogrepl.LSN, bool, erro
 	return lsn, true, nil
 }
 
-// writeState records lsn as the replica's position, inside tx.
-func writeState(ctx context.Context, tx pgx.Tx, lsn pglogrepl.LSN) error {
-	_, err := tx.Exec(ctx, `
-		INSERT INTO `+stateTable+` (id, lsn) VALUES (1, $1::pg_lsn)
-		ON CONFLICT (id) DO UPDATE SET lsn = EXCLUDED.lsn`, lsn.String())
+// Execer is the write surface of a pgx connection or transaction.
+type Execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+// ReadOrigin returns the primary system identifier the replica was seeded
+// from, or "" if it holds no state.
+func ReadOrigin(ctx context.Context, q cdc.RowQuerier) (string, error) {
+	var id string
+	err := q.QueryRow(ctx, `SELECT system_id FROM `+stateTable+` WHERE id = 1`).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("replica: read replica origin: %w", err)
+	}
+	return id, nil
+}
+
+// writeState advances the replica's position to lsn. It runs in the
+// transaction that applies the commit at lsn.
+func writeState(ctx context.Context, e Execer, lsn pglogrepl.LSN) error {
+	tag, err := e.Exec(ctx, `UPDATE `+stateTable+` SET lsn = $1::pg_lsn WHERE id = 1`, lsn.String())
 	if err != nil {
 		return fmt.Errorf("replica: write replica state: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("replica: write replica state: the replica holds no state row — it was never seeded")
+	}
+	return nil
+}
+
+// writeSeedState records the position and origin of a fresh seed.
+func writeSeedState(ctx context.Context, e Execer, lsn pglogrepl.LSN, systemID string) error {
+	_, err := e.Exec(ctx, `
+		INSERT INTO `+stateTable+` (id, lsn, system_id) VALUES (1, $1::pg_lsn, $2)
+		ON CONFLICT (id) DO UPDATE SET lsn = EXCLUDED.lsn, system_id = EXCLUDED.system_id`,
+		lsn.String(), systemID)
+	if err != nil {
+		return fmt.Errorf("replica: write seed state: %w", err)
 	}
 	return nil
 }

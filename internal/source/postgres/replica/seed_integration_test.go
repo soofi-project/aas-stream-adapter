@@ -170,6 +170,29 @@ func TestSeedAndRestartDecisions(t *testing.T) {
 	}
 	assertReplicaEqualsPrimary(ctx, t, primary, replica, p3.Tables)
 
+	// A replica seeded from another cluster: refuse.
+	var origin string
+	must(t, replica.QueryRow(ctx, `SELECT system_id FROM `+stateTable).Scan(&origin))
+	_, err = replica.Exec(ctx, `UPDATE `+stateTable+` SET system_id = 'another-cluster'`)
+	must(t, err)
+	if _, err := Prepare(ctx, cfg); !errors.Is(err, ErrReseedRequired) {
+		t.Fatalf("foreign origin: err = %v, want ErrReseedRequired", err)
+	}
+	_, err = replica.Exec(ctx, `UPDATE `+stateTable+` SET system_id = $1`, origin)
+	must(t, err)
+
+	// A replica standing behind what its slot already confirmed: refuse.
+	_, err = replica.Exec(ctx, `UPDATE `+stateTable+` SET lsn = '0/1'`)
+	must(t, err)
+	if _, err := Prepare(ctx, cfg); !errors.Is(err, ErrReseedRequired) {
+		t.Fatalf("replica behind slot: err = %v, want ErrReseedRequired", err)
+	}
+	_, err = replica.Exec(ctx, `UPDATE `+stateTable+` SET lsn = $1::pg_lsn`, p3.Seed.ConsistentPoint.String())
+	must(t, err)
+	if _, err := Prepare(ctx, cfg); err != nil {
+		t.Fatalf("restored state must resume: %v", err)
+	}
+
 	// Slot lost while the replica holds a position: refuse without the flag.
 	_, err = primary.Exec(ctx, `SELECT pg_drop_replication_slot($1)`, cfg.SlotName)
 	must(t, err)
