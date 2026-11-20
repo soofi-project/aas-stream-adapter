@@ -1,0 +1,41 @@
+package replica
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestDecideStart(t *testing.T) {
+	cases := []struct {
+		name               string
+		slot, state, flag  bool
+		want               startAction
+		wantReseedRequired bool
+	}{
+		{name: "first start", want: actionSeed},
+		{name: "first start, flag set", flag: true, want: actionSeed},
+		{name: "resume", slot: true, state: true, want: actionResume},
+		{name: "resume ignores the flag", slot: true, state: true, flag: true, want: actionResume},
+		{name: "replica lost", slot: true, wantReseedRequired: true},
+		{name: "replica lost, flag", slot: true, flag: true, want: actionReseed},
+		{name: "slot lost", state: true, wantReseedRequired: true},
+		{name: "slot lost, flag", state: true, flag: true, want: actionReseed},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := decideStart(c.slot, c.state, c.flag)
+			if c.wantReseedRequired {
+				if !errors.Is(err, ErrReseedRequired) {
+					t.Fatalf("err = %v, want ErrReseedRequired", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != c.want {
+				t.Fatalf("action = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
