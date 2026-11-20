@@ -246,3 +246,54 @@ func TestProcessorUnknownRelation(t *testing.T) {
 		t.Errorf("expected 0 changes (unknown relation skipped), got %d", len(group.Changes))
 	}
 }
+
+// The replica's apply needs NULL, unchanged TOAST and a value apart, and the
+// old tuple of an UPDATE whose key may have changed.
+func TestProcessorColumnStatesAndOldTuple(t *testing.T) {
+	p := NewMessageProcessor(slog.Default())
+	p.Process(&pglogrepl.RelationMessage{
+		RelationID:   7,
+		RelationName: "property_element",
+		Columns: []*pglogrepl.RelationMessageColumn{
+			{Name: "id"}, {Name: "value_text"}, {Name: "value_num"},
+		},
+	})
+	p.Process(&pglogrepl.BeginMessage{FinalLSN: 0x10, Xid: 1})
+	p.Process(&pglogrepl.UpdateMessage{
+		RelationID:   7,
+		OldTupleType: pglogrepl.UpdateMessageTupleTypeKey,
+		OldTuple: &pglogrepl.TupleData{Columns: []*pglogrepl.TupleDataColumn{
+			{DataType: pglogrepl.TupleDataTypeText, Data: []byte("1")},
+			{DataType: pglogrepl.TupleDataTypeNull},
+			{DataType: pglogrepl.TupleDataTypeNull},
+		}},
+		NewTuple: &pglogrepl.TupleData{Columns: []*pglogrepl.TupleDataColumn{
+			{DataType: pglogrepl.TupleDataTypeText, Data: []byte("2")},
+			{DataType: pglogrepl.TupleDataTypeToast},
+			{DataType: pglogrepl.TupleDataTypeNull},
+		}},
+	})
+	p.Process(&pglogrepl.TruncateMessage{RelationNum: 1, RelationIDs: []uint32{7}})
+	g := p.Process(&pglogrepl.CommitMessage{CommitLSN: 0x20})
+	if g == nil || len(g.Changes) != 2 {
+		t.Fatalf("group = %+v, want 2 changes", g)
+	}
+
+	up := g.Changes[0]
+	want := map[string]ColumnState{"id": ColumnValue, "value_text": ColumnUnchanged, "value_num": ColumnNull}
+	for col, st := range want {
+		if up.States[col] != st {
+			t.Errorf("state of %s = %d, want %d", col, up.States[col], st)
+		}
+	}
+	if _, ok := up.Columns["value_text"]; ok {
+		t.Error("an unchanged TOAST column must not appear in Columns")
+	}
+	if string(up.Columns["id"]) != "2" || string(up.OldColumns["id"]) != "1" {
+		t.Errorf("id new %q old %q, want 2 and 1", up.Columns["id"], up.OldColumns["id"])
+	}
+
+	if tr := g.Changes[1]; tr.Type != Truncate || tr.Table != "property_element" {
+		t.Errorf("truncate change = %+v", tr)
+	}
+}

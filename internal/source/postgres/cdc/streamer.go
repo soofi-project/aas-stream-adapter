@@ -84,12 +84,41 @@ const (
 	Insert ChangeType = 'I'
 	Update ChangeType = 'U'
 	Delete ChangeType = 'D'
+	// Truncate is one relation of a TRUNCATE. A single TRUNCATE statement over
+	// several tables arrives as consecutive Truncate changes, one per table,
+	// in the order pgoutput lists them.
+	Truncate ChangeType = 'T'
+)
+
+// ColumnState says what a tuple carries for one column. The apply needs the
+// three cases apart; Columns alone conflates the last two.
+type ColumnState uint8
+
+const (
+	// ColumnValue: the column has the value in Columns (text format).
+	ColumnValue ColumnState = iota
+	// ColumnNull: the column is NULL.
+	ColumnNull
+	// ColumnUnchanged: an UPDATE left a TOASTed value untouched and pgoutput
+	// sent the unchanged-toast-datum marker instead of the value. The value
+	// is not in the WAL; whoever holds the previous row keeps it.
+	ColumnUnchanged
 )
 
 type Change struct {
-	Type    ChangeType
-	Table   string
+	Type  ChangeType
+	Table string
+	// Columns holds the value of every column the tuple carries one for, in
+	// text format. NULLs and unchanged TOAST values are absent; States tells
+	// them apart. For a DELETE it is the old tuple: the key columns under
+	// REPLICA IDENTITY DEFAULT, every column under FULL.
 	Columns map[string][]byte
+	// States has an entry for every column of the tuple.
+	States map[string]ColumnState
+	// OldColumns is the old tuple of an UPDATE, present only when pgoutput
+	// sends one: the key changed, or the table has REPLICA IDENTITY FULL. Nil
+	// otherwise. Same encoding as Columns.
+	OldColumns map[string][]byte
 }
 
 type WalStreamerConfig struct {

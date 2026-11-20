@@ -73,8 +73,28 @@ func (p *MessageProcessor) Process(msg pglogrepl.Message) *TxGroup {
 		}
 		ch := p.parseChange(Update, m.RelationID, tuple)
 		if ch != nil {
+			if m.NewTuple != nil && m.OldTuple != nil {
+				if old := p.parseChange(Update, m.RelationID, m.OldTuple); old != nil {
+					ch.OldColumns = old.Columns
+				}
+			}
 			p.Current.Changes = append(p.Current.Changes, *ch)
 			p.Current.Tables[ch.Table] = true
+		}
+
+	case *pglogrepl.TruncateMessage:
+		if p.Current == nil {
+			return nil
+		}
+		for _, oid := range m.RelationIDs {
+			rel, ok := p.relations.Get(oid)
+			if !ok {
+				p.log.Warn("cdc: unknown relation OID in TRUNCATE, skipping", "oid", oid)
+				continue
+			}
+			p.log.Warn("cdc: TRUNCATE in the stream", "table", rel.Name, "xid", p.Current.XID)
+			p.Current.Changes = append(p.Current.Changes, Change{Type: Truncate, Table: rel.Name})
+			p.Current.Tables[rel.Name] = true
 		}
 
 	case *pglogrepl.DeleteMessage:
@@ -105,19 +125,27 @@ func (p *MessageProcessor) parseChange(ct ChangeType, relationID uint32, tuple *
 	}
 
 	cols := make(map[string][]byte)
+	states := make(map[string]ColumnState, len(tuple.Columns))
 	for i, col := range tuple.Columns {
 		if i >= len(rel.Columns) {
 			break
 		}
-		if col.DataType == pglogrepl.TupleDataTypeNull || col.DataType == pglogrepl.TupleDataTypeToast {
-			continue
+		name := rel.Columns[i].Name
+		switch col.DataType {
+		case pglogrepl.TupleDataTypeNull:
+			states[name] = ColumnNull
+		case pglogrepl.TupleDataTypeToast:
+			states[name] = ColumnUnchanged
+		default:
+			states[name] = ColumnValue
+			cols[name] = col.Data
 		}
-		cols[rel.Columns[i].Name] = col.Data
 	}
 
 	return &Change{
 		Type:    ct,
 		Table:   rel.Name,
 		Columns: cols,
+		States:  states,
 	}
 }
