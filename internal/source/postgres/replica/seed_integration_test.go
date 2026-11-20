@@ -77,15 +77,15 @@ func assertReplicaEqualsPrimary(ctx context.Context, t *testing.T, primary, repl
 	}
 }
 
-func secondaryIndexCount(ctx context.Context, t *testing.T, q Querier) int {
+func secondaryIndexCount(ctx context.Context, t *testing.T, q Querier, tables []string) int {
 	t.Helper()
 	var n int
 	if err := q.QueryRow(ctx, `
 		SELECT count(*) FROM pg_index x
 		JOIN pg_class t ON t.oid = x.indrelid
 		JOIN pg_namespace ns ON ns.oid = t.relnamespace
-		WHERE ns.nspname = 'public'
-		  AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = x.indexrelid)`).Scan(&n); err != nil {
+		WHERE ns.nspname = 'public' AND t.relname = ANY($1)
+		  AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = x.indexrelid)`, tables).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -105,7 +105,9 @@ func TestSeedAndRestartDecisions(t *testing.T) {
 	must(t, err)
 	t.Cleanup(replica.Close)
 
-	indexesBefore := secondaryIndexCount(ctx, t, replica)
+	published, err := PublishedTables(ctx, replica)
+	must(t, err)
+	indexesBefore := secondaryIndexCount(ctx, t, replica, published)
 
 	cfg := PrepareConfig{
 		PrimaryReplURI: st.Primary.ReplURI,
@@ -127,8 +129,9 @@ func TestSeedAndRestartDecisions(t *testing.T) {
 		p.Seed.Tables, p.Seed.Indexes, p.Seed.CopyDuration, p.Seed.IndexDuration, p.Seed.Total,
 		p.Seed.ReplicaBytes, p.Seed.ConsistentPoint)
 	assertReplicaEqualsPrimary(ctx, t, primary, replica, p.Tables)
-	if got := secondaryIndexCount(ctx, t, replica); got != indexesBefore {
-		t.Fatalf("secondary indexes after seed: %d, before: %d", got, indexesBefore)
+	if got := secondaryIndexCount(ctx, t, replica, p.Tables); got != p.Seed.Indexes || got == 0 || got >= indexesBefore {
+		t.Fatalf("secondary indexes after seed: %d (rebuilt %d), before: %d — want only the read-path set",
+			got, p.Seed.Indexes, indexesBefore)
 	}
 	var saved int
 	must(t, replica.QueryRow(ctx, `SELECT count(*) FROM `+seedIndexTable).Scan(&saved))

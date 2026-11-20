@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -156,10 +157,50 @@ func Seed(ctx context.Context, cfg SeedConfig) (SeedResult, error) {
 	return res, nil
 }
 
-// dropSecondaryIndexes saves and drops every index on tables that does not
-// back a constraint. Primary keys and unique constraints stay: the copy does
-// not need them, but dropping a constraint would change the schema the
-// configuration service owns.
+// readPathIndexes are the secondary indexes the replica keeps, by table and
+// column list. Everything else BaSyx creates (trigram GIN indexes for
+// searching, idShort and admin-timestamp indexes for listing and filtering) serves
+// queries the replica never answers, and the largest of them alone is several
+// gigabytes at 40k shells. The replica is read only by reconstruction and the
+// identity lookups, which go by primary key, by parent, by root, by submodel
+// and by identifier.
+//
+// Matching by columns rather than index name keeps the set stable across a
+// BaSyx patch that renames an index. Foreign-key support indexes are not
+// needed: the apply runs with cascades off and deletes by primary key.
+var readPathIndexes = map[string][][]string{
+	"aas":                          {{"aas_id"}},
+	"submodel":                     {{"submodel_identifier"}},
+	"submodel_element":             {{"parent_sme_id", "position"}, {"submodel_id", "parent_sme_id"}, {"submodel_id", "idshort_path"}, {"root_sme_id"}},
+	"multilanguage_property_value": {{"submodel_element_id", "language"}},
+	"submodel_element_qualifier":   {{"sme_id"}},
+	"operation_variable":           {{"operation_id"}},
+	"specific_asset_id":            {{"asset_information_id"}},
+}
+
+// keepIndex reports whether a btree index over cols on table is on the
+// replica's read path. Every *_reference_key table keeps its reference_id
+// index: reference keys are always read by their reference.
+func keepIndex(table, method string, cols []string) bool {
+	if method != "btree" || len(cols) == 0 {
+		return false
+	}
+	if strings.HasSuffix(table, "_reference_key") && slices.Equal(cols, []string{"reference_id"}) {
+		return true
+	}
+	for _, want := range readPathIndexes[table] {
+		if slices.Equal(cols, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// dropSecondaryIndexes drops every index on tables that does not back a
+// constraint, and saves the definitions of those on the read path
+// (keepIndex) for the rebuild after the copy. The others are gone for good.
+// Primary keys and unique constraints stay: dropping a constraint would change
+// the schema the configuration service owns.
 //
 // Definitions already saved by an earlier, interrupted seed are kept, not
 // overwritten: by then their indexes are gone from the catalogue and only the
@@ -171,11 +212,17 @@ func dropSecondaryIndexes(ctx context.Context, pool *pgxpool.Pool, tables []stri
 	}
 	defer tx.Rollback(context.Background())
 
+	// cols is NULL for an index with an expression column; such an index is
+	// never on the read path.
 	rows, err := tx.Query(ctx, `
-		SELECT i.relname, t.relname, pg_get_indexdef(i.oid)
+		SELECT i.relname, t.relname, am.amname, pg_get_indexdef(i.oid),
+		       (SELECT array_agg(a.attname::text ORDER BY k.ord)
+		        FROM unnest(x.indkey) WITH ORDINALITY AS k(attnum, ord)
+		        JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum)
 		FROM pg_index x
 		JOIN pg_class i ON i.oid = x.indexrelid
 		JOIN pg_class t ON t.oid = x.indrelid
+		JOIN pg_am am ON am.oid = i.relam
 		JOIN pg_namespace n ON n.oid = t.relnamespace
 		WHERE n.nspname = 'public'
 		  AND t.relname = ANY($1)
@@ -183,20 +230,25 @@ func dropSecondaryIndexes(ctx context.Context, pool *pgxpool.Pool, tables []stri
 	if err != nil {
 		return fmt.Errorf("replica: seed: list secondary indexes: %w", err)
 	}
-	type idx struct{ name, table, def string }
+	type idx struct {
+		name, table, method, def string
+		cols                     []string
+	}
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (idx, error) {
 		var i idx
-		err := r.Scan(&i.name, &i.table, &i.def)
+		err := r.Scan(&i.name, &i.table, &i.method, &i.def, &i.cols)
 		return i, err
 	})
 	if err != nil {
 		return fmt.Errorf("replica: seed: list secondary indexes: %w", err)
 	}
 	for _, i := range list {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO `+seedIndexTable+` (index_name, table_name, definition) VALUES ($1, $2, $3)
-			ON CONFLICT (index_name) DO NOTHING`, i.name, i.table, i.def); err != nil {
-			return fmt.Errorf("replica: seed: save index %s: %w", i.name, err)
+		if keepIndex(i.table, i.method, i.cols) {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO `+seedIndexTable+` (index_name, table_name, definition) VALUES ($1, $2, $3)
+				ON CONFLICT (index_name) DO NOTHING`, i.name, i.table, i.def); err != nil {
+				return fmt.Errorf("replica: seed: save index %s: %w", i.name, err)
+			}
 		}
 		if _, err := tx.Exec(ctx, "DROP INDEX "+pgx.Identifier{i.name}.Sanitize()); err != nil {
 			return fmt.Errorf("replica: seed: drop index %s: %w", i.name, err)

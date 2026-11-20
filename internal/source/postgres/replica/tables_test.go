@@ -43,3 +43,27 @@ func TestExcluded(t *testing.T) {
 		}
 	}
 }
+
+func TestKeepIndex(t *testing.T) {
+	cases := []struct {
+		table, method string
+		cols          []string
+		want          bool
+	}{
+		{"submodel_element", "btree", []string{"parent_sme_id", "position"}, true},
+		{"submodel_element", "btree", []string{"root_sme_id"}, true},
+		{"submodel_element", "gin", []string{"idshort_path"}, false},
+		{"submodel_element", "btree", []string{"submodel_id", "depth"}, false},
+		{"submodel", "btree", []string{"submodel_identifier"}, true},
+		{"submodel", "btree", []string{"id_short"}, false},
+		{"aas", "btree", []string{"administration_created_at"}, false},
+		{"submodel_semantic_id_reference_key", "btree", []string{"reference_id"}, true},
+		{"submodel_semantic_id_reference_key", "btree", []string{"reference_id", "value"}, false},
+		{"submodel_element", "btree", nil, false},
+	}
+	for _, c := range cases {
+		if got := keepIndex(c.table, c.method, c.cols); got != c.want {
+			t.Errorf("keepIndex(%s, %s, %v) = %v, want %v", c.table, c.method, c.cols, got, c.want)
+		}
+	}
+}
