@@ -40,8 +40,10 @@ type Config struct {
 	Streams []Stream
 	// SeedWorkers bounds the cold start's parallel copy streams (0 = 4).
 	SeedWorkers int
-	Metrics     measure.Recorder
-	Logger      *slog.Logger
+	// MaxBatch bounds the commits per replica transaction (0 = the engine's default).
+	MaxBatch int
+	Metrics  measure.Recorder
+	Logger   *slog.Logger
 }
 
 // Process is a prepared engine with its drains. The engine starts with the
@@ -142,7 +144,7 @@ func Open(ctx context.Context, cfg Config) (*Process, error) {
 	p.db = replica.NewDB(p.replica)
 	p.engine = replica.NewEngine(replica.EngineConfig{
 		Streamer: p.streamer, DB: p.db, Streams: streams, StartLSN: prepared.StartLSN,
-		Live: live, Metrics: cfg.Metrics, Logger: log,
+		Live: live, Metrics: cfg.Metrics, Logger: log, MaxBatch: cfg.MaxBatch,
 	})
 	for _, s := range cfg.Streams {
 		p.drains[s.Name] = replica.NewStreamSource(p.engine, p.replica, s.Name, cfg.Metrics, log)
