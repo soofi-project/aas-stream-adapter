@@ -82,6 +82,23 @@ func (a *Applier) Apply(ctx context.Context, conn *pgconn.PgConn, changes []cdc.
 func applyChange(ctx context.Context, conn *pgconn.PgConn, m *tableMeta, ch cdc.Change) error {
 	switch ch.Type {
 	case cdc.Insert, cdc.Update:
+		if ch.Type == cdc.Update && ch.OldColumns != nil && keyChanged(m.pk, ch.OldColumns, ch.Columns) && hasUnchanged(ch) {
+			// The values left out live only in the old row: move it to the new
+			// key in place instead of deleting it.
+			sql, params, err := buildKeyUpdate(ch.Table, m, ch)
+			if err != nil {
+				return err
+			}
+			res := conn.ExecParams(ctx, sql, params, nil, nil, nil).Read()
+			if res.Err != nil {
+				return fmt.Errorf("replica: apply key change on %s: %w", ch.Table, res.Err)
+			}
+			if res.CommandTag.RowsAffected() != 1 {
+				return fmt.Errorf("replica: %s: a key-changing UPDATE with unchanged TOAST columns found no row "+
+					"under the old key — the replica has diverged from the primary and needs a re-seed", ch.Table)
+			}
+			return nil
+		}
 		if ch.Type == cdc.Update && ch.OldColumns != nil && keyChanged(m.pk, ch.OldColumns, ch.Columns) {
 			sql, params, err := buildDelete(ch.Table, m, ch.OldColumns)
 			if err != nil {
@@ -174,8 +191,9 @@ func buildUpsert(table string, m *tableMeta, ch cdc.Change) (sql string, params 
 		ident, quoteList(cols), strings.Join(placeholders, ", "), quoteList(m.pk))
 	if len(set) == 0 {
 		b.WriteString("DO NOTHING")
-		// DO NOTHING returns no row on conflict; without a SET there is
-		// nothing a TOAST marker could have protected either.
+		// Every non-key column is unchanged. DO NOTHING returns no row on
+		// conflict, so the guard cannot run — and with no SET list there is
+		// nothing the markers could have protected on an existing row.
 		guard = false
 	} else {
 		b.WriteString("DO UPDATE SET " + strings.Join(set, ", "))
@@ -283,4 +301,46 @@ func execReturningBool(ctx context.Context, conn *pgconn.PgConn, sql string, par
 func sortedKeys[V any](m map[string]V) []string {
 	// Sorted so the statement text is stable for the same column set.
 	return slices.Sorted(maps.Keys(m))
+}
+
+func hasUnchanged(ch cdc.Change) bool {
+	for _, st := range ch.States {
+		if st == cdc.ColumnUnchanged {
+			return true
+		}
+	}
+	return false
+}
+
+// buildKeyUpdate returns an UPDATE that moves the row under the old key to
+// the new tuple, setting every column that is not unchanged.
+func buildKeyUpdate(table string, m *tableMeta, ch cdc.Change) (string, [][]byte, error) {
+	var set []string
+	var params [][]byte
+	for _, name := range sortedKeys(ch.States) {
+		if !m.cols[name] {
+			return "", nil, fmt.Errorf("replica: %s.%s is in the WAL but not in the replica — "+
+				"the replica's schema is not the primary's", table, name)
+		}
+		switch ch.States[name] {
+		case cdc.ColumnUnchanged:
+			continue
+		case cdc.ColumnNull:
+			params = append(params, nil)
+		default:
+			params = append(params, ch.Columns[name])
+		}
+		set = append(set, fmt.Sprintf("%s = $%d", pgx.Identifier{name}.Sanitize(), len(params)))
+	}
+	where := make([]string, len(m.pk))
+	for i, k := range m.pk {
+		v, ok := ch.OldColumns[k]
+		if !ok {
+			return "", nil, fmt.Errorf("replica: %s: the old tuple lacks primary key column %s", table, k)
+		}
+		params = append(params, v)
+		where[i] = fmt.Sprintf("%s = $%d", pgx.Identifier{k}.Sanitize(), len(params))
+	}
+	return fmt.Sprintf("UPDATE %s SET %s WHERE %s", pgx.Identifier{table}.Sanitize(),
+		strings.Join(set, ", "), strings.Join(where, " AND ")), params, nil
 }

@@ -113,3 +113,27 @@ func TestKeyChanged(t *testing.T) {
 		t.Error("changed key not detected")
 	}
 }
+
+// A key change whose new tuple leaves TOAST columns out moves the old row in
+// place: deleting it would lose the values only it holds.
+func TestBuildKeyUpdate(t *testing.T) {
+	m := meta([]string{"id"}, "value_text", "n")
+	ch := change(cdc.Update,
+		map[string]cdc.ColumnState{"id": cdc.ColumnValue, "value_text": cdc.ColumnUnchanged, "n": cdc.ColumnNull},
+		map[string]string{"id": "2"})
+	ch.OldColumns = map[string][]byte{"id": []byte("1")}
+	if !hasUnchanged(ch) {
+		t.Fatal("hasUnchanged = false")
+	}
+	sql, params, err := buildKeyUpdate("t", m, ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `UPDATE "t" SET "id" = $1, "n" = $2 WHERE "id" = $3`
+	if sql != want {
+		t.Errorf("sql\n got %s\nwant %s", sql, want)
+	}
+	if string(params[0]) != "2" || params[1] != nil || string(params[2]) != "1" {
+		t.Errorf("params = %q; want 2, NULL, 1", params)
+	}
+}
