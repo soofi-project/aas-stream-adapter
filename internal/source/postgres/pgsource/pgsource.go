@@ -198,6 +198,9 @@ func (p *Process) start(ctx context.Context) {
 func (p *Process) Close() { p.closeOnce.Do(p.close) }
 
 func (p *Process) close() {
+	for _, d := range p.drains {
+		d.Stop()
+	}
 	if p.streamer != nil {
 		p.streamer.Close()
 	}

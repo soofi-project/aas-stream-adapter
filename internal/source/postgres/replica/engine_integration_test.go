@@ -276,7 +276,7 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 
 	// A stored checkpoint ahead of the replica is from before a re-seed: it
 	// is ignored, so nothing below it is deleted or skipped.
-	items4, err := NewStreamSource(e, replicaPool, "values", nil, testLogger()).Start(ctx, EncodeCheckpoint(0xFFFF_0000_0000_0000, 0))
+	items4, err := NewStreamSource(e, replicaPool, "values", nil, testLogger()).Start(ctx, EncodeCheckpoint(0xFFFF_0000_0000_0000, 0, 0))
 	must(t, err)
 	select {
 	case it := <-items4:
@@ -285,5 +285,21 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("a stale checkpoint made the drain skip the remaining rows")
+	}
+
+	// A checkpoint of another seed generation, even one below the replica's
+	// position, is ignored too: its positions say nothing about this outbox.
+	items5, err := NewStreamSource(e, replicaPool, "values", nil, testLogger()).Start(ctx, EncodeCheckpoint(e.Applied(), 0, 0x1))
+	must(t, err)
+	select {
+	case it := <-items5:
+		if it.Event.(*event.SubmodelEvent).SubmodelID != "two->three" {
+			t.Fatalf("a drain behind a checkpoint of another seed started at %v", it.Event)
+		}
+		if g, ok := checkpointGeneration(it.Checkpoint); !ok || g == 0x1 || g == 0 {
+			t.Fatalf("delivered checkpoint carries generation %s, %v; want the replica's", g, ok)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("a checkpoint of another seed made the drain skip the remaining rows")
 	}
 }

@@ -54,7 +54,19 @@ type StreamSource struct {
 	confirmMu sync.Mutex
 	confirmed *position
 	toDelete  chan struct{}
+
+	// generation is the replica's seed generation, stamped on every
+	// checkpoint the drain hands out.
+	generation pglogrepl.LSN
+	// stopped ends the deleter before the process closes the pool.
+	stopOnce sync.Once
+	stopped  chan struct{}
 }
+
+// Stop ends the source's background work. The process calls it before
+// closing the replica pool; rows confirmed but not yet deleted are behind
+// the stored checkpoint and go on the next Start.
+func (s *StreamSource) Stop() { s.stopOnce.Do(func() { close(s.stopped) }) }
 
 // NewStreamSource returns the drain of stream. pool is the replica pool.
 func NewStreamSource(e *Engine, pool *pgxpool.Pool, stream string, metrics measure.Recorder, log *slog.Logger) *StreamSource {
@@ -65,6 +77,7 @@ func NewStreamSource(e *Engine, pool *pgxpool.Pool, stream string, metrics measu
 		engine: e, pool: pool, stream: stream, metrics: metrics, log: log,
 		FallbackPoll: 5 * time.Second, BatchSize: 256,
 		toDelete: make(chan struct{}, 1),
+		stopped:  make(chan struct{}),
 	}
 }
 
@@ -85,13 +98,31 @@ type position struct {
 // first is "before every row".
 var first = position{lsn: 0, seq: -1}
 
-// EncodeCheckpoint returns the checkpoint for the row (lsn, seq): eight bytes
-// LSN, four bytes sequence, big-endian.
-func EncodeCheckpoint(lsn pglogrepl.LSN, seq int32) mirror.Checkpoint {
-	b := make([]byte, 12)
+// EncodeCheckpoint returns the checkpoint for the row (lsn, seq) of the
+// replica seeded at generation: eight bytes LSN, four bytes sequence, eight
+// bytes generation, big-endian. A generation of 0 gives the 12-byte form
+// without one.
+func EncodeCheckpoint(lsn pglogrepl.LSN, seq int32, generation pglogrepl.LSN) mirror.Checkpoint {
+	n := 20
+	if generation == 0 {
+		n = 12
+	}
+	b := make([]byte, n)
 	binary.BigEndian.PutUint64(b, uint64(lsn))
 	binary.BigEndian.PutUint32(b[8:], uint32(seq))
+	if generation != 0 {
+		binary.BigEndian.PutUint64(b[12:], uint64(generation))
+	}
 	return b
+}
+
+// checkpointGeneration returns the seed generation a checkpoint carries, and
+// whether it carries one.
+func checkpointGeneration(cp mirror.Checkpoint) (pglogrepl.LSN, bool) {
+	if len(cp) != 20 {
+		return 0, false
+	}
+	return pglogrepl.LSN(binary.BigEndian.Uint64(cp[12:])), true
 }
 
 func decodeCheckpoint(cp mirror.Checkpoint) (position, error) {
@@ -104,7 +135,7 @@ func decodeCheckpoint(cp mirror.Checkpoint) (position, error) {
 		// up to and including this commit is accounted for", which in outbox
 		// terms is the position after the commit's last row.
 		return position{lsn: pglogrepl.LSN(binary.BigEndian.Uint64(cp)), seq: math.MaxInt32}, nil
-	case 12:
+	case 12, 20:
 		return position{
 			lsn: pglogrepl.LSN(binary.BigEndian.Uint64(cp)),
 			seq: int32(binary.BigEndian.Uint32(cp[8:])),
@@ -124,6 +155,18 @@ func (s *StreamSource) Start(ctx context.Context, from mirror.Checkpoint) (<-cha
 	// for. Rows there are deleted now: a resume point ahead of the stream's
 	// remaining rows (the bridge maintainer's scan position) would otherwise
 	// leave them behind for good, since only delivered rows are confirmed.
+	gen, err := readSeedGeneration(ctx, s.pool)
+	if err != nil {
+		return nil, err
+	}
+	s.generation = gen
+	if g, ok := checkpointGeneration(from); ok && g != gen {
+		// Drained from a replica of another seed: its positions say nothing
+		// about this outbox, whose rows were all written after the seed.
+		s.log.Warn("replica: the stored checkpoint is from before a re-seed; draining from the first remaining row",
+			"stream", s.stream, "checkpoint_generation", g, "replica_generation", gen)
+		pos, from = first, nil
+	}
 	if len(from) == 12 && pos.lsn > s.engine.Applied() {
 		// Every outbox row is at or below the replica's position, so a
 		// position past it was not drained from this replica: it is the
@@ -174,7 +217,7 @@ func (s *StreamSource) drain(ctx context.Context, pos position, wake <-chan stru
 			s.recordDrain(r)
 			item := mirror.StreamItem{
 				Event:      ev,
-				Checkpoint: EncodeCheckpoint(r.lsn, r.seq),
+				Checkpoint: EncodeCheckpoint(r.lsn, r.seq, s.generation),
 				CommitID:   r.commitID,
 			}
 			select {
@@ -252,6 +295,8 @@ func (s *StreamSource) deleter(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-s.stopped:
 			return
 		case <-s.toDelete:
 		}

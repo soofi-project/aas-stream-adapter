@@ -30,6 +30,9 @@ const (
 //     written in the same transaction as the rows and the outbox, so the three
 //     can never disagree. system_id is the primary cluster's system
 //     identifier at seed time: an LSN means nothing on another cluster.
+//     seed_lsn is the consistent point of the seed the replica stems from:
+//     the generation drain checkpoints carry, so a checkpoint stored before
+//     a re-seed is never taken for a position in the new outbox.
 //   - adapter_seed_index keeps the secondary index definitions the seed
 //     dropped for the bulk copy, so a seed that dies before rebuilding them
 //     can still restore them on the next attempt.
@@ -50,6 +53,7 @@ CREATE TABLE IF NOT EXISTS ` + stateTable + ` (
 	lsn        pg_lsn NOT NULL,
 	system_id  text   NOT NULL
 );
+ALTER TABLE ` + stateTable + ` ADD COLUMN IF NOT EXISTS seed_lsn pg_lsn;
 CREATE TABLE IF NOT EXISTS ` + seedIndexTable + ` (
 	index_name  text PRIMARY KEY,
 	table_name  text NOT NULL,
@@ -214,11 +218,31 @@ func writeState(ctx context.Context, e Execer, lsn pglogrepl.LSN) error {
 // writeSeedState records the position and origin of a fresh seed.
 func writeSeedState(ctx context.Context, e Execer, lsn pglogrepl.LSN, systemID string) error {
 	_, err := e.Exec(ctx, `
-		INSERT INTO `+stateTable+` (id, lsn, system_id) VALUES (1, $1::pg_lsn, $2)
-		ON CONFLICT (id) DO UPDATE SET lsn = EXCLUDED.lsn, system_id = EXCLUDED.system_id`,
+		INSERT INTO `+stateTable+` (id, lsn, system_id, seed_lsn) VALUES (1, $1::pg_lsn, $2, $1::pg_lsn)
+		ON CONFLICT (id) DO UPDATE SET lsn = EXCLUDED.lsn, system_id = EXCLUDED.system_id, seed_lsn = EXCLUDED.seed_lsn`,
 		lsn.String(), systemID)
 	if err != nil {
 		return fmt.Errorf("replica: write seed state: %w", err)
 	}
 	return nil
+}
+
+// readSeedGeneration returns the consistent point of the seed the replica
+// stems from, 0 for a replica seeded before the generation was recorded.
+func readSeedGeneration(ctx context.Context, q cdc.RowQuerier) (pglogrepl.LSN, error) {
+	var s *string
+	if err := q.QueryRow(ctx, `SELECT seed_lsn::text FROM `+stateTable+` WHERE id = 1`).Scan(&s); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("replica: read seed generation: %w", err)
+	}
+	if s == nil {
+		return 0, nil
+	}
+	lsn, err := pglogrepl.ParseLSN(*s)
+	if err != nil {
+		return 0, fmt.Errorf("replica: parse seed generation %q: %w", *s, err)
+	}
+	return lsn, nil
 }
