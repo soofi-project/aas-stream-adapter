@@ -165,9 +165,13 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 		t.Fatalf("commit ids %q %q", got[0].CommitID, got[1].CommitID)
 	}
 	src.ConfirmCheckpoint(got[0].Checkpoint)
-	if v := r.outboxValues(ctx); len(v) != 1 || v[0] != "one->two" {
-		t.Fatalf("after confirming the first row the outbox holds %v", v)
-	}
+	// The delete runs behind the confirm.
+	itest.Eventually(t, 10*time.Second, func() error {
+		if v := r.outboxValues(ctx); len(v) != 1 || v[0] != "one->two" {
+			return fmt.Errorf("after confirming the first row the outbox holds %v", v)
+		}
+		return nil
+	})
 	scancel()
 
 	// A restarted drain resumes behind its checkpoint.

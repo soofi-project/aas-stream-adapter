@@ -26,3 +26,18 @@ func TestCheckpointRoundTrip(t *testing.T) {
 		t.Fatal("a checkpoint of unknown length must be refused")
 	}
 }
+
+// Confirms coalesce into one pending delete up to the highest position, so a
+// burst of per-event confirms costs one DELETE, not one each.
+func TestConfirmCoalesces(t *testing.T) {
+	s := NewStreamSource(nil, nil, "submodel", nil, nil)
+	s.ConfirmCheckpoint(EncodeCheckpoint(0x20, 1))
+	s.ConfirmCheckpoint(EncodeCheckpoint(0x20, 3))
+	s.ConfirmCheckpoint(EncodeCheckpoint(0x10, 9)) // behind: must not move it back
+	if s.confirmed == nil || *s.confirmed != (position{lsn: 0x20, seq: 3}) {
+		t.Fatalf("pending delete = %+v, want (0x20, 3)", s.confirmed)
+	}
+	if len(s.toDelete) != 1 {
+		t.Fatalf("%d wake-ups queued, want 1", len(s.toDelete))
+	}
+}

@@ -29,7 +29,10 @@ import (
 //     after the store succeeded, so the store can never be behind a deleted
 //     row. A store ahead of the outbox is harmless (the drain starts at the
 //     next existing row); a lost store re-delivers what remains, which only
-//     produces duplicates.
+//     produces duplicates. The delete runs behind the confirm, coalesced:
+//     the pipeline confirms every event, and a DELETE per event would cap
+//     the drain at the replica's round-trip rate. Rows a crash leaves
+//     undeleted are behind the stored checkpoint and go on the next Start.
 //
 // The drain is woken in-process by the engine right after a replica commit;
 // a slow fallback poll covers a missed wake-up and is never on the latency
@@ -45,6 +48,12 @@ type StreamSource struct {
 	FallbackPoll time.Duration
 	// BatchSize is how many rows one read fetches.
 	BatchSize int
+
+	// confirmed is the highest confirmed position not yet deleted;
+	// toDelete wakes the deleter.
+	confirmMu sync.Mutex
+	confirmed *position
+	toDelete  chan struct{}
 }
 
 // NewStreamSource returns the drain of stream. pool is the replica pool.
@@ -55,6 +64,7 @@ func NewStreamSource(e *Engine, pool *pgxpool.Pool, stream string, metrics measu
 	return &StreamSource{
 		engine: e, pool: pool, stream: stream, metrics: metrics, log: log,
 		FallbackPoll: 5 * time.Second, BatchSize: 256,
+		toDelete: make(chan struct{}, 1),
 	}
 }
 
@@ -121,6 +131,7 @@ func (s *StreamSource) Start(ctx context.Context, from mirror.Checkpoint) (<-cha
 	// read and the wait still wakes the drain.
 	wake := s.engine.subscribe(s.stream)
 	out := make(chan mirror.StreamItem)
+	go s.deleter(ctx)
 	go func() {
 		defer close(out)
 		if err := s.drain(ctx, pos, wake, out); err != nil && ctx.Err() == nil {
@@ -214,13 +225,44 @@ func (s *StreamSource) ConfirmCheckpoint(cp mirror.Checkpoint) {
 		s.log.Warn("replica: confirm: undecodable checkpoint", "stream", s.stream, "error", err)
 		return
 	}
-	s.deleteUpTo(context.Background(), pos)
+	s.confirmMu.Lock()
+	if s.confirmed == nil || pos.after(*s.confirmed) {
+		s.confirmed = &pos
+	}
+	s.confirmMu.Unlock()
+	select {
+	case s.toDelete <- struct{}{}:
+	default:
+	}
+}
+
+// deleter deletes confirmed rows until ctx ends. Confirms arriving while a
+// DELETE runs coalesce into the next one.
+func (s *StreamSource) deleter(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.toDelete:
+		}
+		s.confirmMu.Lock()
+		pos := s.confirmed
+		s.confirmed = nil
+		s.confirmMu.Unlock()
+		if pos != nil {
+			s.deleteUpTo(ctx, *pos)
+		}
+	}
+}
+
+func (p position) after(q position) bool {
+	return p.lsn > q.lsn || (p.lsn == q.lsn && p.seq > q.seq)
 }
 
 func (s *StreamSource) deleteUpTo(ctx context.Context, pos position) {
 	if _, err := s.pool.Exec(ctx, `
 		DELETE FROM `+outboxTable+` WHERE stream = $1 AND (lsn, seq) <= ($2::pg_lsn, $3)`,
-		s.stream, pos.lsn.String(), pos.seq); err != nil {
+		s.stream, pos.lsn.String(), pos.seq); err != nil && ctx.Err() == nil {
 		// Not fatal: the rows are accounted for, a later confirm deletes them.
 		s.log.Warn("replica: delete drained outbox rows", "stream", s.stream, "error", err)
 	}
