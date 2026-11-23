@@ -50,6 +50,10 @@ const (
 	actionResume startAction = iota
 	actionSeed
 	actionReseed
+	// actionRedoSeed: a seed started, created its slot and did not finish.
+	// Nothing was emitted from that slot, so it is dropped and the seed runs
+	// again without permission.
+	actionRedoSeed
 )
 
 // startState is the durable state Prepare decides on.
@@ -64,7 +68,10 @@ type startState struct {
 	// server never resends what a slot confirmed, so the commits in between
 	// are gone — typically a replica restored from an older backup.
 	behindSlot bool
-	reseed     bool
+	// seedPending: the replica carries the marker of an unfinished seed of
+	// this slot.
+	seedPending bool
+	reseed      bool
 }
 
 // decideStart maps the durable state to an action.
@@ -73,8 +80,9 @@ type startState struct {
 //	no    no     first start: seed
 //	yes   yes    resume from the replica's position — unless the state comes
 //	             from another cluster or stands behind the slot
-//	yes   no     the replica was lost, reset or never finished its seed while
-//	             the slot kept going: re-seed, only with permission
+//	yes   no     a seed of this slot did not finish (marker present): seed
+//	             again; otherwise the replica was lost or reset while the
+//	             slot kept going: re-seed, only with permission
 //	no    yes    the slot was dropped while the replica stands at some LSN; a
 //	             new slot starts later: re-seed, only with permission
 //
@@ -90,6 +98,8 @@ func decideStart(s startState) (startAction, error) {
 		return actionSeed, nil
 	case s.slotExists && s.statePresent && !s.foreignOrigin && !s.behindSlot:
 		return actionResume, nil
+	case s.slotExists && !s.statePresent && s.seedPending:
+		return actionRedoSeed, nil
 	case s.reseed:
 		return actionReseed, nil
 	case s.slotExists && s.statePresent && s.foreignOrigin:
@@ -101,7 +111,7 @@ func decideStart(s startState) (startAction, error) {
 			"longer in the log."+hint, ErrReseedRequired)
 	case s.slotExists:
 		return 0, fmt.Errorf("%w: the replication slot exists but the replica holds no position "+
-			"(lost, reset, or a seed that did not finish)."+hint, ErrReseedRequired)
+			"(lost or reset)."+hint, ErrReseedRequired)
 	default:
 		return 0, fmt.Errorf("%w: the replica holds a position but its replication slot is gone, "+
 			"so the changes after that position are no longer in the log."+hint, ErrReseedRequired)
@@ -122,6 +132,10 @@ func Prepare(ctx context.Context, cfg PrepareConfig) (Prepared, error) {
 	}
 	var out Prepared
 
+	// Before anything writes: a seed truncates every table of the replica.
+	if err := verifyDistinct(ctx, cfg.Primary, cfg.Replica); err != nil {
+		return out, err
+	}
 	if err := VerifySchemaMatch(ctx, cfg.Primary, cfg.Replica); err != nil {
 		return out, err
 	}
@@ -155,7 +169,11 @@ func Prepare(ctx context.Context, cfg PrepareConfig) (Prepared, error) {
 	if err != nil {
 		return out, err
 	}
-	st := startState{slotExists: slotExists, statePresent: statePresent, reseed: cfg.Reseed}
+	pending, err := seedPending(ctx, cfg.Replica, cfg.SlotName)
+	if err != nil {
+		return out, err
+	}
+	st := startState{slotExists: slotExists, statePresent: statePresent, seedPending: pending, reseed: cfg.Reseed}
 	if statePresent {
 		origin, err := ReadOrigin(ctx, cfg.Replica)
 		if err != nil {
@@ -186,6 +204,11 @@ func Prepare(ctx context.Context, cfg PrepareConfig) (Prepared, error) {
 			if _, err := cfg.Primary.Exec(ctx, `SELECT pg_drop_replication_slot($1)`, cfg.SlotName); err != nil {
 				return out, fmt.Errorf("replica: drop slot %q for re-seed: %w", cfg.SlotName, err)
 			}
+		}
+	case actionRedoSeed:
+		log.Warn("replica: the previous seed did not finish — dropping its slot and seeding again", "slot", cfg.SlotName)
+		if _, err := cfg.Primary.Exec(ctx, `SELECT pg_drop_replication_slot($1)`, cfg.SlotName); err != nil {
+			return out, fmt.Errorf("replica: drop slot %q of the unfinished seed: %w", cfg.SlotName, err)
 		}
 	case actionSeed:
 		log.Info("replica: no slot and no replica state — seeding", "slot", cfg.SlotName)
@@ -270,12 +293,74 @@ func ensurePublication(ctx context.Context, pool *pgxpool.Pool, name string, tab
 	if err != nil {
 		return fmt.Errorf("replica: read publication %q: %w", name, err)
 	}
-	if slices.Equal(have, tables) {
+	// Compared in Go's order: the query sorts in the database's collation,
+	// which need not agree with PublishedTables.
+	slices.Sort(have)
+	if slices.Equal(have, slices.Sorted(slices.Values(tables))) {
 		return nil
 	}
 	if _, err := pool.Exec(ctx, "ALTER PUBLICATION "+ident+" SET TABLE "+quoteList(tables)); err != nil {
 		return fmt.Errorf("replica: align publication %q: %w", name, err)
 	}
 	log.Info("replica: publication table set aligned", "publication", name, "was", len(have), "now", len(tables))
+	return nil
+}
+
+func seedPending(ctx context.Context, q Querier, slot string) (bool, error) {
+	var pending bool
+	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+seedPendTable+` WHERE slot = $1)`, slot).Scan(&pending); err != nil {
+		return false, fmt.Errorf("replica: read seed marker: %w", err)
+	}
+	return pending, nil
+}
+
+// ErrSameDatabase is returned when the replica DSN names the primary's own
+// database.
+var ErrSameDatabase = errors.New("replica: SOURCE_REPLICA_URI names the primary's own database")
+
+// sameDatabaseLock is the advisory lock key verifyDistinct probes with.
+const sameDatabaseLock int64 = 0x6161737265706c31
+
+// verifyDistinct refuses a replica that is the primary's own database: the
+// seed truncates every table of the replica, so a DSN that differs from the
+// primary's only by a slip in the database name would empty BaSyx.
+//
+// Host names and ports cannot decide it (one server is reachable under many),
+// and the server's system identifier needs privileges. An advisory lock can:
+// advisory locks are scoped to a database, so an exclusive lock on the
+// replica conflicts with a shared one held on the primary exactly when both
+// are the same database. Shared locks never conflict with each other, so
+// processes checking against the same primary at once do not either.
+func verifyDistinct(ctx context.Context, primary, replica *pgxpool.Pool) error {
+	pc, err := primary.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("replica: acquire primary connection: %w", err)
+	}
+	defer pc.Release()
+	var ok bool
+	if err := pc.QueryRow(ctx, `SELECT pg_try_advisory_lock_shared($1)`, sameDatabaseLock).Scan(&ok); err != nil {
+		return fmt.Errorf("replica: probe lock on the primary: %w", err)
+	}
+	if !ok {
+		return fmt.Errorf("replica: the probe lock on the primary is taken, so it cannot be checked " +
+			"that the replica is a different database; retry")
+	}
+	defer func() {
+		_, _ = pc.Exec(context.Background(), `SELECT pg_advisory_unlock_shared($1)`, sameDatabaseLock)
+	}()
+
+	rc, err := replica.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("replica: acquire replica connection: %w", err)
+	}
+	defer rc.Release()
+	if err := rc.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, sameDatabaseLock).Scan(&ok); err != nil {
+		return fmt.Errorf("replica: probe lock on the replica: %w", err)
+	}
+	if !ok {
+		return fmt.Errorf("%w (or another process is checking this replica right now); the replica must be "+
+			"a database of its own, since a seed truncates all of its tables", ErrSameDatabase)
+	}
+	_, _ = rc.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, sameDatabaseLock)
 	return nil
 }

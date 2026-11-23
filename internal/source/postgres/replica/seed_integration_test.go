@@ -119,6 +119,22 @@ func TestSeedAndRestartDecisions(t *testing.T) {
 		Logger:         testLogger(),
 	}
 
+	// A replica DSN naming the primary's own database is refused before
+	// anything is written: a seed would truncate BaSyx.
+	samePool, err := OpenPool(ctx, st.Primary.QueryURI)
+	must(t, err)
+	same := cfg
+	same.Replica = samePool
+	if _, err := Prepare(ctx, same); !errors.Is(err, ErrSameDatabase) {
+		t.Fatalf("replica = primary: err = %v, want ErrSameDatabase", err)
+	}
+	samePool.Close()
+	var leaked bool
+	must(t, primary.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, outboxTable).Scan(&leaked))
+	if leaked {
+		t.Fatal("the refused Prepare provisioned the primary")
+	}
+
 	// First start: seeds.
 	p, err := Prepare(ctx, cfg)
 	must(t, err)
@@ -158,6 +174,23 @@ func TestSeedAndRestartDecisions(t *testing.T) {
 	if _, err := Prepare(ctx, cfg); !errors.Is(err, ErrReseedRequired) {
 		t.Fatalf("lost replica state: err = %v, want ErrReseedRequired", err)
 	}
+
+	// The same state left by a seed that died after creating its slot: the
+	// marker lets the next start seed again without the flag.
+	_, err = replica.Exec(ctx, `INSERT INTO `+seedPendTable+` (slot) VALUES ($1)`, cfg.SlotName)
+	must(t, err)
+	redo, err := Prepare(ctx, cfg)
+	must(t, err)
+	if redo.Seed == nil {
+		t.Fatal("an unfinished seed was not redone")
+	}
+	var pendingLeft int
+	must(t, replica.QueryRow(ctx, `SELECT count(*) FROM `+seedPendTable).Scan(&pendingLeft))
+	if pendingLeft != 0 {
+		t.Fatalf("%d seed markers left after a finished seed", pendingLeft)
+	}
+	_, err = replica.Exec(ctx, `DELETE FROM `+stateTable)
+	must(t, err)
 
 	// With the flag: re-seed, including what was written in between.
 	seedFixture(t, st.API, 3, 1)

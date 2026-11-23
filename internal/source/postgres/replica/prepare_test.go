@@ -10,6 +10,7 @@ func TestDecideStart(t *testing.T) {
 		name               string
 		slot, state, flag  bool
 		foreign, behind    bool
+		pending            bool
 		want               startAction
 		wantReseedRequired bool
 	}{
@@ -19,6 +20,9 @@ func TestDecideStart(t *testing.T) {
 		{name: "resume ignores the flag", slot: true, state: true, flag: true, want: actionResume},
 		{name: "replica lost", slot: true, wantReseedRequired: true},
 		{name: "replica lost, flag", slot: true, flag: true, want: actionReseed},
+		{name: "seed interrupted", slot: true, pending: true, want: actionRedoSeed},
+		{name: "seed interrupted, flag", slot: true, pending: true, flag: true, want: actionRedoSeed},
+		{name: "marker with a state is ignored", slot: true, state: true, pending: true, want: actionResume},
 		{name: "slot lost", state: true, wantReseedRequired: true},
 		{name: "slot lost, flag", state: true, flag: true, want: actionReseed},
 		{name: "foreign origin", slot: true, state: true, foreign: true, wantReseedRequired: true},
@@ -28,7 +32,7 @@ func TestDecideStart(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := decideStart(startState{slotExists: c.slot, statePresent: c.state, reseed: c.flag, foreignOrigin: c.foreign, behindSlot: c.behind})
+			got, err := decideStart(startState{slotExists: c.slot, statePresent: c.state, reseed: c.flag, foreignOrigin: c.foreign, behindSlot: c.behind, seedPending: c.pending})
 			if c.wantReseedRequired {
 				if !errors.Is(err, ErrReseedRequired) {
 					t.Fatalf("err = %v, want ErrReseedRequired", err)

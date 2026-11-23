@@ -19,6 +19,7 @@ const (
 	outboxTable    = "adapter_outbox"
 	stateTable     = "adapter_replica_state"
 	seedIndexTable = "adapter_seed_index"
+	seedPendTable  = "adapter_seed_pending"
 )
 
 // provisionDDL creates the replica's bookkeeping. Idempotent.
@@ -32,6 +33,9 @@ const (
 //   - adapter_seed_index keeps the secondary index definitions the seed
 //     dropped for the bulk copy, so a seed that dies before rebuilding them
 //     can still restore them on the next attempt.
+//   - adapter_seed_pending names the slot of a seed that has started and not
+//     finished. Such a slot has produced no event yet, so the next start may
+//     drop it and seed again without SOURCE_REPLICA_RESEED.
 const provisionDDL = `
 CREATE TABLE IF NOT EXISTS ` + outboxTable + ` (
 	stream     text   NOT NULL,
@@ -50,6 +54,9 @@ CREATE TABLE IF NOT EXISTS ` + seedIndexTable + ` (
 	index_name  text PRIMARY KEY,
 	table_name  text NOT NULL,
 	definition  text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ` + seedPendTable + ` (
+	slot  text PRIMARY KEY
 );`
 
 // replicationRole is the session setting under which the apply runs. With it,

@@ -90,6 +90,13 @@ func Seed(ctx context.Context, cfg SeedConfig) (SeedResult, error) {
 	if err := truncateAll(ctx, cfg.Replica, cfg.Tables); err != nil {
 		return res, err
 	}
+	// Before the slot exists: from here until the state is written, a failed
+	// seed leaves a slot with no replica position, which the next start may
+	// only redo because of this marker.
+	if _, err := cfg.Replica.Exec(ctx, `INSERT INTO `+seedPendTable+` (slot) VALUES ($1) ON CONFLICT DO NOTHING`,
+		cfg.SlotName); err != nil {
+		return res, fmt.Errorf("replica: seed: mark seed pending: %w", err)
+	}
 
 	replConn, err := pgconn.Connect(ctx, cfg.PrimaryReplURI)
 	if err != nil {
@@ -152,6 +159,9 @@ func Seed(ctx context.Context, cfg SeedConfig) (SeedResult, error) {
 	defer tx.Rollback(context.Background())
 	if err := writeSeedState(ctx, tx, res.ConsistentPoint, res.SystemID); err != nil {
 		return res, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM `+seedPendTable); err != nil {
+		return res, fmt.Errorf("replica: seed: clear seed marker: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return res, fmt.Errorf("replica: seed: commit state: %w", err)
@@ -386,7 +396,10 @@ func parallel[T any](ctx context.Context, items []T, workers int, fn func(T) err
 // in one statement. Truncating them together is what lets the foreign keys
 // between them stand without CASCADE.
 func truncateAll(ctx context.Context, pool *pgxpool.Pool, tables []string) error {
-	if _, err := pool.Exec(ctx, "TRUNCATE "+quoteList(tables)+"; DELETE FROM "+stateTable); err != nil {
+	// The outbox goes too: rows of the previous replica would interleave with
+	// the new ones, and their positions may not even be of this cluster.
+	all := append(slices.Clone(tables), outboxTable)
+	if _, err := pool.Exec(ctx, "TRUNCATE "+quoteList(all)+"; DELETE FROM "+stateTable); err != nil {
 		return fmt.Errorf("replica: seed: truncate replica tables: %w", err)
 	}
 	return nil
