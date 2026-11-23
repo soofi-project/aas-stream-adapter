@@ -107,8 +107,6 @@ secret:
   # existingSecret is set.
   sourceUriKey: "SOURCE_URI"
   sinkUrlKey: "SINK_URL"
-  # Key of the replica migration Job's database password (replica.migrate).
-  replicaMigratePasswordKey: "REPLICA_MIGRATE_PASSWORD"
 
 # -- Replica migration for the PostgreSQL source. When enabled, a Job runs
 # BaSyx' configuration service against the replica database so its schema is
@@ -125,7 +123,11 @@ replica:
     port: "5432"
     dbname: "replica"
     user: "postgres"
-    password: "" # stored in the chart's Secret (key REPLICA_MIGRATE_PASSWORD), never in the pod spec
+    # Stored in a Secret of the Job's own (not the adapter's), never in the pod spec.
+    password: ""
+    # Or name an existing Secret holding the password instead.
+    existingSecret: ""
+    existingSecretPasswordKey: "REPLICA_MIGRATE_PASSWORD"
 
 # Infrastructure — optional subcharts for in-cluster dev/test.
 # All disabled by default. Enable via values-*.yaml or --set.
