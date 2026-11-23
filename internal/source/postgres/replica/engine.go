@@ -316,8 +316,9 @@ func (e *Engine) processCommit(ctx context.Context, c *pgx.Conn, read pgq.Querie
 	r := commitResult{tg: tg, commitID: cdc.CommitIDFromLSN(tg.CommitLSN), written: map[string]int{}}
 	r.applyBegin = time.Now()
 	derivations := make([]Derivation, len(e.cfg.Streams))
+	dtg := e.withoutTruncates(tg)
 	for i, s := range e.cfg.Streams {
-		d, err := s.Deriver.Resolve(ctx, read, tg)
+		d, err := s.Deriver.Resolve(ctx, read, dtg)
 		if err != nil {
 			return r, fmt.Errorf("replica: resolve %s at %s: %w", s.Name, r.commitID, err)
 		}
@@ -370,3 +371,32 @@ func (e *Engine) record(name measure.SpanName, tg cdc.TxGroup, commitID string, 
 
 // SourceName labels the engine's spans.
 const SourceName = "postgres-replica"
+
+// withoutTruncates returns tg without its TRUNCATE changes, for the
+// derivers. A TRUNCATE carries no rows, so there is nothing to derive an
+// event from (no identifier, no element), and the derivers' row-based
+// resolution would fail on it — on every redelivery. The apply still
+// empties the tables; the change produces no events, which is logged.
+func (e *Engine) withoutTruncates(tg cdc.TxGroup) cdc.TxGroup {
+	var truncated []string
+	for _, ch := range tg.Changes {
+		if ch.Type == cdc.Truncate {
+			truncated = append(truncated, ch.Table)
+		}
+	}
+	if len(truncated) == 0 {
+		return tg
+	}
+	e.log.Warn("replica: TRUNCATE on the primary produces no events; the replica's tables are emptied",
+		"commit_id", cdc.CommitIDFromLSN(tg.CommitLSN), "tables", truncated)
+	out := tg
+	out.Changes = make([]cdc.Change, 0, len(tg.Changes)-len(truncated))
+	out.Tables = make(map[string]bool, len(tg.Tables))
+	for _, ch := range tg.Changes {
+		if ch.Type != cdc.Truncate {
+			out.Changes = append(out.Changes, ch)
+			out.Tables[ch.Table] = true
+		}
+	}
+	return out
+}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/itest"
@@ -207,7 +208,7 @@ func describeAll(t *testing.T, evs []event.Event) []string {
 func TestGateDatabaseMovedOn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	p, _ := runBacklog(ctx, t, false)
+	p, st := runBacklog(ctx, t, false)
 
 	for _, c := range []struct {
 		stream string
@@ -227,6 +228,28 @@ func TestGateDatabaseMovedOn(t *testing.T) {
 		t.Fatalf("largest batch %d: the backlog was not batched, so batching is untested", n)
 	}
 	t.Logf("largest batch: %d commits", p.engine.LargestBatch())
+
+	// A TRUNCATE carries no rows to derive from: it empties the replica and
+	// produces no events, and the engine keeps going instead of failing on
+	// it at every redelivery.
+	primary, err := pgx.Connect(ctx, st.Primary.QueryURI)
+	must(t, err)
+	defer primary.Close(context.Background())
+	before := p.engine.Applied()
+	_, err = primary.Exec(ctx, `TRUNCATE submodel, aas, concept_description CASCADE`)
+	must(t, err)
+	itest.Eventually(t, 30*time.Second, func() error {
+		if err := p.Err(); err != nil {
+			return fmt.Errorf("engine stopped on the TRUNCATE: %w", err)
+		}
+		if p.engine.Applied() <= before {
+			return fmt.Errorf("TRUNCATE not applied yet")
+		}
+		return nil
+	})
+	if err := p.Err(); err != nil {
+		t.Fatalf("engine stopped on the TRUNCATE: %v", err)
+	}
 }
 
 // TestGateLiveModeShowsTheDefect is the contrast: the same backlog read live
