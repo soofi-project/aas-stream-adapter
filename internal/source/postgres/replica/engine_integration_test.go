@@ -174,8 +174,11 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 	})
 	scancel()
 
-	// A restarted drain resumes behind its checkpoint.
-	items2, err := NewStreamSource(e, replicaPool, "values", nil, testLogger()).Start(ctx, got[0].Checkpoint)
+	// Crash during the drain, before the ack: the second row was delivered
+	// but never confirmed, so the restarted drain resumes behind the first
+	// row's checkpoint and delivers it again — a duplicate, no loss.
+	dctx, dcancel := context.WithCancel(ctx)
+	items2, err := NewStreamSource(e, replicaPool, "values", nil, testLogger()).Start(dctx, got[0].Checkpoint)
 	must(t, err)
 	select {
 	case it := <-items2:
@@ -184,6 +187,24 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("resumed drain delivered nothing")
+	}
+	dcancel()
+
+	// Crash after the ack, before the delete: the store holds the second
+	// row's checkpoint, the row is still in the outbox. The restart deletes
+	// it and delivers nothing more.
+	if v := r.outboxValues(ctx); len(v) != 1 {
+		t.Fatalf("before the restart the outbox holds %v, want the unconfirmed row", v)
+	}
+	items3, err := NewStreamSource(e, replicaPool, "values", nil, testLogger()).Start(ctx, got[1].Checkpoint)
+	must(t, err)
+	if v := r.outboxValues(ctx); len(v) != 0 {
+		t.Fatalf("a drain resumed behind every row left %v in the outbox", v)
+	}
+	select {
+	case it := <-items3:
+		t.Fatalf("a drain resumed behind every row delivered %v", it.Event)
+	case <-time.After(2 * time.Second):
 	}
 	stop()
 	<-stopped
@@ -212,8 +233,8 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 	_, stop, stopped = r.start(ctx, Hooks{})
 	itest.Eventually(t, 30*time.Second, func() error {
 		v := r.outboxValues(ctx)
-		if len(v) != 2 || v[1] != "two->three" {
-			return fmt.Errorf("outbox %v, want [one->two two->three]", v)
+		if fmt.Sprint(v) != "[two->three]" {
+			return fmt.Errorf("outbox %v, want [two->three]", v)
 		}
 		return nil
 	})
@@ -244,7 +265,7 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 	must(t, st.API.PatchValue(sm, "Coll.a", "five"))
 	itest.Eventually(t, 30*time.Second, func() error {
 		v := r.outboxValues(ctx)
-		want := []string{"one->two", "two->three", "three->four", "four->five"}
+		want := []string{"two->three", "three->four", "four->five"}
 		if fmt.Sprint(v) != fmt.Sprint(want) {
 			return fmt.Errorf("outbox %v, want %v", v, want)
 		}
