@@ -273,4 +273,17 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 	})
 	stop()
 	<-stopped
+
+	// A stored checkpoint ahead of the replica is from before a re-seed: it
+	// is ignored, so nothing below it is deleted or skipped.
+	items4, err := NewStreamSource(e, replicaPool, "values", nil, testLogger()).Start(ctx, EncodeCheckpoint(0xFFFF_0000_0000_0000, 0))
+	must(t, err)
+	select {
+	case it := <-items4:
+		if it.Event.(*event.SubmodelEvent).SubmodelID != "two->three" {
+			t.Fatalf("a drain behind a stale checkpoint started at %v", it.Event)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("a stale checkpoint made the drain skip the remaining rows")
+	}
 }

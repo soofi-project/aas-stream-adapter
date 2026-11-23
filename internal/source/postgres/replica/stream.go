@@ -124,6 +124,16 @@ func (s *StreamSource) Start(ctx context.Context, from mirror.Checkpoint) (<-cha
 	// for. Rows there are deleted now: a resume point ahead of the stream's
 	// remaining rows (the bridge maintainer's scan position) would otherwise
 	// leave them behind for good, since only delivered rows are confirmed.
+	if len(from) == 12 && pos.lsn > s.engine.Applied() {
+		// Every outbox row is at or below the replica's position, so a
+		// position past it was not drained from this replica: it is the
+		// stored checkpoint of one that was re-seeded, possibly from another
+		// cluster. Honouring it would delete and skip new rows below it.
+		s.log.Warn("replica: the stored checkpoint is ahead of the replica, so it is from before a re-seed; "+
+			"draining from the first remaining row", "stream", s.stream,
+			"checkpoint_lsn", pos.lsn, "replica_lsn", s.engine.Applied())
+		pos, from = first, nil
+	}
 	if from != nil {
 		s.deleteUpTo(ctx, pos)
 	}
