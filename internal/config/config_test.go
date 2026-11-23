@@ -289,6 +289,16 @@ func TestLoad_RejectsRetiredIdentityIndex(t *testing.T) {
 	}
 }
 
+// MongoDB never read the identity-index variables; a deployment that still
+// sets them keeps starting.
+func TestLoad_IdentityIndexIgnoredForMongo(t *testing.T) {
+	setRequired(t)
+	t.Setenv("IDENTITY_INDEX", "off")
+	if _, err := config.Load(); err != nil {
+		t.Fatalf("Load() for MongoDB with IDENTITY_INDEX set: %v", err)
+	}
+}
+
 func TestLoad_ObservedCacheDefaultsToOn(t *testing.T) {
 	setRequired(t) // no EVENT_PERSPECTIVE_CACHE
 

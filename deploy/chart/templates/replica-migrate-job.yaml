@@ -12,7 +12,7 @@ metadata:
     {{- include "aas-stream-adapter.labels" . | nindent 4 }}
 type: Opaque
 data:
-  REPLICA_MIGRATE_PASSWORD: {{ .Values.replica.migrate.password | b64enc | quote }}
+  REPLICA_MIGRATE_PASSWORD: {{ required "replica.migrate.password (or replica.migrate.existingSecret) is required when replica.migrate.enabled" .Values.replica.migrate.password | b64enc | quote }}
 ---
 {{- end }}
 # Migrates the PostgreSQL source's replica database with BaSyx' own

@@ -360,7 +360,7 @@ func (s SourceConfig) validatePostgres() error {
 	// A deployment that still sets the variables must learn that rather than
 	// have them silently ignored.
 	for _, k := range []string{"IDENTITY_INDEX", "IDENTITY_INDEX_DIR"} {
-		if trimmed(k) != "" {
+		if s.Type == SourcePostgreSQL && trimmed(k) != "" {
 			return fmt.Errorf("config: %s is no longer supported: the PostgreSQL sources resolve identity "+
 				"and content from the log-fed replica (SOURCE_REPLICA_URI); remove it. "+
 				"The measurement-only contrast mode is SOURCE_CONTENT_READ=live", k)

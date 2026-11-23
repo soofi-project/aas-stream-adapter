@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/jackc/pglogrepl"
 	"github.com/jackc/pgx/v5"
@@ -346,7 +347,9 @@ func verifyDistinct(ctx context.Context, primary, replica *pgxpool.Pool) error {
 			"that the replica is a different database; retry")
 	}
 	defer func() {
-		_, _ = pc.Exec(context.Background(), `SELECT pg_advisory_unlock_shared($1)`, sameDatabaseLock)
+		uctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = pc.Exec(uctx, `SELECT pg_advisory_unlock_shared($1)`, sameDatabaseLock)
 	}()
 
 	rc, err := replica.Acquire(ctx)
@@ -361,6 +364,8 @@ func verifyDistinct(ctx context.Context, primary, replica *pgxpool.Pool) error {
 		return fmt.Errorf("%w (or another process is checking this replica right now); the replica must be "+
 			"a database of its own, since a seed truncates all of its tables", ErrSameDatabase)
 	}
-	_, _ = rc.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, sameDatabaseLock)
+	uctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = rc.Exec(uctx, `SELECT pg_advisory_unlock($1)`, sameDatabaseLock)
 	return nil
 }
