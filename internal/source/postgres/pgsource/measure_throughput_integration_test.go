@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/itest"
+	"github.com/soofi-project/aas-stream-adapter/internal/measure"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	pgSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
 )
@@ -81,15 +83,28 @@ func TestMeasureThroughput(t *testing.T) {
 
 	const slot = "throughput_replica"
 	t.Cleanup(func() {
-		_, _ = primary.Exec(context.Background(), `SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = $1`, slot)
+		// The walsender may still hold the slot for a moment after Close.
+		for range 50 {
+			var n int
+			if err := primary.QueryRow(context.Background(), `SELECT count(pg_drop_replication_slot(slot_name)) FROM pg_replication_slots
+				WHERE slot_name = $1 AND NOT active`, slot).Scan(&n); err == nil {
+				var left int
+				_ = primary.QueryRow(context.Background(), `SELECT count(*) FROM pg_replication_slots WHERE slot_name = $1`, slot).Scan(&left)
+				if left == 0 {
+					break
+				}
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 		_, _ = primary.Exec(context.Background(), `DROP PUBLICATION IF EXISTS `+slot+`_pub`)
 	})
+	spans := &spanTotals{sum: map[measure.SpanName]time.Duration{}, n: map[measure.SpanName]int{}}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	p, err := Open(ctx, Config{
 		PrimaryURI: primaryURI, ReplicaURI: replicaURI, Slot: slot, Reseed: true,
 		Streams: []Stream{{Name: "submodel", SourceName: pgSubmodel.SourceName,
 			Deriver: pgSubmodel.NewDeriver(false, log), ReplicaIdentityFull: pgSubmodel.ReplicaIdentityFullTables}},
-		Logger: log, MaxBatch: envInt("THROUGHPUT_MAX_BATCH", 0),
+		Logger: log, MaxBatch: envInt("THROUGHPUT_MAX_BATCH", 0), Metrics: spans,
 	})
 	must(t, err)
 	defer p.Close()
@@ -104,8 +119,15 @@ func TestMeasureThroughput(t *testing.T) {
 	var received atomic.Int64
 	var loadEnded atomic.Bool
 	lastItem := make(chan time.Time, 1)
+	// Commits from before this run (a previous run's unconfirmed tail) are
+	// drained but not counted.
+	runStart := time.Now()
 	go func() {
 		for it := range items {
+			if it.Event.OccurredAt().Before(runStart) {
+				src.(mirror.CheckpointConfirmer).ConfirmCheckpoint(it.Checkpoint)
+				continue
+			}
 			lat := time.Since(it.Event.OccurredAt())
 			if !loadEnded.Load() {
 				mu.Lock()
@@ -186,7 +208,39 @@ func TestMeasureThroughput(t *testing.T) {
 		pct(0.50).Round(time.Millisecond), pct(0.95).Round(time.Millisecond), pct(0.99).Round(time.Millisecond),
 		len(during), drain.Round(time.Millisecond), p.engine.LargestBatch())
 	mu.Unlock()
+	t.Logf("THROUGHPUT spans (mean per commit): %s", spans)
 	if err := p.Err(); err != nil {
 		t.Fatalf("engine failed: %v", err)
 	}
+}
+
+// spanTotals sums the engine's spans per name, for a mean per commit.
+type spanTotals struct {
+	mu  sync.Mutex
+	sum map[measure.SpanName]time.Duration
+	n   map[measure.SpanName]int
+}
+
+func (s *spanTotals) RecordSpan(sp measure.Span) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sum[sp.Name] += sp.End.Sub(sp.Begin)
+	s.n[sp.Name]++
+	if sp.Name == measure.SpanOutboxCommit && !sp.CommitTime.IsZero() {
+		// From the primary's commit to the replica's: how far the engine lags.
+		s.sum["engine_lag"] += sp.End.Sub(sp.CommitTime)
+		s.n["engine_lag"]++
+	}
+}
+
+func (s *spanTotals) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var parts []string
+	for _, name := range []measure.SpanName{measure.SpanApply, measure.SpanReconstruct, measure.SpanOutboxCommit, measure.SpanDrain, "engine_lag"} {
+		if s.n[name] > 0 {
+			parts = append(parts, fmt.Sprintf("%s=%s", name, (s.sum[name]/time.Duration(s.n[name])).Round(10*time.Microsecond)))
+		}
+	}
+	return strings.Join(parts, " ")
 }
