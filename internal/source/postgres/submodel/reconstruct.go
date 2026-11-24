@@ -10,26 +10,28 @@ import (
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	"github.com/FriedJannik/aas-go-sdk/stringification"
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/pgq"
 )
 
-func readFullSubmodel(ctx context.Context, pool *pgxpool.Pool, smID string, overlay *walOverlay) (aastypes.ISubmodel, error) {
-	smMap, err := assembleSubmodelMap(ctx, pool, smID, overlay)
+func readFullSubmodel(ctx context.Context, q pgq.Querier, smID string) (aastypes.ISubmodel, error) {
+	smMap, err := assembleSubmodelMap(ctx, q, smID)
 	if err != nil {
 		return nil, err
 	}
 	return jsonization.SubmodelFromJsonable(smMap)
 }
 
-func assembleSubmodelMap(ctx context.Context, pool *pgxpool.Pool, smID string, overlay *walOverlay) (map[string]any, error) {
+func assembleSubmodelMap(ctx context.Context, q pgq.Querier, smID string) (map[string]any, error) {
 	root := make(map[string]any)
 	root["modelType"] = "Submodel"
 	root["id"] = smID
 
-	if err := queryCoreSubmodel(ctx, pool, smID, root); err != nil {
+	if err := queryCoreSubmodel(ctx, q, smID, root); err != nil {
 		return nil, err
 	}
-	if err := querySubmodelElements(ctx, pool, smID, root, overlay); err != nil {
+	if err := querySubmodelElements(ctx, q, smID, root); err != nil {
 		return nil, err
 	}
 
@@ -55,8 +57,8 @@ type submodelRow struct {
 	SupplementalSemanticIDsPayload   *string
 }
 
-func queryCoreSubmodel(ctx context.Context, pool *pgxpool.Pool, smID string, root map[string]any) error {
-	row := pool.QueryRow(ctx, `
+func queryCoreSubmodel(ctx context.Context, q pgq.Querier, smID string, root map[string]any) error {
+	row := q.QueryRow(ctx, `
 		SELECT s.id, s.id_short, s.category, s.kind,
 			sp.description_payload,
 			sp.displayname_payload,
@@ -91,23 +93,33 @@ func queryCoreSubmodel(ctx context.Context, pool *pgxpool.Pool, smID string, roo
 	if r.Kind != nil {
 		setIfSet(root, "kind", modellingKindName(*r.Kind))
 	}
-	setJSONBIfSet(root, "description", r.DescriptionPayload)
-	setJSONBIfSet(root, "displayName", r.DisplayNamePayload)
-	setJSONBIfSet(root, "administrativeInformation", r.AdministrativeInformationPayload)
-	setJSONBIfSet(root, "embeddedDataSpecifications", r.EmbeddedDataSpecificationPayload)
-	setJSONBIfSet(root, "extensions", r.ExtensionsPayload)
-	setJSONBIfSet(root, "qualifiers", r.QualifiersPayload)
-	setJSONBIfSet(root, "supplementalSemanticIds", r.SupplementalSemanticIDsPayload)
+	setSubmodelPayloads(root, r)
 
-	if err := querySubmodelSemanticID(ctx, pool, r.ID, root); err != nil {
+	if err := querySubmodelSemanticID(ctx, q, r.ID, root); err != nil {
 		return err
 	}
 
 	return nil
 }
 
-func querySubmodelSemanticID(ctx context.Context, pool *pgxpool.Pool, submodelDBID int64, root map[string]any) error {
-	row := pool.QueryRow(ctx, `
+// setSubmodelPayloads copies the JSONB payload columns of a submodel row into
+// the submodel map under their AAS JSON keys. The keys must be the property
+// names of the AAS JSON schema: aas-core rejects any other key, derivation
+// fails and the replica engine stops at that commit (the administration column
+// is stored as administrative_information_payload, but its JSON key is
+// "administration").
+func setSubmodelPayloads(root map[string]any, r submodelRow) {
+	setJSONBIfSet(root, "description", r.DescriptionPayload)
+	setJSONBIfSet(root, "displayName", r.DisplayNamePayload)
+	setJSONBIfSet(root, "administration", r.AdministrativeInformationPayload)
+	setJSONBIfSet(root, "embeddedDataSpecifications", r.EmbeddedDataSpecificationPayload)
+	setJSONBIfSet(root, "extensions", r.ExtensionsPayload)
+	setJSONBIfSet(root, "qualifiers", r.QualifiersPayload)
+	setJSONBIfSet(root, "supplementalSemanticIds", r.SupplementalSemanticIDsPayload)
+}
+
+func querySubmodelSemanticID(ctx context.Context, q pgq.Querier, submodelDBID int64, root map[string]any) error {
+	row := q.QueryRow(ctx, `
 		SELECT type FROM submodel_semantic_id_reference WHERE id = $1
 	`, submodelDBID)
 
@@ -116,7 +128,7 @@ func querySubmodelSemanticID(ctx context.Context, pool *pgxpool.Pool, submodelDB
 		return nil
 	}
 
-	keys, err := queryContextRefKeys(ctx, pool, "submodel_semantic_id_reference_key", submodelDBID)
+	keys, err := queryContextRefKeys(ctx, q, "submodel_semantic_id_reference_key", submodelDBID)
 	if err != nil {
 		return err
 	}
@@ -125,8 +137,8 @@ func querySubmodelSemanticID(ctx context.Context, pool *pgxpool.Pool, submodelDB
 	return nil
 }
 
-func queryContextRefKeys(ctx context.Context, pool *pgxpool.Pool, table string, refID int64) ([]any, error) {
-	rows, err := pool.Query(ctx, fmt.Sprintf(`
+func queryContextRefKeys(ctx context.Context, q pgq.Querier, table string, refID int64) ([]any, error) {
+	rows, err := q.Query(ctx, fmt.Sprintf(`
 		SELECT type, value FROM %s WHERE reference_id = $1 ORDER BY position
 	`, table), refID)
 	if err != nil {
@@ -146,10 +158,10 @@ func queryContextRefKeys(ctx context.Context, pool *pgxpool.Pool, table string, 
 	return keys, nil
 }
 
-func querySubmodelElements(ctx context.Context, pool *pgxpool.Pool, smID string, root map[string]any, overlay *walOverlay) error {
+func querySubmodelElements(ctx context.Context, q pgq.Querier, smID string, root map[string]any) error {
 	// position is ordered by, not selected: nothing here reads its value, and
 	// selecting it only invited scanning a nullable column for no reason.
-	rows, err := pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		SELECT se.id, se.id_short, se.category, se.model_type
 		FROM submodel_element se
 		WHERE se.submodel_id = (SELECT id FROM submodel WHERE submodel_identifier = $1)
@@ -159,27 +171,19 @@ func querySubmodelElements(ctx context.Context, pool *pgxpool.Pool, smID string,
 	if err != nil {
 		return fmt.Errorf("query submodel elements: %w", err)
 	}
-	defer rows.Close()
-
+	list, err := collectElementRows(rows)
+	if err != nil {
+		return fmt.Errorf("scan submodel elements: %w", err)
+	}
 	var elements []any
-	for rows.Next() {
-		var id int64
-		// Pointers: id_short and category are nullable.
-		var idShort, category *string
-		var modelType int
-		if err := rows.Scan(&id, &idShort, &category, &modelType); err != nil {
-			return fmt.Errorf("scan submodel element: %w", err)
-		}
-		elem, err := buildElementMap(ctx, pool, id, aastypes.ModelType(modelType), deref(idShort), deref(category), overlay)
+	for _, r := range list {
+		elem, err := buildElementMap(ctx, q, r.id, r.modelType, deref(r.idShort), deref(r.category))
 		if err != nil {
-			return fmt.Errorf("build submodel element %d: %w", id, err)
+			return fmt.Errorf("build submodel element %d: %w", r.id, err)
 		}
 		if elem != nil {
 			elements = append(elements, elem)
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate submodel elements: %w", err)
 	}
 
 	if len(elements) > 0 {
@@ -200,7 +204,7 @@ func deref(s *string) string {
 	return *s
 }
 
-func buildElementMap(ctx context.Context, pool *pgxpool.Pool, id int64, mt aastypes.ModelType, idShort, category string, overlay *walOverlay) (map[string]any, error) {
+func buildElementMap(ctx context.Context, q pgq.Querier, id int64, mt aastypes.ModelType, idShort, category string) (map[string]any, error) {
 	elem := make(map[string]any)
 	if idShort != "" {
 		elem["idShort"] = idShort
@@ -213,45 +217,45 @@ func buildElementMap(ctx context.Context, pool *pgxpool.Pool, id int64, mt aasty
 	switch mt {
 	case aastypes.ModelTypeProperty:
 		elem["modelType"] = "Property"
-		detailErr = fillPropertyElement(ctx, pool, id, elem, overlay)
+		detailErr = fillPropertyElement(ctx, q, id, elem)
 	case aastypes.ModelTypeMultiLanguageProperty:
 		elem["modelType"] = "MultiLanguageProperty"
-		detailErr = fillMultiLanguageProperty(ctx, pool, id, elem, overlay)
+		detailErr = fillMultiLanguageProperty(ctx, q, id, elem)
 	case aastypes.ModelTypeRange:
 		elem["modelType"] = "Range"
-		detailErr = fillRangeElement(ctx, pool, id, elem, overlay)
+		detailErr = fillRangeElement(ctx, q, id, elem)
 	case aastypes.ModelTypeFile:
 		elem["modelType"] = "File"
-		detailErr = fillFileElement(ctx, pool, id, elem)
+		detailErr = fillFileElement(ctx, q, id, elem)
 	case aastypes.ModelTypeBlob:
 		elem["modelType"] = "Blob"
-		detailErr = fillBlobElement(ctx, pool, id, elem)
+		detailErr = fillBlobElement(ctx, q, id, elem)
 	case aastypes.ModelTypeReferenceElement:
 		elem["modelType"] = "ReferenceElement"
-		detailErr = fillReferenceElement(ctx, pool, id, elem)
+		detailErr = fillReferenceElement(ctx, q, id, elem)
 	case aastypes.ModelTypeRelationshipElement:
 		elem["modelType"] = "RelationshipElement"
-		detailErr = fillJSONBRelElement(ctx, pool, id, elem, "relationship_element")
+		detailErr = fillJSONBRelElement(ctx, q, id, elem, "relationship_element")
 	case aastypes.ModelTypeAnnotatedRelationshipElement:
 		elem["modelType"] = "AnnotatedRelationshipElement"
-		detailErr = fillJSONBRelElement(ctx, pool, id, elem, "annotated_relationship_element")
+		detailErr = fillJSONBRelElement(ctx, q, id, elem, "annotated_relationship_element")
 	case aastypes.ModelTypeEntity:
 		elem["modelType"] = "Entity"
-		detailErr = fillEntityElement(ctx, pool, id, elem)
+		detailErr = fillEntityElement(ctx, q, id, elem)
 	case aastypes.ModelTypeBasicEventElement:
 		elem["modelType"] = "BasicEventElement"
-		detailErr = fillBasicEventElement(ctx, pool, id, elem)
+		detailErr = fillBasicEventElement(ctx, q, id, elem)
 	case aastypes.ModelTypeOperation:
 		elem["modelType"] = "Operation"
-		detailErr = fillOperationElement(ctx, pool, id, elem)
+		detailErr = fillOperationElement(ctx, q, id, elem)
 	case aastypes.ModelTypeCapability:
 		elem["modelType"] = "Capability"
 	case aastypes.ModelTypeSubmodelElementCollection:
 		elem["modelType"] = "SubmodelElementCollection"
-		detailErr = fillSubmodelElementCollection(ctx, pool, id, elem, overlay)
+		detailErr = fillSubmodelElementCollection(ctx, q, id, elem)
 	case aastypes.ModelTypeSubmodelElementList:
 		elem["modelType"] = "SubmodelElementList"
-		detailErr = fillSubmodelElementList(ctx, pool, id, elem, overlay)
+		detailErr = fillSubmodelElementList(ctx, q, id, elem)
 	default:
 		return nil, fmt.Errorf("unknown model_type %d for sme id %d", mt, id)
 	}
@@ -259,12 +263,12 @@ func buildElementMap(ctx context.Context, pool *pgxpool.Pool, id int64, mt aasty
 		return nil, detailErr
 	}
 
-	fillElementPayload(ctx, pool, id, elem)
+	fillElementPayload(ctx, q, id, elem)
 	return elem, nil
 }
 
-func fillElementPayload(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) {
-	row := pool.QueryRow(ctx, `
+func fillElementPayload(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) {
+	row := q.QueryRow(ctx, `
 		SELECT description_payload, displayname_payload, extensions_payload,
 			embedded_data_specification_payload, qualifiers_payload
 		FROM submodel_element_payload
@@ -282,20 +286,20 @@ func fillElementPayload(ctx context.Context, pool *pgxpool.Pool, id int64, elem 
 	setJSONBIfSet(elem, "qualifiers", qualifiers)
 
 	var refType int
-	if err := pool.QueryRow(ctx, `
+	if err := q.QueryRow(ctx, `
 		SELECT type FROM submodel_element_semantic_id_reference WHERE id = $1
 	`, id).Scan(&refType); err != nil {
 		return
 	}
-	keys, err := queryContextRefKeys(ctx, pool, "submodel_element_semantic_id_reference_key", id)
+	keys, err := queryContextRefKeys(ctx, q, "submodel_element_semantic_id_reference_key", id)
 	if err != nil || len(keys) == 0 {
 		return
 	}
 	elem["semanticId"] = map[string]any{"type": referenceTypeName(refType), "keys": keys}
 }
 
-func fillPropertyElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any, overlay *walOverlay) error {
-	row := pool.QueryRow(ctx, `
+func fillPropertyElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	row := q.QueryRow(ctx, `
 		SELECT value_type, value_text, value_num::text, value_bool,
 			value_time, value_date, value_datetime
 		FROM property_element WHERE id = $1
@@ -325,41 +329,13 @@ func fillPropertyElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem
 		return err
 	}
 
-	// The read above gives the row as it is *now*, which under a following write
-	// is not the row this commit produced. Where the commit's own WAL tuple
-	// carries the column, it wins — it is pinned to the commit, the read is not.
-	// See walvalues.go for why absence is read per column rather than uniformly.
-	if wal := overlay.columns("property_element", id); wal != nil {
-		valueText = overlayValue(wal, "value_text", valueText)
-		valueNum = overlayValue(wal, "value_num", valueNum)
-		valueBool = overlayBool(wal, "value_bool", valueBool)
-		valueTime = overlayValue(wal, "value_time", valueTime)
-		valueDate = overlayValue(wal, "value_date", valueDate)
-		valueDatetime = overlayValue(wal, "value_datetime", valueDatetime)
-	}
-
 	elem["valueType"] = xsdTypeName(valueType)
 	setIfNotNil(elem, "value", coalesceStr(valueText, valueNum, formatBool(valueBool), valueTime, valueDate, valueDatetime))
 	return nil
 }
 
-func fillMultiLanguageProperty(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any, overlay *walOverlay) error {
-	// Unlike the single-row tables this is a replacement, not a column swap:
-	// where the commit's own rows form a complete set, they *are* the value and
-	// the read-back is skipped entirely. Where they do not, the read stands and
-	// carries the race it always did — see walvalues.go.
-	if walValues, ok := overlay.multiLanguageValues(id); ok {
-		if len(walValues) > 0 {
-			values := make([]any, 0, len(walValues))
-			for _, v := range walValues {
-				values = append(values, map[string]any{"language": v.language, "text": v.text})
-			}
-			elem["value"] = values
-		}
-		return nil
-	}
-
-	rows, err := pool.Query(ctx, `
+func fillMultiLanguageProperty(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	rows, err := q.Query(ctx, `
 		SELECT language, text FROM multilanguage_property_value
 		WHERE submodel_element_id = $1 ORDER BY id
 	`, id)
@@ -382,8 +358,8 @@ func fillMultiLanguageProperty(ctx context.Context, pool *pgxpool.Pool, id int64
 	return nil
 }
 
-func fillRangeElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any, overlay *walOverlay) error {
-	row := pool.QueryRow(ctx, `
+func fillRangeElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	row := q.QueryRow(ctx, `
 		SELECT value_type, min_text, min_num::text, min_time, min_date, min_datetime,
 			max_text, max_num::text, max_time, max_date, max_datetime
 		FROM range_element WHERE id = $1
@@ -399,29 +375,14 @@ func fillRangeElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem ma
 		return err
 	}
 
-	// Same overlay as fillPropertyElement, for the same reason: the read is not
-	// pinned to the commit, the commit's own tuple is.
-	if wal := overlay.columns("range_element", id); wal != nil {
-		minText = overlayValue(wal, "min_text", minText)
-		minNum = overlayValue(wal, "min_num", minNum)
-		minTime = overlayValue(wal, "min_time", minTime)
-		minDate = overlayValue(wal, "min_date", minDate)
-		minDatetime = overlayValue(wal, "min_datetime", minDatetime)
-		maxText = overlayValue(wal, "max_text", maxText)
-		maxNum = overlayValue(wal, "max_num", maxNum)
-		maxTime = overlayValue(wal, "max_time", maxTime)
-		maxDate = overlayValue(wal, "max_date", maxDate)
-		maxDatetime = overlayValue(wal, "max_datetime", maxDatetime)
-	}
-
 	elem["valueType"] = xsdTypeName(valueType)
 	setIfNotNil(elem, "min", coalesceStr(minText, minNum, minTime, minDate, minDatetime))
 	setIfNotNil(elem, "max", coalesceStr(maxText, maxNum, maxTime, maxDate, maxDatetime))
 	return nil
 }
 
-func fillFileElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
-	row := pool.QueryRow(ctx, `SELECT content_type, value FROM file_element WHERE id = $1`, id)
+func fillFileElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	row := q.QueryRow(ctx, `SELECT content_type, value FROM file_element WHERE id = $1`, id)
 	var contentType, value *string
 	if err := row.Scan(&contentType, &value); err != nil {
 		return err
@@ -431,8 +392,8 @@ func fillFileElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map
 	return nil
 }
 
-func fillBlobElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
-	row := pool.QueryRow(ctx, `SELECT content_type, value FROM blob_element WHERE id = $1`, id)
+func fillBlobElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	row := q.QueryRow(ctx, `SELECT content_type, value FROM blob_element WHERE id = $1`, id)
 	var contentType *string // nullable
 	var value []byte
 	if err := row.Scan(&contentType, &value); err != nil {
@@ -447,8 +408,8 @@ func fillBlobElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map
 	return nil
 }
 
-func fillReferenceElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
-	row := pool.QueryRow(ctx, `SELECT value FROM reference_element WHERE id = $1`, id)
+func fillReferenceElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	row := q.QueryRow(ctx, `SELECT value FROM reference_element WHERE id = $1`, id)
 	var value *string
 	if err := row.Scan(&value); err != nil {
 		return err
@@ -462,8 +423,8 @@ func fillReferenceElement(ctx context.Context, pool *pgxpool.Pool, id int64, ele
 	return nil
 }
 
-func fillJSONBRelElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any, table string) error {
-	row := pool.QueryRow(ctx, fmt.Sprintf(`
+func fillJSONBRelElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any, table string) error {
+	row := q.QueryRow(ctx, fmt.Sprintf(`
 		SELECT first, second FROM %s WHERE id = $1
 	`, table), id)
 
@@ -486,8 +447,8 @@ func fillJSONBRelElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem
 	return nil
 }
 
-func fillEntityElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
-	row := pool.QueryRow(ctx, `
+func fillEntityElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	row := q.QueryRow(ctx, `
 		SELECT entity_type, global_asset_id, specific_asset_ids
 		FROM entity_element WHERE id = $1
 	`, id)
@@ -510,8 +471,8 @@ func fillEntityElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem m
 	return nil
 }
 
-func fillBasicEventElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
-	row := pool.QueryRow(ctx, `
+func fillBasicEventElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	row := q.QueryRow(ctx, `
 		SELECT observed, direction, state, message_topic, message_broker
 		FROM basic_event_element WHERE id = $1
 	`, id)
@@ -541,8 +502,8 @@ func fillBasicEventElement(ctx context.Context, pool *pgxpool.Pool, id int64, el
 	return nil
 }
 
-func fillOperationElement(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any) error {
-	row := pool.QueryRow(ctx, `
+func fillOperationElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	row := q.QueryRow(ctx, `
 		SELECT input_variables, output_variables, inoutput_variables
 		FROM operation_element WHERE id = $1
 	`, id)
@@ -557,8 +518,8 @@ func fillOperationElement(ctx context.Context, pool *pgxpool.Pool, id int64, ele
 	return nil
 }
 
-func fillSubmodelElementList(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any, overlay *walOverlay) error {
-	row := pool.QueryRow(ctx, `
+func fillSubmodelElementList(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	row := q.QueryRow(ctx, `
 		SELECT order_relevant, type_value_list_element, value_type_list_element, semantic_id_list_element
 		FROM submodel_element_list WHERE id = $1
 	`, id)
@@ -593,7 +554,7 @@ func fillSubmodelElementList(ctx context.Context, pool *pgxpool.Pool, id int64, 
 
 	// A SubmodelElementList's contents live in child submodel_element rows, the
 	// same as a SubmodelElementCollection — without this the list was emitted empty.
-	children, err := queryChildElements(ctx, pool, id, overlay)
+	children, err := queryChildElements(ctx, q, id)
 	if err != nil {
 		return err
 	}
@@ -603,8 +564,8 @@ func fillSubmodelElementList(ctx context.Context, pool *pgxpool.Pool, id int64, 
 	return nil
 }
 
-func fillSubmodelElementCollection(ctx context.Context, pool *pgxpool.Pool, id int64, elem map[string]any, overlay *walOverlay) error {
-	children, err := queryChildElements(ctx, pool, id, overlay)
+func fillSubmodelElementCollection(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	children, err := queryChildElements(ctx, q, id)
 	if err != nil {
 		return err
 	}
@@ -614,8 +575,34 @@ func fillSubmodelElementCollection(ctx context.Context, pool *pgxpool.Pool, id i
 	return nil
 }
 
-func queryChildElements(ctx context.Context, pool *pgxpool.Pool, parentID int64, overlay *walOverlay) ([]any, error) {
-	rows, err := pool.Query(ctx, `
+// elementRow is one submodel_element row as the element queries select it.
+type elementRow struct {
+	id                int64
+	idShort, category *string // nullable
+	modelType         aastypes.ModelType
+}
+
+// collectElementRows reads every row and closes rows before the caller
+// recurses into the elements. The recursion queries again, and on a single
+// connection — the replica transaction's — a second query while rows is
+// still open fails with "conn busy"; only a pool hid that.
+func collectElementRows(rows pgx.Rows) ([]elementRow, error) {
+	defer rows.Close()
+	var out []elementRow
+	for rows.Next() {
+		var r elementRow
+		var mt int
+		if err := rows.Scan(&r.id, &r.idShort, &r.category, &mt); err != nil {
+			return nil, err
+		}
+		r.modelType = aastypes.ModelType(mt)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func queryChildElements(ctx context.Context, q pgq.Querier, parentID int64) ([]any, error) {
+	rows, err := q.Query(ctx, `
 		SELECT se.id, se.id_short, se.category, se.model_type
 		FROM submodel_element se
 		WHERE se.parent_sme_id = $1
@@ -624,27 +611,19 @@ func queryChildElements(ctx context.Context, pool *pgxpool.Pool, parentID int64,
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
+	list, err := collectElementRows(rows)
+	if err != nil {
+		return nil, fmt.Errorf("scan child elements: %w", err)
+	}
 	var children []any
-	for rows.Next() {
-		var id int64
-		// Pointers: id_short and category are nullable.
-		var idShort, category *string
-		var modelType int
-		if err := rows.Scan(&id, &idShort, &category, &modelType); err != nil {
-			return nil, fmt.Errorf("scan child element: %w", err)
-		}
-		elem, err := buildElementMap(ctx, pool, id, aastypes.ModelType(modelType), deref(idShort), deref(category), overlay)
+	for _, r := range list {
+		elem, err := buildElementMap(ctx, q, r.id, r.modelType, deref(r.idShort), deref(r.category))
 		if err != nil {
-			return nil, fmt.Errorf("build child element %d: %w", id, err)
+			return nil, fmt.Errorf("build child element %d: %w", r.id, err)
 		}
 		if elem != nil {
 			children = append(children, elem)
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate child elements: %w", err)
 	}
 	return children, nil
 }
@@ -653,21 +632,21 @@ func queryChildElements(ctx context.Context, pool *pgxpool.Pool, parentID int64,
 // structural types, its children) by its submodel_element.id, reusing
 // buildElementMap — the same per-element assembly readFullSubmodel already
 // uses when walking a submodel's element tree.
-func readSubmodelElement(ctx context.Context, pool *pgxpool.Pool, id string, overlay *walOverlay) (aastypes.ISubmodelElement, error) {
-	elemMap, err := assembleSubmodelElementMap(ctx, pool, id, overlay)
+func readSubmodelElement(ctx context.Context, q pgq.Querier, id string) (aastypes.ISubmodelElement, error) {
+	elemMap, err := assembleSubmodelElementMap(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
 	return jsonization.SubmodelElementFromJsonable(elemMap)
 }
 
-func assembleSubmodelElementMap(ctx context.Context, pool *pgxpool.Pool, id string, overlay *walOverlay) (map[string]any, error) {
+func assembleSubmodelElementMap(ctx context.Context, q pgq.Querier, id string) (map[string]any, error) {
 	numericID, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
 		return nil, fmt.Errorf("parse submodel_element id %q: %w", id, err)
 	}
 
-	row := pool.QueryRow(ctx, `
+	row := q.QueryRow(ctx, `
 		SELECT id_short, category, model_type FROM submodel_element WHERE id = $1
 	`, numericID)
 
@@ -680,13 +659,13 @@ func assembleSubmodelElementMap(ctx context.Context, pool *pgxpool.Pool, id stri
 		return nil, fmt.Errorf("query submodel_element %d: %w", numericID, err)
 	}
 
-	return buildElementMap(ctx, pool, numericID, aastypes.ModelType(modelType), deref(idShort), deref(category), overlay)
+	return buildElementMap(ctx, q, numericID, aastypes.ModelType(modelType), deref(idShort), deref(category))
 }
 
 // querySMEOwner resolves a submodel_element.id to its owning submodel's
 // business identifier and its root element's id (root_sme_id, which BaSyx Go
 // sets to the element's own id for a top-level element).
-func querySMEOwner(ctx context.Context, pool *pgxpool.Pool, smeID string) (submodelID, rootID string, err error) {
+func querySMEOwner(ctx context.Context, q pgq.Querier, smeID string) (submodelID, rootID string, err error) {
 	id, err := strconv.ParseInt(smeID, 10, 64)
 	if err != nil {
 		return "", "", fmt.Errorf("parse submodel_element id %q: %w", smeID, err)
@@ -694,7 +673,7 @@ func querySMEOwner(ctx context.Context, pool *pgxpool.Pool, smeID string) (submo
 
 	// root_sme_id is nullable; NULL means the element is its own root. BaSyx
 	// Go's own resolver reads it with the same COALESCE.
-	row := pool.QueryRow(ctx, `
+	row := q.QueryRow(ctx, `
 		SELECT s.submodel_identifier, COALESCE(se.root_sme_id, se.id)
 		FROM submodel_element se
 		JOIN submodel s ON s.id = se.submodel_id
@@ -710,14 +689,14 @@ func querySMEOwner(ctx context.Context, pool *pgxpool.Pool, smeID string) (submo
 
 // querySubmodelIdentifier resolves a submodel surrogate id to its business
 // identifier.
-func querySubmodelIdentifier(ctx context.Context, pool *pgxpool.Pool, surrogateID string) (string, error) {
+func querySubmodelIdentifier(ctx context.Context, q pgq.Querier, surrogateID string) (string, error) {
 	id, err := strconv.ParseInt(surrogateID, 10, 64)
 	if err != nil {
 		return "", fmt.Errorf("parse submodel id %q: %w", surrogateID, err)
 	}
 
 	var submodelID string
-	if err := pool.QueryRow(ctx,
+	if err := q.QueryRow(ctx,
 		`SELECT submodel_identifier FROM submodel WHERE id = $1`, id,
 	).Scan(&submodelID); err != nil {
 		return "", fmt.Errorf("resolve submodel %d identifier: %w", id, err)

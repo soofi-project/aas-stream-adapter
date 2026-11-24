@@ -76,8 +76,8 @@
 //
 // The detection power itself is demonstrated rather than asserted, by running
 // one workload twice against configurations that differ in exactly one
-// correctness mechanism — the adapter's identity index on PostgreSQL
-// (IDENTITY_INDEX), change-stream pre-images on MongoDB. A harness reporting the
+// correctness mechanism — the adapter's log-fed replica on PostgreSQL
+// (SOURCE_CONTENT_READ), change-stream pre-images on MongoDB. A harness reporting the
 // same numbers for both halves of such a pair has not gained the sight this is
 // about, and a green run alone would look no different.
 //
@@ -93,8 +93,8 @@
 // identity table as well as the value table: the path a commit wrote under is
 // only knowable from the log, since by scoring time the database holds whatever
 // the last rename left. That makes it a second, independent implementation of
-// the invariant the adapter's identity index also maintains — deliberately not
-// a reuse of it. A yardstick that imports the mechanism under test cannot
+// the invariant the adapter's replica also maintains — deliberately not a reuse
+// of it. A yardstick that imports the mechanism under test cannot
 // detect that mechanism failing.
 //
 // # Running

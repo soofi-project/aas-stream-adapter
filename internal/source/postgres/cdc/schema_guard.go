@@ -70,7 +70,7 @@ var ErrUnsupportedSchema = errors.New("cdc: unsupported BaSyx Go schema version"
 // make the guard a compatibility break rather than a check. It logs loudly
 // instead, which is the most an absent marker can support.
 func (s *WalStreamer) VerifySchemaVersion(ctx context.Context) error {
-	version, state, err := s.readSchemaVersion(ctx)
+	version, state, err := ReadSchemaVersion(ctx, s.queryPool)
 	if err != nil {
 		return err
 	}
@@ -98,11 +98,18 @@ func (s *WalStreamer) VerifySchemaVersion(ctx context.Context) error {
 	return nil
 }
 
-// readSchemaVersion returns the marker's version and state, or empty strings if
-// the table does not exist or holds no row.
-func (s *WalStreamer) readSchemaVersion(ctx context.Context) (version, state string, err error) {
+// RowQuerier is the single-row read both a pgx pool and a pgx transaction
+// offer.
+type RowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// ReadSchemaVersion returns the marker's version and state, or empty strings if
+// the table does not exist or holds no row. It is exported for the replica,
+// whose schema must be at the primary's version.
+func ReadSchemaVersion(ctx context.Context, q RowQuerier) (version, state string, err error) {
 	var exists bool
-	if err := s.queryPool.QueryRow(ctx,
+	if err := q.QueryRow(ctx,
 		`SELECT EXISTS (
 		     SELECT 1 FROM information_schema.tables
 		     WHERE table_schema = 'public' AND table_name = $1
@@ -117,7 +124,7 @@ func (s *WalStreamer) readSchemaVersion(ctx context.Context) (version, state str
 	// migration that inserted rather than updated would leave the old version
 	// behind. Reading an arbitrary row would then pass the guard on a database
 	// that has since moved on.
-	err = s.queryPool.QueryRow(ctx,
+	err = q.QueryRow(ctx,
 		`SELECT schema_version, state FROM `+schemaVersionTable+` ORDER BY identifier DESC LIMIT 1`).
 		Scan(&version, &state)
 	if errors.Is(err, pgx.ErrNoRows) {

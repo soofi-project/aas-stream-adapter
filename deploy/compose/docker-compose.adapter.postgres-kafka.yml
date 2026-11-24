@@ -28,6 +28,7 @@ services:
       SOURCE_TYPE: postgresql
       SOURCE_ENTITY: aas
       SOURCE_URI: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB}?sslmode=disable
+      SOURCE_REPLICA_URI: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql-replica:5432/replica_aas?sslmode=disable
       SINK_TYPE: kafka
       SINK_URL: kafka:9092
       SINK_TOPIC: aas-events
@@ -36,6 +37,8 @@ services:
       AAS_REPO_URL: http://aas-environment-go:8082
       SM_REPO_URL: http://aas-environment-go:8082
     depends_on:
+      basyx-config-go-replica-aas:
+        condition: service_completed_successfully
       postgresql:
         condition: service_healthy
       aas-environment-go:
@@ -53,6 +56,7 @@ services:
       SOURCE_TYPE: postgresql
       SOURCE_ENTITY: submodel
       SOURCE_URI: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB}?sslmode=disable
+      SOURCE_REPLICA_URI: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql-replica:5432/replica_submodel?sslmode=disable
       SINK_TYPE: kafka
       SINK_URL: kafka:9092
       SINK_TOPIC: submodel-events
@@ -60,15 +64,9 @@ services:
       LOG_LEVEL: info
       AAS_REPO_URL: http://aas-environment-go:8082
       SM_REPO_URL: http://aas-environment-go:8082
-    # The submodel source's identity index (surrogate -> submodel identifier and
-    # idShort path, maintained from the WAL) is a file under /data. Without a
-    # volume it lives in the container layer and every `down` throws it away,
-    # costing a full repository scan on the next start. Only this service has
-    # one: the aas and conceptdescription sources have no surrogate keys to
-    # resolve.
-    volumes:
-      - adapter-identity-postgres:/data
     depends_on:
+      basyx-config-go-replica-submodel:
+        condition: service_completed_successfully
       postgresql:
         condition: service_healthy
       aas-environment-go:
@@ -86,6 +84,7 @@ services:
       SOURCE_TYPE: postgresql
       SOURCE_ENTITY: conceptdescription
       SOURCE_URI: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB}?sslmode=disable
+      SOURCE_REPLICA_URI: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql-replica:5432/replica_conceptdescription?sslmode=disable
       SINK_TYPE: kafka
       SINK_URL: kafka:9092
       SINK_TOPIC: conceptdescription-events
@@ -94,6 +93,8 @@ services:
       AAS_REPO_URL: http://aas-environment-go:8082
       SM_REPO_URL: http://aas-environment-go:8082
     depends_on:
+      basyx-config-go-replica-conceptdescription:
+        condition: service_completed_successfully
       postgresql:
         condition: service_healthy
       aas-environment-go:
@@ -103,5 +104,3 @@ services:
     networks:
       - aas-network
 
-volumes:
-  adapter-identity-postgres:

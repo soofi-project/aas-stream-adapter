@@ -51,8 +51,7 @@ knob to toggle.
 | `docker-compose.writepath.dataset.yml` | all six, opt-in | Mounts `${WRITEPATH_DATASET_DIR}` as the AASX seed |
 | `docker-compose.ordering.kafka.yml` | ordering run | BaSyx Kafka eventing **and** the adapter, on separate topics |
 | `docker-compose.ordering.mqtt.yml` | ordering run | The same over MQTT |
-| `docker-compose.ordering.postgres-noindex.yml` | ordering run, degraded | `IDENTITY_INDEX=off` — the deliberately broken half of the PostgreSQL pair |
-| `docker-compose.ordering.postgres-tmpfs.yml` | ordering run, diagnostic | `IDENTITY_INDEX_DIR` on tmpfs — keeps the index but removes its storage cost, isolating the fsync from the disk |
+| `docker-compose.ordering.postgres-noindex.yml` | ordering run, degraded | `SOURCE_CONTENT_READ=live` — content and identity read from the primary at processing time, the deliberately broken half of the PostgreSQL pair (name kept for label continuity) |
 
 `limits.yml` is shared rather than copied per arm on purpose: limits that
 differed between arms would confound the very quantity being measured.
@@ -457,10 +456,9 @@ evaluation/compose/run-ordering.sh mongo-kafka-c2b '<probe submodel id>'
 ```
 
 Arms: `mongo-kafka-c2a` / `mongo-kafka-c2b` (pre-images off / on),
-`mongo-mqtt-c2b`, `postgres-kafka`, `postgres-kafka-noindex` (identity index
-off), `postgres-kafka-tmpfs` (identity index on, but on tmpfs — a diagnostic
-control, not an evaluation arm; it tells the fsync's own cost apart from the
-cost of the storage it lands on). `REPEATS` defaults to 5 and the report gives
+`mongo-mqtt-c2b`, `postgres-kafka`, `postgres-kafka-noindex` (content read live
+instead of from the replica; the name is historical and kept so labels stay
+comparable with earlier result sets). `REPEATS` defaults to 5 and the report gives
 the median with a min–max range; a single run cannot separate a tail effect from
 run-to-run noise.
 
@@ -491,7 +489,7 @@ than assumed. Each pair differs in exactly one correctness mechanism:
 
 | Pair | Correct | Degraded |
 |---|---|---|
-| PostgreSQL, identity index | `postgres-kafka` | `postgres-kafka-noindex` |
+| PostgreSQL, log-fed replica | `postgres-kafka` | `postgres-kafka-noindex` |
 | MongoDB, change-stream pre-images | `mongo-kafka-c2b` | `mongo-kafka-c2a` |
 
 Run the same workload against both halves. With the mechanism on,
@@ -499,13 +497,27 @@ Run the same workload against both halves. With the mechanism on,
 reporting the same numbers for both halves has not gained the sight this is
 about — and a green run alone would look identical.** Neither degraded
 configuration is an operating mode; the adapter logs a warning at startup when
-the identity index is off, so a result file can be traced back to what produced
-it.
+content is read live, so a result file can be traced back to what produced it.
 
-`postgres-kafka-tmpfs` is not a pair member: it keeps the index on and moves it
-to memory, so the identity index's own work can be told apart from the cost of
-the storage its fsync lands on. Run it once against the indexed and the
-index-off arms; the three numbers bracket the storage path.
+The PostgreSQL degraded arm is stricter than the adapter before the replica,
+which overlaid a value-only change with the commit's own WAL value; it shows
+the harness sees the defect, and a "before the fix" figure comes from earlier
+result sets, never from this arm. On a delete workload it also shows the crash
+loop: a commit whose submodel is gone cannot be read live, the engine stops and
+the adapter restarts on the same commit.
+
+#### The replica in the PostgreSQL arms
+
+Every PostgreSQL arm that runs an adapter also starts `postgresql-replica`, a
+dedicated PostgreSQL instance with the database's limits, and the
+configuration-service run that migrates its database. The adapter seeds the
+replica from an exported snapshot of the restored dataset before it streams —
+about four minutes at 40k shells — and the run scripts wait for its
+`postgres: replica ready` log line instead of a fixed sleep
+(`REPLICA_READY_TIMEOUT`, default 1800 s). `down -v` resets the replica with
+the rest of the stack, so every arm start pays one seed. The two instances
+share the host disk; the write-path delta is therefore an upper bound for a
+truly separated replica.
 
 ### The submodel-size axis
 

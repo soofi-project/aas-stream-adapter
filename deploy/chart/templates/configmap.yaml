@@ -22,8 +22,11 @@ data:
   {{- if .Values.config.source.collection }}
   SOURCE_COLLECTION: {{ .Values.config.source.collection | quote }}
   {{- end }}
-  {{- if .Values.config.source.identityIndex }}
-  IDENTITY_INDEX: {{ .Values.config.source.identityIndex | quote }}
+  {{- if .Values.config.source.contentRead }}
+  SOURCE_CONTENT_READ: {{ .Values.config.source.contentRead | quote }}
+  {{- end }}
+  {{- if .Values.config.source.replicaReseed }}
+  SOURCE_REPLICA_RESEED: {{ .Values.config.source.replicaReseed | quote }}
   {{- end }}
   SINK_TYPE: {{ .Values.config.sink.type | quote }}
   {{- if .Values.config.sink.topic }}

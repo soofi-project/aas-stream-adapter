@@ -1,0 +1,487 @@
+// Package submodel derives submodel and submodel-element events from BaSyx
+// Go's normalised schema.
+//
+// It runs inside the replica engine: Resolve sees the replica as it stood
+// before the commit, Derive as it stands after it. Identity — which submodel,
+// which root element, which idShort path — comes from the first, content from
+// the second, so both are the commit's own and neither is a read-back of the
+// primary.
+package submodel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"time"
+
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/pgq"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/replica"
+)
+
+// SourceName labels this stream's spans and logs.
+const SourceName = "postgresql-submodel-repo"
+
+// smeIDColumn maps each SubmodelElement-family table to the column holding
+// the submodel_element.id it belongs to. A change on any of them is a change
+// of that element, and so of its root.
+var smeIDColumn = map[string]string{
+	"submodel_element":                           "id",
+	"property_element":                           "id",
+	"range_element":                              "id",
+	"file_element":                               "id",
+	"blob_element":                               "id",
+	"reference_element":                          "id",
+	"relationship_element":                       "id",
+	"annotated_relationship_element":             "id",
+	"entity_element":                             "id",
+	"operation_element":                          "id",
+	"basic_event_element":                        "id",
+	"submodel_element_list":                      "id",
+	"submodel_element_semantic_id_reference":     "id",
+	"multilanguage_property_value":               "submodel_element_id",
+	"submodel_element_payload":                   "submodel_element_id",
+	"submodel_element_semantic_id_reference_key": "reference_id",
+}
+
+// ReplicaIdentityFullTables need REPLICA IDENTITY FULL on the primary. The
+// replica resolves deletes from its own pre-apply rows, so this is a
+// cross-check now: the delete tuple then names its owner by itself.
+var ReplicaIdentityFullTables = []string{"submodel", "submodel_element", "multilanguage_property_value"}
+
+// Deriver derives one stream's events.
+//
+// With WholeEntity unset it is the submodel stream: element-only commits
+// produce one SmeCreated / SmeUpdated / SmeDeleted per distinct root element,
+// commits on the submodel row one SmCreated / SmUpdated / SmDeleted per
+// submodel. With WholeEntity set it is the bridge's maintainer stream: one
+// SmUpdated with the whole submodel per submodel an element-only commit
+// touched.
+type Deriver struct {
+	WholeEntity bool
+	log         *slog.Logger
+	// reader is a test seam; production reads through dbReader.
+	reader func(q pgq.Querier) stateReader
+}
+
+// NewDeriver returns a Deriver.
+func NewDeriver(wholeEntity bool, log *slog.Logger) *Deriver {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Deriver{WholeEntity: wholeEntity, log: log, reader: newDBReader}
+}
+
+var _ replica.Deriver = (*Deriver)(nil)
+
+// stateReader is everything derivation asks of one state of the replica.
+// found is false when the row does not exist in that state.
+type stateReader interface {
+	smeOwner(ctx context.Context, smeID string) (smID, rootID string, found bool, err error)
+	submodelIdentifier(ctx context.Context, surrogate string) (string, bool, error)
+	elementPath(ctx context.Context, smeID string) (string, bool, error)
+	readElement(ctx context.Context, rootID string) (aastypes.ISubmodelElement, error)
+	readSubmodel(ctx context.Context, smID string) (aastypes.ISubmodel, error)
+}
+
+type dbReader struct{ q pgq.Querier }
+
+func newDBReader(q pgq.Querier) stateReader { return dbReader{q: q} }
+
+func (r dbReader) smeOwner(ctx context.Context, smeID string) (string, string, bool, error) {
+	smID, rootID, err := querySMEOwner(ctx, r.q, smeID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false, nil
+	}
+	return smID, rootID, err == nil, err
+}
+
+func (r dbReader) submodelIdentifier(ctx context.Context, surrogate string) (string, bool, error) {
+	id, err := querySubmodelIdentifier(ctx, r.q, surrogate)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	return id, err == nil, err
+}
+
+func (r dbReader) elementPath(ctx context.Context, smeID string) (string, bool, error) {
+	id, err := strconv.ParseInt(smeID, 10, 64)
+	if err != nil {
+		return "", false, fmt.Errorf("parse submodel_element id %q: %w", smeID, err)
+	}
+	var path *string
+	err = r.q.QueryRow(ctx, `SELECT idshort_path FROM submodel_element WHERE id = $1`, id).Scan(&path)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return deref(path), true, nil
+}
+
+func (r dbReader) readElement(ctx context.Context, rootID string) (aastypes.ISubmodelElement, error) {
+	return readSubmodelElement(ctx, r.q, rootID)
+}
+
+func (r dbReader) readSubmodel(ctx context.Context, smID string) (aastypes.ISubmodel, error) {
+	return readFullSubmodel(ctx, r.q, smID)
+}
+
+// Resolve implements replica.Deriver: identity and classification against the
+// replica before the commit.
+func (d *Deriver) Resolve(ctx context.Context, q pgq.Querier, tg cdc.TxGroup) (replica.Derivation, error) {
+	pre := d.reader(q)
+	if tg.Tables["submodel"] {
+		// A commit on the submodel row is a submodel-level event in both
+		// modes; its element rows are part of the whole submodel it carries.
+		roots, err := classifySubmodels(ctx, pre, tg.Changes)
+		if err != nil {
+			return nil, err
+		}
+		return &submodelDerivation{d: d, roots: roots, ts: tg.CommitTime}, nil
+	}
+	roots, deferred, err := d.resolveTouchedRoots(ctx, pre, tg)
+	if err != nil {
+		return nil, err
+	}
+	return &elementDerivation{d: d, roots: roots, deferred: deferred, tg: tg}, nil
+}
+
+// classifySubmodels classifies the commit's submodel rows by business
+// identifier (BaSyx Go implements a PUT as delete plus insert of the same
+// identifier). A delete tuple that lacks the identifier is resolved from an
+// earlier change of the same surrogate in this commit, and otherwise from the
+// replica's pre-apply row, which still exists.
+func classifySubmodels(ctx context.Context, pre stateReader, changes []cdc.Change) ([]cdc.RootChange, error) {
+	seen := make(map[string]string)
+	for _, c := range changes {
+		if c.Table == "submodel" {
+			if id := string(c.Columns["submodel_identifier"]); id != "" {
+				seen[string(c.Columns["id"])] = id
+			}
+		}
+	}
+	var firstErr error
+	roots := cdc.ClassifyRootChanges(changes, "submodel", func(c cdc.Change) string {
+		if id := string(c.Columns["submodel_identifier"]); id != "" {
+			return id
+		}
+		surrogate := string(c.Columns["id"])
+		if id, ok := seen[surrogate]; ok {
+			return id
+		}
+		id, found, err := pre.submodelIdentifier(ctx, surrogate)
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+		if found {
+			seen[surrogate] = id
+		}
+		return id
+	})
+	return roots, firstErr
+}
+
+type submodelDerivation struct {
+	d     *Deriver
+	roots []cdc.RootChange
+	ts    time.Time
+}
+
+// Derive implements replica.Derivation.
+func (s *submodelDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.Event, error) {
+	post := s.d.reader(q)
+	var events []event.Event
+	for _, r := range s.roots {
+		switch r.Outcome {
+		case cdc.RootDeleted:
+			if r.ID == "" {
+				s.d.log.Warn("postgres/submodel: submodel delete with unresolvable identifier, emitting empty id",
+					"surrogate_id", string(r.Last.Columns["id"]))
+			}
+			events = append(events, &event.SubmodelEvent{Type: event.SmDeleted, Submodel: aastypes.NewSubmodel(r.ID), Timestamp: s.ts})
+		case cdc.RootCreated, cdc.RootUpdated:
+			typ := event.SmCreated
+			if r.Outcome == cdc.RootUpdated {
+				typ = event.SmUpdated
+			}
+			sm, err := post.readSubmodel(ctx, r.ID)
+			if err != nil {
+				return nil, fmt.Errorf("read submodel %q after the commit: %w", r.ID, err)
+			}
+			events = append(events, &event.SubmodelEvent{Type: typ, Submodel: sm, Timestamp: s.ts})
+		}
+	}
+	return events, nil
+}
+
+// resolvedElement is one distinct root SubmodelElement a commit touched.
+// idShortPath and keyType come from the root's own WAL tuple when the commit
+// wrote the root row, otherwise from the replica before the commit.
+type resolvedElement struct {
+	rootID      string
+	smID        string
+	typ         cdc.ChangeType
+	idShortPath string
+	keyType     string
+}
+
+// smeRowInfo is the owner information a submodel_element tuple carries.
+type smeRowInfo struct {
+	submodelSurrogate string
+	rootID            string
+	idShortPath       string
+	keyType           string
+}
+
+// resolveTouchedRoots maps the commit's element-table changes to their root
+// elements, deduplicated in first-seen order, so a structural write under one
+// root yields one event.
+//
+// Owners resolve from the commit's own submodel_element tuples first (the
+// log about its own transaction), then from the replica before the commit:
+// that state still has a deleted element's row, and a value-only update's
+// element with its path. A change whose element exists in neither — a row
+// this commit created without writing its submodel_element tuple, which
+// BaSyx Go does not do — is deferred to Derive and resolved against the
+// state after the commit.
+func (d *Deriver) resolveTouchedRoots(ctx context.Context, pre stateReader, tg cdc.TxGroup) ([]resolvedElement, []cdc.Change, error) {
+	directRootType := make(map[string]cdc.ChangeType)
+	rowInfo := make(map[string]smeRowInfo)
+	for _, c := range tg.Changes {
+		if c.Table != "submodel_element" {
+			continue
+		}
+		id := string(c.Columns["id"])
+		if id == "" {
+			continue
+		}
+		if c.Type == cdc.Insert || c.Type == cdc.Delete {
+			directRootType[id] = c.Type
+		}
+		if surrogate := string(c.Columns["submodel_id"]); surrogate != "" {
+			rowInfo[id] = smeRowInfo{
+				submodelSurrogate: surrogate,
+				rootID:            rootOfSMETuple(id, c.Columns["root_sme_id"]),
+				idShortPath:       string(c.Columns["idshort_path"]),
+				keyType:           keyTypeOfSMETuple(c.Columns["model_type"]),
+			}
+		}
+	}
+
+	identCache := make(map[string]string)
+	seenRoot := make(map[string]bool)
+	var result []resolvedElement
+	var deferred []cdc.Change
+	for _, c := range tg.Changes {
+		col, monitored := smeIDColumn[c.Table]
+		if !monitored {
+			continue
+		}
+		smeID := string(c.Columns[col])
+		if smeID == "" {
+			d.log.Debug("postgres/submodel: element change with empty owner id, skipping",
+				"table", c.Table, "type", c.Type)
+			continue
+		}
+
+		var smID, rootID string
+		if info, ok := rowInfo[smeID]; ok {
+			id, found, err := cachedIdentifier(ctx, pre, info.submodelSurrogate, identCache)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !found {
+				d.log.Warn("postgres/submodel: element's submodel not in the replica, skipping",
+					"sme_id", smeID, "submodel_surrogate", info.submodelSurrogate)
+				continue
+			}
+			smID, rootID = id, info.rootID
+		} else {
+			id, root, found, err := pre.smeOwner(ctx, smeID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !found {
+				deferred = append(deferred, c)
+				continue
+			}
+			smID, rootID = id, root
+		}
+		if seenRoot[rootID] {
+			continue
+		}
+		seenRoot[rootID] = true
+
+		typ := cdc.Update
+		if t, ok := directRootType[rootID]; ok {
+			typ = t
+		}
+		path := rowInfo[rootID].idShortPath
+		if path == "" {
+			p, _, err := pre.elementPath(ctx, rootID)
+			if err != nil {
+				return nil, nil, err
+			}
+			path = p
+		}
+		result = append(result, resolvedElement{
+			rootID: rootID, smID: smID, typ: typ, idShortPath: path, keyType: rowInfo[rootID].keyType,
+		})
+	}
+	return result, deferred, nil
+}
+
+func cachedIdentifier(ctx context.Context, r stateReader, surrogate string, cache map[string]string) (string, bool, error) {
+	if id, ok := cache[surrogate]; ok {
+		return id, true, nil
+	}
+	id, found, err := r.submodelIdentifier(ctx, surrogate)
+	if err != nil || !found {
+		return "", found, err
+	}
+	cache[surrogate] = id
+	return id, true, nil
+}
+
+// rootOfSMETuple returns a submodel_element tuple's root: root_sme_id, or the
+// element itself when the column is NULL (a top-level element).
+func rootOfSMETuple(id string, rootColumn []byte) string {
+	if root := string(rootColumn); root != "" {
+		return root
+	}
+	return id
+}
+
+// keyTypeOfSMETuple maps a submodel_element tuple's model_type column (the
+// SDK's integer ModelType, as text) to its reference key type.
+func keyTypeOfSMETuple(raw []byte) string {
+	n, err := strconv.Atoi(string(raw))
+	if err != nil {
+		return ""
+	}
+	return aasref.ModelTypeKeyType(aastypes.ModelType(n))
+}
+
+type elementDerivation struct {
+	d        *Deriver
+	roots    []resolvedElement
+	deferred []cdc.Change
+	tg       cdc.TxGroup
+}
+
+// Derive implements replica.Derivation.
+func (e *elementDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.Event, error) {
+	post := e.d.reader(q)
+	roots := e.roots
+	if len(e.deferred) > 0 {
+		seen := make(map[string]bool, len(roots))
+		for _, r := range roots {
+			seen[r.rootID] = true
+		}
+		for _, c := range e.deferred {
+			smeID := string(c.Columns[smeIDColumn[c.Table]])
+			smID, rootID, found, err := post.smeOwner(ctx, smeID)
+			if err != nil {
+				return nil, err
+			}
+			if !found {
+				// Neither before nor after the commit: a row created and
+				// deleted within it, or a detail row without its element.
+				e.d.log.Debug("postgres/submodel: element change resolves in neither state, skipping",
+					"table", c.Table, "sme_id", smeID)
+				continue
+			}
+			if seen[rootID] {
+				continue
+			}
+			seen[rootID] = true
+			path, _, err := post.elementPath(ctx, rootID)
+			if err != nil {
+				return nil, err
+			}
+			roots = append(roots, resolvedElement{rootID: rootID, smID: smID, typ: cdc.Update, idShortPath: path})
+		}
+	}
+
+	if e.d.WholeEntity {
+		return e.wholeEntityEvents(ctx, post, roots)
+	}
+	events := make([]event.Event, 0, len(roots))
+	for _, re := range roots {
+		ev, err := e.elementEvent(ctx, post, re)
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, ev)
+	}
+	return events, nil
+}
+
+// elementEvent builds the event of one root element. A delete reads nothing:
+// its identity is complete from before the commit. A create or update reads
+// the element as the commit left it.
+func (e *elementDerivation) elementEvent(ctx context.Context, post stateReader, re resolvedElement) (event.Event, error) {
+	ts := e.tg.CommitTime
+	if re.typ == cdc.Delete {
+		return &event.SubmodelEvent{
+			Type: event.SmeDeleted, SubmodelID: re.smID,
+			ElementIDShortPath: re.idShortPath, ElementKeyType: re.keyType, Timestamp: ts,
+		}, nil
+	}
+	typ := event.SmeUpdated
+	if re.typ == cdc.Insert {
+		typ = event.SmeCreated
+	}
+	elem, err := post.readElement(ctx, re.rootID)
+	if err != nil {
+		return nil, fmt.Errorf("read element %s after the commit: %w", re.rootID, err)
+	}
+	// ElementIDShortPath is load-bearing: the bridge's router reads it as the
+	// event's change path, and an empty one turns an element change into a
+	// submodel-level event fanned out to every registration. A root is a
+	// top-level element, so its idShort is its path when no tuple or prior
+	// row supplied one.
+	path := re.idShortPath
+	if path == "" {
+		if s := elem.IDShort(); s != nil {
+			path = *s
+		}
+	}
+	if path == "" {
+		e.d.log.Warn("postgres/submodel: element event without idShort path, routing will degrade to submodel level",
+			"root_id", re.rootID, "submodel_id", re.smID, "change_type", re.typ)
+	}
+	return &event.SubmodelEvent{
+		Type: typ, SubmodelID: re.smID, ElementIDShortPath: path, Element: elem, Timestamp: ts,
+	}, nil
+}
+
+// wholeEntityEvents emits one SmUpdated with the whole submodel per distinct
+// submodel the commit's roots belong to, in first-seen order. A deleted root
+// still leaves its submodel, so SmUpdated with the post-commit tree is the
+// right event in every case.
+func (e *elementDerivation) wholeEntityEvents(ctx context.Context, post stateReader, roots []resolvedElement) ([]event.Event, error) {
+	seen := make(map[string]bool)
+	var events []event.Event
+	for _, re := range roots {
+		if seen[re.smID] {
+			continue
+		}
+		seen[re.smID] = true
+		sm, err := post.readSubmodel(ctx, re.smID)
+		if err != nil {
+			return nil, fmt.Errorf("read submodel %s after element change: %w", re.smID, err)
+		}
+		events = append(events, &event.SubmodelEvent{Type: event.SmUpdated, Submodel: sm, Timestamp: e.tg.CommitTime})
+	}
+	return events, nil
+}

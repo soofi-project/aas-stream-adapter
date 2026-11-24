@@ -9,14 +9,15 @@ import (
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	"github.com/FriedJannik/aas-go-sdk/stringification"
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
-	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/pgq"
 )
 
 // readFullAAS queries the PostgreSQL database for the complete AAS identified
 // by aasID, assembles its JSON representation from the normalized tables, and
 // deserialises it via the AAS Go SDK.
-func readFullAAS(ctx context.Context, pool *pgxpool.Pool, aasID string) (aastypes.IAssetAdministrationShell, error) {
-	aasMap, err := assembleAASMap(ctx, pool, aasID)
+func readFullAAS(ctx context.Context, q pgq.Querier, aasID string) (aastypes.IAssetAdministrationShell, error) {
+	aasMap, err := assembleAASMap(ctx, q, aasID)
 	if err != nil {
 		return nil, err
 	}
@@ -26,13 +27,13 @@ func readFullAAS(ctx context.Context, pool *pgxpool.Pool, aasID string) (aastype
 // resolveAasIDFromSurrogate resolves an aas.id surrogate key (as carried on
 // a asset_information.asset_information_id or aas_submodel_reference.aas_id
 // column) to the owning AAS's business identifier (aas.aas_id).
-func resolveAasIDFromSurrogate(ctx context.Context, pool *pgxpool.Pool, surrogateID string) (string, error) {
+func resolveAasIDFromSurrogate(ctx context.Context, q pgq.Querier, surrogateID string) (string, error) {
 	id, err := strconv.ParseInt(surrogateID, 10, 64)
 	if err != nil {
 		return "", fmt.Errorf("parse aas surrogate %q: %w", surrogateID, err)
 	}
 	var aasID string
-	if err := pool.QueryRow(ctx, `SELECT aas_id FROM aas WHERE id = $1`, id).Scan(&aasID); err != nil {
+	if err := q.QueryRow(ctx, `SELECT aas_id FROM aas WHERE id = $1`, id).Scan(&aasID); err != nil {
 		return "", fmt.Errorf("resolve aas surrogate %d: %w", id, err)
 	}
 	return aasID, nil
@@ -41,13 +42,13 @@ func resolveAasIDFromSurrogate(ctx context.Context, pool *pgxpool.Pool, surrogat
 // resolveAasIDFromSubmodelReferenceKey resolves an
 // aas_submodel_reference_key.reference_id column to the owning AAS's
 // business identifier, via the aas_submodel_reference row it belongs to.
-func resolveAasIDFromSubmodelReferenceKey(ctx context.Context, pool *pgxpool.Pool, referenceID string) (string, error) {
+func resolveAasIDFromSubmodelReferenceKey(ctx context.Context, q pgq.Querier, referenceID string) (string, error) {
 	id, err := strconv.ParseInt(referenceID, 10, 64)
 	if err != nil {
 		return "", fmt.Errorf("parse aas_submodel_reference id %q: %w", referenceID, err)
 	}
 	var aasID string
-	err = pool.QueryRow(ctx, `
+	err = q.QueryRow(ctx, `
 		SELECT a.aas_id
 		FROM aas_submodel_reference r
 		JOIN aas a ON a.id = r.aas_id
@@ -59,18 +60,18 @@ func resolveAasIDFromSubmodelReferenceKey(ctx context.Context, pool *pgxpool.Poo
 	return aasID, nil
 }
 
-func assembleAASMap(ctx context.Context, pool *pgxpool.Pool, aasID string) (map[string]any, error) {
+func assembleAASMap(ctx context.Context, q pgq.Querier, aasID string) (map[string]any, error) {
 	root := make(map[string]any)
 	root["modelType"] = "AssetAdministrationShell"
 	root["id"] = aasID
 
-	if err := queryCoreAAS(ctx, pool, aasID, root); err != nil {
+	if err := queryCoreAAS(ctx, q, aasID, root); err != nil {
 		return nil, err
 	}
-	if err := queryAssetInformation(ctx, pool, aasID, root); err != nil {
+	if err := queryAssetInformation(ctx, q, aasID, root); err != nil {
 		return nil, err
 	}
-	if err := querySubmodelReferences(ctx, pool, aasID, root); err != nil {
+	if err := querySubmodelReferences(ctx, q, aasID, root); err != nil {
 		return nil, err
 	}
 
@@ -88,8 +89,8 @@ type aasRow struct {
 	DerivedFromPayload               *string
 }
 
-func queryCoreAAS(ctx context.Context, pool *pgxpool.Pool, aasID string, root map[string]any) error {
-	row := pool.QueryRow(ctx, `
+func queryCoreAAS(ctx context.Context, q pgq.Querier, aasID string, root map[string]any) error {
+	row := q.QueryRow(ctx, `
 		SELECT a.id_short, a.category,
 			ap.description_payload,
 			ap.displayname_payload,
@@ -115,18 +116,27 @@ func queryCoreAAS(ctx context.Context, pool *pgxpool.Pool, aasID string, root ma
 
 	setIfNotEmpty(root, "idShort", deref(r.IDShort))
 	setIfNotEmpty(root, "category", deref(r.Category))
-	setJSONBIfSet(root, "description", r.DescriptionPayload)
-	setJSONBIfSet(root, "displayName", r.DisplayNamePayload)
-	setJSONBIfSet(root, "administrativeInformation", r.AdministrativeInformationPayload)
-	setJSONBIfSet(root, "embeddedDataSpecifications", r.EmbeddedDataSpecificationPayload)
-	setJSONBIfSet(root, "extensions", r.ExtensionsPayload)
-	setJSONBIfSet(root, "derivedFrom", r.DerivedFromPayload)
+	setAASPayloads(root, r)
 
 	return nil
 }
 
-func queryAssetInformation(ctx context.Context, pool *pgxpool.Pool, aasID string, root map[string]any) error {
-	row := pool.QueryRow(ctx, `
+// setAASPayloads copies the JSONB payload columns of a shell row into the
+// shell map under their AAS JSON keys. The keys must be the property names of
+// the AAS JSON schema: aas-core rejects any other key, derivation fails and the
+// replica engine stops at that commit (the administration column is stored as
+// administrative_information_payload, but its JSON key is "administration").
+func setAASPayloads(root map[string]any, r aasRow) {
+	setJSONBIfSet(root, "description", r.DescriptionPayload)
+	setJSONBIfSet(root, "displayName", r.DisplayNamePayload)
+	setJSONBIfSet(root, "administration", r.AdministrativeInformationPayload)
+	setJSONBIfSet(root, "embeddedDataSpecifications", r.EmbeddedDataSpecificationPayload)
+	setJSONBIfSet(root, "extensions", r.ExtensionsPayload)
+	setJSONBIfSet(root, "derivedFrom", r.DerivedFromPayload)
+}
+
+func queryAssetInformation(ctx context.Context, q pgq.Querier, aasID string, root map[string]any) error {
+	row := q.QueryRow(ctx, `
 		SELECT ai.asset_kind, ai.global_asset_id, ai.asset_type
 		FROM asset_information ai
 		WHERE ai.asset_information_id = (SELECT id FROM aas WHERE aas_id = $1)
@@ -156,8 +166,8 @@ func queryAssetInformation(ctx context.Context, pool *pgxpool.Pool, aasID string
 	return nil
 }
 
-func querySubmodelReferences(ctx context.Context, pool *pgxpool.Pool, aasID string, root map[string]any) error {
-	rows, err := pool.Query(ctx, `
+func querySubmodelReferences(ctx context.Context, q pgq.Querier, aasID string, root map[string]any) error {
+	rows, err := q.Query(ctx, `
 		SELECT sr.id, sr.type
 		FROM aas_submodel_reference sr
 		WHERE sr.aas_id = (SELECT id FROM aas WHERE aas_id = $1)
@@ -166,24 +176,34 @@ func querySubmodelReferences(ctx context.Context, pool *pgxpool.Pool, aasID stri
 	if err != nil {
 		return fmt.Errorf("query submodel refs: %w", err)
 	}
-	defer rows.Close()
-
-	var refs []any
+	// Read every reference before querying its keys: on a single connection
+	// (the replica transaction's) a query while rows is open fails with
+	// "conn busy".
+	type refRow struct {
+		id  int64
+		typ int
+	}
+	var list []refRow
 	for rows.Next() {
-		var refID int64
-		var refType int
-		if err := rows.Scan(&refID, &refType); err != nil {
+		var r refRow
+		if err := rows.Scan(&r.id, &r.typ); err != nil {
+			rows.Close()
 			return fmt.Errorf("scan submodel ref: %w", err)
 		}
+		list = append(list, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate submodel refs: %w", err)
+	}
 
-		ref := make(map[string]any)
-		ref["type"] = referenceTypeName(refType)
-		keys, err := queryReferenceKeys(ctx, pool, refID)
+	var refs []any
+	for _, r := range list {
+		keys, err := queryReferenceKeys(ctx, q, r.id)
 		if err != nil {
 			return fmt.Errorf("query ref keys: %w", err)
 		}
-		ref["keys"] = keys
-		refs = append(refs, ref)
+		refs = append(refs, map[string]any{"type": referenceTypeName(r.typ), "keys": keys})
 	}
 	if len(refs) > 0 {
 		root["submodels"] = refs
@@ -191,8 +211,8 @@ func querySubmodelReferences(ctx context.Context, pool *pgxpool.Pool, aasID stri
 	return nil
 }
 
-func queryReferenceKeys(ctx context.Context, pool *pgxpool.Pool, refID int64) ([]any, error) {
-	rows, err := pool.Query(ctx, `
+func queryReferenceKeys(ctx context.Context, q pgq.Querier, refID int64) ([]any, error) {
+	rows, err := q.Query(ctx, `
 		SELECT k.type, k.value
 		FROM aas_submodel_reference_key k
 		WHERE k.reference_id = $1

@@ -18,6 +18,8 @@
 #   Kafka                2 CPU / 2 GiB
 #                       ---------------
 #                        10 CPU / 14 GiB   + adapter 2 CPU / 1 GiB in the C2 arms
+#                                          + PostgreSQL replica 4 CPU / 8 GiB in
+#                                            the PostgreSQL arms with an adapter
 #
 # ~12 of 24 CPUs, leaving the load generator (which runs on the host, not in
 # Compose) real headroom rather than having it fight the stack it measures.
@@ -62,6 +64,16 @@ services:
           memory: 4g
 
   postgresql:
+    deploy:
+      resources:
+        limits:
+          cpus: "4"
+          memory: 8g
+
+  # The adapter's replica: its own instance with the database's limits, so a
+  # replica on the same host cannot borrow BaSyx' quota (only the arms that
+  # run an adapter start it).
+  postgresql-replica:
     deploy:
       resources:
         limits:

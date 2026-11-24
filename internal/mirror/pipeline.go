@@ -24,8 +24,8 @@ import (
 //
 // A source implementing CheckpointConfirmer is told about each stored
 // checkpoint right after the store succeeds, so it can advance state that must
-// stay behind the resume point (see the PostgreSQL identity index). A failed
-// Store is never confirmed.
+// stay behind the resume point (the PostgreSQL replica deletes delivered outbox
+// rows on it). A failed Store is never confirmed.
 //
 // A router implementing RoutedConfirmer is told the CommitID of every item
 // right after the store succeeds too, so a downstream waiter (the route index

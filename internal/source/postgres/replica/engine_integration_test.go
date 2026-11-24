@@ -1,0 +1,305 @@
+//go:build integration
+
+package replica
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pglogrepl"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/itest"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/pgq"
+)
+
+// valueDeriver emits one event per updated property row, carrying the value
+// before and after the commit as "old->new" in SubmodelID. Resolve reads the
+// old value from the replica, Derive the new one: the event is only right if
+// Resolve really sees C-1 and Derive really sees C.
+type valueDeriver struct{}
+
+type valueDerivation struct{ ids, old []string }
+
+func (valueDeriver) Resolve(ctx context.Context, q pgq.Querier, tg cdc.TxGroup) (Derivation, error) {
+	d := &valueDerivation{}
+	for _, c := range tg.Changes {
+		if c.Table != "property_element" || c.Type != cdc.Update {
+			continue
+		}
+		id := string(c.Columns["id"])
+		var old *string
+		if err := q.QueryRow(ctx, `SELECT value_text FROM property_element WHERE id = $1`, id).Scan(&old); err != nil {
+			return nil, err
+		}
+		d.ids = append(d.ids, id)
+		d.old = append(d.old, deref(old))
+	}
+	return d, nil
+}
+
+func (d *valueDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.Event, error) {
+	var out []event.Event
+	for i, id := range d.ids {
+		var cur *string
+		if err := q.QueryRow(ctx, `SELECT value_text FROM property_element WHERE id = $1`, id).Scan(&cur); err != nil {
+			return nil, err
+		}
+		out = append(out, &event.SubmodelEvent{Type: event.SmeUpdated, SubmodelID: d.old[i] + "->" + deref(cur)})
+	}
+	return out, nil
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+type engineRig struct {
+	t       *testing.T
+	st      itest.BasyxGoStack
+	primary *pgxpool.Pool
+	replica *pgxpool.Pool
+	db      *DB
+	slot    string
+	pub     string
+}
+
+// start runs an engine from the replica's current position until the
+// returned stop is called or the engine fails; the engine's error is
+// delivered on the channel.
+func (r *engineRig) start(ctx context.Context, hooks Hooks) (*Engine, func(), <-chan error) {
+	r.t.Helper()
+	p, err := Prepare(ctx, PrepareConfig{
+		PrimaryReplURI: r.st.Primary.ReplURI, Primary: r.primary, Replica: r.replica,
+		SlotName: r.slot, Publication: r.pub, SeedWorkers: 2, Logger: testLogger(),
+	})
+	must(r.t, err)
+	streamer, err := cdc.NewWalStreamer(ctx, cdc.WalStreamerConfig{
+		ReplURI: r.st.Primary.ReplURI, QueryURI: r.st.Primary.QueryURI,
+		SlotName: r.slot, Publication: r.pub, Logger: testLogger(),
+	})
+	must(r.t, err)
+	e := NewEngine(EngineConfig{
+		Streamer: streamer, DB: r.db, StartLSN: p.StartLSN,
+		Streams: []Stream{{Name: "values", Deriver: valueDeriver{}}},
+		Logger:  testLogger(), Hooks: hooks,
+	})
+	ectx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- e.Run(ectx) }()
+	stopped := make(chan error, 1)
+	stop := func() {
+		cancel()
+		streamer.Close()
+	}
+	go func() { stopped <- <-done }()
+	return e, stop, stopped
+}
+
+func (r *engineRig) outboxValues(ctx context.Context) []string {
+	r.t.Helper()
+	rows, err := r.replica.Query(ctx, `SELECT payload FROM `+outboxTable+` WHERE stream = 'values' ORDER BY lsn, seq`)
+	must(r.t, err)
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var b []byte
+		must(r.t, rows.Scan(&b))
+		ev, err := event.Decode(b)
+		must(r.t, err)
+		out = append(out, ev.(*event.SubmodelEvent).SubmodelID)
+	}
+	return out
+}
+
+func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	st := itest.StartBasyxGoStack(ctx, t)
+	primary, err := pgxpool.New(ctx, st.Primary.QueryURI)
+	must(t, err)
+	t.Cleanup(primary.Close)
+	replicaPool, err := OpenPool(ctx, st.ReplicaURI)
+	must(t, err)
+	t.Cleanup(replicaPool.Close)
+	db := NewDB(replicaPool)
+	t.Cleanup(func() { _ = db.Close() })
+	r := &engineRig{t: t, st: st, primary: primary, replica: replicaPool, db: db, slot: "itest_engine", pub: "itest_engine_pub"}
+
+	const sm = "urn:itest:engine:sm"
+	must(t, st.API.CreateSubmodel(itest.GoSubmodelWithCollection(sm, "Coll", "a")))
+
+	// 1. Both states, drain, confirm.
+	e, stop, stopped := r.start(ctx, Hooks{})
+	must(t, st.API.PatchValue(sm, "Coll.a", "one"))
+	must(t, st.API.PatchValue(sm, "Coll.a", "two"))
+
+	src := NewStreamSource(e, replicaPool, "values", nil, testLogger())
+	sctx, scancel := context.WithCancel(ctx)
+	items, err := src.Start(sctx, nil)
+	must(t, err)
+	var got []mirror.StreamItem
+	for len(got) < 2 {
+		select {
+		case it := <-items:
+			got = append(got, it)
+		case <-time.After(30 * time.Second):
+			t.Fatalf("drain delivered %d of 2 items", len(got))
+		}
+	}
+	if a, b := got[0].Event.(*event.SubmodelEvent).SubmodelID, got[1].Event.(*event.SubmodelEvent).SubmodelID; a != "v-a->one" || b != "one->two" {
+		t.Fatalf("events %q, %q; want v-a->one, one->two (old from C-1, new from C)", a, b)
+	}
+	if got[0].CommitID == "" || got[0].CommitID == got[1].CommitID {
+		t.Fatalf("commit ids %q %q", got[0].CommitID, got[1].CommitID)
+	}
+	src.ConfirmCheckpoint(got[0].Checkpoint)
+	// The delete runs behind the confirm.
+	itest.Eventually(t, 10*time.Second, func() error {
+		if v := r.outboxValues(ctx); len(v) != 1 || v[0] != "one->two" {
+			return fmt.Errorf("after confirming the first row the outbox holds %v", v)
+		}
+		return nil
+	})
+	scancel()
+
+	// Crash during the drain, before the ack: the second row was delivered
+	// but never confirmed, so the restarted drain resumes behind the first
+	// row's checkpoint and delivers it again — a duplicate, no loss.
+	dctx, dcancel := context.WithCancel(ctx)
+	items2, err := NewStreamSource(e, replicaPool, "values", nil, testLogger()).Start(dctx, got[0].Checkpoint)
+	must(t, err)
+	select {
+	case it := <-items2:
+		if it.Event.(*event.SubmodelEvent).SubmodelID != "one->two" {
+			t.Fatalf("resumed drain delivered %v", it.Event)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("resumed drain delivered nothing")
+	}
+	dcancel()
+
+	// Crash after the ack, before the delete: the store holds the second
+	// row's checkpoint, the row is still in the outbox. The restart deletes
+	// it and delivers nothing more.
+	if v := r.outboxValues(ctx); len(v) != 1 {
+		t.Fatalf("before the restart the outbox holds %v, want the unconfirmed row", v)
+	}
+	items3, err := NewStreamSource(e, replicaPool, "values", nil, testLogger()).Start(ctx, got[1].Checkpoint)
+	must(t, err)
+	if v := r.outboxValues(ctx); len(v) != 0 {
+		t.Fatalf("a drain resumed behind every row left %v in the outbox", v)
+	}
+	select {
+	case it := <-items3:
+		t.Fatalf("a drain resumed behind every row delivered %v", it.Event)
+	case <-time.After(2 * time.Second):
+	}
+	stop()
+	<-stopped
+
+	// 2. Crash inside the transaction (between apply and outbox): rolled back,
+	// slot not confirmed, redelivered and applied fresh — exactly once.
+	var fail atomic.Bool
+	fail.Store(true)
+	_, stop, stopped = r.start(ctx, Hooks{AfterApply: func(pglogrepl.LSN) error {
+		if fail.Load() {
+			return ErrHook
+		}
+		return nil
+	}})
+	must(t, st.API.PatchValue(sm, "Coll.a", "three"))
+	select {
+	case err := <-stopped:
+		if !errors.Is(err, ErrHook) {
+			t.Fatalf("engine stopped with %v, want the injected failure", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("engine did not stop on the injected failure")
+	}
+	stop()
+	fail.Store(false)
+	_, stop, stopped = r.start(ctx, Hooks{})
+	itest.Eventually(t, 30*time.Second, func() error {
+		v := r.outboxValues(ctx)
+		if fmt.Sprint(v) != "[two->three]" {
+			return fmt.Errorf("outbox %v, want [two->three]", v)
+		}
+		return nil
+	})
+	stop()
+	<-stopped
+
+	// 3. Crash after the replica commit, before the slot confirm: the commit
+	// is redelivered and the LSN guard skips it — no duplicate row.
+	fail.Store(true)
+	_, stop, stopped = r.start(ctx, Hooks{AfterCommit: func(pglogrepl.LSN) error {
+		if fail.Load() {
+			return ErrHook
+		}
+		return nil
+	}})
+	must(t, st.API.PatchValue(sm, "Coll.a", "four"))
+	select {
+	case err := <-stopped:
+		if !errors.Is(err, ErrHook) {
+			t.Fatalf("engine stopped with %v, want the injected failure", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("engine did not stop on the injected failure")
+	}
+	stop()
+	fail.Store(false)
+	_, stop, stopped = r.start(ctx, Hooks{})
+	must(t, st.API.PatchValue(sm, "Coll.a", "five"))
+	itest.Eventually(t, 30*time.Second, func() error {
+		v := r.outboxValues(ctx)
+		want := []string{"two->three", "three->four", "four->five"}
+		if fmt.Sprint(v) != fmt.Sprint(want) {
+			return fmt.Errorf("outbox %v, want %v", v, want)
+		}
+		return nil
+	})
+	stop()
+	<-stopped
+
+	// A stored checkpoint ahead of the replica is from before a re-seed: it
+	// is ignored, so nothing below it is deleted or skipped.
+	items4, err := NewStreamSource(e, replicaPool, "values", nil, testLogger()).Start(ctx, EncodeCheckpoint(0xFFFF_0000_0000_0000, 0, 0))
+	must(t, err)
+	select {
+	case it := <-items4:
+		if it.Event.(*event.SubmodelEvent).SubmodelID != "two->three" {
+			t.Fatalf("a drain behind a stale checkpoint started at %v", it.Event)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("a stale checkpoint made the drain skip the remaining rows")
+	}
+
+	// A checkpoint of another seed generation, even one below the replica's
+	// position, is ignored too: its positions say nothing about this outbox.
+	items5, err := NewStreamSource(e, replicaPool, "values", nil, testLogger()).Start(ctx, EncodeCheckpoint(e.Applied(), 0, 0x1))
+	must(t, err)
+	select {
+	case it := <-items5:
+		if it.Event.(*event.SubmodelEvent).SubmodelID != "two->three" {
+			t.Fatalf("a drain behind a checkpoint of another seed started at %v", it.Event)
+		}
+		if g, ok := checkpointGeneration(it.Checkpoint); !ok || g == 0x1 || g == 0 {
+			t.Fatalf("delivered checkpoint carries generation %s, %v; want the replica's", g, ok)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("a checkpoint of another seed made the drain skip the remaining rows")
+	}
+}

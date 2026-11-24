@@ -1,12 +1,9 @@
 package submodel
 
 import (
-	"context"
 	"testing"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
-
-	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 )
 
 // xsdTypeName must map the BaSyx-Go integer `value_type` (which is the
@@ -173,47 +170,5 @@ func TestSubmodelElementListRejectsXsdTypeValue(t *testing.T) {
 
 	if _, err := jsonization.SubmodelFromJsonable(sm); err == nil {
 		t.Fatal("expected jsonization to reject an xsd type in typeValueListElement, got nil error")
-	}
-}
-
-// TestFillMultiLanguagePropertySkipsTheReadBackForAnEstablishedSet. The nil
-// pool *is* the assertion: where the commit's own rows form a complete set they
-// are the value, and the read-back — the thing that can return a later
-// commit's text — must not happen at all. A query against a nil pool panics,
-// so a reconstruction that still reads back fails loudly here.
-func TestFillMultiLanguagePropertySkipsTheReadBackForAnEstablishedSet(t *testing.T) {
-	overlay := newWalOverlay([]cdc.Change{
-		mlpChange(cdc.Delete, "8", "de", "alt"),
-		mlpChange(cdc.Insert, "8", "de", "neu"),
-		mlpChange(cdc.Insert, "8", "en", "new"),
-	})
-	elem := map[string]any{}
-
-	if err := fillMultiLanguageProperty(context.Background(), nil, 8, elem, overlay); err != nil {
-		t.Fatalf("fillMultiLanguageProperty: %v", err)
-	}
-
-	values, ok := elem["value"].([]any)
-	if !ok || len(values) != 2 {
-		t.Fatalf("value = %v, want the commit's two language entries", elem["value"])
-	}
-	first, _ := values[0].(map[string]any)
-	if first["language"] != "de" || first["text"] != "neu" {
-		t.Errorf("first value = %v, want de/neu", first)
-	}
-}
-
-// TestFillMultiLanguagePropertyOmitsAClearedValue: a commit that wiped the
-// element's rows and inserted none left no value, and the attribute is omitted
-// rather than reinstated from a read-back.
-func TestFillMultiLanguagePropertyOmitsAClearedValue(t *testing.T) {
-	overlay := newWalOverlay([]cdc.Change{mlpChange(cdc.Delete, "8", "de", "alt")})
-	elem := map[string]any{}
-
-	if err := fillMultiLanguageProperty(context.Background(), nil, 8, elem, overlay); err != nil {
-		t.Fatalf("fillMultiLanguageProperty: %v", err)
-	}
-	if _, present := elem["value"]; present {
-		t.Errorf("value = %v, want omitted — this commit cleared it", elem["value"])
 	}
 }

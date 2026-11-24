@@ -9,6 +9,17 @@ postgresql:
     password: "postgresPassword"
     database: "aas-env"
   primary:
+    # The adapter's replica lives co-located on this instance, as a database of
+    # its own (never a schema in aas-env: its writes must not enter the
+    # published WAL). The postgres superuser can run the apply under
+    # session_replication_role=replica; a dedicated role would need
+    # GRANT SET ON PARAMETER session_replication_role. Co-location loads
+    # BaSyx' database with the apply — a dedicated instance is the default
+    # outside this dev setup.
+    initdb:
+      scripts:
+        00-replica.sql: |
+          CREATE DATABASE replica;
     persistence:
       size: 2Gi
     # The adapter's WAL listener decodes the stream with the built-in pgoutput
@@ -27,4 +38,3 @@ config:
   source:
     type: postgresql
     entity: aas
-    identityIndex: "on"

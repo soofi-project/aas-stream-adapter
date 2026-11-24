@@ -2,6 +2,20 @@
 # Bringup gotchas (RSA key perms, distroless healthcheck, API-at-root) are
 # called out at the settings they explain.
 
+# The adapter's replica databases are each migrated by BaSyx' own
+# configuration service at the primary's version — the adapter refuses to run
+# on a version mismatch. One run per database; they differ only in the name.
+x-basyx-config-replica: &basyx-config-replica
+  image: eclipsebasyx/basyxconfigurationservice-go:${BASYX_GO_VERSION}
+  profiles:
+    - aas-go-postgres
+  depends_on:
+    postgresql-replica:
+      condition: service_healthy
+  restart: "no"
+  networks:
+    - aas-network
+
 services:
 
   postgresql:
@@ -145,6 +159,97 @@ services:
       disable: true
     networks:
       - aas-network
+
+  ########### Replica for the adapter (PostgreSQL) ####################################
+  # The PostgreSQL adapter and bridge build every event from a log-fed replica:
+  # each WAL change is applied to a database with BaSyx' own schema, and the
+  # commit's events are read from it inside the transaction that applies the
+  # commit — so an event carries the state of its commit, not the state of the
+  # primary by the time the adapter gets to it.
+  #
+  # A dedicated instance, not a database on the primary: the apply, the index
+  # build of a cold start and the replica's fsyncs would otherwise compete with
+  # BaSyx for the primary's buffers, WAL writer and container quota. Co-locating
+  # it on the primary's server is possible (a separate database, never a schema
+  # in BaSyx' own database — its writes must not enter the published WAL); the
+  # adapter's role then needs ownership of that database and
+  #   GRANT SET ON PARAMETER session_replication_role TO <role>;   -- PG 15+
+  #
+  # The replica keeps no WAL for anyone (wal_level=minimal, no senders): it is
+  # rebuilt from the primary, never replicated further. The memory settings
+  # size the cold start's index build.
+  postgresql-replica:
+    image: postgres:${POSTGRESQL_VERSION}
+    hostname: postgresql-replica
+    container_name: aas-postgresql-replica
+    restart: unless-stopped
+    profiles:
+      - aas-go-postgres
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=minimal"
+      - "-c"
+      - "max_wal_senders=0"
+      - "-c"
+      - "shared_buffers=2GB"
+      - "-c"
+      - "maintenance_work_mem=1GB"
+      - "-c"
+      - "max_wal_size=1GB"
+      - "-c"
+      - "checkpoint_timeout=15min"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./postgres-replica/init-databases.sql:/docker-entrypoint-initdb.d/10-replica-databases.sql:ro
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+    networks:
+      - aas-network
+
+  basyx-config-go-replica-aas:
+    <<: *basyx-config-replica
+    environment:
+      POSTGRES_HOST: postgresql-replica
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DBNAME: replica_aas
+
+  basyx-config-go-replica-submodel:
+    <<: *basyx-config-replica
+    environment:
+      POSTGRES_HOST: postgresql-replica
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DBNAME: replica_submodel
+
+  basyx-config-go-replica-conceptdescription:
+    <<: *basyx-config-replica
+    environment:
+      POSTGRES_HOST: postgresql-replica
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DBNAME: replica_conceptdescription
+
+  basyx-config-go-replica-bridge:
+    <<: *basyx-config-replica
+    environment:
+      POSTGRES_HOST: postgresql-replica
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DBNAME: replica_bridge
 
   ########### Database Web UI (PostgreSQL) ############################################
 

@@ -50,6 +50,22 @@ const (
 	// SpanStore is the synchronous checkpoint-store round-trip that follows a
 	// successful publish.
 	SpanStore SpanName = "store"
+
+	// The PostgreSQL replica's phases. A commit's events are derived inside
+	// the replica transaction that applies the commit, so the old
+	// reconstruct span (a read-back of the primary) is split into what the
+	// replica pays for correctness:
+
+	// SpanApply is the generic apply of one commit's WAL rows into the
+	// replica, including the identity resolution against the pre-apply state
+	// that precedes it.
+	SpanApply SpanName = "apply"
+	// SpanOutboxCommit is writing the derived events into the outbox and
+	// committing the replica transaction (the fsync is here).
+	SpanOutboxCommit SpanName = "outbox_commit"
+	// SpanDrain is the time from the replica commit until the drain hands
+	// the commit's first event to the pipeline: the outbox's own queueing.
+	SpanDrain SpanName = "drain"
 )
 
 // Span is one completed phase of one change's journey.
@@ -133,9 +149,11 @@ func (r *LogRecorder) RecordSpan(s Span) {
 }
 
 // DefaultBuffer is the span queue depth AsyncRecorder uses when none is given.
-// One ordering cell produces five spans per commit; a few thousand slots absorb
-// a whole cell's burst without the writer having to keep up instant by instant.
-const DefaultBuffer = 8192
+// One ordering cell produces five spans per commit on MongoDB and up to eight
+// on the PostgreSQL replica (apply, reconstruct, outbox_commit and drain on
+// top of the pipeline's); sixteen thousand slots absorb a whole cell's burst
+// without the writer having to keep up instant by instant.
+const DefaultBuffer = 16384
 
 // AsyncRecorder decouples recording a span from writing it out.
 //

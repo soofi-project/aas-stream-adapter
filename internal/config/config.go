@@ -71,27 +71,25 @@ const (
 	PerspectiveObservable Perspective = "observable"
 )
 
-// IdentityIndex selects whether the PostgreSQL submodel source keeps its
-// identity index (IDENTITY_INDEX). It names a capture mechanism the source needs
-// in order to describe a change the way it was at commit time, and it can be
-// turned off to measure what happens without it.
-type IdentityIndex string
+// ContentRead selects where the PostgreSQL sources read an event's content
+// and identity from (SOURCE_CONTENT_READ).
+type ContentRead string
 
 const (
-	// IdentityIndexOn (default): maintain the index, so an element's owner and
-	// idShort path are resolved as of the commit being decoded.
-	IdentityIndexOn IdentityIndex = "on"
-	// IdentityIndexOff: do not open the index, degrading every identity lookup
-	// to the live query against the current database state. That query answers
-	// as of *now*, not as of the commit, so a change that was committed before
-	// a rename is published under the name the element carries by the time the
-	// backlog reaches it, and a change to an element that has since been
-	// deleted resolves to nothing and is dropped.
+	// ContentReadReplica (default): from the log-fed replica, inside the
+	// transaction that applies the commit — the state of the commit itself.
+	ContentReadReplica ContentRead = "replica"
+	// ContentReadLive: from the primary at processing time, the read-back
+	// the replica exists to remove. A lagging adapter then publishes the
+	// state of now, not of the commit: values written by later commits,
+	// paths after a later rename, and nothing at all for an element that has
+	// since been deleted. The replica is still applied and the outbox still
+	// used, so only the read differs.
 	//
-	// This is a measurement mode, not an operating mode. It exists so the
-	// write-path evaluation can show that the index is what keeps events
-	// correctly addressed, by running the same workload with and without it.
-	IdentityIndexOff IdentityIndex = "off"
+	// This is a measurement mode, not an operating mode: it lets the
+	// evaluation show, with the same workload, that the replica is what keeps
+	// events correct.
+	ContentReadLive ContentRead = "live"
 )
 
 // ObservedCache selects whether the bridge materializes the full observed-
@@ -113,12 +111,6 @@ const (
 	// SmeDeleted events.
 	ObservedCacheOff ObservedCache = "off"
 )
-
-// DefaultIdentityIndexDir is where the PostgreSQL submodel source keeps its
-// identity index when IDENTITY_INDEX_DIR is unset. Relative on purpose: a local
-// run writes beside the binary, while the container image sets the variable to
-// the writable /data volume.
-const DefaultIdentityIndexDir = "data"
 
 // Metrics selects whether the pipeline records per-change timing spans
 // (EVENT_METRICS). Off is the default so the adapter's timing behaviour is
@@ -211,25 +203,21 @@ type SourceConfig struct {
 	// absent from the chart and the deployment compose files. Ignored by the
 	// PostgreSQL source.
 	EvaluationOnlyLossyNoPreImages bool
-	// IdentityIndexDir is the directory holding the PostgreSQL submodel
-	// source's identity index (IDENTITY_INDEX_DIR). Defaults to "data"; the
-	// container image pins it to /data, the same writable location the
-	// bridge's index checkpoint uses.
-	//
-	// A directory, not a file: the file name is derived from the replication
-	// slot, because bbolt locks its file exclusively and the adapter, the
-	// bridge pipeline and the bridge's index maintainer are separate instances
-	// with distinct slots. Sharing one file across them would make all but the
-	// first fail to start after the lock timeout.
-	//
-	// Ignored by the MongoDB source, whose pre-images carry the element's path
-	// in the change event itself, and by the PostgreSQL AAS and
-	// ConceptDescription sources, which have no surrogate keys to resolve.
-	IdentityIndexDir string
-	// IdentityIndex selects whether the PostgreSQL submodel source maintains
-	// that index at all (IDENTITY_INDEX). Defaults to IdentityIndexOn. Ignored
-	// by the same sources that ignore IdentityIndexDir.
-	IdentityIndex IdentityIndex
+	// ReplicaURI is the DSN of the PostgreSQL sources' replica database
+	// (SOURCE_REPLICA_URI). Required for SOURCE_TYPE=postgresql. The replica
+	// is a separate database — by default on its own PostgreSQL instance —
+	// migrated by BaSyx' configuration service at the primary's version. Its
+	// role needs ownership of the replica's tables and
+	// GRANT SET ON PARAMETER session_replication_role (PostgreSQL 15+).
+	ReplicaURI string
+	// ReplicaReseed (SOURCE_REPLICA_RESEED=1) permits re-seeding a replica
+	// that cannot resume from its slot. Changes committed between the
+	// replica's last position and the new seed produce no events, so it is an
+	// explicit operator decision, never automatic.
+	ReplicaReseed bool
+	// ContentRead selects where PostgreSQL event content is read from
+	// (SOURCE_CONTENT_READ). Defaults to ContentReadReplica.
+	ContentRead ContentRead
 }
 
 // SinkConfig configures the message-broker sink.
@@ -276,8 +264,9 @@ func Load() (*Config, error) {
 			CDCollection:                   trimmed("SOURCE_CD_COLLECTION"),
 			EvaluationOnlyLossyNoPreImages: enum("EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES") == "true",
 
-			IdentityIndexDir: trimmedDefault("IDENTITY_INDEX_DIR", DefaultIdentityIndexDir),
-			IdentityIndex:    IdentityIndex(enumDefault("IDENTITY_INDEX", string(IdentityIndexOn))),
+			ReplicaURI:    trimmed("SOURCE_REPLICA_URI"),
+			ReplicaReseed: trimmed("SOURCE_REPLICA_RESEED") == "1",
+			ContentRead:   ContentRead(enumDefault("SOURCE_CONTENT_READ", string(ContentReadReplica))),
 		},
 		Sink: SinkConfig{
 			Type:  SinkType(enum("SINK_TYPE")),
@@ -365,6 +354,36 @@ func (s *SourceConfig) applyCollectionAlias(alias string) error {
 	return nil
 }
 
+// validatePostgres checks the PostgreSQL sources' replica settings.
+func (s SourceConfig) validatePostgres() error {
+	// The bbolt identity index is gone: identity now comes from the replica.
+	// A deployment that still sets the variables must learn that rather than
+	// have them silently ignored.
+	for _, k := range []string{"IDENTITY_INDEX", "IDENTITY_INDEX_DIR"} {
+		if s.Type == SourcePostgreSQL && trimmed(k) != "" {
+			return fmt.Errorf("config: %s is no longer supported: the PostgreSQL sources resolve identity "+
+				"and content from the log-fed replica (SOURCE_REPLICA_URI); remove it. "+
+				"The measurement-only contrast mode is SOURCE_CONTENT_READ=live", k)
+		}
+	}
+	switch s.ContentRead {
+	case ContentReadReplica, ContentReadLive:
+	default:
+		return fmt.Errorf("config: invalid SOURCE_CONTENT_READ %q (want replica or live)", s.ContentRead)
+	}
+	switch trimmed("SOURCE_REPLICA_RESEED") {
+	case "", "0", "1":
+	default:
+		return fmt.Errorf("config: invalid SOURCE_REPLICA_RESEED %q (want 1 to permit a re-seed)", trimmed("SOURCE_REPLICA_RESEED"))
+	}
+	if s.Type == SourcePostgreSQL && s.ReplicaURI == "" {
+		return fmt.Errorf("config: SOURCE_REPLICA_URI is required for SOURCE_TYPE=postgresql: the PostgreSQL " +
+			"sources build every event from a log-fed replica database (migrated by BaSyx' configuration service " +
+			"at the primary's version)")
+	}
+	return nil
+}
+
 // validate checks required fields and enum values.
 func (c *Config) validate() error {
 	switch c.Source.Type {
@@ -389,10 +408,8 @@ func (c *Config) validate() error {
 	default:
 		return fmt.Errorf("config: invalid EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES %q (want true or false)", trimmed("EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES"))
 	}
-	switch c.Source.IdentityIndex {
-	case IdentityIndexOn, IdentityIndexOff:
-	default:
-		return fmt.Errorf("config: invalid IDENTITY_INDEX %q (want on or off)", c.Source.IdentityIndex)
+	if err := c.Source.validatePostgres(); err != nil {
+		return err
 	}
 
 	if err := validateSinkType("SINK_TYPE", c.Sink.Type, true); err != nil {

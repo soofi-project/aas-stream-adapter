@@ -23,6 +23,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/source/mongo/submodel"
 	pgAAS "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/aas"
 	pgCD "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/conceptdescription"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/pgsource"
 	pgSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
 )
 
@@ -100,16 +101,10 @@ func NewWholeEntitySubmodelSource(ctx context.Context, cfg config.SourceConfig, 
 			Metrics:           spans,
 		})
 	case config.SourcePostgreSQL:
-		return pgSubmodel.New(ctx, pgSubmodel.Config{
-			URI:               cfg.URI,
-			SlotName:          pgSubmodel.DefaultSlotName + "_maintainer",
-			PublicationName:   pgSubmodel.DefaultPublicationName + "_maintainer",
-			IndexDir:          cfg.IdentityIndexDir,
-			DisableIndex:      cfg.IdentityIndex == config.IdentityIndexOff,
-			Logger:            logger,
-			WholeEntityEvents: true,
-			Metrics:           spans,
-		})
+		// On PostgreSQL the maintainer is a stream of the bridge's single
+		// replica process (NewPostgresBridgeSources), not a source of its own:
+		// a second slot would mean a second multi-gigabyte replica.
+		return nil, fmt.Errorf("whole-entity source: on PostgreSQL the maintainer stream comes from NewPostgresBridgeSources")
 	default:
 		return nil, fmt.Errorf("whole-entity source: unsupported backend %q", cfg.Type)
 	}
@@ -154,31 +149,113 @@ func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 	}
 }
 
-// newPostgresSource selects the PostgreSQL source adapter for the configured
-// AAS entity.
+// PostgreSQL outbox stream names. Each logical source a process wires is one
+// stream of that process's replica engine.
+const (
+	PGStreamSubmodel           = "submodel"
+	PGStreamAAS                = "aas"
+	PGStreamConceptDescription = "conceptdescription"
+	PGStreamMaintainer         = "maintainer"
+)
+
+// pgStream returns the stream spec of a logical PostgreSQL source.
+func pgStream(name string, logger *slog.Logger) pgsource.Stream {
+	switch name {
+	case PGStreamAAS:
+		return pgsource.Stream{Name: name, SourceName: pgAAS.SourceName,
+			Deriver: pgAAS.NewDeriver(logger), ReplicaIdentityFull: pgAAS.ReplicaIdentityFullTables}
+	case PGStreamConceptDescription:
+		return pgsource.Stream{Name: name, SourceName: pgCD.SourceName, Deriver: pgCD.NewDeriver(logger)}
+	case PGStreamMaintainer:
+		return pgsource.Stream{Name: name, SourceName: pgSubmodel.SourceName + "-maintainer",
+			Deriver: pgSubmodel.NewDeriver(true, logger), ReplicaIdentityFull: pgSubmodel.ReplicaIdentityFullTables}
+	default:
+		return pgsource.Stream{Name: name, SourceName: pgSubmodel.SourceName,
+			Deriver: pgSubmodel.NewDeriver(false, logger), ReplicaIdentityFull: pgSubmodel.ReplicaIdentityFullTables}
+	}
+}
+
+// openPostgres opens one process's replica engine with the given streams.
+func openPostgres(ctx context.Context, cfg config.SourceConfig, slot string, streams []string, logger *slog.Logger, spans measure.Recorder) (*pgsource.Process, error) {
+	specs := make([]pgsource.Stream, len(streams))
+	for i, s := range streams {
+		specs[i] = pgStream(s, logger)
+	}
+	return pgsource.Open(ctx, pgsource.Config{
+		PrimaryURI: cfg.URI,
+		ReplicaURI: cfg.ReplicaURI,
+		Slot:       slot,
+		Reseed:     cfg.ReplicaReseed,
+		Live:       cfg.ContentRead == config.ContentReadLive,
+		Streams:    specs,
+		Metrics:    spans,
+		Logger:     logger,
+	})
+}
+
+// newPostgresSource builds the adapter's PostgreSQL source: one replica
+// engine with the single stream for the configured entity. Its slot is named
+// after the entity, so adapters for different entities on one database have
+// their own slots (and replicas).
 func newPostgresSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger, spans measure.Recorder) (mirror.SourceAdapter, error) {
+	var stream string
 	switch cfg.Entity {
 	case config.EntityAAS:
-		return pgAAS.New(ctx, pgAAS.Config{
-			URI:    cfg.URI,
-			Logger: logger,
-		})
+		stream = PGStreamAAS
 	case config.EntitySubmodel:
-		return pgSubmodel.New(ctx, pgSubmodel.Config{
-			URI:          cfg.URI,
-			IndexDir:     cfg.IdentityIndexDir,
-			DisableIndex: cfg.IdentityIndex == config.IdentityIndexOff,
-			Logger:       logger,
-			Metrics:      spans,
-		})
+		stream = PGStreamSubmodel
 	case config.EntityConceptDescription:
-		return pgCD.New(ctx, pgCD.Config{
-			URI:    cfg.URI,
-			Logger: logger,
-		})
+		stream = PGStreamConceptDescription
 	default:
 		return nil, fmt.Errorf("unknown postgres source entity %q", cfg.Entity)
 	}
+	p, err := openPostgres(ctx, cfg, "aas_replica_"+stream, []string{stream}, logger, spans)
+	if err != nil {
+		return nil, err
+	}
+	src, err := p.Source(stream)
+	if err != nil {
+		p.Close()
+		return nil, err
+	}
+	return src, nil
+}
+
+// PostgresBridgeSources are the bridge's four PostgreSQL sources, all streams
+// of one replica engine on one slot.
+type PostgresBridgeSources struct {
+	Submodel, AAS, ConceptDescription, Maintainer mirror.SourceAdapter
+	process                                       *pgsource.Process
+}
+
+// Close closes the shared process.
+func (b *PostgresBridgeSources) Close() error {
+	b.process.Close()
+	return nil
+}
+
+// NewPostgresBridgeSources builds the bridge's PostgreSQL sources. The
+// streams carry the same LSN-derived commit ids for the same commit, which is
+// what the bridge's barrier compares; unlike separate slots they can no
+// longer disagree about which commits they have seen, only about how far each
+// is drained.
+func NewPostgresBridgeSources(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger, spans measure.Recorder) (*PostgresBridgeSources, error) {
+	p, err := openPostgres(ctx, cfg, "aas_replica_bridge",
+		[]string{PGStreamSubmodel, PGStreamAAS, PGStreamConceptDescription, PGStreamMaintainer}, logger, spans)
+	if err != nil {
+		return nil, err
+	}
+	b := &PostgresBridgeSources{process: p}
+	for name, dst := range map[string]*mirror.SourceAdapter{
+		PGStreamSubmodel: &b.Submodel, PGStreamAAS: &b.AAS,
+		PGStreamConceptDescription: &b.ConceptDescription, PGStreamMaintainer: &b.Maintainer,
+	} {
+		if *dst, err = p.Source(name); err != nil {
+			p.Close()
+			return nil, err
+		}
+	}
+	return b, nil
 }
 
 // NewPublisher constructs the Publisher selected by the configuration.

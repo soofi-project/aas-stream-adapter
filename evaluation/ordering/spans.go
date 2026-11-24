@@ -36,11 +36,27 @@ const (
 	// PhaseStore is the synchronous checkpoint-store round-trip that follows a
 	// successful publish.
 	PhaseStore Phase = "store"
+
+	// The PostgreSQL replica's phases. A commit's events are derived inside
+	// the replica transaction that applies it, so the read-back of the
+	// pre-replica adapter splits into what correctness costs:
+
+	// PhaseApply is the generic apply of a commit's WAL rows into the
+	// replica, with the identity resolution against the pre-apply state.
+	PhaseApply Phase = "apply"
+	// PhaseOutboxCommit is writing the derived events to the outbox and
+	// committing the replica transaction (the replica's fsync).
+	PhaseOutboxCommit Phase = "outbox_commit"
+	// PhaseDrain is the replica commit until the drain hands the commit's
+	// first event to the pipeline.
+	PhaseDrain Phase = "drain"
 )
 
 // phaseOrder is the report order, which is also the order a change flows
-// through the pipeline.
-var phaseOrder = []Phase{PhaseReceive, PhaseReconstruct, PhaseHandoff, PhasePublish, PhaseStore}
+// through the pipeline. MongoDB sources report receive, reconstruct and
+// handoff; the PostgreSQL replica reports apply, reconstruct, outbox_commit and
+// drain instead; both report publish and store.
+var phaseOrder = []Phase{PhaseReceive, PhaseApply, PhaseReconstruct, PhaseOutboxCommit, PhaseDrain, PhaseHandoff, PhasePublish, PhaseStore}
 
 func (p Phase) valid() bool {
 	for _, known := range phaseOrder {

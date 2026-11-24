@@ -23,9 +23,7 @@ import (
 	mongocdc "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 	mongoscanner "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/scanner"
 	mongoSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/submodel"
-	pgAAS "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/aas"
 	pgcdc "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
-	pgCD "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/conceptdescription"
 	pgscanner "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/scanner"
 	pgSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
 	"github.com/soofi-project/aas-stream-adapter/internal/wiring"
@@ -104,67 +102,31 @@ func bridgeCheckpointName(sourceName string) string {
 	return sourceName + "-bridge"
 }
 
-// buildAasSource builds the bridge's second, concurrent pipeline source: the
+// buildAasSource builds the bridge's AAS pipeline source on MongoDB: the
 // AAS-level change stream that serves AAS-kind registrations (ObservedKind
-// AssetAdministrationShell). The MongoDB path goes through the shared wiring
-// with Entity forced to aas; PostgreSQL gets its own "_bridge"-suffixed
-// slot/publication so a separately-deployed cmd/adapter instance watching the
-// same tables does not collide on the default replication slot — the same
-// asymmetry as the submodel pipeline source in run().
+// AssetAdministrationShell), through the shared wiring with Entity forced to
+// aas. On PostgreSQL it is a stream of NewPostgresBridgeSources.
 func buildAasSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger, spans measure.Recorder) (mirror.SourceAdapter, error) {
-	switch cfg.Type {
-	case config.SourcePostgreSQL:
-		source, err := pgAAS.New(ctx, pgAAS.Config{
-			URI:             cfg.URI,
-			SlotName:        pgAAS.DefaultSlotName + "_bridge",
-			PublicationName: pgAAS.DefaultPublicationName + "_bridge",
-			Logger:          logger,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("build aas source: %w", err)
-		}
-		return source, nil
-	default:
-		aasCfg := cfg
-		aasCfg.Entity = config.EntityAAS
-		source, err := wiring.NewSource(ctx, aasCfg, logger, spans)
-		if err != nil {
-			return nil, fmt.Errorf("build aas source: %w", err)
-		}
-		return source, nil
+	aasCfg := cfg
+	aasCfg.Entity = config.EntityAAS
+	source, err := wiring.NewSource(ctx, aasCfg, logger, spans)
+	if err != nil {
+		return nil, fmt.Errorf("build aas source: %w", err)
 	}
+	return source, nil
 }
 
-// buildConceptDescriptionSource builds the bridge's third, concurrent
-// pipeline source: the ConceptDescription-level change stream that serves
-// ConceptDescription-kind registrations (ObservedKind "ConceptDescription").
-// Mirrors buildAasSource exactly: the MongoDB path goes through the shared
-// wiring with Entity forced to conceptdescription, PostgreSQL gets its own
-// "_bridge"-suffixed slot/publication so a separately-deployed cmd/adapter
-// instance watching the same table does not collide on the default
-// replication slot.
+// buildConceptDescriptionSource builds the bridge's ConceptDescription
+// pipeline source on MongoDB, mirroring buildAasSource. On PostgreSQL it is a
+// stream of NewPostgresBridgeSources.
 func buildConceptDescriptionSource(ctx context.Context, cfg config.SourceConfig, logger *slog.Logger, spans measure.Recorder) (mirror.SourceAdapter, error) {
-	switch cfg.Type {
-	case config.SourcePostgreSQL:
-		source, err := pgCD.New(ctx, pgCD.Config{
-			URI:             cfg.URI,
-			SlotName:        pgCD.DefaultSlotName + "_bridge",
-			PublicationName: pgCD.DefaultPublicationName + "_bridge",
-			Logger:          logger,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("build conceptdescription source: %w", err)
-		}
-		return source, nil
-	default:
-		cdCfg := cfg
-		cdCfg.Entity = config.EntityConceptDescription
-		source, err := wiring.NewSource(ctx, cdCfg, logger, spans)
-		if err != nil {
-			return nil, fmt.Errorf("build conceptdescription source: %w", err)
-		}
-		return source, nil
+	cdCfg := cfg
+	cdCfg.Entity = config.EntityConceptDescription
+	source, err := wiring.NewSource(ctx, cdCfg, logger, spans)
+	if err != nil {
+		return nil, fmt.Errorf("build conceptdescription source: %w", err)
 	}
+	return source, nil
 }
 
 // validateBridgeConfig checks the constraints the bridge adds on top of the
@@ -211,78 +173,48 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		return err
 	}
 
-	// Pipeline source: the change stream whose events are routed and
-	// published. For PostgreSQL, this and the maintainer source (below) both
-	// run pgSubmodel.New in this same process, AND a separately-deployed
-	// cmd/adapter instance for the same submodel entity may be running
-	// against the same database (the bridge and adapter compose overlays are
-	// documented as deployable together, see
-	// docker-compose.bridge.postgres-nats.yml). All three would collide on
-	// PostgreSQL's default replication slot if left unset, so the pipeline
-	// source gets its own distinct suffix here, parallel to the maintainer's
-	// "_maintainer" suffix — internal wiring, no new env var.
-	var source mirror.SourceAdapter
-	var err error
 	spans, stopSpans := wiring.NewSpanRecorder(*cfg, logger)
 	defer stopSpans()
+
+	// The four sources: the submodel pipeline (routed and published), the AAS
+	// and ConceptDescription pipelines (AAS- and CD-kind registrations), and
+	// the maintainer, a second consumer of the submodel changes that keeps the
+	// route index current in whole-entity mode (Index.Apply re-extracts
+	// registrations from the full submodel, so element events would leave it
+	// stale).
+	//
+	// On PostgreSQL all four are streams of one replica engine on one slot
+	// ("aas_replica_bridge"), distinct from any separately-deployed
+	// cmd/adapter's slot, so the two never collide. On MongoDB they are four
+	// change streams.
+	var source, aasSource, cdSource, maintSource mirror.SourceAdapter
+	var err error
 	switch cfg.Source.Type {
 	case config.SourcePostgreSQL:
-		source, err = pgSubmodel.New(ctx, pgSubmodel.Config{
-			URI:             cfg.Source.URI,
-			SlotName:        pgSubmodel.DefaultSlotName + "_bridge",
-			PublicationName: pgSubmodel.DefaultPublicationName + "_bridge",
-			IndexDir:        cfg.Source.IdentityIndexDir,
-			Logger:          logger,
-			Metrics:         spans,
-		})
+		pg, err := wiring.NewPostgresBridgeSources(ctx, cfg.Source, logger, spans)
+		if err != nil {
+			return fmt.Errorf("build postgres sources: %w", err)
+		}
+		defer pg.Close()
+		source, aasSource, cdSource, maintSource = pg.Submodel, pg.AAS, pg.ConceptDescription, pg.Maintainer
 	default:
-		source, err = wiring.NewSource(ctx, cfg.Source, logger, spans)
-	}
-	if err != nil {
-		return fmt.Errorf("build source: %w", err)
-	}
-	if c, ok := source.(io.Closer); ok {
-		defer c.Close()
-	}
-
-	// AAS pipeline source: a second, concurrent change stream for AAS-level
-	// observations (ObservedKind AssetAdministrationShell), routed through the
-	// same router/index as the submodel pipeline. SOURCE_ENTITY stays
-	// submodel-only — this source is additive, not a repurposing of that
-	// config.
-	aasSource, err := buildAasSource(ctx, cfg.Source, logger, spans)
-	if err != nil {
-		return err
-	}
-	if c, ok := aasSource.(io.Closer); ok {
-		defer c.Close()
-	}
-
-	// ConceptDescription pipeline source: a third, concurrent change stream
-	// for ConceptDescription-level observations (ObservedKind
-	// ConceptDescription), routed through the same router/index as the other
-	// two pipelines. SOURCE_ENTITY stays submodel-only — this source is
-	// additive, not a repurposing of that config.
-	cdSource, err := buildConceptDescriptionSource(ctx, cfg.Source, logger, spans)
-	if err != nil {
-		return err
-	}
-	if c, ok := cdSource.(io.Closer); ok {
-		defer c.Close()
-	}
-
-	// Maintainer source: a second, independent consumer of the same submodel
-	// change stream that keeps the index current. It has its own checkpoint
-	// (file-based) and its own stream position, so it must not share the
-	// pipeline's adapter instance (Start is one-shot per adapter). It runs in
-	// whole-entity mode: Index.Apply re-extracts registrations from the full
-	// submodel, so differential SME events would leave the index stale.
-	maintSource, err := wiring.NewWholeEntitySubmodelSource(ctx, cfg.Source, logger, nil)
-	if err != nil {
-		return fmt.Errorf("build maintainer source: %w", err)
-	}
-	if c, ok := maintSource.(io.Closer); ok {
-		defer c.Close()
+		if source, err = wiring.NewSource(ctx, cfg.Source, logger, spans); err != nil {
+			return fmt.Errorf("build source: %w", err)
+		}
+		if aasSource, err = buildAasSource(ctx, cfg.Source, logger, spans); err != nil {
+			return err
+		}
+		if cdSource, err = buildConceptDescriptionSource(ctx, cfg.Source, logger, spans); err != nil {
+			return err
+		}
+		if maintSource, err = wiring.NewWholeEntitySubmodelSource(ctx, cfg.Source, logger, nil); err != nil {
+			return fmt.Errorf("build maintainer source: %w", err)
+		}
+		for _, s := range []mirror.SourceAdapter{source, aasSource, cdSource, maintSource} {
+			if c, ok := s.(io.Closer); ok {
+				defer c.Close()
+			}
+		}
 	}
 
 	var beeScanner scanner.BasicEventElementScanner
@@ -375,7 +307,10 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 				Logger:         logger,
 			})
 		case config.SourcePostgreSQL:
-			seedReader, err = pgSubmodel.NewSeedReader(ctx, cfg.Source.URI)
+			// From the replica, not the primary: every replica commit is one
+			// primary commit, so a read there sees the state of a commit, and
+			// the one the maintainer stream is closest to.
+			seedReader, err = pgSubmodel.NewSeedReader(ctx, cfg.Source.ReplicaURI)
 		default:
 			err = fmt.Errorf("bridge: unsupported SOURCE_TYPE %q for cross-submodel seed reads", cfg.Source.Type)
 		}

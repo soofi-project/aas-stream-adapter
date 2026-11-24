@@ -1,0 +1,58 @@
+{{- if .Values.replica.migrate.enabled }}
+{{- $secretName := .Values.replica.migrate.existingSecret | default (printf "%s-replica-migrate" (include "aas-stream-adapter.fullname" .)) }}
+{{- if not .Values.replica.migrate.existingSecret }}
+# The migration's database password lives in a Secret of its own: the
+# adapter's Secret is loaded whole into the adapter pod, which needs no
+# superuser password.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secretName }}
+  labels:
+    {{- include "aas-stream-adapter.labels" . | nindent 4 }}
+type: Opaque
+data:
+  REPLICA_MIGRATE_PASSWORD: {{ required "replica.migrate.password (or replica.migrate.existingSecret) is required when replica.migrate.enabled" .Values.replica.migrate.password | b64enc | quote }}
+---
+{{- end }}
+# Migrates the PostgreSQL source's replica database with BaSyx' own
+# configuration service, so its schema is at the primary's version. The
+# adapter checks both versions at startup and refuses a mismatch.
+#
+# One Job per release revision: a Job's pod template is immutable, so an
+# upgrade that changes the image tag (a BaSyx Go upgrade) needs a new Job
+# rather than a patched one. Finished Jobs are removed after an hour.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "aas-stream-adapter.fullname" . }}-replica-migrate-{{ .Release.Revision }}
+  labels:
+    {{- include "aas-stream-adapter.labels" . | nindent 4 }}
+spec:
+  backoffLimit: 20
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "aas-stream-adapter.fullname" . }}-replica-migrate
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: configuration-service
+          image: "{{ .Values.replica.migrate.image.repository }}:{{ .Values.replica.migrate.image.tag }}"
+          env:
+            - name: POSTGRES_HOST
+              value: {{ .Values.replica.migrate.host | quote }}
+            - name: POSTGRES_PORT
+              value: {{ .Values.replica.migrate.port | quote }}
+            - name: POSTGRES_DBNAME
+              value: {{ .Values.replica.migrate.dbname | quote }}
+            - name: POSTGRES_USER
+              value: {{ .Values.replica.migrate.user | quote }}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: {{ .Values.replica.migrate.existingSecretPasswordKey | default "REPLICA_MIGRATE_PASSWORD" }}
+{{- end }}

@@ -8,23 +8,26 @@
 # so this overlay introduces the adapter service for every PostgreSQL arm
 # (write-path and ordering alike). It mirrors
 # docker-compose.adapter.postgres-kafka.yml's adapter-submodel — same image,
-# same sink, same topic, same identity-index volume — with the 2 CPU / 1 GiB
+# same sink, same topic, same replica database — with the 2 CPU / 1 GiB
 # limit the evaluation puts on every adapter. What it deliberately drops is the
 # AAS_REPO_URL / SM_REPO_URL pair and the aas / conceptdescription adapters:
 # the workload patches submodels, so those would burn CPU observing tables that
 # receive no writes and muddy the attribution the resource limits exist to
 # protect.
 #
-# Mirroring the deploy overlay is a rule, not a courtesy. When this file said
-# no PostgreSQL adapter overlay existed — true when it was written, false once
-# they landed — nobody re-read it, and the identity-index volume the deploy
-# side had gained was missing here for every measured PostgreSQL run. bbolt's
-# fsync then landed on the container's writable layer, and the resulting
-# handoff figure described that storage path rather than the adapter.
+# Mirroring the deploy overlay is a rule, not a courtesy: a setting the deploy
+# side has and this file lacks measures a configuration nobody runs (it once
+# put the identity index's fsync on the container's writable layer).
 #
-# The replication slot needs no Compose work: the adapter creates it
-# idempotently at startup (internal/source/postgres/cdc/streamer.go), and
-# likewise the publication and REPLICA IDENTITY.
+# The replica is a dedicated PostgreSQL instance (postgresql-replica, from the
+# base database file) with its own fixed limits in the limits overlay, so its
+# apply, index build and fsync are not paid out of BaSyx' quota. Both instances
+# share the host disk, so the write-path delta measured here is an upper bound
+# for a fully separated replica.
+#
+# The replication slot needs no Compose work: the adapter creates it with the
+# replica's cold start (an exported snapshot, so the copy and the stream meet
+# exactly), and likewise the publication and REPLICA IDENTITY.
 #
 # SOURCE_URI is the *query* DSN. The adapter derives the replication DSN from
 # it (cdc.ReplicationURI) — PostgreSQL's replication and query protocols are
@@ -46,23 +49,15 @@ services:
       SOURCE_TYPE: postgresql
       SOURCE_ENTITY: submodel
       SOURCE_URI: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB}?sslmode=disable
+      SOURCE_REPLICA_URI: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql-replica:5432/replica_submodel?sslmode=disable
       SINK_TYPE: kafka
       SINK_URL: kafka:9092
       SINK_TOPIC: submodel-events
       PAYLOAD_ENCODING: json
       LOG_LEVEL: info
-    # The submodel source's identity index (surrogate -> submodel identifier and
-    # idShort path, maintained from the WAL) is a bbolt file under /data, made
-    # durable with an fsync per source transaction. Without a volume it lives in
-    # the container's writable layer, so that fsync is measured against the
-    # storage overlay rather than against a filesystem anyone would deploy on —
-    # and the index is thrown away on every `down`, costing a full repository
-    # scan at the next start. IDENTITY_INDEX_DIR is not set here: the image
-    # pins it to /data and gives that directory to uid 10001, so a named volume
-    # inherits the ownership when Docker first creates it.
-    volumes:
-      - adapter-identity-postgres:/data
     depends_on:
+      basyx-config-go-replica-submodel:
+        condition: service_completed_successfully
       postgresql:
         condition: service_healthy
       kafka:
@@ -75,5 +70,3 @@ services:
     networks:
       - aas-network
 
-volumes:
-  adapter-identity-postgres:

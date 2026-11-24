@@ -19,23 +19,15 @@
 # mongo bridge overlay's bucket (aas-stream-bridge-checkpoints) or the
 # postgres adapter overlay's shared bucket (aas-stream-adapter-checkpoints).
 # The index maintainer checkpoint is file-based and persisted in the
-# bridge-data-postgres volume, as is the identity index each of the two
-# PostgreSQL submodel sources keeps (IDENTITY_INDEX_DIR=/data in the image).
-# Both files fit in that one volume because each is named after its own
-# replication slot — see the slot section below; bbolt locks its file
-# exclusively, so a shared name would leave the second source unable to start.
-# Losing the volume costs a full repository scan per source on the next start.
+# bridge-data-postgres volume.
 #
-# Replication slots: this overlay is deployable alongside the postgres
-# adapter overlay (see above), so the bridge's pipeline source cannot use
-# PostgreSQL's default replication slot/publication name — the adapter
-# overlay's aas-adapter-submodel already claims it, and a logical
-# replication slot allows only one active consumer. cmd/bridge/wiring.go
-# therefore constructs the pipeline source with a "_bridge"-suffixed
-# slot/publication name (parallel to the index maintainer's existing
-# "_maintainer" suffix), so all three concurrent consumers of the submodel
-# WAL — the adapter, the bridge pipeline, and the bridge's index
-# maintainer — hold distinct slots.
+# Replica and slot: all four PostgreSQL sources of the bridge (submodel, AAS
+# and ConceptDescription pipelines plus the index maintainer) are streams of
+# one replica engine on one replication slot, aas_replica_bridge, with its own
+# replica database replica_bridge (migrated by basyx-config-go-replica-bridge).
+# A deployed adapter has its own slot (aas_replica_<entity>) and replica
+# database, so the two never collide — a replica stands at one WAL position,
+# so two processes cannot share one.
 #
 # Schema-migration race:
 # depends_on aas-environment-go is service_started only — aas-environment-go
@@ -63,6 +55,7 @@ services:
       SOURCE_TYPE: postgresql
       SOURCE_ENTITY: submodel
       SOURCE_URI: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB}?sslmode=disable
+      SOURCE_REPLICA_URI: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql-replica:5432/replica_bridge?sslmode=disable
       SINK_TYPE: nats
       SINK_URL: nats://nats:4222
       SINK_TOPIC: bridge-events-postgres
@@ -73,6 +66,8 @@ services:
     volumes:
       - bridge-data-postgres:/data
     depends_on:
+      basyx-config-go-replica-bridge:
+        condition: service_completed_successfully
       postgresql:
         condition: service_healthy
       aas-environment-go:

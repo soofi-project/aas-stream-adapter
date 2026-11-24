@@ -6,4 +6,3 @@ config:
     type: postgresql
     entity: aas
     # uri is set via --set or .env (sensitive)
-    identityIndex: "on"

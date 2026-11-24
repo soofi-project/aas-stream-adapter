@@ -166,7 +166,23 @@ step "restoring the '$SNAPSHOT_NAME' snapshot"
 if [[ -n "$adapter_service" ]]; then
   step "starting the adapter (only now — after the data is in place)"
   compose up -d --build "${services[@]}" "$adapter_service" >/dev/null
-  sleep 15
+  if [[ "$backend" == postgres ]]; then
+    # The adapter seeds its replica before it streams — minutes at 40k
+    # shells. "replica ready" is logged once the slot exists and the copy is
+    # in place.
+    step "waiting for the adapter's replica (cold start)"
+    deadline=$((SECONDS + ${REPLICA_READY_TIMEOUT:-1800}))
+    until docker logs aas-adapter-submodel 2>&1 | grep -q '"msg":"postgres: replica ready"'; do
+      if [[ "$(docker inspect -f '{{.State.Running}}' aas-adapter-submodel 2>/dev/null)" != "true" ]]; then
+        docker logs --tail 40 aas-adapter-submodel >&2 || true
+        die "the adapter stopped before its replica was ready"
+      fi
+      (( SECONDS > deadline )) && die "the adapter's replica was not ready within ${REPLICA_READY_TIMEOUT:-1800}s"
+      sleep 5
+    done
+  else
+    sleep 15
+  fi
 fi
 
 cd "${repo_root}/evaluation"

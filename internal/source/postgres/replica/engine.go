@@ -1,0 +1,402 @@
+package replica
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/jackc/pglogrepl"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/measure"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/pgq"
+)
+
+// Deriver turns commits into the events of one outbox stream.
+//
+// Derivation is split in two because it reads two states of the same
+// transaction. Resolve runs before the commit is applied and sees the replica
+// at C-1: that is where a deleted row's owner and path still are, where a
+// value-only update's element still has its path, and where the net-effect
+// classification (created, updated or deleted within C) gets its answer.
+// Derive runs after the apply and sees the replica at C: the surviving roots
+// are reconstructed from it.
+type Deriver interface {
+	Resolve(ctx context.Context, q pgq.Querier, tg cdc.TxGroup) (Derivation, error)
+}
+
+// Derivation is the state a Deriver carries from Resolve to Derive.
+type Derivation interface {
+	// Derive returns the commit's events for the stream, in emission order.
+	Derive(ctx context.Context, q pgq.Querier) ([]event.Event, error)
+}
+
+// Stream names one outbox stream and the deriver that fills it.
+type Stream struct {
+	Name    string
+	Deriver Deriver
+}
+
+// EngineConfig wires one engine: one slot, one replica, several streams.
+type EngineConfig struct {
+	Streamer *cdc.WalStreamer
+	DB       *DB
+	Streams  []Stream
+	// StartLSN is the replica's position from Prepare.
+	StartLSN pglogrepl.LSN
+	// Live, when set, is where derivation reads instead of the replica
+	// transaction: the primary pool, for the measurement-only
+	// SOURCE_CONTENT_READ=live. The apply and the outbox still run, so the
+	// delivery path is the same; only the content is read back live, which
+	// is the defect this engine exists to remove.
+	Live    pgq.Querier
+	Metrics measure.Recorder
+	Logger  *slog.Logger
+	// MaxBatch bounds the commits one replica transaction carries
+	// (0 = DefaultMaxBatch; 1 = one commit per transaction).
+	MaxBatch int
+	// Hooks are test-only failpoints.
+	Hooks Hooks
+}
+
+// Hooks inject failures at the crash points the design has to survive. All
+// nil in production.
+type Hooks struct {
+	// AfterApply runs inside the replica transaction, after the apply and
+	// before the outbox rows; an error rolls the transaction back.
+	AfterApply func(lsn pglogrepl.LSN) error
+	// AfterCommit runs after the replica transaction committed and before the
+	// slot is confirmed; an error stops the engine.
+	AfterCommit func(lsn pglogrepl.LSN) error
+}
+
+// ErrHook marks a failure a test hook injected.
+var ErrHook = errors.New("replica: injected failure")
+
+// Engine applies the WAL to the replica and fills the outbox.
+type Engine struct {
+	cfg     EngineConfig
+	applier *Applier
+	log     *slog.Logger
+
+	mu      sync.Mutex
+	signals map[string][]chan struct{}
+	applied pglogrepl.LSN
+	commits commitTimes
+	// largestBatch is the most commits one transaction carried so far.
+	largestBatch int
+}
+
+// LargestBatch reports the most commits one replica transaction carried.
+func (e *Engine) LargestBatch() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.largestBatch
+}
+
+// committedAt returns when this process committed the replica transaction of
+// lsn, if it still remembers.
+func (e *Engine) committedAt(lsn pglogrepl.LSN) (time.Time, bool) { return e.commits.get(lsn) }
+
+// NewEngine returns an engine for cfg.
+func NewEngine(cfg EngineConfig) *Engine {
+	log := cfg.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Engine{
+		cfg:     cfg,
+		applier: NewApplier(),
+		log:     log,
+		signals: make(map[string][]chan struct{}),
+		applied: cfg.StartLSN,
+	}
+}
+
+// Applied returns the commit LSN the replica has durably reached.
+func (e *Engine) Applied() pglogrepl.LSN {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.applied
+}
+
+// subscribe returns a channel that receives a token whenever a commit with
+// events for stream has been made durable. Tokens coalesce.
+func (e *Engine) subscribe(stream string) <-chan struct{} {
+	ch := make(chan struct{}, 1)
+	e.mu.Lock()
+	e.signals[stream] = append(e.signals[stream], ch)
+	e.mu.Unlock()
+	return ch
+}
+
+func (e *Engine) signal(stream string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, ch := range e.signals[stream] {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// Run streams from the replica's position and processes every commit until
+// ctx ends or a commit fails. A failed batch stops the engine with its
+// transaction rolled back and the slot unconfirmed past the last good batch,
+// so a restart redelivers it.
+//
+// The WAL is read on its own goroutine into a queue, and the engine takes
+// every commit already waiting — up to MaxBatch — into one replica
+// transaction. Inside it each commit is still resolved, applied and derived
+// on its own, in order, so every derivation sees exactly the state of its
+// commit; what the batch shares is the outbox write, the state update and the
+// commit, and with it the fsync that dominates the cost of a commit. Under
+// light load the queue holds one commit and nothing waits for a batch to fill.
+func (e *Engine) Run(ctx context.Context) error {
+	e.log.Info("replica: engine streaming", "from", e.cfg.StartLSN, "streams", len(e.cfg.Streams),
+		"max_batch", e.maxBatch())
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	queue := make(chan cdc.TxGroup, 4*e.maxBatch())
+	streamDone := make(chan error, 1)
+	go func() {
+		streamDone <- e.cfg.Streamer.Stream(ctx, e.cfg.StartLSN, func(tg cdc.TxGroup) error {
+			select {
+			case queue <- tg:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+	}()
+	for {
+		var first cdc.TxGroup
+		select {
+		case first = <-queue:
+		case err := <-streamDone:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		batch := []cdc.TxGroup{first}
+	fill:
+		for len(batch) < e.maxBatch() {
+			select {
+			case tg := <-queue:
+				batch = append(batch, tg)
+			default:
+				break fill
+			}
+		}
+		if err := e.process(ctx, batch); err != nil {
+			return err
+		}
+	}
+}
+
+// DefaultMaxBatch bounds how many commits one replica transaction carries.
+const DefaultMaxBatch = 64
+
+func (e *Engine) maxBatch() int {
+	if e.cfg.MaxBatch > 0 {
+		return e.cfg.MaxBatch
+	}
+	return DefaultMaxBatch
+}
+
+// commitResult is what one commit of a batch produced.
+type commitResult struct {
+	tg                              cdc.TxGroup
+	commitID                        string
+	applyBegin, applyEnd, deriveEnd time.Time
+	written                         map[string]int
+}
+
+// process handles a batch of consecutive commits in one replica transaction.
+// For each commit, in order:
+//
+//  1. LSN guard: a commit at or below the replica's position is already in
+//     it (redelivered after a crash between commit and slot confirm).
+//  2. Resolve against the pre-apply state, per stream.
+//  3. Apply the commit's rows.
+//  4. Derive per stream against the post-apply state.
+//
+// Then, once for the batch: write the events to the outbox, (stream, lsn,
+// seq); advance adapter_replica_state to the last commit; commit; confirm the
+// slot; wake the drains. A crash loses the whole batch together — rows,
+// outbox and position — which the slot redelivers.
+func (e *Engine) process(ctx context.Context, batch []cdc.TxGroup) error {
+	var results []commitResult
+	var last pglogrepl.LSN
+
+	err := e.cfg.DB.InTx(ctx, func(tx *Tx) error {
+		return tx.Raw(func(c *pgx.Conn) error {
+			lsn, ok, err := ReadState(ctx, c)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return fmt.Errorf("replica: the replica holds no state; it was never seeded")
+			}
+			read := pgq.Querier(c)
+			if e.cfg.Live != nil {
+				read = e.cfg.Live
+			}
+			out := &pgx.Batch{}
+			for _, tg := range batch {
+				if tg.CommitLSN <= lsn {
+					continue
+				}
+				r, err := e.processCommit(ctx, c, read, tg, out)
+				if err != nil {
+					return err
+				}
+				results = append(results, r)
+				lsn = tg.CommitLSN
+			}
+			last = lsn
+			if len(results) == 0 {
+				return nil
+			}
+			out.Queue(`UPDATE `+stateTable+` SET lsn = $1::pg_lsn WHERE id = 1`, last.String())
+			if err := c.SendBatch(ctx, out).Close(); err != nil {
+				return fmt.Errorf("replica: write outbox and state up to %s: %w", cdc.CommitIDFromLSN(last), err)
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return err
+	}
+	commitEnd := time.Now()
+
+	confirm := batch[len(batch)-1].CommitLSN
+	if h := e.cfg.Hooks.AfterCommit; h != nil {
+		if err := h(confirm); err != nil {
+			return err
+		}
+	}
+	// Every commit of the batch is durable or was already in the replica.
+	e.cfg.Streamer.ConfirmLSN(confirm)
+	if len(results) == 0 {
+		return nil
+	}
+	e.mu.Lock()
+	e.applied = last
+	e.largestBatch = max(e.largestBatch, len(results))
+	e.mu.Unlock()
+	e.log.Debug("replica: batch committed", "commits", len(results), "lsn", last)
+
+	woken := map[string]bool{}
+	for _, r := range results {
+		e.commits.put(r.tg.CommitLSN, commitEnd)
+		e.record(measure.SpanApply, r.tg, r.commitID, r.applyBegin, r.applyEnd)
+		e.record(measure.SpanReconstruct, r.tg, r.commitID, r.applyEnd, r.deriveEnd)
+		// Until durable: a commit early in a batch waits for the rest of it.
+		e.record(measure.SpanOutboxCommit, r.tg, r.commitID, r.deriveEnd, commitEnd)
+		for name, n := range r.written {
+			if n > 0 && !woken[name] {
+				woken[name] = true
+				e.signal(name)
+			}
+		}
+	}
+	return nil
+}
+
+// processCommit resolves, applies and derives one commit inside the batch's
+// transaction and queues its outbox rows on out.
+func (e *Engine) processCommit(ctx context.Context, c *pgx.Conn, read pgq.Querier, tg cdc.TxGroup, out *pgx.Batch) (commitResult, error) {
+	r := commitResult{tg: tg, commitID: cdc.CommitIDFromLSN(tg.CommitLSN), written: map[string]int{}}
+	r.applyBegin = time.Now()
+	derivations := make([]Derivation, len(e.cfg.Streams))
+	dtg := e.withoutTruncates(tg)
+	for i, s := range e.cfg.Streams {
+		d, err := s.Deriver.Resolve(ctx, read, dtg)
+		if err != nil {
+			return r, fmt.Errorf("replica: resolve %s at %s: %w", s.Name, r.commitID, err)
+		}
+		derivations[i] = d
+	}
+	if err := e.applier.Apply(ctx, c.PgConn(), tg.Changes); err != nil {
+		return r, fmt.Errorf("replica: apply %s: %w", r.commitID, err)
+	}
+	r.applyEnd = time.Now()
+	if h := e.cfg.Hooks.AfterApply; h != nil {
+		if err := h(tg.CommitLSN); err != nil {
+			return r, err
+		}
+	}
+	for i, s := range e.cfg.Streams {
+		if derivations[i] == nil {
+			continue
+		}
+		evs, err := derivations[i].Derive(ctx, read)
+		if err != nil {
+			return r, fmt.Errorf("replica: derive %s at %s: %w", s.Name, r.commitID, err)
+		}
+		for seq, ev := range evs {
+			payload, err := event.Encode(ev)
+			if err != nil {
+				return r, fmt.Errorf("replica: encode %s event %d at %s: %w", s.Name, seq, r.commitID, err)
+			}
+			out.Queue(`INSERT INTO `+outboxTable+` (stream, lsn, seq, commit_id, payload)
+				VALUES ($1, $2::pg_lsn, $3, $4, $5)`, s.Name, tg.CommitLSN.String(), seq, r.commitID, payload)
+		}
+		r.written[s.Name] = len(evs)
+	}
+	r.deriveEnd = time.Now()
+	return r, nil
+}
+
+func (e *Engine) record(name measure.SpanName, tg cdc.TxGroup, commitID string, begin, end time.Time) {
+	if e.cfg.Metrics == nil || begin.IsZero() {
+		return
+	}
+	e.cfg.Metrics.RecordSpan(measure.Span{
+		Name:       name,
+		Source:     SourceName,
+		CommitTime: tg.CommitTime,
+		CommitID:   commitID,
+		Begin:      begin,
+		End:        end,
+	})
+}
+
+// SourceName labels the engine's spans.
+const SourceName = "postgres-replica"
+
+// withoutTruncates returns tg without its TRUNCATE changes, for the
+// derivers. A TRUNCATE carries no rows, so there is nothing to derive an
+// event from (no identifier, no element), and the derivers' row-based
+// resolution would fail on it — on every redelivery. The apply still
+// empties the tables; the change produces no events, which is logged.
+func (e *Engine) withoutTruncates(tg cdc.TxGroup) cdc.TxGroup {
+	var truncated []string
+	for _, ch := range tg.Changes {
+		if ch.Type == cdc.Truncate {
+			truncated = append(truncated, ch.Table)
+		}
+	}
+	if len(truncated) == 0 {
+		return tg
+	}
+	e.log.Warn("replica: TRUNCATE on the primary produces no events; the replica's tables are emptied",
+		"commit_id", cdc.CommitIDFromLSN(tg.CommitLSN), "tables", truncated)
+	out := tg
+	out.Changes = make([]cdc.Change, 0, len(tg.Changes)-len(truncated))
+	out.Tables = make(map[string]bool, len(tg.Tables))
+	for _, ch := range tg.Changes {
+		if ch.Type != cdc.Truncate {
+			out.Changes = append(out.Changes, ch)
+			out.Tables[ch.Table] = true
+		}
+	}
+	return out
+}
