@@ -116,14 +116,23 @@ func queryCoreAAS(ctx context.Context, q pgq.Querier, aasID string, root map[str
 
 	setIfNotEmpty(root, "idShort", deref(r.IDShort))
 	setIfNotEmpty(root, "category", deref(r.Category))
+	setAASPayloads(root, r)
+
+	return nil
+}
+
+// setAASPayloads copies the JSONB payload columns of a shell row into the
+// shell map under their AAS JSON keys. The keys must be the property names of
+// the AAS JSON schema: aas-core rejects any other key, derivation fails and the
+// replica engine stops at that commit (the administration column is stored as
+// administrative_information_payload, but its JSON key is "administration").
+func setAASPayloads(root map[string]any, r aasRow) {
 	setJSONBIfSet(root, "description", r.DescriptionPayload)
 	setJSONBIfSet(root, "displayName", r.DisplayNamePayload)
-	setJSONBIfSet(root, "administrativeInformation", r.AdministrativeInformationPayload)
+	setJSONBIfSet(root, "administration", r.AdministrativeInformationPayload)
 	setJSONBIfSet(root, "embeddedDataSpecifications", r.EmbeddedDataSpecificationPayload)
 	setJSONBIfSet(root, "extensions", r.ExtensionsPayload)
 	setJSONBIfSet(root, "derivedFrom", r.DerivedFromPayload)
-
-	return nil
 }
 
 func queryAssetInformation(ctx context.Context, q pgq.Querier, aasID string, root map[string]any) error {

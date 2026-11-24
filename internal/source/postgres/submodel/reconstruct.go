@@ -93,19 +93,29 @@ func queryCoreSubmodel(ctx context.Context, q pgq.Querier, smID string, root map
 	if r.Kind != nil {
 		setIfSet(root, "kind", modellingKindName(*r.Kind))
 	}
-	setJSONBIfSet(root, "description", r.DescriptionPayload)
-	setJSONBIfSet(root, "displayName", r.DisplayNamePayload)
-	setJSONBIfSet(root, "administrativeInformation", r.AdministrativeInformationPayload)
-	setJSONBIfSet(root, "embeddedDataSpecifications", r.EmbeddedDataSpecificationPayload)
-	setJSONBIfSet(root, "extensions", r.ExtensionsPayload)
-	setJSONBIfSet(root, "qualifiers", r.QualifiersPayload)
-	setJSONBIfSet(root, "supplementalSemanticIds", r.SupplementalSemanticIDsPayload)
+	setSubmodelPayloads(root, r)
 
 	if err := querySubmodelSemanticID(ctx, q, r.ID, root); err != nil {
 		return err
 	}
 
 	return nil
+}
+
+// setSubmodelPayloads copies the JSONB payload columns of a submodel row into
+// the submodel map under their AAS JSON keys. The keys must be the property
+// names of the AAS JSON schema: aas-core rejects any other key, derivation
+// fails and the replica engine stops at that commit (the administration column
+// is stored as administrative_information_payload, but its JSON key is
+// "administration").
+func setSubmodelPayloads(root map[string]any, r submodelRow) {
+	setJSONBIfSet(root, "description", r.DescriptionPayload)
+	setJSONBIfSet(root, "displayName", r.DisplayNamePayload)
+	setJSONBIfSet(root, "administration", r.AdministrativeInformationPayload)
+	setJSONBIfSet(root, "embeddedDataSpecifications", r.EmbeddedDataSpecificationPayload)
+	setJSONBIfSet(root, "extensions", r.ExtensionsPayload)
+	setJSONBIfSet(root, "qualifiers", r.QualifiersPayload)
+	setJSONBIfSet(root, "supplementalSemanticIds", r.SupplementalSemanticIDsPayload)
 }
 
 func querySubmodelSemanticID(ctx context.Context, q pgq.Querier, submodelDBID int64, root map[string]any) error {
