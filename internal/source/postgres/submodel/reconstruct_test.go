@@ -93,8 +93,8 @@ func TestAasSubmodelElementsTypeName(t *testing.T) {
 
 // Reference key `type` is stored by BaSyx Go as int(aastypes.KeyTypes), not as
 // a string. keyTypeName maps it to the spec KeyTypes literal. Guards the bug
-// where the column was scanned straight into a Go string (a scan error that
-// degraded every object carrying a semanticId to id-only).
+// where the column was scanned straight into a Go string (a scan error on every
+// object carrying a semanticId; today that stops the replica engine).
 func TestKeyTypeName(t *testing.T) {
 	cases := []struct {
 		in   int
@@ -119,8 +119,8 @@ func TestKeyTypeName(t *testing.T) {
 // A SubmodelElementList map assembled the way reconstruct.go builds it must be
 // accepted by the SDK's jsonization. typeValueListElement is an
 // AASSubmodelElements literal (e.g. "Property"), NOT an xsd type; feeding an
-// xsd type there makes SubmodelFromJsonable fail, which is exactly the bug that
-// dropped whole submodels into the id-only fallback.
+// xsd type there makes SubmodelFromJsonable fail, and the replica engine stops
+// at that commit.
 func TestSubmodelElementListMapIsSpecValid(t *testing.T) {
 	list := map[string]any{
 		"idShort":              "myList",

@@ -3,12 +3,14 @@ package aas
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	"github.com/FriedJannik/aas-go-sdk/stringification"
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/pgq"
 )
@@ -142,12 +144,31 @@ func queryAssetInformation(ctx context.Context, q pgq.Querier, aasID string, roo
 		WHERE ai.asset_information_id = (SELECT id FROM aas WHERE aas_id = $1)
 	`, aasID)
 
-	var assetKind int
+	// asset_kind is nullable in BaSyx Go's schema, so it is scanned into a
+	// pointer and a NULL is reported as such rather than as a scan error.
+	var assetKind *int
 	var globalAssetID, assetType *string
 	if err := row.Scan(&assetKind, &globalAssetID, &assetType); err != nil {
-		// No asset information is valid (e.g. on delete synthetic events,
-		// or an AAS without asset information).
-		return nil
+		// assetInformation is mandatory for a shell, and BaSyx Go writes the
+		// row together with the shell, so a missing row is an error too. It
+		// would fail anyway, in the SDK's deserialisation of the shell; this
+		// says which row is missing.
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("aas %q has no asset_information row: %w", aasID, err)
+		}
+		return fmt.Errorf("query asset information: %w", err)
+	}
+	// assetKind is mandatory and the metamodel defines no default. BaSyx Go
+	// always writes a value, so NULL or an unknown value means hand-edited
+	// data or SDKs that disagree on the enum; either stops the derivation
+	// instead of inventing a kind. BaSyx' own read maps both to Type
+	// (resolveAssetKind), the Go zero value of the enum.
+	if assetKind == nil {
+		return fmt.Errorf("aas %q: asset_kind is NULL", aasID)
+	}
+	kindName, ok := assetKindName(*assetKind)
+	if !ok {
+		return fmt.Errorf("aas %q: unknown asset_kind %d", aasID, *assetKind)
 	}
 
 	ai := make(map[string]any)
@@ -155,7 +176,7 @@ func queryAssetInformation(ctx context.Context, q pgq.Querier, aasID string, roo
 	// AAS metamodel and does not carry modelType, and the SDK's deserializer
 	// rejects unknown properties (a strict decode that caught this adapter
 	// emitting "modelType": "AssetInformation" into every AAS payload).
-	ai["assetKind"] = assetKindName(assetKind)
+	ai["assetKind"] = kindName
 	if globalAssetID != nil {
 		ai["globalAssetId"] = *globalAssetID
 	}
@@ -236,7 +257,9 @@ func queryReferenceKeys(ctx context.Context, q pgq.Querier, refID int64) ([]any,
 		}
 		keys = append(keys, key)
 	}
-	return keys, nil
+	// rows.Next also returns false on a read error; without this check a
+	// failed read looked like a shorter key list.
+	return keys, rows.Err()
 }
 
 // keyTypeName maps the BaSyx-Go integer reference key `type` (persisted as
@@ -281,7 +304,9 @@ func setJSONBIfSet(m map[string]any, key string, payload *string) {
 }
 
 // jsonbValue parses a JSONB payload; ok is false when it is absent (NULL,
-// empty, JSON null, {} or []) or not valid JSON.
+// empty, JSON null, {} or []) or not valid JSON. Invalid JSON is dropped
+// rather than reported because it cannot occur: PostgreSQL validates a jsonb
+// value on write and returns its canonical text on read.
 func jsonbValue(payload *string) (val any, ok bool) {
 	if payload == nil || *payload == "" {
 		return nil, false
@@ -303,12 +328,10 @@ func jsonbValue(payload *string) (val any, ok bool) {
 // assetKindName maps the BaSyx-Go integer asset_kind to the spec AssetKind
 // literal via the SDK's own table, rather than a hand-written switch that can
 // silently desync from it (see keyTypeName in postgres/scanner for the enum
-// this already happened to once).
-func assetKindName(kind int) string {
-	if s, ok := stringification.AssetKindToString(aastypes.AssetKind(kind)); ok {
-		return s
-	}
-	return "Instance"
+// this already happened to once). ok is false for a value the SDK does not
+// know.
+func assetKindName(kind int) (string, bool) {
+	return stringification.AssetKindToString(aastypes.AssetKind(kind))
 }
 
 // referenceTypeName maps the BaSyx-Go integer reference `type` to the spec

@@ -9,8 +9,8 @@ import (
 // The administration of a submodel is stored in
 // submodel_payload.administrative_information_payload, but its AAS JSON key
 // is "administration". Under any other key aas-core rejects the submodel
-// ("Unexpected property: administrativeInformation"): the live read fell back
-// to an id-only stub, the replica engine stops at the commit.
+// ("Unexpected property: administrativeInformation") and the replica engine
+// stops at the commit.
 func TestSubmodelPayloadsUseAdministrationKey(t *testing.T) {
 	admin := `{"version": "3", "revision": "0"}`
 	root := map[string]any{"modelType": "Submodel", "id": "urn:example:sm:1"}

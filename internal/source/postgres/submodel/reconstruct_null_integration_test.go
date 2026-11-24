@@ -114,11 +114,9 @@ func TestReconstruct_NullableColumns(t *testing.T) {
 	defer pool.Close()
 	setupNullableSchema(ctx, t, pool)
 
-	// The submodel table's id_short, category and kind are nullable too. This
-	// path fails *silently*: handleInsert/handleUpdate catch a readFullSubmodel
-	// error and degrade to an id-only stub, so a NULL here does not crash the
-	// adapter — it quietly strips the content out of every SM_CREATED /
-	// SM_UPDATED while the events keep flowing.
+	// The submodel table's id_short, category and kind are nullable too. A
+	// NULL scanned into a non-pointer fails readFullSubmodel, and the replica
+	// engine stops at that commit.
 	t.Run("assembleSubmodelMap", func(t *testing.T) {
 		sm, err := assembleSubmodelMap(ctx, pool, "urn:sm:nulltest")
 		if err != nil {
@@ -133,8 +131,7 @@ func TestReconstruct_NullableColumns(t *testing.T) {
 	})
 
 	// The call the adapter actually makes. It must not just succeed — it must
-	// return a submodel that still carries its elements, since the failure mode
-	// is a caught error degrading to an id-only stub rather than a crash.
+	// return a submodel that still carries its elements.
 	t.Run("readFullSubmodel", func(t *testing.T) {
 		sm, err := readFullSubmodel(ctx, pool, "urn:sm:nulltest")
 		if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -41,10 +42,9 @@ func assembleSubmodelMap(ctx context.Context, q pgq.Querier, smID string) (map[s
 type submodelRow struct {
 	ID int64
 	// Pointers: submodel.id_short, .category and .kind are all nullable in
-	// base.sql, exactly like their submodel_element counterparts. This
-	// path fails more quietly than the element one — handleRead
-	// catches a readFullSubmodel error and emits an id-only stub — so a plain
-	// string here strips the content out of every event instead of crashing.
+	// base.sql, exactly like their submodel_element counterparts. A plain
+	// string here fails the scan on a NULL, and the replica engine stops at
+	// that commit.
 	IDShort                          *string
 	Category                         *string
 	Kind                             *int
@@ -123,17 +123,27 @@ func querySubmodelSemanticID(ctx context.Context, q pgq.Querier, submodelDBID in
 		SELECT type FROM submodel_semantic_id_reference WHERE id = $1
 	`, submodelDBID)
 
+	// No row means the submodel has no semanticId. Any other error stops the
+	// derivation: a submodel published without the semanticId it has would be
+	// a wrong event, and inside the replica transaction the failed query has
+	// aborted the transaction anyway.
 	var refType int
 	if err := row.Scan(&refType); err != nil {
-		return nil
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("query submodel semanticId: %w", err)
 	}
 
 	keys, err := queryContextRefKeys(ctx, q, "submodel_semantic_id_reference_key", submodelDBID)
 	if err != nil {
-		return err
+		return fmt.Errorf("query submodel semanticId keys: %w", err)
 	}
-	ref := map[string]any{"type": referenceTypeName(refType), "keys": keys}
-	root["semanticId"] = ref
+	// A Reference needs at least one key; a reference row without keys is
+	// treated as no semanticId, as for an element (fillElementPayload).
+	if len(keys) > 0 {
+		root["semanticId"] = map[string]any{"type": referenceTypeName(refType), "keys": keys}
+	}
 	return nil
 }
 
@@ -155,7 +165,9 @@ func queryContextRefKeys(ctx context.Context, q pgq.Querier, table string, refID
 		}
 		keys = append(keys, map[string]any{"type": keyTypeName(kt), "value": val})
 	}
-	return keys, nil
+	// rows.Next also returns false on a read error; without this check a
+	// failed read looked like a shorter key list.
+	return keys, rows.Err()
 }
 
 func querySubmodelElements(ctx context.Context, q pgq.Querier, smID string, root map[string]any) error {
@@ -263,11 +275,18 @@ func buildElementMap(ctx context.Context, q pgq.Querier, id int64, mt aastypes.M
 		return nil, detailErr
 	}
 
-	fillElementPayload(ctx, q, id, elem)
+	if err := fillElementPayload(ctx, q, id, elem); err != nil {
+		return nil, err
+	}
 	return elem, nil
 }
 
-func fillElementPayload(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) {
+// fillElementPayload adds an element's JSONB payload attributes and its
+// semanticId. A missing row means the attributes are absent; any other error
+// is returned, so the element is not published without attributes it has.
+// The payload and the semanticId are in separate tables, so a missing payload
+// row does not skip the semanticId.
+func fillElementPayload(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
 	row := q.QueryRow(ctx, `
 		SELECT description_payload, displayname_payload, extensions_payload,
 			embedded_data_specification_payload, qualifiers_payload
@@ -276,26 +295,36 @@ func fillElementPayload(ctx context.Context, q pgq.Querier, id int64, elem map[s
 	`, id)
 
 	var description, displayName, extensions, embeddedDataSpecs, qualifiers *string
-	if err := row.Scan(&description, &displayName, &extensions, &embeddedDataSpecs, &qualifiers); err != nil {
-		return
+	switch err := row.Scan(&description, &displayName, &extensions, &embeddedDataSpecs, &qualifiers); {
+	case err == nil:
+		setJSONBIfSet(elem, "description", description)
+		setJSONBIfSet(elem, "displayName", displayName)
+		setJSONBIfSet(elem, "extensions", extensions)
+		setJSONBIfSet(elem, "embeddedDataSpecifications", embeddedDataSpecs)
+		setJSONBIfSet(elem, "qualifiers", qualifiers)
+	case !errors.Is(err, pgx.ErrNoRows):
+		return fmt.Errorf("query element %d payload: %w", id, err)
 	}
-	setJSONBIfSet(elem, "description", description)
-	setJSONBIfSet(elem, "displayName", displayName)
-	setJSONBIfSet(elem, "extensions", extensions)
-	setJSONBIfSet(elem, "embeddedDataSpecifications", embeddedDataSpecs)
-	setJSONBIfSet(elem, "qualifiers", qualifiers)
 
 	var refType int
 	if err := q.QueryRow(ctx, `
 		SELECT type FROM submodel_element_semantic_id_reference WHERE id = $1
 	`, id).Scan(&refType); err != nil {
-		return
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("query element %d semanticId: %w", id, err)
 	}
 	keys, err := queryContextRefKeys(ctx, q, "submodel_element_semantic_id_reference_key", id)
-	if err != nil || len(keys) == 0 {
-		return
+	if err != nil {
+		return fmt.Errorf("query element %d semanticId keys: %w", id, err)
 	}
-	elem["semanticId"] = map[string]any{"type": referenceTypeName(refType), "keys": keys}
+	// A Reference needs at least one key; a reference row without keys is
+	// treated as no semanticId, as before.
+	if len(keys) > 0 {
+		elem["semanticId"] = map[string]any{"type": referenceTypeName(refType), "keys": keys}
+	}
+	return nil
 }
 
 // temporalAsText reads a TIME, DATE or TIMESTAMPTZ column as the lexical
@@ -362,9 +391,13 @@ func fillMultiLanguageProperty(ctx context.Context, q pgq.Querier, id int64, ele
 	for rows.Next() {
 		var lang, text string
 		if err := rows.Scan(&lang, &text); err != nil {
-			continue
+			return fmt.Errorf("scan language value of element %d: %w", id, err)
 		}
 		values = append(values, map[string]any{"language": lang, "text": text})
+	}
+	// Skipping a failed row published the property with one language fewer.
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read language values of element %d: %w", id, err)
 	}
 	if len(values) > 0 {
 		elem["value"] = values
@@ -512,7 +545,7 @@ func fillSubmodelElementList(ctx context.Context, q pgq.Querier, id int64, elem 
 
 	// order_relevant and value_type_list_element are nullable columns, so they
 	// must be scanned into pointers — a NULL scanned into a non-pointer errors
-	// out and drops the whole submodel into the id-only fallback.
+	// out and stops the replica engine at that commit.
 	var orderRelevant *bool
 	var typeVal int
 	var valueTypeVal *int
@@ -796,7 +829,9 @@ func setJSONBIfSet(m map[string]any, key string, payload *string) {
 }
 
 // jsonbValue parses a JSONB payload; ok is false when it is absent (NULL,
-// empty, JSON null, {} or []) or not valid JSON.
+// empty, JSON null, {} or []) or not valid JSON. Invalid JSON is dropped
+// rather than reported because it cannot occur: PostgreSQL validates a jsonb
+// value on write and returns its canonical text on read.
 func jsonbValue(payload *string) (val any, ok bool) {
 	if payload == nil || *payload == "" {
 		return nil, false
