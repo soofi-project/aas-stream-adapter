@@ -430,12 +430,7 @@ func fillReferenceElement(ctx context.Context, q pgq.Querier, id int64, elem map
 	if err := row.Scan(&value); err != nil {
 		return err
 	}
-	if value != nil && *value != "" {
-		var ref map[string]any
-		if err := json.Unmarshal([]byte(*value), &ref); err == nil {
-			elem["value"] = ref
-		}
-	}
+	setJSONBIfSet(elem, "value", value)
 	return nil
 }
 
@@ -448,18 +443,8 @@ func fillJSONBRelElement(ctx context.Context, q pgq.Querier, id int64, elem map[
 	if err := row.Scan(&first, &second); err != nil {
 		return err
 	}
-	if first != nil && *first != "" {
-		var ref map[string]any
-		if json.Unmarshal([]byte(*first), &ref) == nil {
-			elem["first"] = ref
-		}
-	}
-	if second != nil && *second != "" {
-		var ref map[string]any
-		if json.Unmarshal([]byte(*second), &ref) == nil {
-			elem["second"] = ref
-		}
-	}
+	setJSONBIfSet(elem, "first", first)
+	setJSONBIfSet(elem, "second", second)
 	return nil
 }
 
@@ -478,12 +463,7 @@ func fillEntityElement(ctx context.Context, q pgq.Querier, id int64, elem map[st
 
 	elem["entityType"] = entityTypeName(entityType)
 	setIfNotNil(elem, "globalAssetId", globalAssetID)
-	if specificAssetIDs != nil && *specificAssetIDs != "" {
-		var ids []any
-		if json.Unmarshal([]byte(*specificAssetIDs), &ids) == nil {
-			elem["specificAssetIds"] = ids
-		}
-	}
+	setJSONBIfSet(elem, "specificAssetIds", specificAssetIDs)
 	return nil
 }
 
@@ -500,21 +480,11 @@ func fillBasicEventElement(ctx context.Context, q pgq.Querier, id int64, elem ma
 		return err
 	}
 
-	if observed != nil && *observed != "" {
-		var ref map[string]any
-		if json.Unmarshal([]byte(*observed), &ref) == nil {
-			elem["observed"] = ref
-		}
-	}
+	setJSONBIfSet(elem, "observed", observed)
 	elem["direction"] = basicEventDirectionName(direction)
 	elem["state"] = basicEventStateName(state)
 	setIfNotNil(elem, "messageTopic", messageTopic)
-	if messageBroker != nil && *messageBroker != "" {
-		var broker map[string]any
-		if json.Unmarshal([]byte(*messageBroker), &broker) == nil {
-			elem["messageBroker"] = broker
-		}
-	}
+	setJSONBIfSet(elem, "messageBroker", messageBroker)
 	return nil
 }
 
@@ -561,12 +531,7 @@ func fillSubmodelElementList(ctx context.Context, q pgq.Querier, id int64, elem 
 	if valueTypeVal != nil {
 		elem["valueTypeListElement"] = xsdTypeName(*valueTypeVal)
 	}
-	if semanticIDList != nil && *semanticIDList != "" {
-		var ref map[string]any
-		if json.Unmarshal([]byte(*semanticIDList), &ref) == nil {
-			elem["semanticIdListElement"] = ref
-		}
-	}
+	setJSONBIfSet(elem, "semanticIdListElement", semanticIDList)
 
 	// A SubmodelElementList's contents live in child submodel_element rows, the
 	// same as a SubmodelElementCollection — without this the list was emitted empty.
@@ -817,14 +782,37 @@ func setIfNotNil(m map[string]any, key string, val *string) {
 	}
 }
 
+// setJSONBIfSet sets m[key] to the JSON payload of a JSONB column unless the
+// payload is absent. BaSyx Go stores an absent optional attribute not only as
+// NULL but also as JSON null, {} or [] (an empty semanticIdListElement, an
+// element without description or qualifiers), and its REST API omits all of
+// them. Passing them on broke the events: aas-core rejects an empty Reference
+// ("required property 'type' is missing"), and an empty list violates the AAS
+// constraint "not set or at least one item".
 func setJSONBIfSet(m map[string]any, key string, payload *string) {
-	if payload == nil || *payload == "" || *payload == "null" {
-		return
-	}
-	var val any
-	if err := json.Unmarshal([]byte(*payload), &val); err == nil {
+	if val, ok := jsonbValue(payload); ok {
 		m[key] = val
 	}
+}
+
+// jsonbValue parses a JSONB payload; ok is false when it is absent (NULL,
+// empty, JSON null, {} or []) or not valid JSON.
+func jsonbValue(payload *string) (val any, ok bool) {
+	if payload == nil || *payload == "" {
+		return nil, false
+	}
+	if err := json.Unmarshal([]byte(*payload), &val); err != nil {
+		return nil, false
+	}
+	switch v := val.(type) {
+	case nil:
+		return nil, false
+	case map[string]any:
+		return v, len(v) > 0
+	case []any:
+		return v, len(v) > 0
+	}
+	return val, true
 }
 
 func coalesceStr(ptrs ...*string) *string {

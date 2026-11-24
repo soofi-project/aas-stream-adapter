@@ -268,14 +268,36 @@ func deref(s *string) string {
 	return *s
 }
 
+// setJSONBIfSet sets m[key] to the JSON payload of a JSONB column unless the
+// payload is absent. BaSyx Go stores an absent optional attribute not only as
+// NULL but also as JSON null, {} or [], and its REST API omits all of
+// them. Passing them on broke the events: aas-core rejects an empty Reference
+// ("required property 'type' is missing"), and an empty list violates the AAS
+// constraint "not set or at least one item".
 func setJSONBIfSet(m map[string]any, key string, payload *string) {
-	if payload == nil || *payload == "" || *payload == "null" {
-		return
-	}
-	var val any
-	if err := json.Unmarshal([]byte(*payload), &val); err == nil {
+	if val, ok := jsonbValue(payload); ok {
 		m[key] = val
 	}
+}
+
+// jsonbValue parses a JSONB payload; ok is false when it is absent (NULL,
+// empty, JSON null, {} or []) or not valid JSON.
+func jsonbValue(payload *string) (val any, ok bool) {
+	if payload == nil || *payload == "" {
+		return nil, false
+	}
+	if err := json.Unmarshal([]byte(*payload), &val); err != nil {
+		return nil, false
+	}
+	switch v := val.(type) {
+	case nil:
+		return nil, false
+	case map[string]any:
+		return v, len(v) > 0
+	case []any:
+		return v, len(v) > 0
+	}
+	return val, true
 }
 
 // assetKindName maps the BaSyx-Go integer asset_kind to the spec AssetKind
