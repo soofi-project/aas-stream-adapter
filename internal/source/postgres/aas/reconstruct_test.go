@@ -6,8 +6,8 @@ import (
 
 // Reference key `type` is stored by BaSyx Go as int(aastypes.KeyTypes). The
 // reconstructor must map that integer to the spec KeyTypes literal rather than
-// scanning it into a Go string (which errors on an int column and dropped every
-// AAS with a submodel reference into the id-only fallback).
+// scanning it into a Go string (which errors on an int column; today that stops
+// the replica engine at every AAS with a submodel reference).
 func TestKeyTypeName(t *testing.T) {
 	cases := []struct {
 		in   int

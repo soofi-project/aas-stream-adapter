@@ -190,14 +190,74 @@ func TestSubmodelSemanticID(t *testing.T) {
 		t.Errorf("no semanticId row: semanticId present: %v", sm)
 	}
 
+	sm, err = assembleSM(withRules(t, submodelRules(), pgqtest.Rule{Match: smSemKeys}))
+	if err != nil {
+		t.Fatalf("semanticId without keys: assembleSubmodelMap: %v", err)
+	}
+	if _, ok := sm["semanticId"]; ok {
+		t.Errorf("semanticId without keys: semanticId present: %v", sm)
+	}
+
+	key := [][]any{{keyTypeGlobal, "urn:x"}}
 	for name, rule := range map[string]pgqtest.Rule{
 		"semanticId scan":           {Match: smSemRef, Err: errBoom},
-		"semanticId keys iteration": {Match: smSemKeys, Rows: [][]any{{keyTypeGlobal, "urn:x"}}, IterErr: errBoom},
+		"semanticId keys query":     {Match: smSemKeys, Err: errBoom},
+		"semanticId keys scan":      {Match: smSemKeys, Rows: key, ScanErr: map[int]error{0: errBoom}},
+		"semanticId keys iteration": {Match: smSemKeys, Rows: key, IterErr: errBoom},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := assembleSM(withRules(t, submodelRules(), rule))
 			if !errors.Is(err, errBoom) {
 				t.Fatalf("assembleSubmodelMap error = %v, want %v", err, errBoom)
+			}
+		})
+	}
+}
+
+// childRow is one submodel_element row as the element queries select it: a
+// Capability, which reads no detail table.
+var childRow = [][]any{{int64(8), "child", nil, int(aastypes.ModelTypeCapability)}}
+
+func TestTopLevelElementReadErrorsPropagate(t *testing.T) {
+	for name, rule := range map[string]pgqtest.Rule{
+		"query":     {Match: smTopElems, Err: errBoom},
+		"scan":      {Match: smTopElems, Rows: childRow, ScanErr: map[int]error{0: errBoom}},
+		"iteration": {Match: smTopElems, Rows: childRow, IterErr: errBoom},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := assembleSM(withRules(t, append(submodelRules(), elementRules()...), rule))
+			if !errors.Is(err, errBoom) {
+				t.Fatalf("assembleSubmodelMap error = %v, want %v", err, errBoom)
+			}
+		})
+	}
+}
+
+const childElems = "WHERE se.parent_sme_id = $1"
+
+func TestChildElementReadErrorsPropagate(t *testing.T) {
+	collection := func(q *pgqtest.Querier) (map[string]any, error) {
+		return buildElementMap(context.Background(), q, 7, aastypes.ModelTypeSubmodelElementCollection, "coll", "")
+	}
+	base := append(elementRules(), pgqtest.Rule{Match: childElems, Rows: childRow})
+
+	elem, err := collection(withRules(t, base))
+	if err != nil {
+		t.Fatalf("buildElementMap: %v", err)
+	}
+	if got, _ := elem["value"].([]any); len(got) != 1 {
+		t.Errorf("collection value = %v, want one child", elem["value"])
+	}
+
+	for name, rule := range map[string]pgqtest.Rule{
+		"query":     {Match: childElems, Err: errBoom},
+		"scan":      {Match: childElems, Rows: childRow, ScanErr: map[int]error{0: errBoom}},
+		"iteration": {Match: childElems, Rows: childRow, IterErr: errBoom},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := collection(withRules(t, base, rule))
+			if !errors.Is(err, errBoom) {
+				t.Fatalf("buildElementMap error = %v, want %v", err, errBoom)
 			}
 		})
 	}

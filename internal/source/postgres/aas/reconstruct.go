@@ -145,15 +145,16 @@ func queryAssetInformation(ctx context.Context, q pgq.Querier, aasID string, roo
 	`, aasID)
 
 	// asset_kind is nullable in BaSyx Go's schema; a NULL maps to Type, as in
-	// BaSyx' own read path (resolveAssetKind). An unknown non-NULL value still
-	// falls back to Instance in assetKindName, where BaSyx returns Type.
+	// BaSyx' own read path (resolveAssetKind).
 	var assetKind *int
 	var globalAssetID, assetType *string
 	if err := row.Scan(&assetKind, &globalAssetID, &assetType); err != nil {
-		// No row means the shell has no asset information. Any other error
-		// stops the derivation instead of publishing the shell without it.
+		// assetInformation is mandatory for a shell, and BaSyx Go writes the
+		// row together with the shell, so a missing row is an error too. It
+		// would fail anyway, in the SDK's deserialisation of the shell; this
+		// says which row is missing.
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return fmt.Errorf("aas %q has no asset_information row: %w", aasID, err)
 		}
 		return fmt.Errorf("query asset information: %w", err)
 	}
@@ -319,12 +320,13 @@ func jsonbValue(payload *string) (val any, ok bool) {
 // assetKindName maps the BaSyx-Go integer asset_kind to the spec AssetKind
 // literal via the SDK's own table, rather than a hand-written switch that can
 // silently desync from it (see keyTypeName in postgres/scanner for the enum
-// this already happened to once).
+// this already happened to once). An unknown value maps to Type, as in BaSyx
+// Go's own read path (resolveAssetKind), so the event matches its REST API.
 func assetKindName(kind int) string {
 	if s, ok := stringification.AssetKindToString(aastypes.AssetKind(kind)); ok {
 		return s
 	}
-	return "Instance"
+	return "Type"
 }
 
 // referenceTypeName maps the BaSyx-Go integer reference `type` to the spec

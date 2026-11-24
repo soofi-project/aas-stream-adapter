@@ -156,12 +156,43 @@ func assign(vals, dest []any) error {
 		}
 		val := reflect.ValueOf(v)
 		if target.Kind() == reflect.Pointer && val.Kind() != reflect.Pointer {
+			elem, err := convert(val, target.Type().Elem())
+			if err != nil {
+				return err
+			}
 			p := reflect.New(target.Type().Elem())
-			p.Elem().Set(val.Convert(target.Type().Elem()))
+			p.Elem().Set(elem)
 			target.Set(p)
 			continue
 		}
-		target.Set(val.Convert(target.Type()))
+		conv, err := convert(val, target.Type())
+		if err != nil {
+			return err
+		}
+		target.Set(conv)
 	}
 	return nil
+}
+
+// convert allows the same type, or one number type into another. Anything
+// else is an error rather than reflect's conversion, which would turn an int
+// into a one-rune string or panic.
+func convert(val reflect.Value, to reflect.Type) (reflect.Value, error) {
+	if val.Type() == to {
+		return val, nil
+	}
+	if isNumber(val.Kind()) && isNumber(to.Kind()) {
+		return val.Convert(to), nil
+	}
+	return reflect.Value{}, fmt.Errorf("pgqtest: cannot scan %s into %s", val.Type(), to)
+}
+
+func isNumber(k reflect.Kind) bool {
+	switch k {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return true
+	}
+	return false
 }

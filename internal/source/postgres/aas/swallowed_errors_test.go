@@ -5,13 +5,15 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/pgq/pgqtest"
 )
 
 // A read error during reconstruction stops the engine rather than publishing
-// an incomplete shell: a missing asset_information row is an absent
-// attribute, every other error reaches the caller. Before, any scan error
-// dropped the asset information silently.
+// an incomplete shell. Before, any scan error dropped the asset information
+// silently. assetInformation is mandatory, so a missing asset_information row
+// is an error as well.
 
 var errBoom = errors.New("boom")
 
@@ -59,35 +61,44 @@ func TestAssetInformation(t *testing.T) {
 	if _, ok := shell["submodels"]; !ok {
 		t.Errorf("submodels missing: %v", shell)
 	}
-
-	shell, err = assembleShell(t, pgqtest.Rule{Match: assetInfo})
-	if err != nil {
-		t.Fatalf("no asset_information row: assembleAASMap: %v", err)
-	}
-	if _, ok := shell["assetInformation"]; ok {
-		t.Errorf("no asset_information row: assetInformation present: %v", shell)
-	}
 }
 
 // asset_kind is a nullable column in BaSyx Go's schema, and BaSyx' own read
-// path maps NULL to Type (resolveAssetKind). A NULL must neither stop the
-// engine nor drop the asset information.
-func TestAssetInformationNullAssetKind(t *testing.T) {
-	shell, err := assembleShell(t, pgqtest.Rule{Match: assetInfo, Rows: [][]any{{nil, "urn:asset", nil}}})
-	if err != nil {
-		t.Fatalf("assembleAASMap: %v", err)
+// path maps NULL and any unknown value to Type (resolveAssetKind). Neither
+// may stop the engine or drop the asset information.
+func TestAssetInformationAssetKindFallback(t *testing.T) {
+	for name, kind := range map[string]any{"NULL": nil, "unknown": 99} {
+		t.Run(name, func(t *testing.T) {
+			shell, err := assembleShell(t, pgqtest.Rule{Match: assetInfo, Rows: [][]any{{kind, "urn:asset", nil}}})
+			if err != nil {
+				t.Fatalf("assembleAASMap: %v", err)
+			}
+			ai, ok := shell["assetInformation"].(map[string]any)
+			if !ok || ai["assetKind"] != "Type" {
+				t.Errorf("assetInformation = %v, want assetKind Type", shell["assetInformation"])
+			}
+		})
 	}
-	ai, ok := shell["assetInformation"].(map[string]any)
-	if !ok || ai["assetKind"] != "Type" {
-		t.Errorf("assetInformation = %v, want assetKind Type", shell["assetInformation"])
+}
+
+func TestMissingAssetInformationRowIsAnError(t *testing.T) {
+	_, err := assembleShell(t, pgqtest.Rule{Match: assetInfo})
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("assembleAASMap error = %v, want %v", err, pgx.ErrNoRows)
 	}
 }
 
 func TestShellReadErrorsPropagate(t *testing.T) {
+	ref := [][]any{{int64(3), 0}}
+	key := [][]any{{keyTypeSM, "urn:sm"}}
 	for name, rule := range map[string]pgqtest.Rule{
 		"asset information scan":   {Match: assetInfo, Err: errBoom},
-		"reference keys scan":      {Match: smRefKeys, Rows: [][]any{{keyTypeSM, "urn:sm"}}, ScanErr: map[int]error{0: errBoom}},
-		"reference keys iteration": {Match: smRefKeys, Rows: [][]any{{keyTypeSM, "urn:sm"}}, IterErr: errBoom},
+		"reference list query":     {Match: smRefs, Err: errBoom},
+		"reference list scan":      {Match: smRefs, Rows: ref, ScanErr: map[int]error{0: errBoom}},
+		"reference list iteration": {Match: smRefs, Rows: ref, IterErr: errBoom},
+		"reference keys query":     {Match: smRefKeys, Err: errBoom},
+		"reference keys scan":      {Match: smRefKeys, Rows: key, ScanErr: map[int]error{0: errBoom}},
+		"reference keys iteration": {Match: smRefKeys, Rows: key, IterErr: errBoom},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := assembleShell(t, rule)

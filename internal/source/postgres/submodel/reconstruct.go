@@ -42,10 +42,9 @@ func assembleSubmodelMap(ctx context.Context, q pgq.Querier, smID string) (map[s
 type submodelRow struct {
 	ID int64
 	// Pointers: submodel.id_short, .category and .kind are all nullable in
-	// base.sql, exactly like their submodel_element counterparts. This
-	// path fails more quietly than the element one — handleRead
-	// catches a readFullSubmodel error and emits an id-only stub — so a plain
-	// string here strips the content out of every event instead of crashing.
+	// base.sql, exactly like their submodel_element counterparts. A plain
+	// string here fails the scan on a NULL, and the replica engine stops at
+	// that commit.
 	IDShort                          *string
 	Category                         *string
 	Kind                             *int
@@ -140,8 +139,11 @@ func querySubmodelSemanticID(ctx context.Context, q pgq.Querier, submodelDBID in
 	if err != nil {
 		return fmt.Errorf("query submodel semanticId keys: %w", err)
 	}
-	ref := map[string]any{"type": referenceTypeName(refType), "keys": keys}
-	root["semanticId"] = ref
+	// A Reference needs at least one key; a reference row without keys is
+	// treated as no semanticId, as for an element (fillElementPayload).
+	if len(keys) > 0 {
+		root["semanticId"] = map[string]any{"type": referenceTypeName(refType), "keys": keys}
+	}
 	return nil
 }
 
@@ -543,7 +545,7 @@ func fillSubmodelElementList(ctx context.Context, q pgq.Querier, id int64, elem 
 
 	// order_relevant and value_type_list_element are nullable columns, so they
 	// must be scanned into pointers — a NULL scanned into a non-pointer errors
-	// out and drops the whole submodel into the id-only fallback.
+	// out and stops the replica engine at that commit.
 	var orderRelevant *bool
 	var typeVal int
 	var valueTypeVal *int
