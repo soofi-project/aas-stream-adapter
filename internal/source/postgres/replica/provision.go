@@ -92,6 +92,10 @@ func OpenPool(ctx context.Context, uri string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("replica: parse replica URI: %w", err)
 	}
+	// Temporal values are read as text in the session time zone (the offset of
+	// a TIMESTAMPTZ in the event follows it). Pin it to UTC so events do not
+	// depend on how the replica instance is configured.
+	cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"
 	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
 		return setReplicationRole(ctx, c)
 	}
