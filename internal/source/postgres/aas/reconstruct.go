@@ -144,8 +144,8 @@ func queryAssetInformation(ctx context.Context, q pgq.Querier, aasID string, roo
 		WHERE ai.asset_information_id = (SELECT id FROM aas WHERE aas_id = $1)
 	`, aasID)
 
-	// asset_kind is nullable in BaSyx Go's schema; a NULL maps to Type, as in
-	// BaSyx' own read path (resolveAssetKind).
+	// asset_kind is nullable in BaSyx Go's schema, so it is scanned into a
+	// pointer and a NULL is reported as such rather than as a scan error.
 	var assetKind *int
 	var globalAssetID, assetType *string
 	if err := row.Scan(&assetKind, &globalAssetID, &assetType); err != nil {
@@ -158,9 +158,17 @@ func queryAssetInformation(ctx context.Context, q pgq.Querier, aasID string, roo
 		}
 		return fmt.Errorf("query asset information: %w", err)
 	}
-	kind := int(aastypes.AssetKindType)
-	if assetKind != nil {
-		kind = *assetKind
+	// assetKind is mandatory and the metamodel defines no default. BaSyx Go
+	// always writes a value, so NULL or an unknown value means hand-edited
+	// data or SDKs that disagree on the enum; either stops the derivation
+	// instead of inventing a kind. BaSyx' own read maps both to Type
+	// (resolveAssetKind), the Go zero value of the enum.
+	if assetKind == nil {
+		return fmt.Errorf("aas %q: asset_kind is NULL", aasID)
+	}
+	kindName, ok := assetKindName(*assetKind)
+	if !ok {
+		return fmt.Errorf("aas %q: unknown asset_kind %d", aasID, *assetKind)
 	}
 
 	ai := make(map[string]any)
@@ -168,7 +176,7 @@ func queryAssetInformation(ctx context.Context, q pgq.Querier, aasID string, roo
 	// AAS metamodel and does not carry modelType, and the SDK's deserializer
 	// rejects unknown properties (a strict decode that caught this adapter
 	// emitting "modelType": "AssetInformation" into every AAS payload).
-	ai["assetKind"] = assetKindName(kind)
+	ai["assetKind"] = kindName
 	if globalAssetID != nil {
 		ai["globalAssetId"] = *globalAssetID
 	}
@@ -320,13 +328,10 @@ func jsonbValue(payload *string) (val any, ok bool) {
 // assetKindName maps the BaSyx-Go integer asset_kind to the spec AssetKind
 // literal via the SDK's own table, rather than a hand-written switch that can
 // silently desync from it (see keyTypeName in postgres/scanner for the enum
-// this already happened to once). An unknown value maps to Type, as in BaSyx
-// Go's own read path (resolveAssetKind), so the event matches its REST API.
-func assetKindName(kind int) string {
-	if s, ok := stringification.AssetKindToString(aastypes.AssetKind(kind)); ok {
-		return s
-	}
-	return "Type"
+// this already happened to once). ok is false for a value the SDK does not
+// know.
+func assetKindName(kind int) (string, bool) {
+	return stringification.AssetKindToString(aastypes.AssetKind(kind))
 }
 
 // referenceTypeName maps the BaSyx-Go integer reference `type` to the spec

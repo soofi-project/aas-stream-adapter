@@ -3,6 +3,7 @@ package aas
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -63,19 +64,21 @@ func TestAssetInformation(t *testing.T) {
 	}
 }
 
-// asset_kind is a nullable column in BaSyx Go's schema, and BaSyx' own read
-// path maps NULL and any unknown value to Type (resolveAssetKind). Neither
-// may stop the engine or drop the asset information.
-func TestAssetInformationAssetKindFallback(t *testing.T) {
-	for name, kind := range map[string]any{"NULL": nil, "unknown": 99} {
+// assetKind is mandatory and has no default in the metamodel, and BaSyx Go
+// always writes a value. A NULL or unknown asset_kind stops the derivation
+// instead of publishing an invented kind.
+func TestInvalidAssetKindIsAnError(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind any
+		want string
+	}{
+		"NULL":    {nil, "asset_kind is NULL"},
+		"unknown": {99, "unknown asset_kind 99"},
+	} {
 		t.Run(name, func(t *testing.T) {
-			shell, err := assembleShell(t, pgqtest.Rule{Match: assetInfo, Rows: [][]any{{kind, "urn:asset", nil}}})
-			if err != nil {
-				t.Fatalf("assembleAASMap: %v", err)
-			}
-			ai, ok := shell["assetInformation"].(map[string]any)
-			if !ok || ai["assetKind"] != "Type" {
-				t.Errorf("assetInformation = %v, want assetKind Type", shell["assetInformation"])
+			_, err := assembleShell(t, pgqtest.Rule{Match: assetInfo, Rows: [][]any{{tc.kind, "urn:asset", nil}}})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("assembleAASMap error = %v, want %q", err, tc.want)
 			}
 		})
 	}
