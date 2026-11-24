@@ -144,8 +144,9 @@ func queryAssetInformation(ctx context.Context, q pgq.Querier, aasID string, roo
 		WHERE ai.asset_information_id = (SELECT id FROM aas WHERE aas_id = $1)
 	`, aasID)
 
-	// asset_kind is nullable in BaSyx Go's schema; BaSyx' own read path maps
-	// NULL to Type (resolveAssetKind), and so does this one.
+	// asset_kind is nullable in BaSyx Go's schema; a NULL maps to Type, as in
+	// BaSyx' own read path (resolveAssetKind). An unknown non-NULL value still
+	// falls back to Instance in assetKindName, where BaSyx returns Type.
 	var assetKind *int
 	var globalAssetID, assetType *string
 	if err := row.Scan(&assetKind, &globalAssetID, &assetType); err != nil {
