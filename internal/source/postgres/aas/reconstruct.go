@@ -3,12 +3,14 @@ package aas
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	"github.com/FriedJannik/aas-go-sdk/stringification"
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/pgq"
 )
@@ -142,12 +144,21 @@ func queryAssetInformation(ctx context.Context, q pgq.Querier, aasID string, roo
 		WHERE ai.asset_information_id = (SELECT id FROM aas WHERE aas_id = $1)
 	`, aasID)
 
-	var assetKind int
+	// asset_kind is nullable in BaSyx Go's schema; BaSyx' own read path maps
+	// NULL to Type (resolveAssetKind), and so does this one.
+	var assetKind *int
 	var globalAssetID, assetType *string
 	if err := row.Scan(&assetKind, &globalAssetID, &assetType); err != nil {
-		// No asset information is valid (e.g. on delete synthetic events,
-		// or an AAS without asset information).
-		return nil
+		// No row means the shell has no asset information. Any other error
+		// stops the derivation instead of publishing the shell without it.
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("query asset information: %w", err)
+	}
+	kind := int(aastypes.AssetKindType)
+	if assetKind != nil {
+		kind = *assetKind
 	}
 
 	ai := make(map[string]any)
@@ -155,7 +166,7 @@ func queryAssetInformation(ctx context.Context, q pgq.Querier, aasID string, roo
 	// AAS metamodel and does not carry modelType, and the SDK's deserializer
 	// rejects unknown properties (a strict decode that caught this adapter
 	// emitting "modelType": "AssetInformation" into every AAS payload).
-	ai["assetKind"] = assetKindName(assetKind)
+	ai["assetKind"] = assetKindName(kind)
 	if globalAssetID != nil {
 		ai["globalAssetId"] = *globalAssetID
 	}
@@ -236,7 +247,9 @@ func queryReferenceKeys(ctx context.Context, q pgq.Querier, refID int64) ([]any,
 		}
 		keys = append(keys, key)
 	}
-	return keys, nil
+	// rows.Next also returns false on a read error; without this check a
+	// failed read looked like a shorter key list.
+	return keys, rows.Err()
 }
 
 // keyTypeName maps the BaSyx-Go integer reference key `type` (persisted as
@@ -281,7 +294,9 @@ func setJSONBIfSet(m map[string]any, key string, payload *string) {
 }
 
 // jsonbValue parses a JSONB payload; ok is false when it is absent (NULL,
-// empty, JSON null, {} or []) or not valid JSON.
+// empty, JSON null, {} or []) or not valid JSON. Invalid JSON is dropped
+// rather than reported because it cannot occur: PostgreSQL validates a jsonb
+// value on write and returns its canonical text on read.
 func jsonbValue(payload *string) (val any, ok bool) {
 	if payload == nil || *payload == "" {
 		return nil, false
