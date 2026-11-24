@@ -298,10 +298,24 @@ func fillElementPayload(ctx context.Context, q pgq.Querier, id int64, elem map[s
 	elem["semanticId"] = map[string]any{"type": referenceTypeName(refType), "keys": keys}
 }
 
+// temporalAsText reads a TIME, DATE or TIMESTAMPTZ column as the lexical
+// value BaSyx Go's REST API returns for it. It is BaSyx' own read expression
+// (basyx-go-components, submodel_element_value_expression.go,
+// temporalColumnAsText): to_json gives the ISO 8601 form (2024-01-01T08:00:00+00:00,
+// 10:00:00.5), which is a valid xs:dateTime / xs:time, unlike ::text
+// (2024-01-01 08:00:00+00, 10:00:00.500000). Scanning the column itself into
+// a string fails: pgx reads these types in binary format, and a single date
+// stopped the replica engine. The offset of a TIMESTAMPTZ follows the session
+// time zone, which the replica pool pins to UTC (replica.OpenPool), as BaSyx'
+// own server session runs in UTC.
+func temporalAsText(column string) string {
+	return `trim(both '"' from to_json(` + column + `)::text)`
+}
+
 func fillPropertyElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
 	row := q.QueryRow(ctx, `
 		SELECT value_type, value_text, value_num::text, value_bool,
-			value_time, value_date, value_datetime
+			`+temporalAsText("value_time")+`, `+temporalAsText("value_date")+`, `+temporalAsText("value_datetime")+`
 		FROM property_element WHERE id = $1
 	`, id)
 
@@ -360,8 +374,10 @@ func fillMultiLanguageProperty(ctx context.Context, q pgq.Querier, id int64, ele
 
 func fillRangeElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
 	row := q.QueryRow(ctx, `
-		SELECT value_type, min_text, min_num::text, min_time, min_date, min_datetime,
-			max_text, max_num::text, max_time, max_date, max_datetime
+		SELECT value_type, min_text, min_num::text,
+			`+temporalAsText("min_time")+`, `+temporalAsText("min_date")+`, `+temporalAsText("min_datetime")+`,
+			max_text, max_num::text,
+			`+temporalAsText("max_time")+`, `+temporalAsText("max_date")+`, `+temporalAsText("max_datetime")+`
 		FROM range_element WHERE id = $1
 	`, id)
 
