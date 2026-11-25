@@ -497,6 +497,17 @@ func fillEntityElement(ctx context.Context, q pgq.Querier, id int64, elem map[st
 	elem["entityType"] = entityTypeName(entityType)
 	setIfNotNil(elem, "globalAssetId", globalAssetID)
 	setJSONBIfSet(elem, "specificAssetIds", specificAssetIDs)
+
+	// Statements are child submodel_element rows of the entity, as BaSyx Go
+	// stores and reads them (getChildElements, setEntityChildren). Without
+	// this every entity was published without its statements.
+	statements, err := queryChildElements(ctx, q, id)
+	if err != nil {
+		return fmt.Errorf("read statements of entity %d: %w", id, err)
+	}
+	if len(statements) > 0 {
+		elem["statements"] = statements
+	}
 	return nil
 }
 
