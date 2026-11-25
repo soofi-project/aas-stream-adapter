@@ -53,9 +53,10 @@ var smeIDColumn = map[string]string{
 	"submodel_element_semantic_id_reference_key": "reference_id",
 }
 
-// ReplicaIdentityFullTables need REPLICA IDENTITY FULL on the primary. The
-// replica resolves deletes from its own pre-apply rows, so this is a
-// cross-check now: the delete tuple then names its owner by itself.
+// ReplicaIdentityFullTables need REPLICA IDENTITY FULL on the primary, so a
+// delete tuple names its owner by itself. resolveTouchedRoots uses the tuple
+// first and falls back to the replica's pre-apply rows for an element the
+// commit's tuples do not place.
 var ReplicaIdentityFullTables = []string{"submodel", "submodel_element", "multilanguage_property_value"}
 
 // Deriver derives one stream's events.
