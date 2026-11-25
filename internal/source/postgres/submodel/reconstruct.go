@@ -535,15 +535,25 @@ func fillEntityElement(ctx context.Context, q pgq.Querier, id int64, elem map[st
 }
 
 func fillBasicEventElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	// last_update (TIMESTAMPTZ), min_interval and max_interval (INTERVAL)
+	// were not read, so every BasicEventElement was published without them.
+	// BaSyx Go's read path puts the raw columns into jsonb_build_object
+	// (submodel_element_value_expression.go), so REST returns their to_json
+	// text; temporalAsText is that expression. For an INTERVAL the text
+	// follows the session's IntervalStyle: under PostgreSQL's default it is
+	// "00:00:01", not the xs:duration "PT1S" the client wrote. That is BaSyx'
+	// own answer, and the event matches it rather than correcting it.
 	row := q.QueryRow(ctx, `
-		SELECT observed, direction, state, message_topic, message_broker
+		SELECT observed, direction, state, message_topic, message_broker,
+			`+temporalAsText("last_update")+`, `+temporalAsText("min_interval")+`, `+temporalAsText("max_interval")+`
 		FROM basic_event_element WHERE id = $1
 	`, id)
 
 	var observed, messageBroker *string
 	var direction, state int
-	var messageTopic *string
-	if err := row.Scan(&observed, &direction, &state, &messageTopic, &messageBroker); err != nil {
+	var messageTopic, lastUpdate, minInterval, maxInterval *string
+	if err := row.Scan(&observed, &direction, &state, &messageTopic, &messageBroker,
+		&lastUpdate, &minInterval, &maxInterval); err != nil {
 		return err
 	}
 
@@ -552,6 +562,9 @@ func fillBasicEventElement(ctx context.Context, q pgq.Querier, id int64, elem ma
 	elem["state"] = basicEventStateName(state)
 	setIfNotNil(elem, "messageTopic", messageTopic)
 	setJSONBIfSet(elem, "messageBroker", messageBroker)
+	setIfNotNil(elem, "lastUpdate", lastUpdate)
+	setIfNotNil(elem, "minInterval", minInterval)
+	setIfNotNil(elem, "maxInterval", maxInterval)
 	return nil
 }
 

@@ -136,3 +136,43 @@ func TestElementSupplementalSemanticIDs(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+// A BasicEventElement's lastUpdate (TIMESTAMPTZ), minInterval and maxInterval
+// (INTERVAL) are read as text in SQL with BaSyx' own expression: its read
+// path puts the raw columns into jsonb_build_object, so REST returns their
+// to_json text. The rule matches only that expression, so a query that scans
+// the columns any other way finds no rule.
+func TestBasicEventElementTimes(t *testing.T) {
+	bee := func(q *pgqtest.Querier) (map[string]any, error) {
+		return buildElementMap(context.Background(), q, 7, aastypes.ModelTypeBasicEventElement, "bee", "")
+	}
+	ref := `{"type":"ExternalReference","keys":[{"type":"GlobalReference","value":"urn:x"}]}`
+	match := temporalAsText("last_update") + ", " + temporalAsText("min_interval") + ", " + temporalAsText("max_interval")
+	row := func(last, min, max any) []pgqtest.Rule {
+		return append(elementRules(), pgqtest.Rule{Match: match, Rows: [][]any{{
+			ref, int(aastypes.DirectionOutput), int(aastypes.StateOfEventOn), "topic", nil, last, min, max,
+		}}})
+	}
+
+	elem, err := bee(withRules(t, row("2024-01-01T10:00:00.5+00:00", "00:00:01", "1 day 02:00:00")))
+	if err != nil {
+		t.Fatalf("buildElementMap: %v", err)
+	}
+	for k, want := range map[string]string{
+		"lastUpdate": "2024-01-01T10:00:00.5+00:00", "minInterval": "00:00:01", "maxInterval": "1 day 02:00:00",
+	} {
+		if got := elem[k]; got != want {
+			t.Errorf("%s = %v, want %q", k, got, want)
+		}
+	}
+
+	elem, err = bee(withRules(t, row(nil, nil, nil)))
+	if err != nil {
+		t.Fatalf("NULL: buildElementMap: %v", err)
+	}
+	for _, k := range []string{"lastUpdate", "minInterval", "maxInterval"} {
+		if _, ok := elem[k]; ok {
+			t.Errorf("NULL: %s present: %v", k, elem[k])
+		}
+	}
+}
