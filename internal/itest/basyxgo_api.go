@@ -180,3 +180,18 @@ func (a *BasyxGoAPI) DeleteElement(submodelID, path string) error {
 func (a *BasyxGoAPI) GetElement(submodelID, path string) (json.RawMessage, error) {
 	return a.do(http.MethodGet, elementURL(submodelID, path), nil, http.StatusOK)
 }
+
+// withBlobValue asks for Blob values: the AAS API's default extent is
+// withoutBlobValue, and BaSyx Go then drops every Blob value from the
+// response, while an event carries it.
+const withBlobValue = "?extent=withBlobValue"
+
+// GetSubmodelWithBlobValues is GetSubmodel including Blob values.
+func (a *BasyxGoAPI) GetSubmodelWithBlobValues(id string) (json.RawMessage, error) {
+	return a.do(http.MethodGet, submodelPath(id)+withBlobValue, nil, http.StatusOK)
+}
+
+// GetElementWithBlobValues is GetElement including Blob values.
+func (a *BasyxGoAPI) GetElementWithBlobValues(submodelID, path string) (json.RawMessage, error) {
+	return a.do(http.MethodGet, elementURL(submodelID, path)+withBlobValue, nil, http.StatusOK)
+}
