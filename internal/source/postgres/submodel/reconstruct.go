@@ -289,19 +289,24 @@ func buildElementMap(ctx context.Context, q pgq.Querier, id int64, mt aastypes.M
 func fillElementPayload(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
 	row := q.QueryRow(ctx, `
 		SELECT description_payload, displayname_payload, extensions_payload,
-			embedded_data_specification_payload, qualifiers_payload
+			embedded_data_specification_payload, qualifiers_payload,
+			supplemental_semantic_ids_payload
 		FROM submodel_element_payload
 		WHERE submodel_element_id = $1
 	`, id)
 
-	var description, displayName, extensions, embeddedDataSpecs, qualifiers *string
-	switch err := row.Scan(&description, &displayName, &extensions, &embeddedDataSpecs, &qualifiers); {
+	// supplemental_semantic_ids_payload was not read, so every element was
+	// published without its supplementalSemanticIds (the submodel's own were
+	// read). BaSyx Go writes [] for none; setJSONBIfSet omits it.
+	var description, displayName, extensions, embeddedDataSpecs, qualifiers, supplemental *string
+	switch err := row.Scan(&description, &displayName, &extensions, &embeddedDataSpecs, &qualifiers, &supplemental); {
 	case err == nil:
 		setJSONBIfSet(elem, "description", description)
 		setJSONBIfSet(elem, "displayName", displayName)
 		setJSONBIfSet(elem, "extensions", extensions)
 		setJSONBIfSet(elem, "embeddedDataSpecifications", embeddedDataSpecs)
 		setJSONBIfSet(elem, "qualifiers", qualifiers)
+		setJSONBIfSet(elem, "supplementalSemanticIds", supplemental)
 	case !errors.Is(err, pgx.ErrNoRows):
 		return fmt.Errorf("query element %d payload: %w", id, err)
 	}

@@ -104,3 +104,35 @@ func TestRelationshipElementReadsNoChildren(t *testing.T) {
 		t.Errorf("relationship element has annotations: %v", elem)
 	}
 }
+
+// An element's supplementalSemanticIds are in submodel_element_payload, next
+// to its description; BaSyx Go writes [] when there are none, which is
+// omitted like the other empty payloads.
+func TestElementSupplementalSemanticIDs(t *testing.T) {
+	supp := `[{"type":"ExternalReference","keys":[{"type":"GlobalReference","value":"urn:supp"}]}]`
+	for name, c := range map[string]struct {
+		payload *string
+		want    bool
+	}{
+		"set":   {&supp, true},
+		"empty": {ptr("[]"), false},
+		"NULL":  {nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var col any
+			if c.payload != nil {
+				col = *c.payload
+			}
+			elem, err := buildCapability(withRules(t, elementRules(),
+				pgqtest.Rule{Match: elemPayload, Rows: [][]any{{description, nil, nil, nil, nil, col}}}))
+			if err != nil {
+				t.Fatalf("buildElementMap: %v", err)
+			}
+			if _, ok := elem["supplementalSemanticIds"]; ok != c.want {
+				t.Errorf("supplementalSemanticIds present = %v, want %v: %v", ok, c.want, elem)
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }

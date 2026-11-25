@@ -50,7 +50,7 @@ func withRules(t *testing.T, base []pgqtest.Rule, override ...pgqtest.Rule) *pgq
 // and a one-key semanticId.
 func elementRules() []pgqtest.Rule {
 	return []pgqtest.Rule{
-		{Match: elemPayload, Rows: [][]any{{description, nil, nil, nil, nil}}},
+		{Match: elemPayload, Rows: [][]any{{description, nil, nil, nil, nil, nil}}},
 		{Match: elemSemRef, Rows: [][]any{{0}}},
 		{Match: elemSemKeys, Rows: [][]any{{keyTypeGlobal, "urn:x"}}},
 	}
