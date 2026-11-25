@@ -33,7 +33,7 @@ func TestAdministrationCarriedThrough(t *testing.T) {
 	t.Cleanup(p.Close)
 
 	admin := map[string]any{"version": "3", "revision": "1"}
-	sm := itest.GoSubmodelWithCollection("urn:admin:sm", "Coll", "a")
+	sm := itest.GoSubmodelWithCollection("urn:admin:sm", "Coll", "a1")
 	sm["administration"] = admin
 	must(t, st.API.CreateSubmodel(sm))
 	shell := itest.GoShell("urn:admin:aas")

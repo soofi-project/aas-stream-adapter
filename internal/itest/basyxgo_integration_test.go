@@ -51,11 +51,11 @@ func TestBasyxGoStack(t *testing.T) {
 		name string
 		do   func() error
 	}{
-		{"create submodel", func() error { return api.CreateSubmodel(GoSubmodelWithCollection(smID, "Coll", "a", "b")) }},
-		{"patch value", func() error { return api.PatchValue(smID, "Coll.a", "42") }},
+		{"create submodel", func() error { return api.CreateSubmodel(GoSubmodelWithCollection(smID, "Coll", "a1", "b1")) }},
+		{"patch value", func() error { return api.PatchValue(smID, "Coll.a1", "42") }},
 		{"put rename", func() error { return api.PutElement(smID, "Coll", GoCollection("Coll", "a2", "b2")) }},
-		{"create element", func() error { return api.CreateElement(smID, "Coll", GoProperty("c", "1")) }},
-		{"delete element", func() error { return api.DeleteElement(smID, "Coll.c") }},
+		{"create element", func() error { return api.CreateElement(smID, "Coll", GoProperty("c1", "1")) }},
+		{"delete element", func() error { return api.DeleteElement(smID, "Coll.c1") }},
 		{"create shell", func() error { return api.CreateShell(GoShell("urn:itest:basyxgo:aas:1")) }},
 		{"put shell", func() error {
 			s := GoShell("urn:itest:basyxgo:aas:1")

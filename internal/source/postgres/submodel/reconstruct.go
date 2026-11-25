@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	"github.com/FriedJannik/aas-go-sdk/stringification"
@@ -262,7 +263,7 @@ func buildElementMap(ctx context.Context, q pgq.Querier, id int64, mt aastypes.M
 		detailErr = fillJSONBRelElement(ctx, q, id, elem, "relationship_element")
 	case aastypes.ModelTypeAnnotatedRelationshipElement:
 		elem["modelType"] = "AnnotatedRelationshipElement"
-		detailErr = fillJSONBRelElement(ctx, q, id, elem, "annotated_relationship_element")
+		detailErr = fillAnnotatedRelElement(ctx, q, id, elem)
 	case aastypes.ModelTypeEntity:
 		elem["modelType"] = "Entity"
 		detailErr = fillEntityElement(ctx, q, id, elem)
@@ -301,19 +302,24 @@ func buildElementMap(ctx context.Context, q pgq.Querier, id int64, mt aastypes.M
 func fillElementPayload(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
 	row := q.QueryRow(ctx, `
 		SELECT description_payload, displayname_payload, extensions_payload,
-			embedded_data_specification_payload, qualifiers_payload
+			embedded_data_specification_payload, qualifiers_payload,
+			supplemental_semantic_ids_payload
 		FROM submodel_element_payload
 		WHERE submodel_element_id = $1
 	`, id)
 
-	var description, displayName, extensions, embeddedDataSpecs, qualifiers *string
-	switch err := row.Scan(&description, &displayName, &extensions, &embeddedDataSpecs, &qualifiers); {
+	// supplemental_semantic_ids_payload was not read, so every element was
+	// published without its supplementalSemanticIds (the submodel's own were
+	// read). BaSyx Go writes [] for none; setJSONBIfSet omits it.
+	var description, displayName, extensions, embeddedDataSpecs, qualifiers, supplemental *string
+	switch err := row.Scan(&description, &displayName, &extensions, &embeddedDataSpecs, &qualifiers, &supplemental); {
 	case err == nil:
 		setJSONBIfSet(elem, "description", description)
 		setJSONBIfSet(elem, "displayName", displayName)
 		setJSONBIfSet(elem, "extensions", extensions)
 		setJSONBIfSet(elem, "embeddedDataSpecifications", embeddedDataSpecs)
 		setJSONBIfSet(elem, "qualifiers", qualifiers)
+		setJSONBIfSet(elem, "supplementalSemanticIds", supplemental)
 	case !errors.Is(err, pgx.ErrNoRows):
 		return fmt.Errorf("query element %d payload: %w", id, err)
 	}
@@ -394,6 +400,36 @@ func fillPropertyElement(ctx context.Context, q pgq.Querier, id int64, elem map[
 	}
 	elem["valueType"] = vt
 	setIfNotNil(elem, "value", coalesceStr(valueText, valueNum, formatBool(valueBool), valueTime, valueDate, valueDatetime))
+	return fillValueID(ctx, q, "property_element_payload", "property_element_id", id, elem)
+}
+
+// fillValueID reads a Property's or MultiLanguageProperty's valueId. BaSyx Go
+// keeps it apart from the value, in the value_id_payload column of a payload
+// table, as a JSON array of at most one Reference (default '[]') or, in older
+// rows, as the Reference object itself. It reads the first array element, as
+// its own getSingleReference does. A missing row or an empty payload means
+// no valueId.
+func fillValueID(ctx context.Context, q pgq.Querier, table, keyColumn string, id int64, elem map[string]any) error {
+	var payload *string
+	err := q.QueryRow(ctx, fmt.Sprintf(`
+		SELECT value_id_payload FROM %s WHERE %s = $1
+	`, table, keyColumn), id).Scan(&payload)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("query element %d valueId: %w", id, err)
+	}
+	val, ok := jsonbValue(payload)
+	if !ok {
+		return nil
+	}
+	if list, isList := val.([]any); isList {
+		val = list[0]
+	}
+	if ref, isRef := val.(map[string]any); isRef && len(ref) > 0 {
+		elem["valueId"] = ref
+	}
 	return nil
 }
 
@@ -422,7 +458,7 @@ func fillMultiLanguageProperty(ctx context.Context, q pgq.Querier, id int64, ele
 	if len(values) > 0 {
 		elem["value"] = values
 	}
-	return nil
+	return fillValueID(ctx, q, "multilanguage_property_payload", "submodel_element_id", id, elem)
 }
 
 func fillRangeElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
@@ -449,8 +485,10 @@ func fillRangeElement(ctx context.Context, q pgq.Querier, id int64, elem map[str
 		return fmt.Errorf("element %d valueType: %w", id, err)
 	}
 	elem["valueType"] = vt
-	setIfNotNil(elem, "min", coalesceStr(minText, minNum, minTime, minDate, minDatetime))
-	setIfNotNil(elem, "max", coalesceStr(maxText, maxNum, maxTime, maxDate, maxDatetime))
+	// BaSyx omits an empty min or max (buildRange: valueRow.Min != ""), so
+	// "" counts as absent here too.
+	setIfNotEmpty(elem, "min", deref(coalesceStr(minText, minNum, minTime, minDate, minDatetime)))
+	setIfNotEmpty(elem, "max", deref(coalesceStr(maxText, maxNum, maxTime, maxDate, maxDatetime)))
 	return nil
 }
 
@@ -475,10 +513,43 @@ func fillBlobElement(ctx context.Context, q pgq.Querier, id int64, elem map[stri
 	if contentType != nil {
 		elem["contentType"] = *contentType
 	}
-	if len(value) > 0 {
-		elem["value"] = base64.StdEncoding.EncodeToString(value)
+	if v := blobValue(value); v != "" {
+		elem["value"] = v
 	}
 	return nil
+}
+
+// blobValue returns a Blob's value as the base64 string of the AAS JSON
+// serialisation. BaSyx Go writes the base64 text of the value into the bytea
+// column, not the decoded bytes, and its read path (buildBlob) decodes that
+// text with a padding-tolerant base64url/base64 decoder, falling back to the
+// stored bytes themselves. Encoding the column again published the value
+// base64-encoded twice.
+func blobValue(stored []byte) string {
+	if len(stored) == 0 {
+		return ""
+	}
+	if decoded, ok := decodeBase64Lenient(string(stored)); ok {
+		if len(decoded) == 0 {
+			return ""
+		}
+		return base64.StdEncoding.EncodeToString(decoded)
+	}
+	return base64.StdEncoding.EncodeToString(stored)
+}
+
+// decodeBase64Lenient mirrors BaSyx' common.Decode: it accepts base64url or
+// standard base64, with or without padding.
+func decodeBase64Lenient(s string) ([]byte, bool) {
+	std := strings.NewReplacer("-", "+", "_", "/").Replace(strings.TrimSpace(s))
+	switch len(std) % 4 {
+	case 2:
+		std += "=="
+	case 3:
+		std += "="
+	}
+	b, err := base64.StdEncoding.DecodeString(std)
+	return b, err == nil
 }
 
 func fillReferenceElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
@@ -505,6 +576,24 @@ func fillJSONBRelElement(ctx context.Context, q pgq.Querier, id int64, elem map[
 	return nil
 }
 
+// fillAnnotatedRelElement reads first and second like a RelationshipElement,
+// and the annotations, which BaSyx Go stores as child submodel_element rows
+// (getChildElements, setAnnotatedRelationshipChildren). Without them every
+// AnnotatedRelationshipElement was published without its annotations.
+func fillAnnotatedRelElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	if err := fillJSONBRelElement(ctx, q, id, elem, "annotated_relationship_element"); err != nil {
+		return err
+	}
+	annotations, err := queryChildElements(ctx, q, id)
+	if err != nil {
+		return fmt.Errorf("read annotations of element %d: %w", id, err)
+	}
+	if len(annotations) > 0 {
+		elem["annotations"] = annotations
+	}
+	return nil
+}
+
 func fillEntityElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
 	row := q.QueryRow(ctx, `
 		SELECT entity_type, global_asset_id, specific_asset_ids
@@ -525,19 +614,40 @@ func fillEntityElement(ctx context.Context, q pgq.Querier, id int64, elem map[st
 	elem["entityType"] = et
 	setIfNotNil(elem, "globalAssetId", globalAssetID)
 	setJSONBIfSet(elem, "specificAssetIds", specificAssetIDs)
+
+	// Statements are child submodel_element rows of the entity, as BaSyx Go
+	// stores and reads them (getChildElements, setEntityChildren). Without
+	// this every entity was published without its statements.
+	statements, err := queryChildElements(ctx, q, id)
+	if err != nil {
+		return fmt.Errorf("read statements of entity %d: %w", id, err)
+	}
+	if len(statements) > 0 {
+		elem["statements"] = statements
+	}
 	return nil
 }
 
 func fillBasicEventElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	// last_update (TIMESTAMPTZ), min_interval and max_interval (INTERVAL)
+	// were not read, so every BasicEventElement was published without them.
+	// BaSyx Go's read path puts the raw columns into jsonb_build_object
+	// (submodel_element_value_expression.go), so REST returns their to_json
+	// text; temporalAsText is that expression. For an INTERVAL the text
+	// follows the session's IntervalStyle: under PostgreSQL's default it is
+	// "00:00:01", not the xs:duration "PT1S" the client wrote. That is BaSyx'
+	// own answer, and the event matches it rather than correcting it.
 	row := q.QueryRow(ctx, `
-		SELECT observed, direction, state, message_topic, message_broker
+		SELECT observed, direction, state, message_topic, message_broker,
+			`+temporalAsText("last_update")+`, `+temporalAsText("min_interval")+`, `+temporalAsText("max_interval")+`
 		FROM basic_event_element WHERE id = $1
 	`, id)
 
 	var observed, messageBroker *string
 	var direction, state int
-	var messageTopic *string
-	if err := row.Scan(&observed, &direction, &state, &messageTopic, &messageBroker); err != nil {
+	var messageTopic, lastUpdate, minInterval, maxInterval *string
+	if err := row.Scan(&observed, &direction, &state, &messageTopic, &messageBroker,
+		&lastUpdate, &minInterval, &maxInterval); err != nil {
 		return err
 	}
 
@@ -554,6 +664,9 @@ func fillBasicEventElement(ctx context.Context, q pgq.Querier, id int64, elem ma
 	elem["state"] = st
 	setIfNotNil(elem, "messageTopic", messageTopic)
 	setJSONBIfSet(elem, "messageBroker", messageBroker)
+	setIfNotNil(elem, "lastUpdate", lastUpdate)
+	setIfNotNil(elem, "minInterval", minInterval)
+	setIfNotNil(elem, "maxInterval", maxInterval)
 	return nil
 }
 

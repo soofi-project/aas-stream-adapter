@@ -28,7 +28,7 @@ import (
 // schema nobody deploys. The replica's schema is created by the
 // configuration service of this same version, which is the invariant the
 // adapter's schema guard enforces in production.
-const BasyxGoVersion = "1.0.0-rc.6"
+const BasyxGoVersion = "1.1.5"
 
 const (
 	basyxGoPGUser     = "postgres"

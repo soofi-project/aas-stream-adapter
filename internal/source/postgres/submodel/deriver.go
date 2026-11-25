@@ -47,6 +47,8 @@ var smeIDColumn = map[string]string{
 	"submodel_element_list":                      "id",
 	"submodel_element_semantic_id_reference":     "id",
 	"multilanguage_property_value":               "submodel_element_id",
+	"multilanguage_property_payload":             "submodel_element_id",
+	"property_element_payload":                   "property_element_id",
 	"submodel_element_payload":                   "submodel_element_id",
 	"submodel_element_semantic_id_reference_key": "reference_id",
 }

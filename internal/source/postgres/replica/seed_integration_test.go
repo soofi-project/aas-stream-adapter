@@ -24,8 +24,8 @@ func seedFixture(t *testing.T, api *itest.BasyxGoAPI, from, n int) {
 	t.Helper()
 	for i := from; i < from+n; i++ {
 		sm := fmt.Sprintf("urn:itest:replica:sm:%d", i)
-		must(t, api.CreateSubmodel(itest.GoSubmodelWithCollection(sm, "Coll", "a", "b")))
-		must(t, api.PatchValue(sm, "Coll.a", fmt.Sprintf("p%d", i)))
+		must(t, api.CreateSubmodel(itest.GoSubmodelWithCollection(sm, "Coll", "a1", "b1")))
+		must(t, api.PatchValue(sm, "Coll.a1", fmt.Sprintf("p%d", i)))
 		must(t, api.PutElement(sm, "Coll", itest.GoCollection("Coll", "a2", "b2")))
 		must(t, api.CreateShell(itest.GoShell(fmt.Sprintf("urn:itest:replica:aas:%d", i))))
 		must(t, api.CreateConceptDescription(itest.GoConceptDescription(fmt.Sprintf("urn:itest:replica:cd:%d", i))))

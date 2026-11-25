@@ -138,12 +138,12 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 	r := &engineRig{t: t, st: st, primary: primary, replica: replicaPool, db: db, slot: "itest_engine", pub: "itest_engine_pub"}
 
 	const sm = "urn:itest:engine:sm"
-	must(t, st.API.CreateSubmodel(itest.GoSubmodelWithCollection(sm, "Coll", "a")))
+	must(t, st.API.CreateSubmodel(itest.GoSubmodelWithCollection(sm, "Coll", "a1")))
 
 	// 1. Both states, drain, confirm.
 	e, stop, stopped := r.start(ctx, Hooks{})
-	must(t, st.API.PatchValue(sm, "Coll.a", "one"))
-	must(t, st.API.PatchValue(sm, "Coll.a", "two"))
+	must(t, st.API.PatchValue(sm, "Coll.a1", "one"))
+	must(t, st.API.PatchValue(sm, "Coll.a1", "two"))
 
 	src := NewStreamSource(e, replicaPool, "values", nil, testLogger())
 	sctx, scancel := context.WithCancel(ctx)
@@ -158,8 +158,8 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 			t.Fatalf("drain delivered %d of 2 items", len(got))
 		}
 	}
-	if a, b := got[0].Event.(*event.SubmodelEvent).SubmodelID, got[1].Event.(*event.SubmodelEvent).SubmodelID; a != "v-a->one" || b != "one->two" {
-		t.Fatalf("events %q, %q; want v-a->one, one->two (old from C-1, new from C)", a, b)
+	if a, b := got[0].Event.(*event.SubmodelEvent).SubmodelID, got[1].Event.(*event.SubmodelEvent).SubmodelID; a != "v-a1->one" || b != "one->two" {
+		t.Fatalf("events %q, %q; want v-a1->one, one->two (old from C-1, new from C)", a, b)
 	}
 	if got[0].CommitID == "" || got[0].CommitID == got[1].CommitID {
 		t.Fatalf("commit ids %q %q", got[0].CommitID, got[1].CommitID)
@@ -219,7 +219,7 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 		}
 		return nil
 	}})
-	must(t, st.API.PatchValue(sm, "Coll.a", "three"))
+	must(t, st.API.PatchValue(sm, "Coll.a1", "three"))
 	select {
 	case err := <-stopped:
 		if !errors.Is(err, ErrHook) {
@@ -250,7 +250,7 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 		}
 		return nil
 	}})
-	must(t, st.API.PatchValue(sm, "Coll.a", "four"))
+	must(t, st.API.PatchValue(sm, "Coll.a1", "four"))
 	select {
 	case err := <-stopped:
 		if !errors.Is(err, ErrHook) {
@@ -262,7 +262,7 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 	stop()
 	fail.Store(false)
 	_, stop, stopped = r.start(ctx, Hooks{})
-	must(t, st.API.PatchValue(sm, "Coll.a", "five"))
+	must(t, st.API.PatchValue(sm, "Coll.a1", "five"))
 	itest.Eventually(t, 30*time.Second, func() error {
 		v := r.outboxValues(ctx)
 		want := []string{"two->three", "three->four", "four->five"}

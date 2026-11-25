@@ -68,9 +68,10 @@ func TestUnknownEnumInElementSemanticIDIsAnError(t *testing.T) {
 const (
 	propertyDetail = "FROM property_element WHERE"
 	rangeDetail    = "FROM range_element WHERE"
-	entityDetail   = "FROM entity_element WHERE"
 	eventDetail    = "FROM basic_event_element WHERE"
 	listDetail     = "FROM submodel_element_list WHERE"
+	// propertyValueID has no row: the Property has no valueId.
+	propertyValueID = "FROM property_element_payload"
 
 	xsdKnown         = 0  // any DataTypeDefXSD value the SDK knows
 	smeTypeProperty  = 10 // aastypes.AASSubmodelElementsProperty
@@ -102,12 +103,12 @@ func TestUnknownEnumInElementDetailIsAnError(t *testing.T) {
 		},
 		"BasicEventElement direction": {
 			aastypes.ModelTypeBasicEventElement,
-			[]pgqtest.Rule{{Match: eventDetail, Rows: [][]any{{nil, unknownEnum, stateOn, nil, nil}}}},
+			[]pgqtest.Rule{{Match: eventDetail, Rows: [][]any{{nil, unknownEnum, stateOn, nil, nil, nil, nil, nil}}}},
 			"unknown Direction value 99",
 		},
 		"BasicEventElement state": {
 			aastypes.ModelTypeBasicEventElement,
-			[]pgqtest.Rule{{Match: eventDetail, Rows: [][]any{{nil, directionOutput, unknownEnum, nil, nil}}}},
+			[]pgqtest.Rule{{Match: eventDetail, Rows: [][]any{{nil, directionOutput, unknownEnum, nil, nil, nil, nil, nil}}}},
 			"unknown StateOfEvent value 99",
 		},
 		"SubmodelElementList typeValueListElement": {
@@ -136,10 +137,13 @@ func TestKnownEnumInElementDetail(t *testing.T) {
 		mt     aastypes.ModelType
 		detail []pgqtest.Rule
 	}{
-		"Property":          {aastypes.ModelTypeProperty, []pgqtest.Rule{{Match: propertyDetail, Rows: [][]any{{xsdKnown, "x", nil, nil, nil, nil, nil}}}}},
-		"Range":             {aastypes.ModelTypeRange, []pgqtest.Rule{{Match: rangeDetail, Rows: [][]any{{xsdKnown, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil}}}}},
-		"Entity":            {aastypes.ModelTypeEntity, []pgqtest.Rule{{Match: entityDetail, Rows: [][]any{{entitySelfManage, nil, nil}}}}},
-		"BasicEventElement": {aastypes.ModelTypeBasicEventElement, []pgqtest.Rule{{Match: eventDetail, Rows: [][]any{{nil, directionOutput, stateOn, nil, nil}}}}},
+		"Property": {aastypes.ModelTypeProperty,
+			[]pgqtest.Rule{{Match: propertyDetail, Rows: [][]any{{xsdKnown, "x", nil, nil, nil, nil, nil}}}, {Match: propertyValueID}}},
+		"Range": {aastypes.ModelTypeRange, []pgqtest.Rule{{Match: rangeDetail, Rows: [][]any{{xsdKnown, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil}}}}},
+		"Entity": {aastypes.ModelTypeEntity,
+			[]pgqtest.Rule{{Match: entityDetail, Rows: [][]any{{entitySelfManage, nil, nil}}}, {Match: childElems}}},
+		"BasicEventElement": {aastypes.ModelTypeBasicEventElement,
+			[]pgqtest.Rule{{Match: eventDetail, Rows: [][]any{{nil, directionOutput, stateOn, nil, nil, nil, nil, nil}}}}},
 		"SubmodelElementList": {aastypes.ModelTypeSubmodelElementList,
 			[]pgqtest.Rule{{Match: listDetail, Rows: [][]any{{nil, smeTypeProperty, xsdKnown, nil}}}, {Match: childElems}}},
 	} {

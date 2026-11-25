@@ -79,6 +79,17 @@ func (d *DB) InTx(ctx context.Context, fn func(tx *Tx) error) (err error) {
 	if err != nil {
 		return fmt.Errorf("replica: begin: %w", err)
 	}
+	// BaSyx Go defers its deferrable uniques (the submodel_element sibling
+	// constraints, since schema v1.1.13) while it reconciles a PUT, so a
+	// committed primary transaction may pass through colliding rows, and the
+	// apply replays it row by row. The seed drops these constraints, and under
+	// the replication role their deferred recheck (an internal trigger) most
+	// likely does not fire at all; deferring them here keeps the replay from
+	// stopping even where neither holds.
+	if _, err := sqlTx.ExecContext(ctx, "SET CONSTRAINTS ALL DEFERRED"); err != nil {
+		_ = sqlTx.Rollback()
+		return fmt.Errorf("replica: defer constraints: %w", err)
+	}
 	if err := fn(&Tx{conn: conn, tx: sqlTx}); err != nil {
 		_ = sqlTx.Rollback()
 		return err
