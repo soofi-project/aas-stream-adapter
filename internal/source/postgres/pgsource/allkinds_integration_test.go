@@ -181,10 +181,21 @@ func render(v any) string {
 	return s
 }
 
+// basyxDropsMessageBroker exempts exactly one known BaSyx Go defect: its REST
+// API never returns a BasicEventElement's messageBroker. The column holds the
+// Reference that was written, but the read path decodes the JSON object into
+// a sql.NullString (internal/common/model/transactionObjects.go:385 in
+// v1.1.5), which leaves it invalid, so buildBasicEventElement never sets it.
+// The event carries the written Reference, which is the correct value.
+func basyxDropsMessageBroker(restParent map[string]any, key string, want any) bool {
+	return key == "messageBroker" && want == nil && restParent != nil &&
+		restParent["modelType"] == "BasicEventElement"
+}
+
 // diffJSON appends one line per difference between got (event) and want
 // (REST): JSON path, event value, REST value.
 func diffJSON(path string, got, want any, parent map[string]any, key string, out *[]string) {
-	if reflect.DeepEqual(got, want) {
+	if reflect.DeepEqual(got, want) || basyxDropsMessageBroker(parent, key, want) {
 		return
 	}
 	switch w := want.(type) {

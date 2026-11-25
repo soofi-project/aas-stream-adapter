@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	"github.com/FriedJannik/aas-go-sdk/stringification"
@@ -379,6 +380,36 @@ func fillPropertyElement(ctx context.Context, q pgq.Querier, id int64, elem map[
 
 	elem["valueType"] = xsdTypeName(valueType)
 	setIfNotNil(elem, "value", coalesceStr(valueText, valueNum, formatBool(valueBool), valueTime, valueDate, valueDatetime))
+	return fillValueID(ctx, q, "property_element_payload", "property_element_id", id, elem)
+}
+
+// fillValueID reads a Property's or MultiLanguageProperty's valueId. BaSyx Go
+// keeps it apart from the value, in the value_id_payload column of a payload
+// table, as a JSON array of at most one Reference (default '[]') or, in older
+// rows, as the Reference object itself. It reads the first array element, as
+// its own getSingleReference does. A missing row or an empty payload means
+// no valueId.
+func fillValueID(ctx context.Context, q pgq.Querier, table, keyColumn string, id int64, elem map[string]any) error {
+	var payload *string
+	err := q.QueryRow(ctx, fmt.Sprintf(`
+		SELECT value_id_payload FROM %s WHERE %s = $1
+	`, table, keyColumn), id).Scan(&payload)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("query element %d valueId: %w", id, err)
+	}
+	val, ok := jsonbValue(payload)
+	if !ok {
+		return nil
+	}
+	if list, isList := val.([]any); isList {
+		val = list[0]
+	}
+	if ref, isRef := val.(map[string]any); isRef && len(ref) > 0 {
+		elem["valueId"] = ref
+	}
 	return nil
 }
 
@@ -407,7 +438,7 @@ func fillMultiLanguageProperty(ctx context.Context, q pgq.Querier, id int64, ele
 	if len(values) > 0 {
 		elem["value"] = values
 	}
-	return nil
+	return fillValueID(ctx, q, "multilanguage_property_payload", "submodel_element_id", id, elem)
 }
 
 func fillRangeElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
@@ -430,8 +461,10 @@ func fillRangeElement(ctx context.Context, q pgq.Querier, id int64, elem map[str
 	}
 
 	elem["valueType"] = xsdTypeName(valueType)
-	setIfNotNil(elem, "min", coalesceStr(minText, minNum, minTime, minDate, minDatetime))
-	setIfNotNil(elem, "max", coalesceStr(maxText, maxNum, maxTime, maxDate, maxDatetime))
+	// BaSyx omits an empty min or max (buildRange: valueRow.Min != ""), so
+	// "" counts as absent here too.
+	setIfNotEmpty(elem, "min", deref(coalesceStr(minText, minNum, minTime, minDate, minDatetime)))
+	setIfNotEmpty(elem, "max", deref(coalesceStr(maxText, maxNum, maxTime, maxDate, maxDatetime)))
 	return nil
 }
 
@@ -456,10 +489,43 @@ func fillBlobElement(ctx context.Context, q pgq.Querier, id int64, elem map[stri
 	if contentType != nil {
 		elem["contentType"] = *contentType
 	}
-	if len(value) > 0 {
-		elem["value"] = base64.StdEncoding.EncodeToString(value)
+	if v := blobValue(value); v != "" {
+		elem["value"] = v
 	}
 	return nil
+}
+
+// blobValue returns a Blob's value as the base64 string of the AAS JSON
+// serialisation. BaSyx Go writes the base64 text of the value into the bytea
+// column, not the decoded bytes, and its read path (buildBlob) decodes that
+// text with a padding-tolerant base64url/base64 decoder, falling back to the
+// stored bytes themselves. Encoding the column again published the value
+// base64-encoded twice.
+func blobValue(stored []byte) string {
+	if len(stored) == 0 {
+		return ""
+	}
+	if decoded, ok := decodeBase64Lenient(string(stored)); ok {
+		if len(decoded) == 0 {
+			return ""
+		}
+		return base64.StdEncoding.EncodeToString(decoded)
+	}
+	return base64.StdEncoding.EncodeToString(stored)
+}
+
+// decodeBase64Lenient mirrors BaSyx' common.Decode: it accepts base64url or
+// standard base64, with or without padding.
+func decodeBase64Lenient(s string) ([]byte, bool) {
+	std := strings.NewReplacer("-", "+", "_", "/").Replace(strings.TrimSpace(s))
+	switch len(std) % 4 {
+	case 2:
+		std += "=="
+	case 3:
+		std += "="
+	}
+	b, err := base64.StdEncoding.DecodeString(std)
+	return b, err == nil
 }
 
 func fillReferenceElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {

@@ -173,6 +173,9 @@ func allKindsElements() []any {
 		// MultiLanguageProperty with three languages and a valueId.
 		map[string]any{"modelType": "MultiLanguageProperty", "idShort": "MLP",
 			"value": akLangs("en", "Hello", "de", "Hallo", "fr", "Bonjour"), "valueId": akExt("urn:mlp:value")},
+		// Property with a valueId, kept in property_element_payload apart from the value.
+		map[string]any{"modelType": "Property", "idShort": "PropValueID", "valueType": "xs:string",
+			"value": "coded", "valueId": akExt("urn:prop:value")},
 
 		// Ranges, numeric and temporal.
 		akRange("RangeNum", "xs:double", "-1.5", "1000000.25"),
