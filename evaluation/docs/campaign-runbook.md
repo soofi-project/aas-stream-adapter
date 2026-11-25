@@ -69,7 +69,7 @@ Each curated cell directory must hold one run set only (the earlier directory he
 ## Manifest (fill in at the start of the campaign; one row per evaluation as it completes)
 
 - Adapter commit / tag: `<short sha>` / `eval-2026-11`
-- Image versions (`deploy/compose/.env`): MongoDB 8.0.9, PostgreSQL 16, Kafka 7.9.1, Mosquitto `<exact tag>`, BaSyx Java 2.0.0-milestone-10, BaSyx Go 1.0.0-rc.6
+- Image versions (`deploy/compose/.env`): MongoDB 8.0.9, PostgreSQL 16, Kafka 7.9.1, Mosquitto `<exact tag>`, BaSyx Java 2.0.0-milestone-10, BaSyx Go 1.1.5
 - Host: Docker VM 24 CPU / 31 GiB
 
 | # | Evaluation | Run date | Result files | Notes |

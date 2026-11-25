@@ -51,7 +51,31 @@ const (
 // the mapping does not read. None alters a table or column the decoder or
 // the identity resolution depend on, so the mapping verified against v1.1.4
 // carries over unchanged.
-var SupportedSchemaVersions = []string{"v1.1.4", "v1.1.11"}
+//
+// v1.2.3 is what BaSyx Go 1.1.5's configuration service leaves behind
+// (patches v1.1.12–v1.2.3, reviewed against the 1.1.5 write path). It is not
+// purely additive:
+//   - v1.1.13 makes the submodel_element sibling uniques DEFERRABLE, and
+//     1.1.5 defers them while it reconciles a PUT; the replica apply defers
+//     them as well (replica.DB.InTx).
+//   - v1.2.2 adds auth_uuid to aas, submodel and concept_description. The
+//     decoder maps tuple columns by name and the reconstruction does not read
+//     it; the apply copies it like any column.
+//   - v1.1.8–v1.2.3 add BaSyx' service tables (outbox, feed, revisions, jobs,
+//     ReBAC, binary store); they stay out of publication and apply
+//     (replica.Excluded).
+//
+// The write path changed more than the schema: PUT of a submodel, shell or
+// concept description reconciles in place instead of deleting and
+// re-inserting, and a rename through the element endpoint keeps the row ids
+// and rewrites the descendants' idshort_path. The mapping reads those columns
+// already; the integration suites run against 1.1.5.
+//
+// A schema migration is DDL and does not reach the replica through the log,
+// while the rows a patch backfills do. After a BaSyx Go upgrade the replica is
+// therefore re-seeded (SOURCE_REPLICA_RESEED=1) rather than migrated in place
+// and resumed.
+var SupportedSchemaVersions = []string{"v1.1.4", "v1.1.11", "v1.2.3"}
 
 // ErrUnsupportedSchema is returned when the database's schema version is not
 // one the mapping was verified against.
