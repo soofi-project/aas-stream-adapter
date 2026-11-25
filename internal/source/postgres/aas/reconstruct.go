@@ -224,7 +224,11 @@ func querySubmodelReferences(ctx context.Context, q pgq.Querier, aasID string, r
 		if err != nil {
 			return fmt.Errorf("query ref keys: %w", err)
 		}
-		refs = append(refs, map[string]any{"type": referenceTypeName(r.typ), "keys": keys})
+		refType, err := referenceTypeName(r.typ)
+		if err != nil {
+			return fmt.Errorf("aas %q submodel reference: %w", aasID, err)
+		}
+		refs = append(refs, map[string]any{"type": refType, "keys": keys})
 	}
 	if len(refs) > 0 {
 		root["submodels"] = refs
@@ -251,8 +255,12 @@ func queryReferenceKeys(ctx context.Context, q pgq.Querier, refID int64) ([]any,
 		if err := rows.Scan(&kt, &val); err != nil {
 			return nil, err
 		}
+		keyType, err := keyTypeName(kt)
+		if err != nil {
+			return nil, err
+		}
 		key := map[string]any{
-			"type":  keyTypeName(kt),
+			"type":  keyType,
 			"value": val,
 		}
 		keys = append(keys, key)
@@ -263,12 +271,13 @@ func queryReferenceKeys(ctx context.Context, q pgq.Querier, refID int64) ([]any,
 }
 
 // keyTypeName maps the BaSyx-Go integer reference key `type` (persisted as
-// int(aastypes.KeyTypes)) to the spec KeyTypes literal, via the SDK's own table.
-func keyTypeName(t int) string {
+// int(aastypes.KeyTypes)) to the spec KeyTypes literal, via the SDK's own
+// table. An unknown value is an error, as for asset_kind.
+func keyTypeName(t int) (string, error) {
 	if s, ok := stringification.KeyTypesToString(aastypes.KeyTypes(t)); ok {
-		return s
+		return s, nil
 	}
-	return "GlobalReference"
+	return "", fmt.Errorf("unknown KeyTypes value %d", t)
 }
 
 // --- helpers ---
@@ -335,10 +344,11 @@ func assetKindName(kind int) (string, bool) {
 }
 
 // referenceTypeName maps the BaSyx-Go integer reference `type` to the spec
-// ReferenceTypes literal via the SDK's own table.
-func referenceTypeName(t int) string {
+// ReferenceTypes literal via the SDK's own table. An unknown value is an
+// error, as for asset_kind.
+func referenceTypeName(t int) (string, error) {
 	if s, ok := stringification.ReferenceTypesToString(aastypes.ReferenceTypes(t)); ok {
-		return s
+		return s, nil
 	}
-	return "ModelReference"
+	return "", fmt.Errorf("unknown ReferenceTypes value %d", t)
 }

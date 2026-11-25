@@ -47,16 +47,17 @@ func TestXsdTypeName(t *testing.T) {
 		{29, "xs:unsignedShort"},
 	}
 	for _, c := range cases {
-		if got := xsdTypeName(c.in); got != c.want {
-			t.Errorf("xsdTypeName(%d) = %q, want %q", c.in, got, c.want)
+		if got, err := xsdTypeName(c.in); err != nil || got != c.want {
+			t.Errorf("xsdTypeName(%d) = %q, %v; want %q", c.in, got, err, c.want)
 		}
 	}
 }
 
-func TestXsdTypeNameOutOfRangeDefaultsToString(t *testing.T) {
+// An out-of-range value used to fall back to xs:string; it is an error now.
+func TestXsdTypeNameOutOfRangeIsAnError(t *testing.T) {
 	for _, in := range []int{-1, 30, 999} {
-		if got := xsdTypeName(in); got != "xs:string" {
-			t.Errorf("xsdTypeName(%d) = %q, want fallback xs:string", in, got)
+		if got, err := xsdTypeName(in); err == nil {
+			t.Errorf("xsdTypeName(%d) = %q, want an error", in, got)
 		}
 	}
 }
@@ -85,8 +86,8 @@ func TestAasSubmodelElementsTypeName(t *testing.T) {
 		{16, "SubmodelElementCollection"},
 	}
 	for _, c := range cases {
-		if got := aasSubmodelElementsTypeName(c.in); got != c.want {
-			t.Errorf("aasSubmodelElementsTypeName(%d) = %q, want %q", c.in, got, c.want)
+		if got, err := aasSubmodelElementsTypeName(c.in); err != nil || got != c.want {
+			t.Errorf("aasSubmodelElementsTypeName(%d) = %q, %v; want %q", c.in, got, err, c.want)
 		}
 	}
 }
@@ -110,8 +111,8 @@ func TestKeyTypeName(t *testing.T) {
 		{23, "SubmodelElementList"},
 	}
 	for _, c := range cases {
-		if got := keyTypeName(c.in); got != c.want {
-			t.Errorf("keyTypeName(%d) = %q, want %q", c.in, got, c.want)
+		if got, err := keyTypeName(c.in); err != nil || got != c.want {
+			t.Errorf("keyTypeName(%d) = %q, %v; want %q", c.in, got, err, c.want)
 		}
 	}
 }
@@ -122,16 +123,23 @@ func TestKeyTypeName(t *testing.T) {
 // xsd type there makes SubmodelFromJsonable fail, and the replica engine stops
 // at that commit.
 func TestSubmodelElementListMapIsSpecValid(t *testing.T) {
+	lit := func(s string, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
 	list := map[string]any{
 		"idShort":              "myList",
 		"modelType":            "SubmodelElementList",
 		"orderRelevant":        true,
-		"typeValueListElement": aasSubmodelElementsTypeName(10), // Property
-		"valueTypeListElement": xsdTypeName(2),                  // xs:boolean
+		"typeValueListElement": lit(aasSubmodelElementsTypeName(10)), // Property
+		"valueTypeListElement": lit(xsdTypeName(2)),                  // xs:boolean
 		"value": []any{
 			map[string]any{
 				"modelType": "Property",
-				"valueType": xsdTypeName(2), // xs:boolean
+				"valueType": lit(xsdTypeName(2)), // xs:boolean
 				"value":     "true",
 			},
 		},
