@@ -88,11 +88,15 @@ func queryCoreSubmodel(ctx context.Context, q pgq.Querier, smID string, root map
 
 	setIfNotEmpty(root, "idShort", deref(r.IDShort))
 	setIfNotEmpty(root, "category", deref(r.Category))
-	// A NULL kind is omitted rather than defaulted: modellingKindName maps
-	// anything unknown to "Instance", and inventing a value the database does
-	// not hold would be a worse answer than leaving the optional attribute out.
+	// kind is optional: a NULL kind is omitted rather than defaulted, since
+	// inventing a value the database does not hold would be a worse answer
+	// than leaving the attribute out. An unknown value is an error.
 	if r.Kind != nil {
-		setIfSet(root, "kind", modellingKindName(*r.Kind))
+		kind, err := modellingKindName(*r.Kind)
+		if err != nil {
+			return fmt.Errorf("submodel %q: %w", smID, err)
+		}
+		root["kind"] = kind
 	}
 	setSubmodelPayloads(root, r)
 
@@ -143,7 +147,11 @@ func querySubmodelSemanticID(ctx context.Context, q pgq.Querier, submodelDBID in
 	// A Reference needs at least one key; a reference row without keys is
 	// treated as no semanticId, as for an element (fillElementPayload).
 	if len(keys) > 0 {
-		root["semanticId"] = map[string]any{"type": referenceTypeName(refType), "keys": keys}
+		refTypeName, err := referenceTypeName(refType)
+		if err != nil {
+			return fmt.Errorf("submodel semanticId: %w", err)
+		}
+		root["semanticId"] = map[string]any{"type": refTypeName, "keys": keys}
 	}
 	return nil
 }
@@ -164,7 +172,11 @@ func queryContextRefKeys(ctx context.Context, q pgq.Querier, table string, refID
 		if err := rows.Scan(&kt, &val); err != nil {
 			return nil, err
 		}
-		keys = append(keys, map[string]any{"type": keyTypeName(kt), "value": val})
+		keyType, err := keyTypeName(kt)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, map[string]any{"type": keyType, "value": val})
 	}
 	// rows.Next also returns false on a read error; without this check a
 	// failed read looked like a shorter key list.
@@ -328,7 +340,11 @@ func fillElementPayload(ctx context.Context, q pgq.Querier, id int64, elem map[s
 	// A Reference needs at least one key; a reference row without keys is
 	// treated as no semanticId, as before.
 	if len(keys) > 0 {
-		elem["semanticId"] = map[string]any{"type": referenceTypeName(refType), "keys": keys}
+		refTypeName, err := referenceTypeName(refType)
+		if err != nil {
+			return fmt.Errorf("element %d semanticId: %w", id, err)
+		}
+		elem["semanticId"] = map[string]any{"type": refTypeName, "keys": keys}
 	}
 	return nil
 }
@@ -378,7 +394,11 @@ func fillPropertyElement(ctx context.Context, q pgq.Querier, id int64, elem map[
 		return err
 	}
 
-	elem["valueType"] = xsdTypeName(valueType)
+	vt, err := xsdTypeName(valueType)
+	if err != nil {
+		return fmt.Errorf("element %d valueType: %w", id, err)
+	}
+	elem["valueType"] = vt
 	setIfNotNil(elem, "value", coalesceStr(valueText, valueNum, formatBool(valueBool), valueTime, valueDate, valueDatetime))
 	return fillValueID(ctx, q, "property_element_payload", "property_element_id", id, elem)
 }
@@ -460,7 +480,11 @@ func fillRangeElement(ctx context.Context, q pgq.Querier, id int64, elem map[str
 		return err
 	}
 
-	elem["valueType"] = xsdTypeName(valueType)
+	vt, err := xsdTypeName(valueType)
+	if err != nil {
+		return fmt.Errorf("element %d valueType: %w", id, err)
+	}
+	elem["valueType"] = vt
 	// BaSyx omits an empty min or max (buildRange: valueRow.Min != ""), so
 	// "" counts as absent here too.
 	setIfNotEmpty(elem, "min", deref(coalesceStr(minText, minNum, minTime, minDate, minDatetime)))
@@ -583,7 +607,11 @@ func fillEntityElement(ctx context.Context, q pgq.Querier, id int64, elem map[st
 		return err
 	}
 
-	elem["entityType"] = entityTypeName(entityType)
+	et, err := entityTypeName(entityType)
+	if err != nil {
+		return fmt.Errorf("element %d entityType: %w", id, err)
+	}
+	elem["entityType"] = et
 	setIfNotNil(elem, "globalAssetId", globalAssetID)
 	setJSONBIfSet(elem, "specificAssetIds", specificAssetIDs)
 
@@ -624,8 +652,16 @@ func fillBasicEventElement(ctx context.Context, q pgq.Querier, id int64, elem ma
 	}
 
 	setJSONBIfSet(elem, "observed", observed)
-	elem["direction"] = basicEventDirectionName(direction)
-	elem["state"] = basicEventStateName(state)
+	dir, err := basicEventDirectionName(direction)
+	if err != nil {
+		return fmt.Errorf("element %d direction: %w", id, err)
+	}
+	st, err := basicEventStateName(state)
+	if err != nil {
+		return fmt.Errorf("element %d state: %w", id, err)
+	}
+	elem["direction"] = dir
+	elem["state"] = st
 	setIfNotNil(elem, "messageTopic", messageTopic)
 	setJSONBIfSet(elem, "messageBroker", messageBroker)
 	setIfNotNil(elem, "lastUpdate", lastUpdate)
@@ -673,9 +709,17 @@ func fillSubmodelElementList(ctx context.Context, q pgq.Querier, id int64, elem 
 		elem["orderRelevant"] = *orderRelevant
 	}
 	// typeValueListElement is an AASSubmodelElements literal, not an xsd type.
-	elem["typeValueListElement"] = aasSubmodelElementsTypeName(typeVal)
+	tv, err := aasSubmodelElementsTypeName(typeVal)
+	if err != nil {
+		return fmt.Errorf("element %d typeValueListElement: %w", id, err)
+	}
+	elem["typeValueListElement"] = tv
 	if valueTypeVal != nil {
-		elem["valueTypeListElement"] = xsdTypeName(*valueTypeVal)
+		vt, err := xsdTypeName(*valueTypeVal)
+		if err != nil {
+			return fmt.Errorf("element %d valueTypeListElement: %w", id, err)
+		}
+		elem["valueTypeListElement"] = vt
 	}
 	setJSONBIfSet(elem, "semanticIdListElement", semanticIDList)
 
@@ -831,93 +875,68 @@ func querySubmodelIdentifier(ctx context.Context, q pgq.Querier, surrogateID str
 	return submodelID, nil
 }
 
-// modellingKindName maps the BaSyx-Go integer model_type... modelling_kind
-// to the spec ModellingKind literal via the SDK's own table, rather than a
-// hand-written switch that can silently desync from it (see keyTypeName's
-// doc comment for the enum this already happened to once, in
-// postgres/scanner).
-func modellingKindName(kind int) string {
-	if s, ok := stringification.ModellingKindToString(aastypes.ModellingKind(kind)); ok {
-		return s
+// enumLiteral maps a BaSyx-Go integer enum column to its spec literal via
+// the SDK's own table, rather than a hand-written switch that can silently
+// desync from it (see keyTypeName in postgres/scanner for the enum this
+// already happened to once). BaSyx Go stores these integers only from parsed
+// SDK objects, so a value the SDK does not know means hand-edited data or
+// SDKs whose enums differ. That stops the derivation instead of falling back
+// to a valid-looking literal, as for asset_kind in the aas package.
+func enumLiteral[E ~int](enum string, v int, toString func(E) (string, bool)) (string, error) {
+	if s, ok := toString(E(v)); ok {
+		return s, nil
 	}
-	return "Instance"
+	return "", fmt.Errorf("unknown %s value %d", enum, v)
 }
 
-// entityTypeName maps the BaSyx-Go integer entity_type to the spec
-// EntityType literal via the SDK's own table.
-func entityTypeName(t int) string {
-	if s, ok := stringification.EntityTypeToString(aastypes.EntityType(t)); ok {
-		return s
-	}
-	return "SelfManagedEntity"
+// modellingKindName maps the BaSyx-Go integer modelling kind.
+func modellingKindName(kind int) (string, error) {
+	return enumLiteral("ModellingKind", kind, stringification.ModellingKindToString)
 }
 
-// basicEventDirectionName maps the BaSyx-Go integer direction to the spec
-// Direction literal via the SDK's own table.
-func basicEventDirectionName(d int) string {
-	if s, ok := stringification.DirectionToString(aastypes.Direction(d)); ok {
-		return s
-	}
-	return "output"
+// entityTypeName maps the BaSyx-Go integer entity_type.
+func entityTypeName(t int) (string, error) {
+	return enumLiteral("EntityType", t, stringification.EntityTypeToString)
 }
 
-// basicEventStateName maps the BaSyx-Go integer state to the spec
-// StateOfEvent literal via the SDK's own table.
-func basicEventStateName(s int) string {
-	if v, ok := stringification.StateOfEventToString(aastypes.StateOfEvent(s)); ok {
-		return v
-	}
-	return "on"
+// basicEventDirectionName maps the BaSyx-Go integer direction.
+func basicEventDirectionName(d int) (string, error) {
+	return enumLiteral("Direction", d, stringification.DirectionToString)
 }
 
-// referenceTypeName maps the BaSyx-Go integer reference `type` to the spec
-// ReferenceTypes literal via the SDK's own table.
-func referenceTypeName(t int) string {
-	if s, ok := stringification.ReferenceTypesToString(aastypes.ReferenceTypes(t)); ok {
-		return s
-	}
-	return "ModelReference"
+// basicEventStateName maps the BaSyx-Go integer state.
+func basicEventStateName(s int) (string, error) {
+	return enumLiteral("StateOfEvent", s, stringification.StateOfEventToString)
 }
 
-// keyTypeName maps the BaSyx-Go integer reference key `type` (persisted as
-// int(aastypes.KeyTypes)) to the spec KeyTypes literal, via the SDK's own table.
-func keyTypeName(t int) string {
-	if s, ok := stringification.KeyTypesToString(aastypes.KeyTypes(t)); ok {
-		return s
-	}
-	return "GlobalReference"
+// referenceTypeName maps the BaSyx-Go integer reference `type`.
+func referenceTypeName(t int) (string, error) {
+	return enumLiteral("ReferenceTypes", t, stringification.ReferenceTypesToString)
+}
+
+// keyTypeName maps the BaSyx-Go integer reference key `type`, persisted as
+// int(aastypes.KeyTypes).
+func keyTypeName(t int) (string, error) {
+	return enumLiteral("KeyTypes", t, stringification.KeyTypesToString)
 }
 
 // xsdTypeName maps the BaSyx-Go integer `value_type` to the spec xsd string.
-// BaSyx Go persists it as int(aastypes.DataTypeDefXSD) (0-based iota), so we
-// drive the mapping from the SDK's own table rather than a hand-written switch
-// (the hand-written version was off-by-one and dropped hexBinary). Unknown
-// values fall back to xs:string, matching the SDK default for Property.
-func xsdTypeName(valueType int) string {
-	if s, ok := stringification.DataTypeDefXSDToString(aastypes.DataTypeDefXSD(valueType)); ok {
-		return s
-	}
-	return "xs:string"
+// BaSyx Go persists it as int(aastypes.DataTypeDefXSD) (0-based iota); a
+// hand-written switch here was off-by-one and dropped hexBinary.
+func xsdTypeName(valueType int) (string, error) {
+	return enumLiteral("DataTypeDefXSD", valueType, stringification.DataTypeDefXSDToString)
 }
 
-// aasSubmodelElementsTypeName maps the BaSyx-Go integer `type_value_list_element`
-// to the spec element-type string used by typeValueListElement. BaSyx Go stores
-// it as int(aastypes.AASSubmodelElements) (0-based iota); it is NOT an xsd type.
-func aasSubmodelElementsTypeName(t int) string {
-	if s, ok := stringification.AASSubmodelElementsToString(aastypes.AASSubmodelElements(t)); ok {
-		return s
-	}
-	return "SubmodelElement"
+// aasSubmodelElementsTypeName maps the BaSyx-Go integer
+// `type_value_list_element` to the element-type literal of
+// typeValueListElement. BaSyx Go stores it as int(aastypes.AASSubmodelElements)
+// (0-based iota); it is NOT an xsd type.
+func aasSubmodelElementsTypeName(t int) (string, error) {
+	return enumLiteral("AASSubmodelElements", t, stringification.AASSubmodelElementsToString)
 }
 
 func setIfNotEmpty(m map[string]any, key, val string) {
 	if val != "" {
-		m[key] = val
-	}
-}
-
-func setIfSet(m map[string]any, key string, val any) {
-	if val != nil {
 		m[key] = val
 	}
 }

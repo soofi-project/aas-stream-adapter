@@ -20,8 +20,8 @@ func TestKeyTypeName(t *testing.T) {
 		{20, "Submodel"},
 	}
 	for _, c := range cases {
-		if got := keyTypeName(c.in); got != c.want {
-			t.Errorf("keyTypeName(%d) = %q, want %q", c.in, got, c.want)
+		if got, err := keyTypeName(c.in); err != nil || got != c.want {
+			t.Errorf("keyTypeName(%d) = %q, %v; want %q", c.in, got, err, c.want)
 		}
 	}
 }
