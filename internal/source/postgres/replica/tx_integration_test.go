@@ -120,3 +120,56 @@ func TestTxSharesOneTransaction(t *testing.T) {
 		return nil
 	})
 }
+
+// TestTxDefersDeferrableUniques: BaSyx Go 1.1.5 (schema v1.1.13) makes the
+// sibling uniques of submodel_element DEFERRABLE and defers them while it
+// reconciles a PUT submodel, so a primary transaction may pass through rows
+// that collide until it commits. The seed drops those constraints, but a
+// replica that BaSyx' configuration service migrates in place gets them back.
+// The apply replays the transaction row by row, so it must defer them too.
+func TestTxDefersDeferrableUniques(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	pgc := itest.StartPostgres(ctx, t)
+	pool, err := OpenPool(ctx, pgc.QueryURI)
+	must(t, err)
+	t.Cleanup(pool.Close)
+	db := NewDB(pool)
+	t.Cleanup(func() { _ = db.Close() })
+
+	_, err = pool.Exec(ctx, `
+		CREATE TABLE sibling (
+			id int PRIMARY KEY,
+			position int NOT NULL,
+			CONSTRAINT uq_sibling_pos UNIQUE (position) DEFERRABLE INITIALLY IMMEDIATE
+		);
+		INSERT INTO sibling VALUES (1, 0), (2, 1);`)
+	must(t, err)
+
+	// The swap as the primary committed it: the first update collides with
+	// the second row until the second update moves it.
+	err = db.InTx(ctx, func(tx *Tx) error {
+		return tx.Raw(func(c *pgx.Conn) error {
+			if _, err := c.Exec(ctx, `UPDATE sibling SET position = 1 WHERE id = 1`); err != nil {
+				return err
+			}
+			_, err := c.Exec(ctx, `UPDATE sibling SET position = 0 WHERE id = 2`)
+			return err
+		})
+	})
+	if err != nil {
+		t.Fatalf("swap of a deferrable unique: %v", err)
+	}
+
+	// A collision that survives to the commit is still refused.
+	err = db.InTx(ctx, func(tx *Tx) error {
+		return tx.Raw(func(c *pgx.Conn) error {
+			_, err := c.Exec(ctx, `UPDATE sibling SET position = 0 WHERE id = 1`)
+			return err
+		})
+	})
+	if err == nil {
+		t.Fatal("a collision at commit was accepted")
+	}
+}
