@@ -28,6 +28,7 @@ const (
 	elemSemRef    = "FROM submodel_element_semantic_id_reference WHERE"
 	elemSemKeys   = "FROM submodel_element_semantic_id_reference_key WHERE"
 	mlpValues     = "FROM multilanguage_property_value"
+	mlpValueID    = "FROM multilanguage_property_payload"
 	description   = `[{"language":"en","text":"d"}]`
 	keyTypeGlobal = 11 // aastypes.KeyTypesGlobalReference
 )
@@ -50,7 +51,7 @@ func withRules(t *testing.T, base []pgqtest.Rule, override ...pgqtest.Rule) *pgq
 // and a one-key semanticId.
 func elementRules() []pgqtest.Rule {
 	return []pgqtest.Rule{
-		{Match: elemPayload, Rows: [][]any{{description, nil, nil, nil, nil}}},
+		{Match: elemPayload, Rows: [][]any{{description, nil, nil, nil, nil, nil}}},
 		{Match: elemSemRef, Rows: [][]any{{0}}},
 		{Match: elemSemKeys, Rows: [][]any{{keyTypeGlobal, "urn:x"}}},
 	}
@@ -125,8 +126,10 @@ func TestElementReadErrorsPropagate(t *testing.T) {
 	}
 }
 
+// mlpRules is a MultiLanguageProperty with the given language rows and no
+// valueId payload row.
 func mlpRules(values pgqtest.Rule) []pgqtest.Rule {
-	return append(elementRules(), values)
+	return append(elementRules(), values, pgqtest.Rule{Match: mlpValueID})
 }
 
 func buildMLP(q *pgqtest.Querier) (map[string]any, error) {
@@ -154,6 +157,43 @@ func TestMultiLanguagePropertyValues(t *testing.T) {
 			_, err := buildMLP(withRules(t, mlpRules(rule)))
 			if !errors.Is(err, errBoom) {
 				t.Fatalf("buildElementMap error = %v, want %v", err, errBoom)
+			}
+		})
+	}
+
+	// A failing valueId read must not publish the property without it.
+	_, err = buildMLP(withRules(t, mlpRules(pgqtest.Rule{Match: mlpValues, Rows: two}),
+		pgqtest.Rule{Match: mlpValueID, Err: errBoom}))
+	if !errors.Is(err, errBoom) {
+		t.Fatalf("valueId query: buildElementMap error = %v, want %v", err, errBoom)
+	}
+}
+
+// valueId is stored as a one-element JSON array (BaSyx' default '[]'), or in
+// older rows as the Reference object itself.
+func TestMultiLanguagePropertyValueID(t *testing.T) {
+	ref := `{"type":"ExternalReference","keys":[{"type":"GlobalReference","value":"urn:v"}]}`
+	for name, c := range map[string]struct {
+		payload any
+		want    bool
+	}{
+		"array":       {"[" + ref + "]", true},
+		"object":      {ref, true},
+		"empty array": {"[]", false},
+		"null":        {nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			elem, err := buildMLP(withRules(t, mlpRules(pgqtest.Rule{Match: mlpValues}),
+				pgqtest.Rule{Match: mlpValueID, Rows: [][]any{{c.payload}}}))
+			if err != nil {
+				t.Fatalf("buildElementMap: %v", err)
+			}
+			got, ok := elem["valueId"].(map[string]any)
+			if ok != c.want {
+				t.Fatalf("valueId = %v, want present=%v", elem["valueId"], c.want)
+			}
+			if ok && got["type"] != "ExternalReference" {
+				t.Errorf("valueId = %v, want the stored Reference", got)
 			}
 		})
 	}

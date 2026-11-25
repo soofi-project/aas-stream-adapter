@@ -172,3 +172,22 @@ func TestSubmodelElementListRejectsXsdTypeValue(t *testing.T) {
 		t.Fatal("expected jsonization to reject an xsd type in typeValueListElement, got nil error")
 	}
 }
+
+// BaSyx Go stores a Blob's base64 text in the bytea column. The event must
+// carry that value once encoded, not the stored text encoded again.
+func TestBlobValue(t *testing.T) {
+	cases := []struct {
+		name, stored, want string
+	}{
+		{"padded base64", "AAECAwQFBgc=", "AAECAwQFBgc="},
+		{"base64url without padding", "AAECAwQFBgc", "AAECAwQFBgc="},
+		{"url alphabet", "-_8", "+/8="},
+		{"not base64 falls back to the bytes", "a*b", "YSpi"},
+		{"empty", "", ""},
+	}
+	for _, c := range cases {
+		if got := blobValue([]byte(c.stored)); got != c.want {
+			t.Errorf("%s: blobValue(%q) = %q, want %q", c.name, c.stored, got, c.want)
+		}
+	}
+}
