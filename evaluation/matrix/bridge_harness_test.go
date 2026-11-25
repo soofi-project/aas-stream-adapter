@@ -427,7 +427,7 @@ func bridgeWarmup(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL, cellName 
 		}
 		smID := fmt.Sprintf("https://example.com/sm/matrix-%s-warmup-%d", cellName, time.Now().UnixNano())
 		sm := bridgeSubmodel(smID, "WarmupSubmodel", []map[string]any{
-			{modelType: "Property", idShort: "W", valueType: "xs:string", value: "warmup"},
+			{modelType: "Property", idShort: "Warmup", valueType: "xs:string", value: "warmup"},
 		}, []beeDef{
 			{idShort: "BEE_R4", observedPath: "", subject: subject},
 		})

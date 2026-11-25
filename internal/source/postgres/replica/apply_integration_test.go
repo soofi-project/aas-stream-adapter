@@ -123,12 +123,12 @@ func TestApplyKeepsReplicaEqualToPrimary(t *testing.T) {
 		name string
 		do   func() error
 	}{
-		{"create submodel", func() error { return api.CreateSubmodel(itest.GoSubmodelWithCollection(sm, "Coll", "a", "b")) }},
-		{"patch value", func() error { return api.PatchValue(sm, "Coll.a", "patched") }},
+		{"create submodel", func() error { return api.CreateSubmodel(itest.GoSubmodelWithCollection(sm, "Coll", "a1", "b1")) }},
+		{"patch value", func() error { return api.PatchValue(sm, "Coll.a1", "patched") }},
 		{"put rename re-creates children", func() error { return api.PutElement(sm, "Coll", itest.GoCollection("Coll", "a2", "b2")) }},
 		{"patch renamed child", func() error { return api.PatchValue(sm, "Coll.a2", "after-rename") }},
-		{"create nested element", func() error { return api.CreateElement(sm, "Coll", itest.GoProperty("c", "1")) }},
-		{"delete nested element", func() error { return api.DeleteElement(sm, "Coll.c") }},
+		{"create nested element", func() error { return api.CreateElement(sm, "Coll", itest.GoProperty("c1", "1")) }},
+		{"delete nested element", func() error { return api.DeleteElement(sm, "Coll.c1") }},
 		{"create large value", func() error { return api.CreateElement(sm, "", itest.GoProperty("big", bigValue)) }},
 		{"update a row without its TOASTed column", func() error {
 			_, err := primary.Exec(ctx, `UPDATE property_element SET db_updated_at = now() WHERE length(value_text) > 20000`)

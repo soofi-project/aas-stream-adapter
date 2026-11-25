@@ -64,7 +64,7 @@ func runBacklog(ctx context.Context, t *testing.T, live bool) (*Process, itest.B
 	t.Helper()
 	st := itest.StartBasyxGoStack(ctx, t)
 	api := st.API
-	must(t, api.CreateSubmodel(itest.GoSubmodelWithCollection(gateSM, "Coll", "a", "b")))
+	must(t, api.CreateSubmodel(itest.GoSubmodelWithCollection(gateSM, "Coll", "a1", "b1")))
 	must(t, api.CreateShell(itest.GoShell(gateAAS)))
 	must(t, api.CreateConceptDescription(itest.GoConceptDescription(gateCD)))
 
@@ -83,14 +83,14 @@ func runBacklog(ctx context.Context, t *testing.T, live bool) (*Process, itest.B
 		name string
 		do   func() error
 	}{
-		{"1 patch Coll.a", func() error { return api.PatchValue(gateSM, "Coll.a", "p1") }},
+		{"1 patch Coll.a1", func() error { return api.PatchValue(gateSM, "Coll.a1", "p1") }},
 		{"2 rename children", func() error { return api.PutElement(gateSM, "Coll", itest.GoCollection("Coll", "a2", "b2")) }},
 		{"3 patch Coll.a2", func() error { return api.PatchValue(gateSM, "Coll.a2", "p2") }},
 		{"4 patch top", func() error { return api.PatchValue(gateSM, "top", "t1") }},
 		{"5 delete Coll.b2", func() error { return api.DeleteElement(gateSM, "Coll.b2") }},
 		{"6 delete top", func() error { return api.DeleteElement(gateSM, "top") }},
-		{"7 create sm2", func() error { return api.CreateSubmodel(itest.GoSubmodelWithCollection(gateSM2, "X", "x")) }},
-		{"8 patch sm2", func() error { return api.PatchValue(gateSM2, "X.x", "x1") }},
+		{"7 create sm2", func() error { return api.CreateSubmodel(itest.GoSubmodelWithCollection(gateSM2, "Coll2", "x2")) }},
+		{"8 patch sm2", func() error { return api.PatchValue(gateSM2, "Coll2.x2", "x1") }},
 		{"9 delete sm2", func() error { return api.DeleteSubmodel(gateSM2) }},
 		{"10 put shell", func() error { return api.PutShell(gateAAS, shell) }},
 		{"11 delete shell", func() error { return api.DeleteShell(gateAAS) }},
@@ -183,14 +183,14 @@ func deref(s *string) string {
 // The expected events, each with the state of its own commit.
 var (
 	wantSubmodel = []string{
-		"SME_UPDATED urn:gate:sm/Coll [a=p1,b=v-b]",
+		"SME_UPDATED urn:gate:sm/Coll [a1=p1,b1=v-b1]",
 		"SME_UPDATED urn:gate:sm/Coll [a2=v-a2,b2=v-b2]",
 		"SME_UPDATED urn:gate:sm/Coll [a2=p2,b2=v-b2]",
 		"SME_UPDATED urn:gate:sm/top t1",
 		"SME_UPDATED urn:gate:sm/Coll [a2=p2]",
 		"SME_DELETED urn:gate:sm/top",
 		"SM_CREATED urn:gate:sm2",
-		"SME_UPDATED urn:gate:sm2/X [x=x1]",
+		"SME_UPDATED urn:gate:sm2/Coll2 [x2=x1]",
 		"SM_DELETED urn:gate:sm2",
 	}
 	wantAAS = []string{"AAS_UPDATED urn:gate:aas renamedShell", "AAS_DELETED urn:gate:aas "}
