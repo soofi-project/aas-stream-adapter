@@ -19,7 +19,7 @@ func TestSupportedSchemaVersionsIsNotEmpty(t *testing.T) {
 // the original verification; v1.1.11 is what the current BaSyx Go build's
 // configuration service migrates a fresh database to (the official Helm
 // chart); v1.2.3 is BaSyx Go 1.1.5, the version the evaluation runs on. All
-// must stay in the list — dropping either is a deliberate decision, not a line lost in a diff.
+// must stay in the list — dropping any of them is a deliberate decision, not a line lost in a diff.
 func TestSupportedSchemaVersionsCoversTheVerifiedReleases(t *testing.T) {
 	for _, verified := range []string{"v1.1.4", "v1.1.11", "v1.2.3"} {
 		if !slices.Contains(SupportedSchemaVersions, verified) {

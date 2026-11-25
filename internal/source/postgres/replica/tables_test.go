@@ -30,12 +30,14 @@ func TestExcluded(t *testing.T) {
 		"binary_content":                      true,
 		"binary_evidence_receipt":             true,
 		"binary_reference_evidence_artifacts": true,
-		"file_binary_reference":               true,
-		"thumbnail_binary_reference":          true,
 		"mutation_evidence_state":             true,
 		"mutation_evidence_artifacts":         true,
 		"rebac_grant":                         true,
 		"rebac_audit_event":                   true,
+		// Not content, but they reference published tables by foreign key,
+		// which the seed's TRUNCATE requires to be truncated with them.
+		"file_binary_reference":      false,
+		"thumbnail_binary_reference": false,
 		// Content that only looks similar.
 		"file_element":           false,
 		"thumbnail_file_element": false,

@@ -51,11 +51,10 @@ Aliases are accepted by `--source` for convenience.
 
 ### Notes on the preview profiles
 
-- **`aas-go-postgres`** uses BaSyx Go Components v1.0.0-rc6. The profile is
-  functionally complete (PostgreSQL, schema bootstrap via
+- **`aas-go-postgres`** uses BaSyx Go Components 1.1.5 (`BASYX_GO_VERSION`).
+  The profile is functionally complete (PostgreSQL, schema bootstrap via
   `basyxconfigurationservice-go`, single `aasenvironment-go` service with
-  integrated registries/discovery). Will move to *ready* once 1.0 final is
-  released.
+  integrated registries/discovery).
 - **Cold-start race in the `postgres-*` adapter overlays.** `aas-environment-go`
   ships no usable healthcheck (distroless, no probe binary), so the adapter
   containers can only `depends_on` its `service_started` state, not

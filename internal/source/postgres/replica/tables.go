@@ -48,11 +48,18 @@ var registryTables = []string{"descriptor", "descriptor_payload"}
 // file bytes), BaSyx' outbox and feed workers write them in commits of their
 // own, and rebac_audit_event refuses updates and deletes by trigger, as the
 // history tables do.
+//
+// file_binary_reference and thumbnail_binary_reference stay published although
+// no event reads them either: they reference file_element and
+// thumbnail_file_element by foreign key, and the seed's TRUNCATE of the
+// published tables refuses a table that an unpublished one references. They
+// are small (one row per uploaded file); the rows they point to in
+// binary_content stay out, which the replication role's disabled foreign-key
+// triggers allow.
 var serviceTables = []string{
 	"event_outbox", "feed_events", "resource_revision",
 	"async_job", "aasx_async_upload",
 	"binary_content", "binary_evidence_receipt", "binary_reference_evidence_artifacts",
-	"file_binary_reference", "thumbnail_binary_reference",
 }
 
 var servicePrefixes = []string{"rebac_", "mutation_evidence_"}

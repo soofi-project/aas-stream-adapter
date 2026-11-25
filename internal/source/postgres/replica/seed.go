@@ -220,8 +220,8 @@ func keepIndex(table, method string, cols []string) bool {
 // dropSecondaryIndexes drops every index on tables that does not back a
 // constraint, and saves the definitions of those on the read path
 // (keepIndex) for the rebuild after the copy. The others are gone for good.
-// Primary keys and unique constraints stay: dropping a constraint would change
-// the schema the configuration service owns.
+// Primary keys stay; unique constraints other than the primary key are
+// dropped (see dropUniqueConstraints below).
 //
 // Definitions already saved by an earlier, interrupted seed are kept, not
 // overwritten: by then their indexes are gone from the catalogue and only the
