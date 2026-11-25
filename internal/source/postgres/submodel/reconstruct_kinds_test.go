@@ -53,3 +53,54 @@ func TestEntityStatements(t *testing.T) {
 		t.Fatalf("statements query error = %v, want %v", err, errBoom)
 	}
 }
+
+// AnnotatedRelationshipElement annotations are child submodel_element rows,
+// too (BaSyx: getChildElements, setAnnotatedRelationshipChildren).
+func TestAnnotatedRelationshipAnnotations(t *testing.T) {
+	are := func(q *pgqtest.Querier) (map[string]any, error) {
+		return buildElementMap(context.Background(), q, 7, aastypes.ModelTypeAnnotatedRelationshipElement, "are", "")
+	}
+	ref := `{"type":"ExternalReference","keys":[{"type":"GlobalReference","value":"urn:x"}]}`
+	base := append(elementRules(),
+		pgqtest.Rule{Match: areDetail, Rows: [][]any{{ref, ref}}},
+		pgqtest.Rule{Match: childElems, Rows: childRow},
+	)
+
+	elem, err := are(withRules(t, base))
+	if err != nil {
+		t.Fatalf("buildElementMap: %v", err)
+	}
+	if got, _ := elem["annotations"].([]any); len(got) != 1 {
+		t.Errorf("annotations = %v, want one annotation", elem["annotations"])
+	}
+	if _, ok := elem["first"]; !ok {
+		t.Errorf("first missing: %v", elem)
+	}
+
+	elem, err = are(withRules(t, base, pgqtest.Rule{Match: childElems}))
+	if err != nil {
+		t.Fatalf("no annotations: buildElementMap: %v", err)
+	}
+	if _, ok := elem["annotations"]; ok {
+		t.Errorf("no annotations: annotations present: %v", elem["annotations"])
+	}
+
+	_, err = are(withRules(t, base, pgqtest.Rule{Match: childElems, Err: errBoom}))
+	if !errors.Is(err, errBoom) {
+		t.Fatalf("annotations query error = %v, want %v", err, errBoom)
+	}
+}
+
+// A RelationshipElement has no annotations and reads no child rows.
+func TestRelationshipElementReadsNoChildren(t *testing.T) {
+	ref := `{"type":"ExternalReference","keys":[{"type":"GlobalReference","value":"urn:x"}]}`
+	q := withRules(t, append(elementRules(),
+		pgqtest.Rule{Match: "FROM relationship_element WHERE", Rows: [][]any{{ref, ref}}}))
+	elem, err := buildElementMap(context.Background(), q, 7, aastypes.ModelTypeRelationshipElement, "rel", "")
+	if err != nil {
+		t.Fatalf("buildElementMap: %v", err)
+	}
+	if _, ok := elem["annotations"]; ok {
+		t.Errorf("relationship element has annotations: %v", elem)
+	}
+}

@@ -250,7 +250,7 @@ func buildElementMap(ctx context.Context, q pgq.Querier, id int64, mt aastypes.M
 		detailErr = fillJSONBRelElement(ctx, q, id, elem, "relationship_element")
 	case aastypes.ModelTypeAnnotatedRelationshipElement:
 		elem["modelType"] = "AnnotatedRelationshipElement"
-		detailErr = fillJSONBRelElement(ctx, q, id, elem, "annotated_relationship_element")
+		detailErr = fillAnnotatedRelElement(ctx, q, id, elem)
 	case aastypes.ModelTypeEntity:
 		elem["modelType"] = "Entity"
 		detailErr = fillEntityElement(ctx, q, id, elem)
@@ -478,6 +478,24 @@ func fillJSONBRelElement(ctx context.Context, q pgq.Querier, id int64, elem map[
 	}
 	setJSONBIfSet(elem, "first", first)
 	setJSONBIfSet(elem, "second", second)
+	return nil
+}
+
+// fillAnnotatedRelElement reads first and second like a RelationshipElement,
+// and the annotations, which BaSyx Go stores as child submodel_element rows
+// (getChildElements, setAnnotatedRelationshipChildren). Without them every
+// AnnotatedRelationshipElement was published without its annotations.
+func fillAnnotatedRelElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	if err := fillJSONBRelElement(ctx, q, id, elem, "annotated_relationship_element"); err != nil {
+		return err
+	}
+	annotations, err := queryChildElements(ctx, q, id)
+	if err != nil {
+		return fmt.Errorf("read annotations of element %d: %w", id, err)
+	}
+	if len(annotations) > 0 {
+		elem["annotations"] = annotations
+	}
 	return nil
 }
 
