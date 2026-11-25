@@ -40,6 +40,30 @@ var registryPrefixes = []string{"aas_descriptor", "submodel_descriptor", "compan
 
 var registryTables = []string{"descriptor", "descriptor_payload"}
 
+// serviceTables hold BaSyx' own service state, not model content: its
+// eventing (event_outbox, feed_events), conditional-request revisions,
+// asynchronous jobs and uploads, the ReBAC authorization model, and the
+// content-addressed binary store with its evidence. They arrived with schema
+// v1.1.8 to v1.2.3. No event reads them, some are large (binary_content holds
+// file bytes), BaSyx' outbox and feed workers write them in commits of their
+// own, and rebac_audit_event refuses updates and deletes by trigger, as the
+// history tables do.
+//
+// file_binary_reference and thumbnail_binary_reference stay published although
+// no event reads them either: they reference file_element and
+// thumbnail_file_element by foreign key, and the seed's TRUNCATE of the
+// published tables refuses a table that an unpublished one references. They
+// are small (one row per uploaded file); the rows they point to in
+// binary_content stay out, which the replication role's disabled foreign-key
+// triggers allow.
+var serviceTables = []string{
+	"event_outbox", "feed_events", "resource_revision",
+	"async_job", "aasx_async_upload",
+	"binary_content", "binary_evidence_receipt", "binary_reference_evidence_artifacts",
+}
+
+var servicePrefixes = []string{"rebac_", "mutation_evidence_"}
+
 // ownTablePrefix marks the replica's own bookkeeping (outbox, progress, seed
 // state); those tables exist only in the replica.
 const ownTablePrefix = "adapter_"
@@ -54,13 +78,14 @@ func Excluded(table string) bool {
 	switch {
 	case slices.Contains(systemTables, table),
 		slices.Contains(registryTables, table),
+		slices.Contains(serviceTables, table),
 		strings.HasPrefix(table, ownTablePrefix),
 		strings.HasPrefix(table, "history_"),
 		strings.HasSuffix(table, "_history"),
 		strings.HasSuffix(table, "_history_payload"):
 		return true
 	}
-	for _, p := range registryPrefixes {
+	for _, p := range slices.Concat(registryPrefixes, servicePrefixes) {
 		if strings.HasPrefix(table, p) {
 			return true
 		}
