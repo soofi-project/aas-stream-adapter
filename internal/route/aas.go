@@ -39,18 +39,7 @@ func (r *BasicEventElementRouter) routeAasEvent(ctx context.Context, aasEv *even
 // duplicate registrations of the same BEE collapse.
 func (r *BasicEventElementRouter) emitAasChange(ctx context.Context, aasEv *event.AasEvent, aasID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
 	sortRegistrations(regs)
-	return r.emitToDestinations(ctx, aasID, regs, log, aasChangeKindOf(aasEv.Type), aasWireKindOf(aasEv.Type), "",
-		func(src, srcSem map[string]any) event.Event {
-			if src == nil {
-				return aasEv
-			}
-			// Per-registration shallow copy: the shared event must not be
-			// mutated across destinations.
-			cp := *aasEv
-			cp.SourceReference = src
-			cp.SourceSemanticID = srcSem
-			return &cp
-		})
+	return r.emitToDestinations(ctx, aasEv, aasID, regs, log, aasChangeKindOf(aasEv.Type), aasWireKindOf(aasEv.Type), "")
 }
 
 // aasChangeKindOf collapses the AAS event types into the three change kinds

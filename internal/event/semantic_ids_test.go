@@ -87,7 +87,7 @@ func TestIDTAEventPayload_JSONTags(t *testing.T) {
 		ObservableReference:  ModelReference("AssetAdministrationShell", "obs"),
 		ObservableSemanticID: map[string]any{"type": "ExternalReference"},
 		Topic:                "top",
-		SubjectID:            "sub",
+		SubjectID:            ModelReference("AssetAdministrationShell", "urn:subject"),
 		Timestamp:            time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		Payload:              []byte(`{}`),
 	}

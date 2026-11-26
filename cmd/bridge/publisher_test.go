@@ -17,10 +17,10 @@ type fakeTopicPublisher struct {
 	published []string
 }
 
-func (f *fakeTopicPublisher) Name() string                                       { return "fake" }
-func (f *fakeTopicPublisher) Publish(context.Context, event.Event, string) error { return nil }
-func (f *fakeTopicPublisher) Close() error                                       { return nil }
-func (f *fakeTopicPublisher) PublishTo(_ context.Context, topic string, _ event.Event, _ string) error {
+func (f *fakeTopicPublisher) Name() string                                               { return "fake" }
+func (f *fakeTopicPublisher) Publish(context.Context, event.Event, event.Envelope) error { return nil }
+func (f *fakeTopicPublisher) Close() error                                               { return nil }
+func (f *fakeTopicPublisher) PublishTo(_ context.Context, topic string, _ event.Event, _ event.Envelope) error {
 	f.published = append(f.published, topic)
 	return nil
 }
@@ -32,9 +32,9 @@ func (f *fakeTopicPublisher) EnsureSubjectStream(_ context.Context, subject stri
 // plainPublisher supports neither per-message topics nor provisioning.
 type plainPublisher struct{}
 
-func (plainPublisher) Name() string                                       { return "plain" }
-func (plainPublisher) Publish(context.Context, event.Event, string) error { return nil }
-func (plainPublisher) Close() error                                       { return nil }
+func (plainPublisher) Name() string                                               { return "plain" }
+func (plainPublisher) Publish(context.Context, event.Event, event.Envelope) error { return nil }
+func (plainPublisher) Close() error                                               { return nil }
 
 // A publisher without the provisioning hook must pass through unwrapped so
 // mirror.Run sees its original TopicPublisher capability (or lack thereof).
@@ -51,7 +51,7 @@ func TestProvisioningPublisherEnsuresOncePerTopic(t *testing.T) {
 	wrapped := wrapPublisher(f, slog.Default()).(mirror.TopicPublisher)
 
 	for _, topic := range []string{"a", "b", "a", "a"} {
-		if err := wrapped.PublishTo(context.Background(), topic, nil, ""); err != nil {
+		if err := wrapped.PublishTo(context.Background(), topic, nil, event.Envelope{}); err != nil {
 			t.Fatalf("PublishTo(%q): %v", topic, err)
 		}
 	}
@@ -70,7 +70,7 @@ func TestProvisioningPublisherRetriesFailedProvisioning(t *testing.T) {
 	wrapped := wrapPublisher(f, slog.Default()).(mirror.TopicPublisher)
 
 	for range 2 {
-		if err := wrapped.PublishTo(context.Background(), "a", nil, ""); err != nil {
+		if err := wrapped.PublishTo(context.Background(), "a", nil, event.Envelope{}); err != nil {
 			t.Fatalf("PublishTo: %v", err)
 		}
 	}

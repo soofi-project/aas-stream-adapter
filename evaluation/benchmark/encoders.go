@@ -67,7 +67,7 @@ type Payload struct {
 	ObservableReference  map[string]any `json:"observableReference"`
 	ObservableSemanticID map[string]any `json:"observableSemanticId,omitempty"`
 	Topic                string         `json:"topic,omitempty"`
-	SubjectID            string         `json:"subjectId,omitempty"`
+	SubjectID            map[string]any `json:"subjectId,omitempty"`
 	CommitID             string         `json:"commitId,omitempty"`
 	Timestamp            time.Time      `json:"timestamp"`
 	// Payload is the JSON-able representation of the affected AAS object.
@@ -88,7 +88,7 @@ type stringEnvelope struct {
 	ObservableReference  map[string]any `json:"observableReference"`
 	ObservableSemanticID map[string]any `json:"observableSemanticId,omitempty"`
 	Topic                string         `json:"topic,omitempty"`
-	SubjectID            string         `json:"subjectId,omitempty"`
+	SubjectID            map[string]any `json:"subjectId,omitempty"`
 	CommitID             string         `json:"commitId,omitempty"`
 	Timestamp            time.Time      `json:"timestamp"`
 	Payload              *string        `json:"payload,omitempty"`
@@ -104,7 +104,7 @@ type blobEnvelope struct {
 	ObservableReference  map[string]any `json:"observableReference"`
 	ObservableSemanticID map[string]any `json:"observableSemanticId,omitempty"`
 	Topic                string         `json:"topic,omitempty"`
-	SubjectID            string         `json:"subjectId,omitempty"`
+	SubjectID            map[string]any `json:"subjectId,omitempty"`
 	CommitID             string         `json:"commitId,omitempty"`
 	Timestamp            time.Time      `json:"timestamp"`
 	Payload              *blobField     `json:"payload,omitempty"`

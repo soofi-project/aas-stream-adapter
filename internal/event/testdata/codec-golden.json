@@ -295,7 +295,7 @@
     },
     "elementPath": "Coll"
   },
-  "routed": {
+  "reference-element": {
     "v": 1,
     "kind": "submodel",
     "type": 4,
@@ -416,13 +416,7 @@
         "type": "ModelReference"
       }
     },
-    "elementPath": "ref",
-    "sourceReference": {
-      "type": "ModelReference"
-    },
-    "sourceSemanticId": {
-      "type": "ExternalReference"
-    }
+    "elementPath": "ref"
   },
   "submodel-created": {
     "v": 1,

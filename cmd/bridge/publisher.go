@@ -52,7 +52,7 @@ func wrapPublisher(pub mirror.Publisher, logger *slog.Logger) mirror.Publisher {
 // exists (once per topic), then delegates. A provisioning failure is only a
 // warning — the publish itself decides whether the destination is usable, and
 // its error is the one that stops the pipeline.
-func (p *provisioningPublisher) PublishTo(ctx context.Context, topic string, ev event.Event, commitID string) error {
+func (p *provisioningPublisher) PublishTo(ctx context.Context, topic string, ev event.Event, env event.Envelope) error {
 	// Check-then-act is fine here: mirror.Run publishes from a single
 	// goroutine, and EnsureSubjectStream is idempotent anyway.
 	if _, done := p.provisioned.Load(topic); !done {
@@ -62,7 +62,7 @@ func (p *provisioningPublisher) PublishTo(ctx context.Context, topic string, ev 
 			p.provisioned.Store(topic, struct{}{})
 		}
 	}
-	return p.topics.PublishTo(ctx, topic, ev, commitID)
+	return p.topics.PublishTo(ctx, topic, ev, env)
 }
 
 // Compile-time assertion that the decorator satisfies mirror.TopicPublisher.

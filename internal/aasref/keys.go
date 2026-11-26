@@ -1,6 +1,8 @@
 package aasref
 
 import (
+	"fmt"
+
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	"github.com/FriedJannik/aas-go-sdk/stringification"
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
@@ -128,4 +130,49 @@ func CanonicalReference(raw any) map[string]any {
 		out["referredSemanticId"] = referred
 	}
 	return out
+}
+
+// TypedModelReference builds an SDK ModelReference from keys. It fails on a
+// key type Part 1 does not define, so a malformed chain surfaces where it is
+// built instead of travelling to the wire unchecked. Nil keys give nil.
+func TypedModelReference(keys []Key) (aastypes.IReference, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	out := make([]aastypes.IKey, len(keys))
+	for i, k := range keys {
+		kt, ok := stringification.KeyTypesFromString(k.Type)
+		if !ok {
+			return nil, fmt.Errorf("aasref: key %d: unknown key type %q", i, k.Type)
+		}
+		out[i] = aastypes.NewKey(kt, k.Value)
+	}
+	return aastypes.NewReference(aastypes.ReferenceTypesModelReference, out), nil
+}
+
+// TypedReference converts a Reference map (as decoded from a backend or
+// built by ModelReference) into an SDK Reference. Nil for a nil or empty map.
+func TypedReference(m map[string]any) (aastypes.IReference, error) {
+	if len(m) == 0 {
+		return nil, nil
+	}
+	ref, err := jsonization.ReferenceFromJsonable(m)
+	if err != nil {
+		return nil, fmt.Errorf("aasref: reference: %w", err)
+	}
+	return ref, nil
+}
+
+// ReferenceJSONStrict serialises an SDK Reference into its JSON-able map like
+// ReferenceJSON, but reports a failure instead of returning nil, for fields
+// that must not vanish silently. Nil for a nil reference.
+func ReferenceJSONStrict(ref aastypes.IReference) (map[string]any, error) {
+	if ref == nil {
+		return nil, nil
+	}
+	m, err := jsonization.ToJsonable(ref)
+	if err != nil {
+		return nil, fmt.Errorf("aasref: serialise reference: %w", err)
+	}
+	return m, nil
 }

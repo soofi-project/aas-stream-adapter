@@ -20,8 +20,11 @@ type Event interface {
 	// in the EventPayload mapper using the IRI constants in semantic_ids.go.
 	ChangeType() string
 
-	// OccurredAt returns the time the change was observed. For database
-	// sources this is typically the change-stream timestamp.
+	// OccurredAt returns the time the change was committed, as the database
+	// log records it: the PostgreSQL commit timestamp, or the MongoDB
+	// change event's wallTime (clusterTime, at second resolution, on servers
+	// that do not report wallTime). It is not the time the adapter read the
+	// change.
 	OccurredAt() time.Time
 }
 

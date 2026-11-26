@@ -37,6 +37,7 @@ func (s *scriptedSource) Start(ctx context.Context, from Checkpoint) (<-chan Str
 type recordingPublisher struct {
 	published []event.Event
 	commitIDs []string
+	envs      []event.Envelope
 	failAt    int
 	calls     int
 }
@@ -45,13 +46,14 @@ var errPublish = errors.New("publish failed")
 
 func (p *recordingPublisher) Name() string { return "recording" }
 
-func (p *recordingPublisher) Publish(ctx context.Context, ev event.Event, commitID string) error {
+func (p *recordingPublisher) Publish(ctx context.Context, ev event.Event, env event.Envelope) error {
 	p.calls++
 	if p.failAt != 0 && p.calls == p.failAt {
 		return errPublish
 	}
 	p.published = append(p.published, ev)
-	p.commitIDs = append(p.commitIDs, commitID)
+	p.commitIDs = append(p.commitIDs, env.CommitID)
+	p.envs = append(p.envs, env)
 	return nil
 }
 
@@ -347,14 +349,14 @@ type recordingTopicPublisher struct {
 	topics []string
 }
 
-func (p *recordingTopicPublisher) Publish(ctx context.Context, ev event.Event, commitID string) error {
+func (p *recordingTopicPublisher) Publish(ctx context.Context, ev event.Event, env event.Envelope) error {
 	p.topics = append(p.topics, "")
-	return p.recordingPublisher.Publish(ctx, ev, commitID)
+	return p.recordingPublisher.Publish(ctx, ev, env)
 }
 
-func (p *recordingTopicPublisher) PublishTo(ctx context.Context, topic string, ev event.Event, commitID string) error {
+func (p *recordingTopicPublisher) PublishTo(ctx context.Context, topic string, ev event.Event, env event.Envelope) error {
 	p.topics = append(p.topics, topic)
-	return p.recordingPublisher.Publish(ctx, ev, commitID)
+	return p.recordingPublisher.Publish(ctx, ev, env)
 }
 
 var _ TopicPublisher = (*recordingTopicPublisher)(nil)

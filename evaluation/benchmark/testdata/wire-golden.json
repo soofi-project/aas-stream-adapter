@@ -7551,7 +7551,15 @@
           "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
-        "subjectId": "urn:subject:bench:1",
+        "subjectId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "urn:subject:bench:1"
+            }
+          ],
+          "type": "ExternalReference"
+        },
         "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z",
         "payload": {
@@ -7570,8 +7578,8 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 974,
-      "sha256": "da89e7a2cf55bf08d4561f56ec6f73f8a3541478534aa8ee93ead4da084250bb"
+      "bytes": 1047,
+      "sha256": "506ea7e2808175125f7a3aa9a4805c55063888b848dbb1c1d0d0255dcf033f95"
     },
     {
       "fixture": "full-envelope",
@@ -7623,7 +7631,15 @@
           "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
-        "subjectId": "urn:subject:bench:1",
+        "subjectId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "urn:subject:bench:1"
+            }
+          ],
+          "type": "ExternalReference"
+        },
         "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z",
         "payload": {
@@ -7642,8 +7658,8 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 1008,
-      "sha256": "a4c92c7b89cf9af16b8c4e01dc0deec131fc5b8958e43f94826d552ff08f31d5"
+      "bytes": 1081,
+      "sha256": "918bcb9498e5e0f6bf7c07be73236b25d0c063f8d71298c9ad9ea8ce1354f459"
     },
     {
       "fixture": "full-envelope",
@@ -7695,7 +7711,15 @@
           "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
-        "subjectId": "urn:subject:bench:1",
+        "subjectId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "urn:subject:bench:1"
+            }
+          ],
+          "type": "ExternalReference"
+        },
         "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z",
         "payload": {
@@ -7714,8 +7738,8 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 1046,
-      "sha256": "fa1ddf86fd6a7ccfd2661259bd60477f851544219ef4ba9aefdab547291cd7e8"
+      "bytes": 1119,
+      "sha256": "9f36eefef808513dd2623ad3f5c460598175f162f1b810db684e5b68f0d96f14"
     },
     {
       "fixture": "full-envelope",
@@ -7767,7 +7791,15 @@
           "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
-        "subjectId": "urn:subject:bench:1",
+        "subjectId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "urn:subject:bench:1"
+            }
+          ],
+          "type": "ExternalReference"
+        },
         "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z",
         "payload": {
@@ -7786,8 +7818,8 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 1089,
-      "sha256": "4d7e319b365316cbce1d6d259fd50f32009676513b3e7ac930965f17da46abaa"
+      "bytes": 1162,
+      "sha256": "1cb4c758b3e61bbd1cb660740325ac230fc8a546c6789f465ff029c3bf08f839"
     },
     {
       "fixture": "delete-no-payload",
@@ -7839,12 +7871,20 @@
           "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
-        "subjectId": "urn:subject:bench:1",
+        "subjectId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "urn:subject:bench:1"
+            }
+          ],
+          "type": "ExternalReference"
+        },
         "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z"
       },
-      "bytes": 753,
-      "sha256": "fa765a53bdf4da60ac5b3cefa62e1685a76c37f5f200274d18f4ef78fa432b43"
+      "bytes": 826,
+      "sha256": "22ed056afb0beeed1d69d46ff5c8c3a6b174bee16bdd5f7fea724d74989165ce"
     },
     {
       "fixture": "delete-no-payload",
@@ -7896,12 +7936,20 @@
           "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
-        "subjectId": "urn:subject:bench:1",
+        "subjectId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "urn:subject:bench:1"
+            }
+          ],
+          "type": "ExternalReference"
+        },
         "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z"
       },
-      "bytes": 753,
-      "sha256": "fa765a53bdf4da60ac5b3cefa62e1685a76c37f5f200274d18f4ef78fa432b43"
+      "bytes": 826,
+      "sha256": "22ed056afb0beeed1d69d46ff5c8c3a6b174bee16bdd5f7fea724d74989165ce"
     },
     {
       "fixture": "delete-no-payload",
@@ -7953,12 +8001,20 @@
           "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
-        "subjectId": "urn:subject:bench:1",
+        "subjectId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "urn:subject:bench:1"
+            }
+          ],
+          "type": "ExternalReference"
+        },
         "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z"
       },
-      "bytes": 753,
-      "sha256": "fa765a53bdf4da60ac5b3cefa62e1685a76c37f5f200274d18f4ef78fa432b43"
+      "bytes": 826,
+      "sha256": "22ed056afb0beeed1d69d46ff5c8c3a6b174bee16bdd5f7fea724d74989165ce"
     },
     {
       "fixture": "delete-no-payload",
@@ -8010,12 +8066,20 @@
           "type": "ExternalReference"
         },
         "topic": "aas.events.submodel",
-        "subjectId": "urn:subject:bench:1",
+        "subjectId": {
+          "keys": [
+            {
+              "type": "GlobalReference",
+              "value": "urn:subject:bench:1"
+            }
+          ],
+          "type": "ExternalReference"
+        },
         "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z"
       },
-      "bytes": 753,
-      "sha256": "fa765a53bdf4da60ac5b3cefa62e1685a76c37f5f200274d18f4ef78fa432b43"
+      "bytes": 826,
+      "sha256": "22ed056afb0beeed1d69d46ff5c8c3a6b174bee16bdd5f7fea724d74989165ce"
     }
   ]
 }

@@ -178,16 +178,17 @@ func (a *Applier) Name() string { return ApplierName + ":" + a.baseURL }
 // Publish implements mirror.Publisher: it maps ev (an *event.IngestedEvent
 // from the broker IN consumers) to a BaSyx REST operation and applies it.
 //
-// commitID is the correlation identifier carried on the received payload; the
-// inbound path cannot act on it (the AAS REST API offers no atomic batch), so
-// it is accepted for interface conformance and ignored.
+// The envelope's commit identifier is the one carried on the received
+// payload; the inbound path cannot act on it (the AAS REST API offers no
+// atomic batch), so the envelope is accepted for interface conformance and
+// ignored.
 //
 // Unmappable events (ErrSkip from MapOperation) are logged and dropped rather
 // than returned as errors: the IN path is at-least-once, and a poison event
 // that can never be applied must not wedge the pipeline behind it. A non-nil
 // error means the change was not applied and the caller must not advance the
 // checkpoint.
-func (a *Applier) Publish(ctx context.Context, ev event.Event, _ string) error {
+func (a *Applier) Publish(ctx context.Context, ev event.Event, _ event.Envelope) error {
 	ie, ok := ev.(*event.IngestedEvent)
 	if !ok {
 		return fmt.Errorf("basyx: cannot apply %T (want *event.IngestedEvent)", ev)

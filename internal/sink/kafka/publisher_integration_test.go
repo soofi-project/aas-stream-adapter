@@ -49,7 +49,7 @@ func TestPublisher_Integration_Encodings(t *testing.T) {
 		defer p.Close()
 
 		itest.Eventually(t, 15*time.Second, func() error {
-			return p.Publish(ctx, ev, "")
+			return p.Publish(ctx, ev, event.Envelope{})
 		})
 
 		msg := itest.FindKafkaMessageByKey(t, brokers, topic, "urn:aas:integration:1", 10*time.Second)
@@ -83,7 +83,7 @@ func TestPublisher_Integration_Encodings(t *testing.T) {
 		defer p.Close()
 
 		itest.Eventually(t, 15*time.Second, func() error {
-			return p.Publish(ctx, ev, "")
+			return p.Publish(ctx, ev, event.Envelope{})
 		})
 
 		msg := itest.FindKafkaMessageByKey(t, brokers, topic, "urn:aas:integration:1", 10*time.Second)
@@ -156,7 +156,7 @@ func TestPublisher_Integration_PublishTo(t *testing.T) {
 		Timestamp: time.Now().UTC(),
 	}
 	itest.Eventually(t, 30*time.Second, func() error {
-		return p.PublishTo(ctx, routedTopic, ev, "")
+		return p.PublishTo(ctx, routedTopic, ev, event.Envelope{})
 	})
 
 	msg := itest.FindKafkaMessageByKey(t, brokers, routedTopic, "urn:aas:routed:1", 15*time.Second)

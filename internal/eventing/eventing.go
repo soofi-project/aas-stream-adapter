@@ -18,6 +18,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
+
 	"github.com/soofi-project/aas-stream-adapter/internal/measure"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 )
@@ -68,7 +70,7 @@ func Run(ctx context.Context, src mirror.SourceAdapter, pub mirror.Publisher, lo
 	for it := range items {
 		if !it.CheckpointOnly {
 			begin := time.Now()
-			err := pub.Publish(ctx, it.Event, it.CommitID)
+			err := pub.Publish(ctx, it.Event, event.Envelope{CommitID: it.CommitID})
 			if err == nil && spans != nil {
 				spans.RecordSpan(measure.Span{
 					Name:       measure.SpanPublish,

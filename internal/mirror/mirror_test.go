@@ -43,7 +43,7 @@ type stubPublisher struct {
 }
 
 func (p *stubPublisher) Name() string { return p.name }
-func (p *stubPublisher) Publish(ctx context.Context, ev event.Event, _ string) error {
+func (p *stubPublisher) Publish(ctx context.Context, ev event.Event, _ event.Envelope) error {
 	p.published = append(p.published, ev)
 	return nil
 }

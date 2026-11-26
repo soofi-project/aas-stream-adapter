@@ -54,12 +54,18 @@ type IDTAEventPayload struct {
 	// without a pre-image).
 	ObservableSemanticID map[string]any `json:"observableSemanticId,omitempty"`
 
-	// Topic names the logical topic the event belongs to. Broker-specific
-	// routing may override or extend this.
+	// Topic is the topic the publisher delivers the event to: the matched
+	// BasicEventElement's messageTopic, else the sink's configured default
+	// (Part 1 MessageTopicType; the Discussion Paper equates it with
+	// messageTopic). Empty for the HTTP sink, which posts to one fixed
+	// endpoint and has no topic.
 	Topic string `json:"topic,omitempty"`
 
-	// SubjectID identifies the actor that triggered the change, if known.
-	SubjectID string `json:"subjectId,omitempty"`
+	// SubjectID is the Reference to the subject that initiated the change
+	// (Part 1 types it as Reference). The database logs the sources read do
+	// not record one, so the adapter leaves it unset; the field exists so a
+	// received payload that carries one decodes.
+	SubjectID map[string]any `json:"subjectId,omitempty"`
 
 	// CommitID is the change's unique identifier in the database log (MongoDB
 	// clusterTime, PostgreSQL commit LSN), shared by every event a single
@@ -71,8 +77,9 @@ type IDTAEventPayload struct {
 	// mirror).
 	CommitID string `json:"commitId,omitempty"`
 
-	// Timestamp is the time the change was observed. JSON-encoded as
-	// RFC3339 (Go time.RFC3339Nano).
+	// Timestamp is the time the change was committed (Event.OccurredAt), in
+	// UTC as Part 1's DateTimeUtc requires. JSON-encoded as RFC 3339
+	// (Go time.RFC3339Nano) with the "Z" suffix.
 	Timestamp time.Time `json:"timestamp"`
 
 	// Payload is the JSON-able representation (map[string]interface{}) of the
@@ -97,12 +104,16 @@ func (p *IDTAEventPayload) UnmarshalJSON(data []byte) error {
 	var aux struct {
 		plain
 		SourceSemanticID json.RawMessage `json:"sourceSemanticId,omitempty"`
+		SubjectID        json.RawMessage `json:"subjectId,omitempty"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 	*p = IDTAEventPayload(aux.plain)
 	p.SourceSemanticID = nil
+	if err := p.decodeSubjectID(aux.SubjectID); err != nil {
+		return err
+	}
 	raw := aux.SourceSemanticID
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
@@ -118,4 +129,29 @@ func (p *IDTAEventPayload) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	return json.Unmarshal(raw, &p.SourceSemanticID)
+}
+
+// decodeSubjectID reads subjectId as the Reference Part 1 types it, and also
+// accepts the plain identifier string earlier producers wrote, which it reads
+// as an ExternalReference with one GlobalReference key, so such a payload
+// still reaches the IN path instead of failing to decode.
+func (p *IDTAEventPayload) decodeSubjectID(raw json.RawMessage) error {
+	p.SubjectID = nil
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	if raw[0] == '"' {
+		var id string
+		if err := json.Unmarshal(raw, &id); err != nil {
+			return err
+		}
+		if id != "" {
+			p.SubjectID = map[string]any{
+				"type": "ExternalReference",
+				"keys": []any{map[string]any{"type": "GlobalReference", "value": id}},
+			}
+		}
+		return nil
+	}
+	return json.Unmarshal(raw, &p.SubjectID)
 }

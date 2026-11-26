@@ -10,27 +10,68 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 )
 
-// ToIDTAPayload maps an internal change Event to the IDTA wire-format
-// IDTAEventPayload for the passthrough / DB-mirror case.
+// ToIDTAPayload maps an internal change Event and its Envelope to the IDTA
+// wire-format IDTAEventPayload.
 //
-// In the mirror case there is no BasicEventElement subscription driving the
-// change, so Source and SourceSemanticID (both describe the EventElement) are
-// left empty, while ChangeType always carries the change-type IRI. The
-// BasicEventElement-driven router sets the event's SourceReference and
-// SourceSemanticID per matched registration; this core never drops an event.
+// The Event says what changed, the Envelope which registration it is
+// delivered for: `source` and `sourceSemanticId` describe the matched
+// BasicEventElement and come from env only, so the zero Envelope (the
+// passthrough / DB-mirror case) omits them. ChangeType always carries the
+// change-type IRI. env.Observable, when set, replaces the observableReference
+// derived from the event. The timestamp is normalised to UTC. Topic is the
+// publisher's to set, since only it knows where the event goes.
 //
 // sem supplies the change-type IRIs (see LoadChangeTypeSemantics).
-func ToIDTAPayload(ev Event, sem ChangeTypeSemantics) (IDTAEventPayload, error) {
+func ToIDTAPayload(ev Event, env Envelope, sem ChangeTypeSemantics) (IDTAEventPayload, error) {
+	var (
+		p   IDTAEventPayload
+		err error
+	)
 	switch e := ev.(type) {
 	case *AasEvent:
-		return aasPayload(e, sem)
+		p, err = aasPayload(e, sem)
 	case *SubmodelEvent:
-		return submodelPayload(e, sem)
+		p, err = submodelPayload(e, sem)
 	case *ConceptDescriptionEvent:
-		return conceptDescriptionPayload(e, sem)
+		p, err = conceptDescriptionPayload(e, sem)
 	default:
 		return IDTAEventPayload{}, fmt.Errorf("event: cannot map %T to IDTAEventPayload", ev)
 	}
+	if err != nil {
+		return IDTAEventPayload{}, err
+	}
+	if err := applyEnvelope(&p, env); err != nil {
+		return IDTAEventPayload{}, err
+	}
+	p.Timestamp = p.Timestamp.UTC()
+	return p, nil
+}
+
+// applyEnvelope writes the envelope's fields onto the payload. A reference
+// that is set but cannot be serialised is an error rather than an omission:
+// `source` is mandatory in Part 1 whenever a BasicEventElement exists.
+func applyEnvelope(p *IDTAEventPayload, env Envelope) error {
+	p.CommitID = env.CommitID
+	var err error
+	if p.Source, err = aasref.ReferenceJSONStrict(env.Source); err != nil {
+		return fmt.Errorf("event: source: %w", err)
+	}
+	if p.SourceSemanticID, err = aasref.ReferenceJSONStrict(env.SourceSemanticID); err != nil {
+		return fmt.Errorf("event: sourceSemanticId: %w", err)
+	}
+	if env.Observable == nil {
+		return nil
+	}
+	// The override wins for both observable fields, including a nil
+	// semanticId, which omits the field: the translation decided which
+	// element observableSemanticId belongs to.
+	if p.ObservableReference, err = aasref.ReferenceJSONStrict(env.Observable); err != nil {
+		return fmt.Errorf("event: observableReference: %w", err)
+	}
+	if p.ObservableSemanticID, err = aasref.ReferenceJSONStrict(env.ObservableSemanticID); err != nil {
+		return fmt.Errorf("event: observableSemanticId: %w", err)
+	}
+	return nil
 }
 
 func aasPayload(e *AasEvent, sem ChangeTypeSemantics) (IDTAEventPayload, error) {
@@ -58,8 +99,6 @@ func aasPayload(e *AasEvent, sem ChangeTypeSemantics) (IDTAEventPayload, error) 
 	}
 
 	return IDTAEventPayload{
-		Source:              e.SourceReference,
-		SourceSemanticID:    e.SourceSemanticID,
 		ChangeType:          semID,
 		ObservableReference: aasObservableRef(e),
 		Timestamp:           e.OccurredAt(),
@@ -124,8 +163,6 @@ func submodelPayload(e *SubmodelEvent, sem ChangeTypeSemantics) (IDTAEventPayloa
 	}
 
 	return IDTAEventPayload{
-		Source:               e.SourceReference,
-		SourceSemanticID:     e.SourceSemanticID,
 		ChangeType:           semID,
 		ObservableReference:  submodelObservableRef(e),
 		ObservableSemanticID: submodelObservableSemanticID(e),
@@ -135,11 +172,9 @@ func submodelPayload(e *SubmodelEvent, sem ChangeTypeSemantics) (IDTAEventPayloa
 }
 
 func submodelObservableRef(e *SubmodelEvent) map[string]any {
-	// The observable-perspective translation stage pins the reference
-	// to the registered observable; it always wins over derivation.
-	if e.ObservableOverride != nil {
-		return e.ObservableOverride
-	}
+	// The observable-perspective translation pins the reference to the
+	// registered observable through Envelope.Observable (applyEnvelope),
+	// which replaces what is derived here.
 	switch e.Type {
 	case SmeCreated, SmeUpdated, SmeDeleted:
 		// Prefer the full idShort path: for a deep element the leaf idShort
@@ -229,14 +264,11 @@ func ElementPathKeys(path, leafType string) []aasref.Key {
 	return keys
 }
 
-// submodelObservableSemanticID resolves observableSemanticId: what the
-// translation stage set when it overrode the reference, otherwise the
-// semanticId of the element observableReference names -- the changed
-// element (its pre-image for a delete) or the submodel.
+// submodelObservableSemanticID resolves observableSemanticId as the
+// semanticId of the element the derived observableReference names -- the
+// changed element (its pre-image for a delete) or the submodel. An
+// Envelope.Observable override replaces it (applyEnvelope).
 func submodelObservableSemanticID(e *SubmodelEvent) map[string]any {
-	if e.ObservableOverride != nil {
-		return e.ObservableSemanticID
-	}
 	switch e.Type {
 	case SmeCreated, SmeUpdated:
 		if e.Element != nil {
@@ -319,8 +351,6 @@ func conceptDescriptionPayload(e *ConceptDescriptionEvent, sem ChangeTypeSemanti
 	}
 
 	return IDTAEventPayload{
-		Source:              e.SourceReference,
-		SourceSemanticID:    e.SourceSemanticID,
 		ChangeType:          semID,
 		ObservableReference: conceptDescriptionObservableRef(e),
 		Timestamp:           e.OccurredAt(),

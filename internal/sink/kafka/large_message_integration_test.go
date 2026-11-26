@@ -51,7 +51,7 @@ func TestPublisher_Integration_LargeMessage(t *testing.T) {
 		}
 		defer p.Close()
 
-		if err := p.Publish(ctx, bigAASEvent(4<<20), ""); err != nil {
+		if err := p.Publish(ctx, bigAASEvent(4<<20), event.Envelope{}); err != nil {
 			t.Fatalf("Publish: %v", err)
 		}
 
@@ -84,7 +84,7 @@ func TestPublisher_Integration_LargeMessage(t *testing.T) {
 		defer p.Close()
 
 		start := time.Now()
-		err = p.Publish(ctx, bigAASEvent(4<<20), "")
+		err = p.Publish(ctx, bigAASEvent(4<<20), event.Envelope{})
 		if !errors.Is(err, mirror.ErrEventTooLarge) {
 			t.Fatalf("Publish error = %v, want ErrEventTooLarge", err)
 		}
@@ -102,7 +102,7 @@ func TestPublisher_Integration_LargeMessage(t *testing.T) {
 		}
 		defer p.Close()
 
-		err = p.Publish(ctx, bigAASEvent(4<<20), "")
+		err = p.Publish(ctx, bigAASEvent(4<<20), event.Envelope{})
 		var tl *mirror.EventTooLargeError
 		if !errors.Is(err, mirror.ErrEventTooLarge) || !errors.As(err, &tl) {
 			t.Fatalf("Publish error = %v, want mirror.EventTooLargeError", err)

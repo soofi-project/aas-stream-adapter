@@ -65,7 +65,7 @@ func TestPublishEncodesIDTAPayloadAsJSON(t *testing.T) {
 	fake := &fakeJSPublisher{}
 	p := testPublisher(fake)
 
-	if err := p.Publish(context.Background(), sampleEvent(), "16B374D848"); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), event.Envelope{CommitID: "16B374D848"}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if len(fake.calls) != 1 {
@@ -101,7 +101,7 @@ func TestPublishEncodesIDTAPayloadAsJSONBlob(t *testing.T) {
 		log: slog.Default(),
 	}
 
-	if err := p.Publish(context.Background(), sampleEvent(), ""); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), event.Envelope{}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 
@@ -248,7 +248,7 @@ func TestPublishUsesConfiguredSubject(t *testing.T) {
 	fake := &fakeJSPublisher{}
 	p := testPublisher(fake)
 
-	if err := p.Publish(context.Background(), sampleEvent(), ""); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), event.Envelope{}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if got := fake.calls[0].subj; got != "aas-events" {
@@ -260,7 +260,7 @@ func TestPublishReturnsPublisherError(t *testing.T) {
 	wantErr := errors.New("broker unavailable")
 	p := testPublisher(&fakeJSPublisher{err: wantErr})
 
-	err := p.Publish(context.Background(), sampleEvent(), "")
+	err := p.Publish(context.Background(), sampleEvent(), event.Envelope{})
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Publish error = %v, want it to wrap %v", err, wantErr)
 	}
@@ -275,7 +275,7 @@ func TestJSONEncoderOmitsPayloadForDeletes(t *testing.T) {
 	fake := &fakeJSPublisher{}
 	p := testPublisher(fake)
 
-	if err := p.Publish(context.Background(), deleteEvent, ""); err != nil {
+	if err := p.Publish(context.Background(), deleteEvent, event.Envelope{}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 
@@ -308,7 +308,7 @@ func TestJSONBlobEncoderOmitsPayloadForDeletes(t *testing.T) {
 		log: slog.Default(),
 	}
 
-	if err := p.Publish(context.Background(), deleteEvent, ""); err != nil {
+	if err := p.Publish(context.Background(), deleteEvent, event.Envelope{}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 
@@ -351,7 +351,7 @@ func TestPublishToOverridesSubject(t *testing.T) {
 	fake := &fakeJSPublisher{}
 	p := testPublisher(fake)
 
-	if err := p.PublishTo(context.Background(), "bee.topic", sampleEvent(), ""); err != nil {
+	if err := p.PublishTo(context.Background(), "bee.topic", sampleEvent(), event.Envelope{}); err != nil {
 		t.Fatalf("PublishTo: %v", err)
 	}
 	if got := fake.calls[0].subj; got != "bee.topic" {
@@ -396,7 +396,7 @@ func TestPublishRejectsPayloadAboveServerMaxPayload(t *testing.T) {
 	p := testPublisher(fake)
 	p.maxPayload = 10
 
-	err := p.Publish(context.Background(), sampleEvent(), "")
+	err := p.Publish(context.Background(), sampleEvent(), event.Envelope{})
 	var tl *mirror.EventTooLargeError
 	if !errors.Is(err, mirror.ErrEventTooLarge) || !errors.As(err, &tl) {
 		t.Fatalf("Publish error = %v, want mirror.EventTooLargeError", err)
@@ -414,7 +414,7 @@ func TestPublishRejectsPayloadAboveServerMaxPayload(t *testing.T) {
 func TestPublishMapsNatsErrMaxPayload(t *testing.T) {
 	p := testPublisher(&fakeJSPublisher{err: nats.ErrMaxPayload})
 
-	err := p.Publish(context.Background(), sampleEvent(), "")
+	err := p.Publish(context.Background(), sampleEvent(), event.Envelope{})
 	if !errors.Is(err, mirror.ErrEventTooLarge) {
 		t.Fatalf("Publish error = %v, want ErrEventTooLarge", err)
 	}

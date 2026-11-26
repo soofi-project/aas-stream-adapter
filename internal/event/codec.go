@@ -42,10 +42,11 @@ type envelope struct {
 
 	ConceptDescription json.RawMessage `json:"cd,omitempty"`
 
-	SourceReference      map[string]any `json:"sourceReference,omitempty"`
-	ObservableOverride   map[string]any `json:"observableOverride,omitempty"`
-	SourceSemanticID     map[string]any `json:"sourceSemanticId,omitempty"`
-	ObservableSemanticID map[string]any `json:"observableSemanticId,omitempty"`
+	// The outbox stores events as the source derived them, before routing,
+	// so there is no Envelope to keep. Rows of earlier builds may still
+	// carry sourceReference/observableOverride/sourceSemanticId/
+	// observableSemanticId keys, always empty at this stage; Unmarshal
+	// ignores them, so the version stays.
 }
 
 const (
@@ -62,8 +63,6 @@ func Encode(e Event) ([]byte, error) {
 	case *SubmodelEvent:
 		env.Kind, env.Type, env.Timestamp = kindSubmodel, int(ev.Type), ev.Timestamp
 		env.SubmodelID, env.ElementIDShortPath, env.ElementKeyType = ev.SubmodelID, ev.ElementIDShortPath, ev.ElementKeyType
-		env.SourceReference, env.ObservableOverride = ev.SourceReference, ev.ObservableOverride
-		env.SourceSemanticID, env.ObservableSemanticID = ev.SourceSemanticID, ev.ObservableSemanticID
 		if env.Submodel, err = encodeClass(ev.Submodel); err != nil {
 			return nil, err
 		}
@@ -75,7 +74,6 @@ func Encode(e Event) ([]byte, error) {
 		}
 	case *AasEvent:
 		env.Kind, env.Type, env.Timestamp = kindAAS, int(ev.Type), ev.Timestamp
-		env.SourceReference, env.SourceSemanticID = ev.SourceReference, ev.SourceSemanticID
 		if env.AAS, err = encodeClass(ev.AAS); err != nil {
 			return nil, err
 		}
@@ -87,7 +85,6 @@ func Encode(e Event) ([]byte, error) {
 		}
 	case *ConceptDescriptionEvent:
 		env.Kind, env.Type, env.Timestamp = kindCD, int(ev.Type), ev.Timestamp
-		env.SourceReference, env.SourceSemanticID = ev.SourceReference, ev.SourceSemanticID
 		if env.ConceptDescription, err = encodeClass(ev.ConceptDescription); err != nil {
 			return nil, err
 		}
@@ -111,8 +108,6 @@ func Decode(b []byte) (Event, error) {
 		ev := &SubmodelEvent{
 			Type: SubmodelEventType(env.Type), Timestamp: env.Timestamp,
 			SubmodelID: env.SubmodelID, ElementIDShortPath: env.ElementIDShortPath, ElementKeyType: env.ElementKeyType,
-			SourceReference: env.SourceReference, ObservableOverride: env.ObservableOverride,
-			SourceSemanticID: env.SourceSemanticID, ObservableSemanticID: env.ObservableSemanticID,
 		}
 		var err error
 		if ev.Submodel, err = decodeClass(env.Submodel, jsonization.SubmodelFromJsonable); err != nil {
@@ -128,7 +123,6 @@ func Decode(b []byte) (Event, error) {
 	case kindAAS:
 		ev := &AasEvent{
 			Type: AasEventType(env.Type), Timestamp: env.Timestamp,
-			SourceReference: env.SourceReference, SourceSemanticID: env.SourceSemanticID,
 		}
 		var err error
 		if ev.AAS, err = decodeClass(env.AAS, jsonization.AssetAdministrationShellFromJsonable); err != nil {
@@ -144,7 +138,6 @@ func Decode(b []byte) (Event, error) {
 	case kindCD:
 		ev := &ConceptDescriptionEvent{
 			Type: ConceptDescriptionEventType(env.Type), Timestamp: env.Timestamp,
-			SourceReference: env.SourceReference, SourceSemanticID: env.SourceSemanticID,
 		}
 		var err error
 		if ev.ConceptDescription, err = decodeClass(env.ConceptDescription, jsonization.ConceptDescriptionFromJsonable); err != nil {
