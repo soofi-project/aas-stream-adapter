@@ -79,10 +79,8 @@ func codecFixtures(t *testing.T) map[string]Event {
 			AssetInformation: shell.AssetInformation(), Timestamp: ts},
 		"aas-submodel-ref": &AasEvent{Type: SmRefAdded, AAS: shell, SubmodelRef: shell.Submodels()[0], Timestamp: ts},
 		"cd-created":       &ConceptDescriptionEvent{Type: CdCreated, ConceptDescription: cd, Timestamp: ts},
-		"routed": &SubmodelEvent{Type: SmeUpdated, Submodel: sm, SubmodelID: sm.ID(), Element: sm.SubmodelElements()[2],
-			ElementIDShortPath: "ref", Timestamp: ts,
-			SourceReference:  map[string]any{"type": "ModelReference"},
-			SourceSemanticID: map[string]any{"type": "ExternalReference"}},
+		"reference-element": &SubmodelEvent{Type: SmeUpdated, Submodel: sm, SubmodelID: sm.ID(), Element: sm.SubmodelElements()[2],
+			ElementIDShortPath: "ref", Timestamp: ts},
 	}
 }
 
@@ -111,8 +109,8 @@ func TestCodecRoundTrip(t *testing.T) {
 			if !got.OccurredAt().Equal(ev.OccurredAt()) || got.ChangeType() != ev.ChangeType() {
 				t.Fatalf("timestamp/type: got %v %s, want %v %s", got.OccurredAt(), got.ChangeType(), ev.OccurredAt(), ev.ChangeType())
 			}
-			p1, err1 := ToIDTAPayload(ev, LoadChangeTypeSemantics())
-			p2, err2 := ToIDTAPayload(got, LoadChangeTypeSemantics())
+			p1, err1 := ToIDTAPayload(ev, Envelope{}, LoadChangeTypeSemantics())
+			p2, err2 := ToIDTAPayload(got, Envelope{}, LoadChangeTypeSemantics())
 			if (err1 == nil) != (err2 == nil) {
 				t.Fatalf("payload errors differ: %v / %v", err1, err2)
 			}

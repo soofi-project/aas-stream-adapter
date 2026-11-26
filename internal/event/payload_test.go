@@ -22,7 +22,7 @@ func TestToIDTAPayload_AasCreated(t *testing.T) {
 		Timestamp: ts,
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestToIDTAPayload_AasDeleted(t *testing.T) {
 		Timestamp: ts,
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestToIDTAPayload_AasDifferentialEventsCarryTheShell(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := ToIDTAPayload(&AasEvent{Type: tc.typ, AAS: shell, Timestamp: ts}, testSemantics)
+			p, err := ToIDTAPayload(&AasEvent{Type: tc.typ, AAS: shell, Timestamp: ts}, Envelope{}, testSemantics)
 			if err != nil {
 				t.Fatalf("ToIDTAPayload returned error: %v", err)
 			}
@@ -129,7 +129,7 @@ func TestToIDTAPayload_SubmodelCreated(t *testing.T) {
 		Timestamp: ts,
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -156,7 +156,7 @@ func TestToIDTAPayload_SubmodelDeleted(t *testing.T) {
 		Timestamp: ts,
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -183,7 +183,7 @@ func TestToIDTAPayload_SubmodelElementUpdated(t *testing.T) {
 		Timestamp:  ts,
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -215,7 +215,7 @@ func TestToIDTAPayload_SubmodelElementDeleted(t *testing.T) {
 		Timestamp:          ts,
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestToIDTAPayload_ConceptDescriptionCreated(t *testing.T) {
 		Timestamp:          ts,
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -265,7 +265,7 @@ func TestToIDTAPayload_ConceptDescriptionDeleted(t *testing.T) {
 		Timestamp:          ts,
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -280,12 +280,11 @@ func TestToIDTAPayload_ConceptDescriptionDeleted(t *testing.T) {
 func TestToIDTAPayload_SourceReferenceEmitted(t *testing.T) {
 	src := ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt")
 	ev := &SubmodelEvent{
-		Type:            SmCreated,
-		Submodel:        aastypes.NewSubmodel("urn:sm:1"),
-		SourceReference: src,
+		Type:     SmCreated,
+		Submodel: aastypes.NewSubmodel("urn:sm:1"),
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{Source: typedRef(t, src)}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -294,18 +293,17 @@ func TestToIDTAPayload_SourceReferenceEmitted(t *testing.T) {
 	}
 }
 
-// AasEvent.SourceReference must reach the wire as the payload's `source`,
-// exactly like SubmodelEvent.SourceReference — without it the bridge's AAS
+// Envelope.Source must reach the wire as the payload's `source` for AAS
+// events exactly as for submodel events — without it the bridge's AAS
 // routing could not attribute events to the matched BasicEventElement.
 func TestToIDTAPayload_AasSourceReferenceEmitted(t *testing.T) {
 	src := ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt")
 	ev := &AasEvent{
-		Type:            AasUpdated,
-		AAS:             aastypes.NewAssetAdministrationShell("urn:aas:1", aastypes.NewAssetInformation(aastypes.AssetKindInstance)),
-		SourceReference: src,
+		Type: AasUpdated,
+		AAS:  aastypes.NewAssetAdministrationShell("urn:aas:1", aastypes.NewAssetInformation(aastypes.AssetKindInstance)),
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{Source: typedRef(t, src)}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -314,19 +312,17 @@ func TestToIDTAPayload_AasSourceReferenceEmitted(t *testing.T) {
 	}
 }
 
-// ConceptDescriptionEvent.SourceReference must reach the wire as the
-// payload's `source`, exactly like SubmodelEvent.SourceReference and
-// AasEvent.SourceReference — without it the bridge's ConceptDescription
+// Envelope.Source must reach the wire as the payload's `source` for
+// ConceptDescription events exactly as for submodel and AAS events — without it the bridge's ConceptDescription
 // routing could not attribute events to the matched BasicEventElement.
 func TestToIDTAPayload_ConceptDescriptionSourceReferenceEmitted(t *testing.T) {
 	src := ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt")
 	ev := &ConceptDescriptionEvent{
 		Type:               CdUpdated,
 		ConceptDescription: aastypes.NewConceptDescription("urn:cd:1"),
-		SourceReference:    src,
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{Source: typedRef(t, src)}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -341,10 +337,9 @@ func TestToIDTAPayload_ObservableOverrideWins(t *testing.T) {
 		Type:               SmeUpdated,
 		SubmodelID:         "urn:sm:1",
 		ElementIDShortPath: "SomethingElse",
-		ObservableOverride: override,
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{Observable: typedRef(t, override)}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -380,14 +375,15 @@ func namedCollection(idShort string) *aastypes.SubmodelElementCollection {
 // it is emitted exactly as set, never re-derived from the payload element.
 func TestToIDTAPayload_ObservableSemanticIDCarriedOverWithOverride(t *testing.T) {
 	ev := &SubmodelEvent{
-		Type:                 SmeUpdated,
-		SubmodelID:           "urn:sm:1",
-		ElementIDShortPath:   "P",
-		ObservableOverride:   ModelReference("Submodel", "urn:sm:1", "Property", "P"),
-		ObservableSemanticID: wantSemRef("urn:sem:observable"),
+		Type:               SmeUpdated,
+		SubmodelID:         "urn:sm:1",
+		ElementIDShortPath: "P",
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{
+		Observable:           typedRef(t, ModelReference("Submodel", "urn:sm:1", "Property", "P")),
+		ObservableSemanticID: semRef("urn:sem:observable"),
+	}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -409,7 +405,7 @@ func TestToIDTAPayload_ChangedElementSemanticIDAndKeyType(t *testing.T) {
 		ElementIDShortPath: "SoftwareNameplateInstance",
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -440,7 +436,7 @@ func TestToIDTAPayload_DeleteUsesPriorElement(t *testing.T) {
 		PriorElement:       prop,
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -464,7 +460,7 @@ func TestToIDTAPayload_DeleteKeyTypeFallbacks(t *testing.T) {
 		{"", "SubmodelElement"},
 	} {
 		ev := &SubmodelEvent{Type: SmeDeleted, SubmodelID: "urn:sm:1", ElementIDShortPath: "Title", ElementKeyType: tc.recorded}
-		p, err := ToIDTAPayload(ev, testSemantics)
+		p, err := ToIDTAPayload(ev, Envelope{}, testSemantics)
 		if err != nil {
 			t.Fatalf("ToIDTAPayload returned error: %v", err)
 		}
@@ -486,10 +482,11 @@ func TestToIDTAPayload_SourceSemanticIDIsTheBEEs(t *testing.T) {
 		Type:               SmeDeleted,
 		SubmodelID:         "urn:sm:1",
 		ElementIDShortPath: "P",
-		SourceReference:    ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt"),
-		SourceSemanticID:   beeSem,
 	}
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{
+		Source:           typedRef(t, ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt")),
+		SourceSemanticID: semRef("urn:sem:over-temperature"),
+	}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -512,7 +509,7 @@ func TestToIDTAPayload_DeepElementUsesOneKeyPerLevel(t *testing.T) {
 		ElementIDShortPath: "SMC_1.P",
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -557,7 +554,7 @@ func TestToIDTAPayload_SmEventNilSubmodelFallsBackToSubmodelID(t *testing.T) {
 		SubmodelID: "urn:sm:1",
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -581,7 +578,7 @@ func TestToIDTAPayload_SmEventElementFallbackPayload(t *testing.T) {
 		Element:    prop,
 	}
 
-	p, err := ToIDTAPayload(ev, testSemantics)
+	p, err := ToIDTAPayload(ev, Envelope{}, testSemantics)
 	if err != nil {
 		t.Fatalf("ToIDTAPayload returned error: %v", err)
 	}
@@ -595,7 +592,18 @@ func TestToIDTAPayload_SmEventElementFallbackPayload(t *testing.T) {
 }
 
 func TestToIDTAPayload_NilEvent(t *testing.T) {
-	if _, err := ToIDTAPayload(nil, testSemantics); err == nil {
+	if _, err := ToIDTAPayload(nil, Envelope{}, testSemantics); err == nil {
 		t.Fatal("ToIDTAPayload(nil) returned nil error, want error")
 	}
+}
+
+// typedRef converts a Reference map built with ModelReference into the SDK
+// Reference an Envelope carries.
+func typedRef(t *testing.T, m map[string]any) aastypes.IReference {
+	t.Helper()
+	ref, err := aasref.TypedReference(m)
+	if err != nil {
+		t.Fatalf("typedRef(%v): %v", m, err)
+	}
+	return ref
 }

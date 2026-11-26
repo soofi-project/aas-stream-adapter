@@ -40,10 +40,9 @@ func TestRoute_ChangeMode_AasEventRoutedToMatchingBEE(t *testing.T) {
 	if out[0].Topic != "aas/topic" {
 		t.Errorf("Topic = %q, want aas/topic", out[0].Topic)
 	}
-	got := out[0].Event.(*event.AasEvent)
 	want := event.ModelReference("Submodel", "urn:sm:A", "SubmodelElement", "Events", "BasicEventElement", "Evt")
-	if !reflect.DeepEqual(got.SourceReference, want) {
-		t.Errorf("SourceReference = %v, want %v (the BEE lives in submodel A)", got.SourceReference, want)
+	if !reflect.DeepEqual(srcOf(t, out[0]), want) {
+		t.Errorf("SourceReference = %v, want %v (the BEE lives in submodel A)", srcOf(t, out[0]), want)
 	}
 }
 
@@ -68,8 +67,8 @@ func TestRoute_ChangeMode_TwoBEEsSameDestinationEmitDistinctSourcesAAS(t *testin
 	if len(out) != 2 {
 		t.Fatalf("Route = %v, want 2 events (one per BEE identity)", out)
 	}
-	src1 := out[0].Event.(*event.AasEvent).SourceReference
-	src2 := out[1].Event.(*event.AasEvent).SourceReference
+	src1 := srcOf(t, out[0])
+	src2 := srcOf(t, out[1])
 	if reflect.DeepEqual(src1, src2) {
 		t.Errorf("both events carry the same source %v, want distinct BEE references", src1)
 	}
@@ -105,8 +104,8 @@ func TestRoute_ChangeMode_AasEvent_NativeGranularityUntouched(t *testing.T) {
 	}
 	// The original event must not be mutated by routing (the source reference
 	// lives on a per-destination copy).
-	if ev.SourceReference != nil {
-		t.Errorf("original event mutated: source=%v", ev.SourceReference)
+	if out[0].Event != event.Event(ev) {
+		t.Errorf("routed event is a copy, want the source's event shared unmodified")
 	}
 }
 
@@ -194,7 +193,7 @@ func TestRoute_AasEvent_ChangeTypeRestrictionUsesWireKind(t *testing.T) {
 	if len(out) != 1 {
 		t.Fatalf("Route = %v, want exactly the update-restricted BEE", out)
 	}
-	got := event.ObservableReferenceID(out[0].Event.(*event.AasEvent).SourceReference)
+	got := event.ObservableReferenceID(srcOf(t, out[0]))
 	if got != "urn:sm:A/OnUpdate" {
 		t.Errorf("routed to %s, want urn:sm:A/OnUpdate", got)
 	}

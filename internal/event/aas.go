@@ -53,8 +53,8 @@ func (t AasEventType) String() string {
 //   - AasDeleted:                         AAS identifies the removed shell (id-only
 //     unless the source has a pre-image); the wire payload stays empty.
 //   - every other type:                   AAS carries the full current shell
-//     (after the change). A source that cannot read the shell back may fall
-//     back to an id-only one.
+//     (after the change). A source that cannot read it back fails the
+//     commit rather than emitting a partial shell.
 //   - SmRefAdded, SmRefDeleted:           additionally SubmodelRef, the
 //     affected Submodel reference.
 //   - AssetInformationSet:                additionally AssetInformation, the
@@ -65,15 +65,6 @@ type AasEvent struct {
 	SubmodelRef      aastypes.IReference
 	AssetInformation aastypes.IAssetInformation
 	Timestamp        time.Time
-
-	// SourceReference, when set, is emitted as the payload's `source` — a
-	// typed Reference to the BasicEventElement whose registration matched
-	// this event. Mirrors SubmodelEvent.SourceReference.
-	SourceReference map[string]any
-
-	// SourceSemanticID, when set, is emitted as the payload's
-	// `sourceSemanticId` (the matched BasicEventElement's own semanticId).
-	SourceSemanticID map[string]any
 }
 
 // ChangeType implements Event.

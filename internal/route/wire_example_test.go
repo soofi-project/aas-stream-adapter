@@ -78,7 +78,7 @@ func TestWireExample_SoftwareNameplate(t *testing.T) {
 		if len(out) != 1 {
 			t.Fatalf("%s: Route = %v, want 1 routed event", tc.persp, out)
 		}
-		p, err := event.ToIDTAPayload(out[0].Event, sem)
+		p, err := event.ToIDTAPayload(out[0].Event, out[0].Envelope, sem)
 		if err != nil {
 			t.Fatalf("%s: ToIDTAPayload: %v", tc.persp, err)
 		}

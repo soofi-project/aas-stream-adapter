@@ -267,7 +267,7 @@ func TestPublish_MapsIngestedEvent(t *testing.T) {
 	var reqs []recordedRequest
 	a, _ := newApplier(t, []int{http.StatusCreated}, &reqs)
 	ev := &event.IngestedEvent{Payload: payload(testSem.Created, ref("Submodel", "urn:sm:1"), map[string]any{"idShort": "x"})}
-	if err := a.Publish(context.Background(), ev, ""); err != nil {
+	if err := a.Publish(context.Background(), ev, event.Envelope{}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if len(reqs) != 1 || reqs[0].Method != http.MethodPost || reqs[0].Path != "/submodels" {
@@ -282,7 +282,7 @@ func TestPublish_SkipDoesNoRequest(t *testing.T) {
 	var reqs []recordedRequest
 	a, _ := newApplier(t, []int{http.StatusOK}, &reqs)
 	ev := &event.IngestedEvent{Payload: payload("urn:unknown:change", ref("Submodel", "urn:sm:1"), map[string]any{"x": 1})}
-	if err := a.Publish(context.Background(), ev, ""); err != nil {
+	if err := a.Publish(context.Background(), ev, event.Envelope{}); err != nil {
 		t.Fatalf("Publish: skip must return nil, got %v", err)
 	}
 	if len(reqs) != 0 {
@@ -293,7 +293,7 @@ func TestPublish_SkipDoesNoRequest(t *testing.T) {
 func TestPublish_RejectsForeignEventType(t *testing.T) {
 	var reqs []recordedRequest
 	a, _ := newApplier(t, []int{http.StatusOK}, &reqs)
-	if err := a.Publish(context.Background(), nil, ""); err == nil {
+	if err := a.Publish(context.Background(), nil, event.Envelope{}); err == nil {
 		t.Fatal("Publish(nil event): want error")
 	}
 	if len(reqs) != 0 {

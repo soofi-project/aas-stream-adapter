@@ -66,7 +66,7 @@ func TestPublishUsesObservableReferenceAsKey(t *testing.T) {
 	w := &fakeWriter{}
 	p := testPublisher(w)
 
-	if err := p.Publish(context.Background(), sampleEvent(), ""); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), event.Envelope{}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if len(w.msgs) != 1 {
@@ -82,7 +82,7 @@ func TestPublishEncodesIDTAPayloadAsJSON(t *testing.T) {
 	w := &fakeWriter{}
 	p := testPublisher(w)
 
-	if err := p.Publish(context.Background(), sampleEvent(), ""); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), event.Envelope{}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	var got event.IDTAEventPayload
@@ -105,7 +105,7 @@ func TestPublishEmbedsPayloadAsNestedJSONNotBase64(t *testing.T) {
 	w := &fakeWriter{}
 	p := testPublisher(w)
 
-	if err := p.Publish(context.Background(), sampleEvent(), ""); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), event.Envelope{}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 
@@ -128,7 +128,7 @@ func TestPublishReturnsWriterError(t *testing.T) {
 	wantErr := errors.New("broker unavailable")
 	p := testPublisher(&fakeWriter{err: wantErr})
 
-	err := p.Publish(context.Background(), sampleEvent(), "")
+	err := p.Publish(context.Background(), sampleEvent(), event.Envelope{})
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Publish error = %v, want it to wrap %v", err, wantErr)
 	}
@@ -194,7 +194,7 @@ func TestPublishEncodesIDTAPayloadAsJSONBlob(t *testing.T) {
 		log: slog.Default(),
 	}
 
-	if err := p.Publish(context.Background(), sampleEvent(), ""); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), event.Envelope{}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 
@@ -332,7 +332,7 @@ func TestJSONEncoderOmitsPayloadForDeletes(t *testing.T) {
 	w := &fakeWriter{}
 	p := testPublisher(w)
 
-	if err := p.Publish(context.Background(), deleteEvent, ""); err != nil {
+	if err := p.Publish(context.Background(), deleteEvent, event.Envelope{}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 
@@ -365,7 +365,7 @@ func TestJSONBlobEncoderOmitsPayloadForDeletes(t *testing.T) {
 		log: slog.Default(),
 	}
 
-	if err := p.Publish(context.Background(), deleteEvent, ""); err != nil {
+	if err := p.Publish(context.Background(), deleteEvent, event.Envelope{}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 
@@ -425,7 +425,7 @@ func TestPublishSetsDefaultTopicOnMessage(t *testing.T) {
 	w := &fakeWriter{}
 	p := testPublisher(w)
 
-	if err := p.Publish(context.Background(), sampleEvent(), ""); err != nil {
+	if err := p.Publish(context.Background(), sampleEvent(), event.Envelope{}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if got := w.msgs[0].Topic; got != "aas-events" {
@@ -438,7 +438,7 @@ func TestPublishToOverridesTopic(t *testing.T) {
 	w := &fakeWriter{}
 	p := testPublisher(w)
 
-	if err := p.PublishTo(context.Background(), "bee-topic", sampleEvent(), ""); err != nil {
+	if err := p.PublishTo(context.Background(), "bee-topic", sampleEvent(), event.Envelope{}); err != nil {
 		t.Fatalf("PublishTo: %v", err)
 	}
 	if got := w.msgs[0].Topic; got != "bee-topic" {
@@ -462,7 +462,7 @@ func TestPublishMapsMessageTooLarge(t *testing.T) {
 			p := testPublisher(&fakeWriter{err: werr})
 			p.maxBytes = 1 << 20
 
-			err := p.Publish(context.Background(), sampleEvent(), "")
+			err := p.Publish(context.Background(), sampleEvent(), event.Envelope{})
 			var tl *mirror.EventTooLargeError
 			if !errors.Is(err, mirror.ErrEventTooLarge) || !errors.As(err, &tl) {
 				t.Fatalf("Publish error = %v, want mirror.EventTooLargeError", err)
@@ -480,7 +480,7 @@ func TestPublishMapsMessageTooLarge(t *testing.T) {
 
 func TestPublishLeavesOtherWriteErrorsUntyped(t *testing.T) {
 	p := testPublisher(&fakeWriter{err: errors.New("broker down")})
-	if err := p.Publish(context.Background(), sampleEvent(), ""); errors.Is(err, mirror.ErrEventTooLarge) {
+	if err := p.Publish(context.Background(), sampleEvent(), event.Envelope{}); errors.Is(err, mirror.ErrEventTooLarge) {
 		t.Fatalf("unrelated error was typed as too large: %v", err)
 	}
 }

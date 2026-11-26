@@ -104,17 +104,17 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 				// event of this change — including ones the Router synthesized
 				// from it — carries the same correlation identifier on the
 				// wire.
-				out.CommitID = it.CommitID
+				out.Envelope.CommitID = it.CommitID
 				pubBegin := time.Now()
 				pubCtx, cancel := context.WithTimeout(ctx, defaultPublishTimeout)
 				if out.Topic != "" && tp != nil {
-					err = tp.PublishTo(pubCtx, out.Topic, out.Event, out.CommitID)
+					err = tp.PublishTo(pubCtx, out.Topic, out.Event, out.Envelope)
 				} else {
-					err = pub.Publish(pubCtx, out.Event, out.CommitID)
+					err = pub.Publish(pubCtx, out.Event, out.Envelope)
 				}
 				cancel()
 				if err != nil {
-					return shutdownOrErr(ctx, describeOversize(err, out.Event, destination(pub, out.Topic), out.CommitID))
+					return shutdownOrErr(ctx, describeOversize(err, out.Event, out.Envelope, destination(pub, out.Topic)))
 				}
 				if spans != nil {
 					spans.RecordSpan(measure.Span{
@@ -182,12 +182,13 @@ func destination(pub Publisher, topic string) string {
 // caller's top-level handler logs it once at ERROR. The pipeline still halts
 // without storing the checkpoint, so after the limit is raised and the process
 // restarted the same change goes through. Any other error is returned unchanged.
-func describeOversize(err error, ev event.Event, topic, commitID string) error {
+func describeOversize(err error, ev event.Event, env event.Envelope, topic string) error {
+	commitID := env.CommitID
 	if !errors.Is(err, ErrEventTooLarge) {
 		return err
 	}
 	entity := "unknown"
-	if payload, perr := event.ToIDTAPayload(ev, event.LoadChangeTypeSemantics()); perr == nil {
+	if payload, perr := event.ToIDTAPayload(ev, env, event.LoadChangeTypeSemantics()); perr == nil {
 		if id := event.ObservableReferenceID(payload.ObservableReference); id != "" {
 			entity = id
 		}

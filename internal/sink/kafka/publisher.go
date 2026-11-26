@@ -209,25 +209,27 @@ func (p *Publisher) Name() string { return SinkName + ":" + p.topic }
 // topic keyed by the changed entity's id. It returns only after the broker has
 // acknowledged (per RequiredAcks); a non-nil error means the event was not
 // durably accepted and the caller must not advance the checkpoint.
-func (p *Publisher) Publish(ctx context.Context, ev event.Event, commitID string) error {
-	return p.publish(ctx, p.topic, ev, commitID)
+func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envelope) error {
+	return p.publish(ctx, p.topic, ev, env)
 }
 
 // PublishTo implements mirror.TopicPublisher: like Publish, but to topic
 // instead of the configured default topic. Only the default topic is
 // provisioned via EnsureTopic; routed topics rely on the writer's
 // AllowAutoTopicCreation (broker-side auto-create on first write).
-func (p *Publisher) PublishTo(ctx context.Context, topic string, ev event.Event, commitID string) error {
-	return p.publish(ctx, topic, ev, commitID)
+func (p *Publisher) PublishTo(ctx context.Context, topic string, ev event.Event, env event.Envelope) error {
+	return p.publish(ctx, topic, ev, env)
 }
 
 // publish is the shared map-encode-write path of Publish and PublishTo.
-func (p *Publisher) publish(ctx context.Context, topic string, ev event.Event, commitID string) error {
-	payload, err := event.ToIDTAPayload(ev, p.sem)
+func (p *Publisher) publish(ctx context.Context, topic string, ev event.Event, env event.Envelope) error {
+	payload, err := event.ToIDTAPayload(ev, env, p.sem)
 	if err != nil {
 		return fmt.Errorf("kafka: map event: %w", err)
 	}
-	payload.CommitID = commitID
+	// topic is where this event goes: the routed messageTopic, else the
+	// configured default (Part 1 EventPayload.topic).
+	payload.Topic = topic
 	value, err := p.enc(payload)
 	if err != nil {
 		return fmt.Errorf("kafka: encode payload: %w", err)

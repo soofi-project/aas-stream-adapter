@@ -146,25 +146,27 @@ func (p *Publisher) Name() string { return "nats:" + p.subject }
 // the configured subject. It returns only after the JetStream server has
 // acknowledged; a non-nil error means the event was not durably accepted and
 // the caller must not advance the checkpoint.
-func (p *Publisher) Publish(ctx context.Context, ev event.Event, commitID string) error {
-	return p.publish(ctx, p.subject, ev, commitID)
+func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envelope) error {
+	return p.publish(ctx, p.subject, ev, env)
 }
 
 // PublishTo implements mirror.TopicPublisher: like Publish, but to subject
 // instead of the configured default subject. The stream provisioned by
 // EnsureStream only covers the default subject; a routed subject must be
 // matched by an existing stream for the publish to be acknowledged.
-func (p *Publisher) PublishTo(ctx context.Context, subject string, ev event.Event, commitID string) error {
-	return p.publish(ctx, subject, ev, commitID)
+func (p *Publisher) PublishTo(ctx context.Context, subject string, ev event.Event, env event.Envelope) error {
+	return p.publish(ctx, subject, ev, env)
 }
 
 // publish is the shared encode-and-publish path of Publish and PublishTo.
-func (p *Publisher) publish(ctx context.Context, subject string, ev event.Event, commitID string) error {
-	payload, err := event.ToIDTAPayload(ev, p.sem)
+func (p *Publisher) publish(ctx context.Context, subject string, ev event.Event, env event.Envelope) error {
+	payload, err := event.ToIDTAPayload(ev, env, p.sem)
 	if err != nil {
 		return fmt.Errorf("nats: map event: %w", err)
 	}
-	payload.CommitID = commitID
+	// topic is where this event goes: the routed messageTopic, else the
+	// configured default (Part 1 EventPayload.topic).
+	payload.Topic = subject
 	data, err := p.enc(payload)
 	if err != nil {
 		return fmt.Errorf("nats: encode payload: %w", err)

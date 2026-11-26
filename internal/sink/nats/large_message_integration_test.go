@@ -44,7 +44,7 @@ func publishBig(t *testing.T, url string) error {
 	}
 	defer p.Close()
 	itest.Eventually(t, 15*time.Second, func() error { return p.EnsureStream(ctx) })
-	return p.Publish(ctx, bigAASEvent(4<<20), "")
+	return p.Publish(ctx, bigAASEvent(4<<20), event.Envelope{})
 }
 
 // With the shipped example config (deploy/compose/nats.conf) a ~4 MB event is

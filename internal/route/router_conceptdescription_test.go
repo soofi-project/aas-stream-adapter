@@ -41,10 +41,9 @@ func TestRoute_ChangeMode_CdEventRoutedToMatchingBEE(t *testing.T) {
 	if out[0].Topic != "cd/topic" {
 		t.Errorf("Topic = %q, want cd/topic", out[0].Topic)
 	}
-	got := out[0].Event.(*event.ConceptDescriptionEvent)
 	want := event.ModelReference("Submodel", "urn:sm:A", "SubmodelElement", "Events", "BasicEventElement", "Evt")
-	if !reflect.DeepEqual(got.SourceReference, want) {
-		t.Errorf("SourceReference = %v, want %v (the BEE lives in submodel A)", got.SourceReference, want)
+	if !reflect.DeepEqual(srcOf(t, out[0]), want) {
+		t.Errorf("SourceReference = %v, want %v (the BEE lives in submodel A)", srcOf(t, out[0]), want)
 	}
 }
 
@@ -69,8 +68,8 @@ func TestRoute_ChangeMode_TwoBEEsSameDestinationEmitDistinctSourcesCD(t *testing
 	if len(out) != 2 {
 		t.Fatalf("Route = %v, want 2 events (one per BEE identity)", out)
 	}
-	src1 := out[0].Event.(*event.ConceptDescriptionEvent).SourceReference
-	src2 := out[1].Event.(*event.ConceptDescriptionEvent).SourceReference
+	src1 := srcOf(t, out[0])
+	src2 := srcOf(t, out[1])
 	if reflect.DeepEqual(src1, src2) {
 		t.Errorf("both events carry the same source %v, want distinct BEE references", src1)
 	}
@@ -107,8 +106,8 @@ func TestRoute_ChangeMode_CdEvent_NativeGranularityUntouched(t *testing.T) {
 	}
 	// The original event must not be mutated by routing (the source reference
 	// lives on a per-destination copy).
-	if ev.SourceReference != nil {
-		t.Errorf("original event mutated: source=%v", ev.SourceReference)
+	if out[0].Event != event.Event(ev) {
+		t.Errorf("routed event is a copy, want the source's event shared unmodified")
 	}
 }
 

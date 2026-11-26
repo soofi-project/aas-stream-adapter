@@ -429,43 +429,29 @@ func (r *BasicEventElementRouter) warnUnmappedBroker(ctx context.Context, broker
 // unknown share the empty identity and collapse per destination, with
 // `source` omitted.
 func (r *BasicEventElementRouter) emitChange(ctx context.Context, sme *event.SubmodelEvent, submodelID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
-	return r.emitToDestinations(ctx, submodelID, regs, log, changeKindOf(sme.Type), changeKindOf(sme.Type), sme.ElementIDShortPath,
-		func(src, srcSem map[string]any) event.Event {
-			if src == nil {
-				return sme
-			}
-			// Per-registration shallow copy: the shared event must not be
-			// mutated across destinations.
-			cp := *sme
-			cp.SourceReference = src
-			cp.SourceSemanticID = srcSem
-			return &cp
-		})
+	return r.emitToDestinations(ctx, sme, submodelID, regs, log, changeKindOf(sme.Type), changeKindOf(sme.Type), sme.ElementIDShortPath)
 }
 
-// emitToDestinations is the dedup-and-copy core shared by emitChange,
-// emitAasChange and emitConceptDescriptionChange: it delivers one event per
+// emitToDestinations is the dedup core shared by emitChange, emitAasChange
+// and emitConceptDescriptionChange: it delivers ev once per
 // (BasicEventElement identity, destination), where a BEE's identity is
 // (containing SubmodelID, idShort path) — the path alone is not unique across
 // submodels sharing a template — and duplicate registrations of the same BEE
 // collapse. Registrations whose BEE path is unknown share the empty identity
-// and collapse per destination. withSource is called once per surviving
-// registration that admits the event's wire change kind (changeTypeVocabulary:
-// a BEE whose semanticId names a change type reports only that kind) with
-// sourceReference(reg) (nil when the BEE identity is
-// unknown) and the BEE's own semanticId, and must return the event to emit:
-// the original, unmodified event when src is nil, or a per-registration
-// shallow copy with SourceReference and SourceSemanticID set otherwise (the
-// shared event must never be mutated across destinations).
+// and collapse per destination. Only registrations that admit the event's
+// wire change kind take part (changeTypeVocabulary: a BEE whose semanticId
+// names a change type reports only that kind). Every outgoing event shares
+// ev unmodified; what differs per registration (source, sourceSemanticId)
+// travels in its Envelope.
 func (r *BasicEventElementRouter) emitToDestinations(
 	ctx context.Context,
+	ev event.Event,
 	containingID string,
 	regs []scanner.DiscoveredEventElement,
 	log *slog.Logger,
 	kind changeKind,
 	wire changeKind,
 	elementIDShortPath string,
-	withSource func(src, srcSem map[string]any) event.Event,
 ) []routedEvent {
 	type changeKey struct{ topic, broker, beeSubmodelID, beePath string }
 	seen := make(map[changeKey]struct{}, len(regs))
@@ -484,9 +470,9 @@ func (r *BasicEventElementRouter) emitToDestinations(
 		seen[k] = struct{}{}
 		r.warnUnmappedBroker(ctx, k.broker, containingID, log)
 
-		ev := withSource(sourceReference(reg), reg.SemanticID)
+		env := r.registrationEnvelope(ctx, reg, log)
 		out = append(out, newRoutedEvent(
-			mirror.RoutedEvent{Event: ev, Topic: k.topic, BrokerRef: k.broker},
+			mirror.RoutedEvent{Event: ev, Envelope: env, Topic: k.topic, BrokerRef: k.broker},
 			kind, elementIDShortPath, reg.ObservedIDShortPath))
 	}
 	return out
@@ -518,7 +504,12 @@ func (r *BasicEventElementRouter) emitObservable(ctx context.Context, sme *event
 			continue
 		}
 
-		translated := translateObservable(sme, submodelID, changePath, reg, r.Cache)
+		translated, observable, err := translateObservable(sme, submodelID, changePath, reg, r.Cache)
+		if err != nil {
+			log.WarnContext(ctx, "route: skipping registration whose observed reference is not a valid Reference",
+				"submodel_id", submodelID, "bee_path", reg.EventElementIDShortPath, "error", err)
+			continue
+		}
 		if translated == nil {
 			continue
 		}
@@ -531,15 +522,11 @@ func (r *BasicEventElementRouter) emitObservable(ctx context.Context, sme *event
 			continue
 		}
 		seen[k] = struct{}{}
-		translated.SourceReference = sourceReference(reg)
-		// sourceSemanticId describes the BEE that `source` names, so it only
-		// travels with a known `source` -- the same rule emitChange follows.
-		if translated.SourceReference != nil {
-			translated.SourceSemanticID = reg.SemanticID
-		}
+		env := r.registrationEnvelope(ctx, reg, log)
+		env.Observable, env.ObservableSemanticID = observable.ref, observable.semanticID
 		r.warnUnmappedBroker(ctx, k.broker, submodelID, log)
 		out = append(out, newRoutedEvent(
-			mirror.RoutedEvent{Event: translated, Topic: k.topic, BrokerRef: k.broker},
+			mirror.RoutedEvent{Event: translated, Envelope: env, Topic: k.topic, BrokerRef: k.broker},
 			changeKindOf(translated.Type), reg.ObservedIDShortPath, reg.ObservedIDShortPath))
 	}
 	return out

@@ -170,12 +170,12 @@ type Publisher interface {
 	// has acknowledged. A non-nil error means the event was not durably
 	// accepted; the caller must not advance the checkpoint.
 	//
-	// commitID is the change's unique identifier in the database log (see
-	// StreamItem.CommitID), carried through to the wire payload so every event
-	// of one commit can be correlated by a consumer. The sink is responsible
-	// for placing it on the wire; a sink that maps ev to a payload with a
-	// CommitID field copies it there.
-	Publish(ctx context.Context, ev event.Event, commitID string) error
+	// env carries what the pipeline knows beyond the change itself: the
+	// commit identifier (see StreamItem.CommitID), shared by every event of
+	// one commit, and the matched BasicEventElement's source and observable
+	// references (zero for the passthrough mirror). The sink maps ev and env
+	// to the wire payload with event.ToIDTAPayload.
+	Publish(ctx context.Context, ev event.Event, env event.Envelope) error
 
 	// Close releases the publisher's broker resources.
 	Close() error
@@ -190,8 +190,8 @@ type TopicPublisher interface {
 	Publisher
 
 	// PublishTo behaves like Publish but publishes to topic instead of the
-	// sink's configured default topic. See Publisher.Publish for commitID.
-	PublishTo(ctx context.Context, topic string, ev event.Event, commitID string) error
+	// sink's configured default topic. See Publisher.Publish for env.
+	PublishTo(ctx context.Context, topic string, ev event.Event, env event.Envelope) error
 }
 
 // RoutedEvent is one outgoing event produced by a Router, together with its
@@ -199,11 +199,14 @@ type TopicPublisher interface {
 type RoutedEvent struct {
 	Event event.Event
 
-	// CommitID is the commit correlation identifier the pipeline stamps from
-	// the source's StreamItem after routing, so every event of one commit —
-	// including events the Router synthesized — carries it on the wire. See
-	// StreamItem.CommitID.
-	CommitID string
+	// Envelope holds the per-registration references the Router resolved
+	// (source, sourceSemanticId, an observable override) and the commit
+	// identifier, which the pipeline stamps from the source's StreamItem
+	// after routing, so every event of one commit -- including events the
+	// Router synthesized -- carries it on the wire. The Router leaves Event
+	// itself as the source produced it (or as it synthesized it), so one
+	// observed change is shared, unmodified, by all registrations it matches.
+	Envelope event.Envelope
 
 	// Topic overrides the sink's configured default topic; "" keeps the
 	// default. Resolved from the subscribing BasicEventElement's messageTopic

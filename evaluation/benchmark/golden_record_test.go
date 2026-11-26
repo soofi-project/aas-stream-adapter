@@ -110,7 +110,14 @@ func goldenSubjects() []GoldenSubject {
 			map[string]any{"type": "GlobalReference", "value": "https://admin-shell.io/idta/nameplate/3/0/Nameplate"},
 		},
 	}
-	full.SubjectID = "urn:subject:bench:1"
+	// Part 1 types subjectId as a Reference; the adapter never sets it, but
+	// the shape is pinned so a received payload carrying one decodes.
+	full.SubjectID = map[string]any{
+		"type": "ExternalReference",
+		"keys": []any{
+			map[string]any{"type": "GlobalReference", "value": "urn:subject:bench:1"},
+		},
+	}
 	subjects = append(subjects, GoldenSubject{Name: "full-envelope", Payload: full})
 
 	del := full

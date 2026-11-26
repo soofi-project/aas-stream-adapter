@@ -40,7 +40,7 @@ func TestRoute_ChangeMode_SourceReferencesBEE(t *testing.T) {
 	if len(out) != 1 {
 		t.Fatalf("Route = %v, want 1 routed event", out)
 	}
-	got := out[0].Event.(*event.SubmodelEvent).SourceReference
+	got := srcOf(t, out[0])
 	want := event.ModelReference("Submodel", "urn:sm:1", "SubmodelElement", "Events", "BasicEventElement", "Evt")
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("SourceReference = %v, want %v", got, want)
@@ -56,8 +56,8 @@ func TestRoute_ChangeMode_TwoBEEsSameDestinationEmitDistinctSources(t *testing.T
 	if len(out) != 2 {
 		t.Fatalf("Route = %v, want 2 events (one per BEE identity)", out)
 	}
-	src1 := out[0].Event.(*event.SubmodelEvent).SourceReference
-	src2 := out[1].Event.(*event.SubmodelEvent).SourceReference
+	src1 := srcOf(t, out[0])
+	src2 := srcOf(t, out[1])
 	if reflect.DeepEqual(src1, src2) {
 		t.Errorf("both events carry the same source %v, want distinct BEE references", src1)
 	}
@@ -89,8 +89,8 @@ func TestRoute_ChangeMode_NativeGranularityUntouched(t *testing.T) {
 	if got.Type != event.SmeUpdated || got.ElementIDShortPath != "SMC_1.Property_1" {
 		t.Errorf("event = %v @ %q, want SmeUpdated @ SMC_1.Property_1 (native granularity)", got.Type, got.ElementIDShortPath)
 	}
-	if got.ObservableOverride != nil {
-		t.Errorf("ObservableOverride = %v, want nil in change mode", got.ObservableOverride)
+	if refMap(out[0].Envelope.Observable) != nil {
+		t.Errorf("ObservableOverride = %v, want nil in change mode", refMap(out[0].Envelope.Observable))
 	}
 }
 
@@ -107,7 +107,7 @@ func TestRoute_ChangeMode_MissingBEEPathOmitsSourceAndKeepsEvent(t *testing.T) {
 	if out[0].Event != event.Event(ev) {
 		t.Errorf("routed event is a copy, want the original event when no source is attached")
 	}
-	if src := out[0].Event.(*event.SubmodelEvent).SourceReference; src != nil {
+	if src := srcOf(t, out[0]); src != nil {
 		t.Errorf("SourceReference = %v, want nil for unknown BEE path", src)
 	}
 }
@@ -115,11 +115,21 @@ func TestRoute_ChangeMode_MissingBEEPathOmitsSourceAndKeepsEvent(t *testing.T) {
 func TestRoute_ChangeMode_OriginalEventNotMutated(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(beeElem("urn:sm:1", "", "Evt", "t"))}
 	ev := smEvent("urn:sm:1")
-	if out := routeDests(t, r, ev); len(out) != 1 {
+	before := *ev
+	out := routeDests(t, r, ev)
+	if len(out) != 1 {
 		t.Fatalf("want 1 routed event")
 	}
-	if ev.SourceReference != nil || ev.ObservableOverride != nil {
-		t.Errorf("original event mutated: source=%v override=%v", ev.SourceReference, ev.ObservableOverride)
+	// The source travels in the envelope; the event is handed on as the
+	// source produced it.
+	if out[0].Event != event.Event(ev) {
+		t.Errorf("routed event is a copy, want the source's event shared")
+	}
+	if !reflect.DeepEqual(*ev, before) {
+		t.Errorf("original event mutated: %+v, was %+v", *ev, before)
+	}
+	if out[0].Envelope.Source == nil {
+		t.Errorf("Envelope.Source is nil, want the BEE")
 	}
 }
 
@@ -170,7 +180,7 @@ func TestRoute_ObservableMode_DedupesPerObservableAndDestination(t *testing.T) {
 	if len(out) != 1 {
 		t.Fatalf("Route = %v, want 1 event per (observable, destination)", out)
 	}
-	got := out[0].Event.(*event.SubmodelEvent).SourceReference
+	got := srcOf(t, out[0])
 	want := event.ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt_1")
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("SourceReference = %v, want first registration in sort order (%v)", got, want)
@@ -187,9 +197,8 @@ func TestRoute_ObservableMode_CarriesObservableSemanticID(t *testing.T) {
 	if len(out) != 1 {
 		t.Fatalf("Route = %v, want 1 routed event", out)
 	}
-	got := out[0].Event.(*event.SubmodelEvent)
-	if !reflect.DeepEqual(got.ObservableSemanticID, reg.ObservedSemanticID) {
-		t.Errorf("ObservableSemanticID = %v, want the registration's", got.ObservableSemanticID)
+	if !reflect.DeepEqual(refMap(out[0].Envelope.ObservableSemanticID), reg.ObservedSemanticID) {
+		t.Errorf("ObservableSemanticID = %v, want the registration's", refMap(out[0].Envelope.ObservableSemanticID))
 	}
 }
 
@@ -203,9 +212,8 @@ func TestRoute_ChangeMode_NoObservableSemanticIDFromRegistration(t *testing.T) {
 	if len(out) != 1 {
 		t.Fatalf("Route = %v, want 1 routed event", out)
 	}
-	got := out[0].Event.(*event.SubmodelEvent)
-	if got.ObservableSemanticID != nil {
-		t.Errorf("ObservableSemanticID = %v, want nil in change mode", got.ObservableSemanticID)
+	if refMap(out[0].Envelope.ObservableSemanticID) != nil {
+		t.Errorf("ObservableSemanticID = %v, want nil in change mode", refMap(out[0].Envelope.ObservableSemanticID))
 	}
 }
 
@@ -223,9 +231,8 @@ func TestRoute_SourceSemanticIDIsTheBEEsInBothPerspectives(t *testing.T) {
 		if len(out) != 1 {
 			t.Fatalf("%s: Route = %v, want 1 routed event (a domain semanticId restricts nothing)", persp, out)
 		}
-		got := out[0].Event.(*event.SubmodelEvent)
-		if !reflect.DeepEqual(got.SourceSemanticID, reg.SemanticID) {
-			t.Errorf("%s: SourceSemanticID = %v, want the BEE's semanticId", persp, got.SourceSemanticID)
+		if !reflect.DeepEqual(refMap(out[0].Envelope.SourceSemanticID), reg.SemanticID) {
+			t.Errorf("%s: SourceSemanticID = %v, want the BEE's semanticId", persp, refMap(out[0].Envelope.SourceSemanticID))
 		}
 	}
 }
@@ -249,7 +256,7 @@ func dpBEEs(observedPath string) []scanner.DiscoveredEventElement {
 func routedBEEs(out []mirror.RoutedEvent) []string {
 	var got []string
 	for _, re := range out {
-		src := re.Event.(*event.SubmodelEvent).SourceReference
+		src := refMap(re.Envelope.Source)
 		got = append(got, event.ObservableReferenceID(src))
 	}
 	return got
@@ -372,8 +379,8 @@ func TestRoute_ObservableMode_ParentUpdateViaSMEExpansion(t *testing.T) {
 		t.Errorf("payload element = %v, want the extracted observable P", got.Element)
 	}
 	want := event.ModelReference("Submodel", "urn:sm:1", "SubmodelElement", "SMC_1", "SubmodelElement", "P")
-	if !reflect.DeepEqual(got.ObservableOverride, want) {
-		t.Errorf("ObservableOverride = %v, want %v", got.ObservableOverride, want)
+	if !reflect.DeepEqual(refMap(out[0].Envelope.Observable), want) {
+		t.Errorf("ObservableOverride = %v, want %v", refMap(out[0].Envelope.Observable), want)
 	}
 }
 
@@ -404,9 +411,9 @@ func TestRoute_ObservableMode_DeepChangePathExactMatch(t *testing.T) {
 	if got.Element != aastypes.ISubmodelElement(p) {
 		t.Errorf("payload element = %v, want the event's own post-image", got.Element)
 	}
-	// The original event must not be mutated by the translation.
-	if ev.SourceReference != nil || ev.ObservableOverride != nil {
-		t.Errorf("original event mutated: source=%v override=%v", ev.SourceReference, ev.ObservableOverride)
+	// The translation builds a new event; the original is left as it was.
+	if out[0].Event == event.Event(ev) || ev.Type != event.SmeUpdated || ev.ElementIDShortPath != "SMC_1.P" || ev.Element != aastypes.ISubmodelElement(p) {
+		t.Errorf("original event mutated or reused: %+v", ev)
 	}
 }
 
@@ -478,8 +485,8 @@ func TestRoute_ObservableMode_AASLevelObservation_NotRoutable(t *testing.T) {
 		t.Errorf("Type = %v, want SmUpdated", got.Type)
 	}
 	want := event.ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt_2")
-	if !reflect.DeepEqual(got.SourceReference, want) {
-		t.Errorf("SourceReference = %v, want the legit registration's BEE %v -- the AAS-level registration must not shadow it in the dedup", got.SourceReference, want)
+	if !reflect.DeepEqual(srcOf(t, out[0]), want) {
+		t.Errorf("SourceReference = %v, want the legit registration's BEE %v -- the AAS-level registration must not shadow it in the dedup", srcOf(t, out[0]), want)
 	}
 }
 
@@ -501,10 +508,9 @@ func TestRoute_ObservableMode_MalformedObservedKind_NotRoutable(t *testing.T) {
 	if len(out) != 1 {
 		t.Fatalf("Route = %v, want 1 event (only the legit whole-submodel registration)", out)
 	}
-	got := out[0].Event.(*event.SubmodelEvent)
 	want := event.ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt_2")
-	if !reflect.DeepEqual(got.SourceReference, want) {
-		t.Errorf("SourceReference = %v, want the legit registration's BEE %v -- the malformed registration must not shadow it in the dedup", got.SourceReference, want)
+	if !reflect.DeepEqual(srcOf(t, out[0]), want) {
+		t.Errorf("SourceReference = %v, want the legit registration's BEE %v -- the malformed registration must not shadow it in the dedup", srcOf(t, out[0]), want)
 	}
 }
 
@@ -558,7 +564,7 @@ func TestRoute_CrossSubmodel_EndToEnd(t *testing.T) {
 		if len(out) != 1 {
 			t.Fatalf("Route = %v, want 1 routed event", out)
 		}
-		got := out[0].Event.(*event.SubmodelEvent).SourceReference
+		got := srcOf(t, out[0])
 		want := event.ModelReference("Submodel", "urn:sm:A", "SubmodelElement", "Events", "BasicEventElement", "Evt")
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("SourceReference = %v, want %v (the containing submodel A, not the observed target B)", got, want)

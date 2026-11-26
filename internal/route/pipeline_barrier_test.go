@@ -37,7 +37,7 @@ type recordingPublisher struct {
 
 func (p *recordingPublisher) Name() string { return "recording-publisher" }
 
-func (p *recordingPublisher) Publish(context.Context, event.Event, string) error {
+func (p *recordingPublisher) Publish(context.Context, event.Event, event.Envelope) error {
 	p.mu.Lock()
 	p.published++
 	p.mu.Unlock()

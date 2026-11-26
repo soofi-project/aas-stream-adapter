@@ -64,28 +64,6 @@ type SubmodelEvent struct {
 	ElementIDShortPath string
 	Timestamp          time.Time
 
-	// SourceReference, when set, is emitted as the payload's `source` — a
-	// typed Reference to the BasicEventElement whose registration matched
-	// this event. The router sets it on a per-registration shallow copy;
-	// nil (the passthrough/mirror case) omits `source` on the wire.
-	SourceReference map[string]any
-
-	// ObservableOverride, when set, replaces the derived observableReference.
-	// The observable-perspective translation stage uses it to point at
-	// the registered observable instead of the actually changed element.
-	ObservableOverride map[string]any
-
-	// SourceSemanticID, when set, is emitted as the payload's
-	// `sourceSemanticId`: the matched BasicEventElement's own semanticId.
-	// Set by the router alongside SourceReference; nil in passthrough.
-	SourceSemanticID map[string]any
-
-	// ObservableSemanticID, when ObservableOverride is set, is emitted as the
-	// payload's `observableSemanticId` as is (nil omits it): the translation
-	// stage decides which element it belongs to. Without an override the
-	// payload layer derives it from the changed element itself.
-	ObservableSemanticID map[string]any
-
 	// PriorElement is the element as it was before the change. Only deletes
 	// carry it, and only where the source has a pre-image; it never becomes
 	// payload (deletes are payload-less) but supplies the deleted element's

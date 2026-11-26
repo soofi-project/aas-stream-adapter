@@ -16,7 +16,7 @@ import (
 // limit is below the event size.
 type oversizePublisher struct{ recordingPublisher }
 
-func (p *oversizePublisher) Publish(context.Context, event.Event, string) error {
+func (p *oversizePublisher) Publish(context.Context, event.Event, event.Envelope) error {
 	return &EventTooLargeError{Sink: "fake", Size: 5000, Limit: 1000, Hint: "FAKE_LIMIT"}
 }
 

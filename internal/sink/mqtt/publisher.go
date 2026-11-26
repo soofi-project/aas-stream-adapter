@@ -222,24 +222,26 @@ func (p *Publisher) Name() string { return SinkName + ":" + p.topic }
 // acknowledged (QoS >= 1) or until the packet has been handed off (QoS 0),
 // honoring ctx cancellation. A non-nil error means the event was not accepted
 // and the caller must not advance the checkpoint.
-func (p *Publisher) Publish(ctx context.Context, ev event.Event, commitID string) error {
-	return p.publish(ctx, p.topic, ev, commitID)
+func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envelope) error {
+	return p.publish(ctx, p.topic, ev, env)
 }
 
 // PublishTo implements mirror.TopicPublisher: like Publish, but to topic
 // instead of the configured default topic. MQTT topics are created implicitly
 // on first publish, so routed topics need no provisioning.
-func (p *Publisher) PublishTo(ctx context.Context, topic string, ev event.Event, commitID string) error {
-	return p.publish(ctx, topic, ev, commitID)
+func (p *Publisher) PublishTo(ctx context.Context, topic string, ev event.Event, env event.Envelope) error {
+	return p.publish(ctx, topic, ev, env)
 }
 
 // publish is the shared encode-and-publish path of Publish and PublishTo.
-func (p *Publisher) publish(ctx context.Context, topic string, ev event.Event, commitID string) error {
-	payload, err := event.ToIDTAPayload(ev, p.sem)
+func (p *Publisher) publish(ctx context.Context, topic string, ev event.Event, env event.Envelope) error {
+	payload, err := event.ToIDTAPayload(ev, env, p.sem)
 	if err != nil {
 		return fmt.Errorf("mqtt: map event: %w", err)
 	}
-	payload.CommitID = commitID
+	// topic is where this event goes: the routed messageTopic, else the
+	// configured default (Part 1 EventPayload.topic).
+	payload.Topic = topic
 	data, err := p.enc(payload)
 	if err != nil {
 		return fmt.Errorf("mqtt: encode payload: %w", err)
