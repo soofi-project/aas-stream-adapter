@@ -207,8 +207,12 @@ func (s *submodelDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event
 		switch r.Outcome {
 		case cdc.RootDeleted:
 			if r.ID == "" {
-				s.d.log.Warn("postgres/submodel: submodel delete with unresolvable identifier, emitting empty id",
-					"surrogate_id", string(r.Last.Columns["id"]))
+				// The identifier comes from the delete tuple, an earlier change
+				// in this commit, or the replica's pre-commit row. If none has
+				// it, the replica has diverged from the primary, and an event
+				// with an empty id would hide that, so halt instead.
+				return nil, fmt.Errorf("submodel delete with surrogate %q resolves to no identifier: the replica has diverged from the primary, re-seed it (SOURCE_REPLICA_RESEED=1)",
+					string(r.Last.Columns["id"]))
 			}
 			events = append(events, &event.SubmodelEvent{Type: event.SmDeleted, Submodel: aastypes.NewSubmodel(r.ID), Timestamp: s.ts})
 		case cdc.RootCreated, cdc.RootUpdated:

@@ -118,8 +118,12 @@ func (s *shellDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.Ev
 		switch r.Outcome {
 		case cdc.RootDeleted:
 			if r.ID == "" {
-				s.d.log.Warn("postgres/aas: delete with unresolvable surrogate, emitting empty id",
-					"surrogate_id", string(r.Last.Columns["id"]))
+				// REPLICA IDENTITY FULL puts aas_id in the delete tuple, and the
+				// replica still holds the pre-commit row, so an unresolvable
+				// surrogate means the replica has diverged from the primary. An
+				// event with an empty id would hide that, so halt instead.
+				return nil, fmt.Errorf("shell delete with surrogate %q resolves to no identifier: the replica has diverged from the primary, re-seed it (SOURCE_REPLICA_RESEED=1)",
+					string(r.Last.Columns["id"]))
 			}
 			events = append(events, &event.AasEvent{Type: event.AasDeleted, AAS: newMinimalAAS(r.ID), Timestamp: s.ts})
 		case cdc.RootCreated, cdc.RootUpdated:

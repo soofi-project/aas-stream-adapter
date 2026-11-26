@@ -374,6 +374,15 @@ func TestDeriveSubmodelDeleteResolvesIdentifierFromPreState(t *testing.T) {
 	}
 }
 
+// A submodel delete that nothing resolves means the replica has diverged:
+// the deriver halts rather than emitting SM_DELETED with an empty id.
+func TestDeriveSubmodelDeleteUnresolvableFails(t *testing.T) {
+	pre, post := newState("pre"), newState("post")
+	if evs, err := derive(t, false, pre, post, smRow(cdc.Delete, "1", "")); err == nil {
+		t.Fatalf("derive = %+v, want an error for an unresolvable delete", evs)
+	}
+}
+
 func TestDeriveTwoSubmodelsInOneCommit(t *testing.T) {
 	pre, post := newState("pre"), newState("post")
 	post.sms["urn:a"], post.sms["urn:b"] = aastypes.NewSubmodel("urn:a"), aastypes.NewSubmodel("urn:b")
