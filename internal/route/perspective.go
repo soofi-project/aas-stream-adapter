@@ -212,10 +212,13 @@ func translateObservable(sme *event.SubmodelEvent, submodelID, changePath string
 	}
 	// Default for observableSemanticId: the observed reference's
 	// referredSemanticId, which survives deletes. Replaced below by the
-	// observable's own semanticId wherever its state is at hand.
+	// observable's own semanticId wherever its state is at hand. The field is
+	// optional, so one that is not a valid Reference is omitted, like a
+	// BasicEventElement's invalid semanticId, rather than costing the event;
+	// only the observable reference itself is required.
 	defaultSem, err := aasref.TypedReference(reg.ObservedSemanticID)
 	if err != nil {
-		return nil, observableOverride{}, err
+		defaultSem = nil
 	}
 	obs := observableOverride{ref: ref, semanticID: defaultSem}
 	out := &event.SubmodelEvent{

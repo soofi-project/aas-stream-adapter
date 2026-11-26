@@ -69,3 +69,24 @@ func TestRoute_ObservableMode_InvalidObservedReferenceSkipsRegistration(t *testi
 		t.Errorf("Route = %v, want the registration skipped", out)
 	}
 }
+
+// An observed referredSemanticId that is not a valid Reference is optional
+// and only omitted: the registration still delivers, with the observable
+// reference intact.
+func TestRoute_ObservableMode_InvalidObservedSemanticIDIsOmitted(t *testing.T) {
+	reg := beeElem("urn:sm:1", "Prop_A", "Evt", "t")
+	reg.ObservedSemanticID = map[string]any{"type": "ExternalReference", "keys": "not-a-list"}
+	r := &BasicEventElementRouter{Index: indexWith(reg), Perspective: PerspectiveObservable}
+	ev := smeEventWithPath("urn:sm:1", "Prop_A")
+	ev.Element = nil
+	out := routeDests(t, r, ev)
+	if len(out) != 1 {
+		t.Fatalf("Route = %v, want the event delivered", out)
+	}
+	if out[0].Envelope.Observable == nil {
+		t.Error("Envelope.Observable is nil, want the registered observable")
+	}
+	if out[0].Envelope.ObservableSemanticID != nil {
+		t.Errorf("ObservableSemanticID = %v, want omitted", out[0].Envelope.ObservableSemanticID)
+	}
+}
