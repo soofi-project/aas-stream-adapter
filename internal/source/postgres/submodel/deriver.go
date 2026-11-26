@@ -211,7 +211,7 @@ func (s *submodelDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event
 				// in this commit, or the replica's pre-commit row. If none has
 				// it, the replica has diverged from the primary, and an event
 				// with an empty id would hide that, so halt instead.
-				return nil, fmt.Errorf("submodel delete with surrogate %q resolves to no identifier: the replica has diverged from the primary; re-seed it by deleting the adapter_replica_state row in the replica and restarting with SOURCE_REPLICA_RESEED=1",
+				return nil, fmt.Errorf("submodel delete with surrogate %q resolves to no identifier: the replica has diverged from the primary (or, with SOURCE_CONTENT_READ=live, the primary lacks the row); re-seed it by deleting the adapter_replica_state row in the replica and restarting with SOURCE_REPLICA_RESEED=1",
 					string(r.Last.Columns["id"]))
 			}
 			events = append(events, &event.SubmodelEvent{Type: event.SmDeleted, Submodel: aastypes.NewSubmodel(r.ID), Timestamp: s.ts})

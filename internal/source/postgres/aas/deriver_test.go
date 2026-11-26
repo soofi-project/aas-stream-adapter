@@ -118,8 +118,6 @@ func TestDeriveShellDeleteResolvesFromPreState(t *testing.T) {
 	}
 }
 
-// Two shells' side tables in one commit: one AasUpdated each. The shipped
-// pre-replica adapter emitted only the first.
 // A shell delete that neither the tuple nor the replica's pre-commit row can
 // resolve means the replica has diverged: the deriver halts rather than
 // emitting AAS_DELETED with an empty id.
@@ -143,6 +141,8 @@ func TestDeriveShellDeleteUnresolvableFails(t *testing.T) {
 	}
 }
 
+// Two shells' side tables in one commit: one AasUpdated each. The shipped
+// pre-replica adapter emitted only the first.
 func TestDeriveTwoShellsInOneCommit(t *testing.T) {
 	pre, post := newState(), newState()
 	pre.bySurrogate["1"], pre.bySurrogate["2"] = "urn:a", "urn:b"
