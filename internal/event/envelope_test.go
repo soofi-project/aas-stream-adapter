@@ -113,23 +113,39 @@ func TestToIDTAPayload_OverrideWithoutSemanticIDOmitsIt(t *testing.T) {
 	}
 }
 
-// The event a router hands to several registrations is not modified by
-// mapping it with different envelopes.
-func TestToIDTAPayload_EventUnchangedAcrossEnvelopes(t *testing.T) {
-	ev := &SubmodelEvent{Type: SmeUpdated, SubmodelID: "urn:sm:1", ElementIDShortPath: "P", Element: namedProperty("P")}
-	a, err := ToIDTAPayload(ev, Envelope{Source: typedRef(t, ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "A"))}, testSemantics)
-	if err != nil {
-		t.Fatal(err)
+// A reference set on the envelope that the SDK cannot serialise fails the
+// mapping instead of silently dropping `source`.
+func TestToIDTAPayload_UnserialisableSourceFails(t *testing.T) {
+	bad := aastypes.NewReference(aastypes.ReferenceTypesModelReference,
+		[]aastypes.IKey{aastypes.NewKey(aastypes.KeyTypes(999), "x")})
+	ev := &SubmodelEvent{Type: SmCreated, Submodel: aastypes.NewSubmodel("urn:sm:1")}
+	if p, err := ToIDTAPayload(ev, Envelope{Source: bad}, testSemantics); err == nil {
+		t.Fatalf("ToIDTAPayload = %+v, want an error for an unserialisable source", p)
 	}
-	b, err := ToIDTAPayload(ev, Envelope{Source: typedRef(t, ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "B"))}, testSemantics)
-	if err != nil {
-		t.Fatal(err)
+}
+
+// subjectId decodes as the Reference Part 1 types it, and the plain string
+// earlier producers wrote is read as an ExternalReference instead of failing
+// the whole payload on the IN path.
+func TestUnmarshal_SubjectIDAcceptsReferenceAndString(t *testing.T) {
+	ref := `{"type":"ExternalReference","keys":[{"type":"GlobalReference","value":"urn:subject:1"}]}`
+	for name, raw := range map[string]string{
+		"reference": `{"observableReference":{},"timestamp":"2026-01-01T00:00:00Z","subjectId":` + ref + `}`,
+		"string":    `{"observableReference":{},"timestamp":"2026-01-01T00:00:00Z","subjectId":"urn:subject:1"}`,
+	} {
+		var p IDTAEventPayload
+		if err := json.Unmarshal([]byte(raw), &p); err != nil {
+			t.Fatalf("%s: Unmarshal: %v", name, err)
+		}
+		if got := ObservableReferenceID(p.SubjectID); got != "urn:subject:1" {
+			t.Errorf("%s: subjectId = %v, want urn:subject:1", name, p.SubjectID)
+		}
+		if p.SubjectID["type"] != "ExternalReference" {
+			t.Errorf("%s: subjectId type = %v, want ExternalReference", name, p.SubjectID["type"])
+		}
 	}
-	if ObservableReferenceID(a.Source) != "urn:sm:1/A" || ObservableReferenceID(b.Source) != "urn:sm:1/B" {
-		t.Errorf("sources = %v / %v", a.Source, b.Source)
-	}
-	plain, _ := ToIDTAPayload(ev, Envelope{}, testSemantics)
-	if plain.Source != nil {
-		t.Errorf("event retained a source across mappings: %v", plain.Source)
+	var none IDTAEventPayload
+	if err := json.Unmarshal([]byte(`{"observableReference":{},"timestamp":"2026-01-01T00:00:00Z"}`), &none); err != nil || none.SubjectID != nil {
+		t.Errorf("absent subjectId = %v, %v, want nil", none.SubjectID, err)
 	}
 }

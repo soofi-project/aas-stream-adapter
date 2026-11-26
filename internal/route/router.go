@@ -102,6 +102,10 @@ type BasicEventElementRouter struct {
 	// distinct reference, so a hot submodel does not flood the log.
 	warnedBrokers sync.Map
 
+	// checkedRegistrations gates warnInvalidRegistration to once per
+	// registration, for the same reason.
+	checkedRegistrations sync.Map
+
 	// barrierTimedOut carries the outcome of the immediately preceding Await
 	// call into the following Route call, so routeToDestinations' zero-match
 	// log can tell a barrier timeout (already warned about in Await) apart
@@ -506,7 +510,10 @@ func (r *BasicEventElementRouter) emitObservable(ctx context.Context, sme *event
 
 		translated, observable, err := translateObservable(sme, submodelID, changePath, reg, r.Cache)
 		if err != nil {
-			log.WarnContext(ctx, "route: skipping registration whose observed reference is not a valid Reference",
+			// Unreachable in practice: the path-derived fallback is always a
+			// valid Reference. Kept so a future builder error cannot pass a
+			// malformed observable on.
+			log.WarnContext(ctx, "route: skipping registration whose observable has no valid Reference",
 				"submodel_id", submodelID, "bee_path", reg.EventElementIDShortPath, "error", err)
 			continue
 		}

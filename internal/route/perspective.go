@@ -30,43 +30,74 @@ const (
 // sourceReference builds the `source` Reference to the registration's
 // BasicEventElement: the Submodel key, then one key per level down to the BEE
 // (scanner.DiscoveredEventElement.EventElementKeys). When a backend could not
-// reconstruct the typed chain, the keys are derived from the BEE's idShort
-// path instead. Nil when the path is unknown too — `source` is then omitted
-// on the wire. An error means a key type Part 1 does not define.
+// reconstruct the typed chain, or the chain holds a key type Part 1 does not
+// define, the keys are derived from the BEE's idShort path instead, which is
+// always valid. Nil when the path is unknown too — `source` is then omitted
+// on the wire.
 func sourceReference(reg scanner.DiscoveredEventElement) (aastypes.IReference, error) {
-	keys := reg.EventElementKeys
-	if len(keys) == 0 {
-		if reg.EventElementIDShortPath == "" {
-			return nil, nil
+	if len(reg.EventElementKeys) > 0 {
+		chain := append([]aasref.Key{{Type: "Submodel", Value: reg.SubmodelID}}, reg.EventElementKeys...)
+		ref, err := aasref.TypedModelReference(chain)
+		if err == nil || reg.EventElementIDShortPath == "" {
+			return ref, err
 		}
-		keys = event.ElementPathKeys(reg.EventElementIDShortPath, "BasicEventElement")
 	}
-	return aasref.TypedModelReference(append([]aasref.Key{{Type: "Submodel", Value: reg.SubmodelID}}, keys...))
+	if reg.EventElementIDShortPath == "" {
+		return nil, nil
+	}
+	return aasref.TypedModelReference(append([]aasref.Key{{Type: "Submodel", Value: reg.SubmodelID}},
+		event.ElementPathKeys(reg.EventElementIDShortPath, "BasicEventElement")...))
 }
 
 // registrationEnvelope returns the Envelope one registration contributes:
 // `source` (the BEE) and `sourceSemanticId` (the BEE's own semanticId).
 // sourceSemanticId describes the element `source` names, so it only travels
-// with a known `source`. A registration whose BEE reference or semanticId is
-// not a valid Reference is logged and delivered without them, the same as a
-// BEE whose path is unknown, rather than with a malformed `source`.
+// with a known `source`. A part that is not a valid Reference is replaced by
+// its path-derived form (`source`) or omitted (`sourceSemanticId`), and
+// warnInvalidRegistration reports it once per registration.
 func (r *BasicEventElementRouter) registrationEnvelope(ctx context.Context, reg scanner.DiscoveredEventElement, log *slog.Logger) event.Envelope {
+	r.warnInvalidRegistration(ctx, reg, log)
 	src, err := sourceReference(reg)
-	if err != nil {
-		log.WarnContext(ctx, "route: omitting source, the BasicEventElement reference is not valid",
-			"submodel_id", reg.SubmodelID, "bee_path", reg.EventElementIDShortPath, "error", err)
-		return event.Envelope{}
-	}
-	if src == nil {
+	if err != nil || src == nil {
 		return event.Envelope{}
 	}
 	sem, err := aasref.TypedReference(reg.SemanticID)
 	if err != nil {
-		log.WarnContext(ctx, "route: omitting sourceSemanticId, the BasicEventElement semanticId is not valid",
-			"submodel_id", reg.SubmodelID, "bee_path", reg.EventElementIDShortPath, "error", err)
 		sem = nil
 	}
 	return event.Envelope{Source: src, SourceSemanticID: sem}
+}
+
+// warnInvalidRegistration reports, once per registration rather than on
+// every matching event, which of its references are not valid Part 1
+// References and what the router does instead. A registration is identified
+// by its BasicEventElement (containing submodel and idShort path).
+func (r *BasicEventElementRouter) warnInvalidRegistration(ctx context.Context, reg scanner.DiscoveredEventElement, log *slog.Logger) {
+	key := reg.SubmodelID + "\x00" + reg.EventElementIDShortPath + "\x00" + reg.ObservedTargetID + "\x00" + reg.ObservedIDShortPath
+	if _, done := r.checkedRegistrations.LoadOrStore(key, struct{}{}); done {
+		return
+	}
+	attrs := []any{"submodel_id", reg.SubmodelID, "bee_path", reg.EventElementIDShortPath}
+	if len(reg.EventElementKeys) > 0 {
+		if _, err := aasref.TypedModelReference(reg.EventElementKeys); err != nil {
+			log.WarnContext(ctx, "route: the BasicEventElement key chain is not a valid Reference, deriving source from its idShort path (or omitting it)",
+				append(attrs, "error", err)...)
+		}
+	}
+	if _, err := aasref.TypedReference(reg.SemanticID); err != nil {
+		log.WarnContext(ctx, "route: the BasicEventElement semanticId is not a valid Reference, omitting sourceSemanticId",
+			append(attrs, "error", err)...)
+	}
+	if len(reg.ObservedKeys) > 0 {
+		if _, err := aasref.TypedModelReference(reg.ObservedKeys); err != nil {
+			log.WarnContext(ctx, "route: the observed reference is not a valid Reference, deriving the observable from the observed path",
+				append(attrs, "error", err)...)
+		}
+	}
+	if _, err := aasref.TypedReference(reg.ObservedSemanticID); err != nil {
+		log.WarnContext(ctx, "route: the observed referredSemanticId is not a valid Reference, omitting it as observableSemanticId",
+			append(attrs, "error", err)...)
+	}
 }
 
 // unroutableObservedKind reports whether a registration's resolved
@@ -95,12 +126,14 @@ func unroutableObservedKind(kind string) bool {
 
 // observableReference builds the typed Reference to the REGISTERED observable:
 // the BEE's `observed` keys exactly as the model author wrote them (one key per
-// level, concrete types). Without usable keys it falls back to the submodel ID
-// plus keys derived from the observed path; an empty observed path observes
-// the whole submodel.
+// level, concrete types). Without usable keys -- none, or one with a key type
+// Part 1 does not define -- it falls back to the submodel ID plus keys derived
+// from the observed path; an empty observed path observes the whole submodel.
 func observableReference(reg scanner.DiscoveredEventElement) (aastypes.IReference, error) {
 	if len(reg.ObservedKeys) > 0 {
-		return aasref.TypedModelReference(reg.ObservedKeys)
+		if ref, err := aasref.TypedModelReference(reg.ObservedKeys); err == nil {
+			return ref, nil
+		}
 	}
 	keys := []aasref.Key{{Type: "Submodel", Value: reg.SubmodelID}}
 	if reg.ObservedIDShortPath != "" {
@@ -213,9 +246,8 @@ func translateObservable(sme *event.SubmodelEvent, submodelID, changePath string
 	// Default for observableSemanticId: the observed reference's
 	// referredSemanticId, which survives deletes. Replaced below by the
 	// observable's own semanticId wherever its state is at hand. The field is
-	// optional, so one that is not a valid Reference is omitted, like a
-	// BasicEventElement's invalid semanticId, rather than costing the event;
-	// only the observable reference itself is required.
+	// optional, so one that is not a valid Reference is omitted (reported by
+	// warnInvalidRegistration), rather than costing the event.
 	defaultSem, err := aasref.TypedReference(reg.ObservedSemanticID)
 	if err != nil {
 		defaultSem = nil
