@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,6 +115,29 @@ func TestDeriveShellDeleteResolvesFromPreState(t *testing.T) {
 	evs := derive(t, pre, newState(), ch("aas", cdc.Delete, "id", "1"))
 	if len(evs) != 1 || evs[0].Type != event.AasDeleted || evs[0].AAS.ID() != "urn:a" {
 		t.Fatalf("events %+v", evs)
+	}
+}
+
+// A shell delete that neither the tuple nor the replica's pre-commit row can
+// resolve means the replica has diverged: the deriver halts rather than
+// emitting AAS_DELETED with an empty id.
+func TestDeriveShellDeleteUnresolvableFails(t *testing.T) {
+	d := NewDeriver(slog.Default())
+	pre, post := newState(), newState()
+	d.reader = func(q pgq.Querier) stateReader {
+		if q.(tagged).post {
+			return post
+		}
+		return pre
+	}
+	tg := cdc.TxGroup{Changes: []cdc.Change{ch("aas", cdc.Delete, "id", "9")}, Tables: map[string]bool{"aas": true}, CommitTime: time.Unix(1, 0)}
+	dv, err := d.Resolve(context.Background(), tagged{}, tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := dv.Derive(context.Background(), tagged{post: true})
+	if err == nil || !strings.Contains(err.Error(), "resolves to no identifier") || !strings.Contains(err.Error(), "adapter_replica_state") {
+		t.Fatalf("Derive = %+v, %v, want the divergence error naming the re-seed step", evs, err)
 	}
 }
 
