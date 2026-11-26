@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -136,8 +137,9 @@ func TestDeriveShellDeleteUnresolvableFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if evs, err := dv.Derive(context.Background(), tagged{post: true}); err == nil {
-		t.Fatalf("Derive = %+v, want an error for an unresolvable delete", evs)
+	evs, err := dv.Derive(context.Background(), tagged{post: true})
+	if err == nil || !strings.Contains(err.Error(), "resolves to no identifier") || !strings.Contains(err.Error(), "adapter_replica_state") {
+		t.Fatalf("Derive = %+v, %v, want the divergence error naming the re-seed step", evs, err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -378,8 +379,9 @@ func TestDeriveSubmodelDeleteResolvesIdentifierFromPreState(t *testing.T) {
 // the deriver halts rather than emitting SM_DELETED with an empty id.
 func TestDeriveSubmodelDeleteUnresolvableFails(t *testing.T) {
 	pre, post := newState("pre"), newState("post")
-	if evs, err := derive(t, false, pre, post, smRow(cdc.Delete, "1", "")); err == nil {
-		t.Fatalf("derive = %+v, want an error for an unresolvable delete", evs)
+	evs, err := derive(t, false, pre, post, smRow(cdc.Delete, "1", ""))
+	if err == nil || !strings.Contains(err.Error(), "resolves to no identifier") || !strings.Contains(err.Error(), "adapter_replica_state") {
+		t.Fatalf("derive = %+v, %v, want the divergence error naming the re-seed step", evs, err)
 	}
 }
 

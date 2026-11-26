@@ -122,7 +122,7 @@ func (s *shellDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.Ev
 				// replica still holds the pre-commit row, so an unresolvable
 				// surrogate means the replica has diverged from the primary. An
 				// event with an empty id would hide that, so halt instead.
-				return nil, fmt.Errorf("shell delete with surrogate %q resolves to no identifier: the replica has diverged from the primary, re-seed it (SOURCE_REPLICA_RESEED=1)",
+				return nil, fmt.Errorf("shell delete with surrogate %q resolves to no identifier: the replica has diverged from the primary; re-seed it by deleting the adapter_replica_state row in the replica and restarting with SOURCE_REPLICA_RESEED=1",
 					string(r.Last.Columns["id"]))
 			}
 			events = append(events, &event.AasEvent{Type: event.AasDeleted, AAS: newMinimalAAS(r.ID), Timestamp: s.ts})
