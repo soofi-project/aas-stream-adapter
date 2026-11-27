@@ -404,13 +404,13 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		Routed:         routed,
 	}
 	// Second and third routers for the AAS and ConceptDescription pipelines,
-	// sharing the same Index but with independent barrierTimedOut / cache /
-	// counters: the three pipelines run concurrently and must not steal each
-	// other's barrier timeout flag (Await→Route pairing is per-pipeline,
-	// sequential within each mirror.Run goroutine). Neither router caches SME
-	// snapshots, but we wire eviction for all three so the Index callback
+	// sharing the same Index but each with its own commit gate (timed-out
+	// record, counters) and SME-expansion snapshots: the three pipelines run
+	// concurrently and must not steal each other's timed-out record
+	// (Await→Route pairing is per-pipeline, sequential within each mirror.Run
+	// goroutine). Neither of these two routers keeps SME snapshots, but we wire eviction for all three so the Index callback
 	// stays complete. Neither gets the observed-subtree Cache either:
-	// emitObservable filters out every AAS-kind/ConceptDescription-kind (and
+	// dispatcher.observable filters out every AAS-kind/ConceptDescription-kind (and
 	// malformed) registration via unroutableObservedKind before
 	// translateObservable/Cache.Get is ever reached, so those kinds never
 	// become a cache read. Nor do they get Routed: PipelineRouted/ConfirmRouted

@@ -795,9 +795,7 @@ func TestRoute_SMEExpansion_NativeSmeEventWithListIndexEvictsCache(t *testing.T)
 	if err != nil {
 		t.Fatalf("Route SmCreated: %v", err)
 	}
-	r.submodelCacheMu.RLock()
-	_, cached := r.submodelCache["urn:sm:1"]
-	r.submodelCacheMu.RUnlock()
+	cached := r.snapshots.has("urn:sm:1")
 	if !cached {
 		t.Fatalf("snapshot not cached after SmCreated")
 	}
@@ -813,9 +811,7 @@ func TestRoute_SMEExpansion_NativeSmeEventWithListIndexEvictsCache(t *testing.T)
 		t.Fatalf("Route native SmeUpdated: %v", err)
 	}
 
-	r.submodelCacheMu.RLock()
-	_, cached = r.submodelCache["urn:sm:1"]
-	r.submodelCacheMu.RUnlock()
+	cached = r.snapshots.has("urn:sm:1")
 	if cached {
 		t.Errorf("snapshot still cached after a list-index path event, want evicted")
 	}

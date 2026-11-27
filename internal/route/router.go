@@ -2,28 +2,16 @@ package route
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
-	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/FriedJannik/aas-go-sdk/jsonization"
-	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
-
-// defaultBarrierTimeout bounds how long BasicEventElementRouter.Await blocks
-// on the Barrier before giving up and letting the pipeline proceed, used
-// when BarrierTimeout is zero.
-const defaultBarrierTimeout = 5 * time.Second
 
 // BasicEventElementRouter is the routing policy of the bridge (cmd/bridge):
 // an observed change is published only if a BasicEventElement in the Index
@@ -44,11 +32,11 @@ const defaultBarrierTimeout = 5 * time.Second
 // event (empty path) falls back to Index.LookupSubmodel so registrations with
 // a non-empty observed path are not silently dropped.
 //
-// For SmUpdated events carrying a full submodel, the router attempts
-// cache-based SME expansion: it diffs the current submodel elements
-// against the last-known version for that submodel ID and emits per-element
-// SmeUpdated events instead of a single SmUpdated. The cache is populated on
-// SmCreated / SmUpdated and evicted on SmDeleted.
+// For SmUpdated events carrying a full submodel, the router attempts SME
+// expansion: the snapshot differ (differ.go) compares the current submodel
+// elements with the last-known snapshot of that submodel and the router
+// emits per-element events instead of a single SmUpdated. Snapshots are
+// stored on SmCreated / SmUpdated and evicted on SmDeleted.
 type BasicEventElementRouter struct {
 	// Index is the routing table of BasicEventElement registrations. Required.
 	Index *Index
@@ -95,47 +83,52 @@ type BasicEventElementRouter struct {
 	// BEE reports all changes. Zero loads the vocabulary from the environment
 	// (event.LoadChangeTypeSemantics), as the publishers do.
 	ChangeTypes event.ChangeTypeSemantics
-	vocabOnce   sync.Once
-	vocab       changeTypeVocabulary
 
-	// warnedBrokers gates the unmapped-messageBroker warning to once per
-	// distinct reference, so a hot submodel does not flood the log.
-	warnedBrokers sync.Map
+	// setupOnce builds the parts below from the exported configuration on
+	// the first Route, Await or ConfirmRouted. The exported fields (and, when
+	// Log is nil, slog.Default and the change-type environment) are read only
+	// then, so they must be set before the router is used; cmd/bridge and the
+	// tests build it as a literal and never change it afterwards.
+	setupOnce sync.Once
+	log       *slog.Logger
+	// disp turns matched registrations into outgoing events (dispatch.go).
+	disp dispatcher
+	// gate is the commit coordination with the route index Maintainer
+	// (gate.go). It belongs to this router's pipeline alone: each pipeline
+	// needs its own router instance, sharing only the Index.
+	gate commitGate
+	// snapshots is the memory behind SME expansion (differ.go), fed from
+	// this pipeline's own stream. Only submodels with a registration are
+	// kept; wire Index.SetOnSubmodelEmptied to EvictSubmodelSnapshot so a
+	// submodel losing its last registration is evicted.
+	snapshots snapshotDiffer
 
-	// checkedRegistrations gates warnInvalidRegistration to once per
-	// registration, for the same reason.
-	checkedRegistrations sync.Map
-
-	// barrierTimedOut carries the outcome of the immediately preceding Await
-	// call into the following Route call, so routeToDestinations' zero-match
-	// log can tell a barrier timeout (already warned about in Await) apart
-	// from a real registration gap. Safe without extra synchronization
-	// because mirror.Run calls Await then Route back-to-back for the same
-	// item on its single pipeline goroutine — no other caller drives this
-	// router's Await/Route. Each pipeline must use its own router instance
-	// (sharing the same Index) so concurrent pipelines do not steal each
-	// other's flag; see cmd/bridge wiring.
-	barrierTimedOut atomic.Bool
-
-	// droppedAfterBarrier counts zero-match SmCreated/SmUpdated events seen
-	// after the barrier was satisfied (or no barrier configured) — the bug
-	// signature this fix targets. barrierTimeouts counts Await calls that
-	// gave up on Barrier.Await before it was satisfied. Both are exported via
-	// accessor methods for tests/ops to poll.
+	// droppedAfterBarrier counts zero-match SmCreated/SmUpdated events of a
+	// submodel that declares a BasicEventElement, seen after the barrier was
+	// satisfied (or with no barrier configured): the signature of a
+	// registration gap. Exported via DroppedAfterBarrierCount.
 	droppedAfterBarrier int64
-	barrierTimeouts     int64
+}
 
-	// submodelCache stores the last-known JSON-serialised submodel elements
-	// per submodel ID for change detection (SME expansion). Only
-	// submodels with at least one registration in the Index are cached;
-	// wire Index.SetOnSubmodelEmptied to EvictSubmodelSnapshot so a
-	// submodel losing its last registration is evicted. The cache is lost on
-	// restart, which causes the first updated event after restart to emit an
-	// SmUpdated (no previous state to diff against) — harmless under
-	// at-least-once delivery; the first update right after a new subscription
-	// degrades the same way (nothing was cached while unsubscribed).
-	submodelCache   map[string]*submodelSnapshot
-	submodelCacheMu sync.RWMutex
+// setup wires the router's parts from its exported configuration, once.
+func (r *BasicEventElementRouter) setup() {
+	r.setupOnce.Do(func() {
+		r.log = r.Log
+		if r.log == nil {
+			r.log = slog.Default()
+		}
+		sem := r.ChangeTypes
+		if sem == (event.ChangeTypeSemantics{}) {
+			sem = event.LoadChangeTypeSemantics()
+		}
+		r.disp.cache = r.Cache
+		r.disp.vocab = newChangeTypeVocabulary(sem)
+		r.gate.applied = r.Barrier
+		r.gate.timeout = r.BarrierTimeout
+		r.gate.routed = r.Routed
+		r.gate.gateElementEvents = r.Cache != nil && r.Perspective == PerspectiveObservable
+		r.gate.log = r.log
+	})
 }
 
 // Route implements mirror.Router. Registrations with an identical destination
@@ -146,23 +139,21 @@ type BasicEventElementRouter struct {
 // sink); it is surfaced as a warning and the event is published to the default
 // sink rather than dropped.
 //
-// For SmUpdated events carrying a full submodel, Route tries cache-based SME
-// expansion: it diffs the current submodel elements against the
-// last-known state and emits per-element SmeUpdated instead of the collapsed
-// SmUpdated. On cache miss (first event after restart or SmCreated before
-// SmUpdated) it falls back to the original submodel-granular routing.
+// For SmUpdated events carrying a full submodel, Route tries SME expansion:
+// it compares the current submodel elements with the last-known snapshot and
+// emits per-element events instead of the collapsed SmUpdated. Without a
+// snapshot (first event after restart, or no SmCreated seen) it falls back to
+// the original submodel-granular routing.
 func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]mirror.RoutedEvent, error) {
-	log := r.Log
-	if log == nil {
-		log = slog.Default()
-	}
+	r.setup()
+	log := r.log
 
 	// Consume the outcome of the Await call mirror.Run made immediately
 	// before this Route call (see EventBarrier), unconditionally, so it never
 	// leaks into some later, unrelated Route call. The value is only threaded
 	// into the submodel path; Await is a no-op for AAS and ConceptDescription
 	// events, so it is drained here and discarded for them.
-	barrierTimedOut := r.barrierTimedOut.Swap(false)
+	barrierTimedOut := r.gate.consumeTimedOut()
 
 	if aasEv, ok := ev.(*event.AasEvent); ok {
 		if aasEv == nil {
@@ -192,24 +183,21 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 		return nil, nil
 	}
 
-	// For SmUpdated: try cache-based SME expansion BEFORE updating the cache,
-	// so the old snapshot is still available for diffing.
+	// For SmUpdated: try SME expansion BEFORE updating the snapshot, so the
+	// old snapshot is still available for diffing.
 	if sme.Type == event.SmUpdated && sme.Submodel != nil {
 		if expanded, curr := r.trySMEExpansion(ctx, sme, submodelID, log); expanded != nil {
-			// curr is trySMEExpansion's own snapshotFromSubmodel(sme.Submodel)
-			// result, computed to diff against the cache — reuse it here
-			// instead of letting maintainCache recompute the identical
-			// snapshot (a second full JSON-marshal of every element) a few
-			// lines later for the same commit.
-			r.storeSnapshot(submodelID, curr)
+			// curr is the snapshot expand diffed with; storing it saves
+			// observe a second full JSON-marshal of every element.
+			r.snapshots.store(submodelID, curr)
 			return finishRouted(expanded), nil
 		}
 	}
 
-	// Maintain the element-diff cache (store for Created/Updated, evict for
-	// Deleted). For SmUpdated this also updates the cache after the expansion
-	// attempt failed or was not applicable.
-	r.maintainCache(sme, submodelID)
+	// Keep the snapshot in step (store for Created/Updated, evict for
+	// Deleted, patch for element events). For SmUpdated this also runs after
+	// the expansion attempt failed or was not applicable.
+	r.snapshots.observe(sme, submodelID, r.Index.IsObservedSubmodel(submodelID))
 
 	// Fallback: submodel-granular routing.
 	return finishRouted(r.routeToDestinations(ctx, sme, submodelID, sme.ElementIDShortPath, barrierTimedOut, log)), nil
@@ -258,42 +246,8 @@ func submodelIDOf(sme *event.SubmodelEvent) string {
 // A nil Barrier is also a no-op — the router behaves exactly as it did
 // before this field existed.
 func (r *BasicEventElementRouter) Await(ctx context.Context, ev event.Event, commitID string) error {
-	if r.Barrier == nil {
-		return nil
-	}
-	sme, ok := ev.(*event.SubmodelEvent)
-	if !ok || sme == nil {
-		return nil
-	}
-	gate := sme.Type == event.SmCreated || sme.Type == event.SmUpdated
-	if !gate && r.Cache != nil && r.Perspective == PerspectiveObservable {
-		gate = sme.Type == event.SmeCreated || sme.Type == event.SmeUpdated || sme.Type == event.SmeDeleted
-	}
-	if !gate {
-		return nil
-	}
-
-	timeout := r.BarrierTimeout
-	if timeout <= 0 {
-		timeout = defaultBarrierTimeout
-	}
-	err := r.Barrier.Await(ctx, commitID, timeout)
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, ErrWatermarkTimeout) {
-		atomic.AddInt64(&r.barrierTimeouts, 1)
-		r.barrierTimedOut.Store(true)
-		log := r.Log
-		if log == nil {
-			log = slog.Default()
-		}
-		log.WarnContext(ctx, "route: barrier wait timed out, proceeding without confirmed registrations/cache freshness",
-			"submodel_id", submodelIDOf(sme), "commit_id", commitID, "reason", "barrier_timeout")
-		return nil
-	}
-	// ctx cancellation: propagate so mirror.Run treats it as shutdown.
-	return err
+	r.setup()
+	return r.gate.await(ctx, ev, commitID)
 }
 
 // ConfirmRouted implements mirror.RoutedConfirmer: it forwards commitID to
@@ -301,14 +255,13 @@ func (r *BasicEventElementRouter) Await(ctx context.Context, ev event.Event, com
 // awaits the same Watermark) is released once this pipeline has finished
 // processing the commit. A nil Routed is a no-op.
 func (r *BasicEventElementRouter) ConfirmRouted(commitID string) {
-	if r.Routed != nil {
-		r.Routed.Advance(commitID)
-	}
+	r.setup()
+	r.gate.confirmRouted(commitID)
 }
 
 // DroppedAfterBarrierCount returns the number of zero-match SmCreated/
 // SmUpdated events observed after the barrier was satisfied (or no barrier
-// was configured) — the bug signature this fix targets. For tests and ops
+// was configured) — the signature of a registration gap. For tests and ops
 // polling only.
 func (r *BasicEventElementRouter) DroppedAfterBarrierCount() int64 {
 	return atomic.LoadInt64(&r.droppedAfterBarrier)
@@ -317,7 +270,15 @@ func (r *BasicEventElementRouter) DroppedAfterBarrierCount() int64 {
 // BarrierTimeoutCount returns the number of Await calls that gave up on
 // Barrier.Await before it was satisfied. For tests and ops polling only.
 func (r *BasicEventElementRouter) BarrierTimeoutCount() int64 {
-	return atomic.LoadInt64(&r.barrierTimeouts)
+	return r.gate.timeoutCount()
+}
+
+// EvictSubmodelSnapshot drops the SME-expansion snapshot of submodelID, if
+// any. It is the target of Index.SetOnSubmodelEmptied: once a submodel's
+// last BasicEventElement registration disappears, its snapshot must not
+// linger. Safe to call from the Maintainer's goroutine.
+func (r *BasicEventElementRouter) EvictSubmodelSnapshot(submodelID string) {
+	r.snapshots.evict(submodelID)
 }
 
 // routeToDestinations looks up registrations matching the submodel event and
@@ -384,411 +345,32 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 	log.DebugContext(ctx, "route: matched submodel event",
 		"submodel_id", submodelID, "registrations", len(regs), "observed_path", changePath)
 
-	sortRegistrations(regs)
 	if r.Perspective == PerspectiveObservable {
-		return r.emitObservable(ctx, sme, submodelID, changePath, regs, log)
+		return r.disp.observable(ctx, sme, submodelID, changePath, regs, log)
 	}
-	return r.emitChange(ctx, sme, submodelID, regs, log)
+	kind := changeKindOf(sme.Type)
+	return r.disp.change(ctx, sme, submodelID, regs, log, kind, kind, sme.ElementIDShortPath)
 }
 
-// sortRegistrations orders registrations deterministically by destination and
-// registration identity, so deduplication picks a stable winner across runs
-// (final emission order is applied later by sortRoutedEvents).
-func sortRegistrations(regs []scanner.DiscoveredEventElement) {
-	sort.Slice(regs, func(i, j int) bool {
-		a, b := regs[i], regs[j]
-		if a.MessageTopic != b.MessageTopic {
-			return a.MessageTopic < b.MessageTopic
-		}
-		if a.MessageBroker != b.MessageBroker {
-			return a.MessageBroker < b.MessageBroker
-		}
-		if a.EventElementIDShortPath != b.EventElementIDShortPath {
-			return a.EventElementIDShortPath < b.EventElementIDShortPath
-		}
-		return a.ObservedIDShortPath < b.ObservedIDShortPath
-	})
-}
-
-// warnUnmappedBroker surfaces a non-empty messageBroker reference once per
-// distinct reference: it cannot be mapped to a sink yet (there is exactly one
-// configured sink), so the event goes to the default sink rather than being
-// dropped.
-func (r *BasicEventElementRouter) warnUnmappedBroker(ctx context.Context, broker, submodelID string, log *slog.Logger) {
-	if broker == "" {
-		return
-	}
-	if _, warned := r.warnedBrokers.LoadOrStore(broker, struct{}{}); !warned {
-		log.WarnContext(ctx, "route: messageBroker reference not mapped to a sink, publishing to default sink",
-			"message_broker", broker, "submodel_id", submodelID)
-	}
-}
-
-// emitChange delivers the event at its native granularity, once per
-// (BasicEventElement identity, destination): two distinct BEEs sharing a
-// destination emit two events with distinct `source` (the DP's subscription
-// identity), while duplicate registrations of the same BEE collapse. A BEE's
-// identity is (containing SubmodelID, idShort path) — the path alone is not
-// unique across submodels (template reuse). Registrations whose BEE path is
-// unknown share the empty identity and collapse per destination, with
-// `source` omitted.
-func (r *BasicEventElementRouter) emitChange(ctx context.Context, sme *event.SubmodelEvent, submodelID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
-	return r.emitToDestinations(ctx, sme, submodelID, regs, log, changeKindOf(sme.Type), changeKindOf(sme.Type), sme.ElementIDShortPath)
-}
-
-// emitToDestinations is the dedup core shared by emitChange, emitAasChange
-// and emitConceptDescriptionChange: it delivers ev once per
-// (BasicEventElement identity, destination), where a BEE's identity is
-// (containing SubmodelID, idShort path) — the path alone is not unique across
-// submodels sharing a template — and duplicate registrations of the same BEE
-// collapse. Registrations whose BEE path is unknown share the empty identity
-// and collapse per destination. Only registrations that admit the event's
-// wire change kind take part (changeTypeVocabulary: a BEE whose semanticId
-// names a change type reports only that kind). Every outgoing event shares
-// ev unmodified; what differs per registration (source, sourceSemanticId)
-// travels in its Envelope.
-func (r *BasicEventElementRouter) emitToDestinations(
-	ctx context.Context,
-	ev event.Event,
-	containingID string,
-	regs []scanner.DiscoveredEventElement,
-	log *slog.Logger,
-	kind changeKind,
-	wire changeKind,
-	elementIDShortPath string,
-) []routedEvent {
-	type changeKey struct{ topic, broker, beeSubmodelID, beePath string }
-	seen := make(map[changeKey]struct{}, len(regs))
-	out := make([]routedEvent, 0, len(regs))
-	vocab := r.vocabulary()
-	for _, reg := range regs {
-		// Filter before dedup, so a BEE restricted to another kind can never
-		// claim the identity a matching duplicate would have used.
-		if !vocab.admits(reg, wire) {
-			continue
-		}
-		k := changeKey{topic: reg.MessageTopic, broker: reg.MessageBroker, beeSubmodelID: reg.SubmodelID, beePath: reg.EventElementIDShortPath}
-		if _, dup := seen[k]; dup {
-			continue
-		}
-		seen[k] = struct{}{}
-		r.warnUnmappedBroker(ctx, k.broker, containingID, log)
-
-		env := r.registrationEnvelope(ctx, reg, log)
-		out = append(out, newRoutedEvent(
-			mirror.RoutedEvent{Event: ev, Envelope: env, Topic: k.topic, BrokerRef: k.broker},
-			kind, elementIDShortPath, reg.ObservedIDShortPath))
-	}
-	return out
-}
-
-// emitObservable translates the event into the registered observable's
-// lifecycle (perspective.go), once per (observable, destination). When several
-// BEEs observe the same observable towards the same destination, the first in
-// sort order wins for `source`. Translations yielding no event (matrix cases 8
-// and 12) are skipped, as is any registration whose ObservedKind is "",
-// "AssetAdministrationShell", or "ConceptDescription" (unroutableObservedKind,
-// perspective.go): the observable perspective has no lifecycle translation
-// for those kinds, and they must not be allowed to occupy the whole-submodel
-// dedup key and shadow a genuine ObservedKind == "Submodel" registration on
-// the same (topic, broker).
-func (r *BasicEventElementRouter) emitObservable(ctx context.Context, sme *event.SubmodelEvent, submodelID, changePath string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
-	// Every registration matched the same submodel, so (observed path,
-	// destination) identifies the observable; no submodel ID needed in the key.
-	type observableKey struct{ topic, broker, observedPath string }
-	seen := make(map[observableKey]struct{}, len(regs))
-	out := make([]routedEvent, 0, len(regs))
-	vocab := r.vocabulary()
-	for _, reg := range regs {
-		if unroutableObservedKind(reg.ObservedKind) {
-			continue
-		}
-		k := observableKey{topic: reg.MessageTopic, broker: reg.MessageBroker, observedPath: reg.ObservedIDShortPath}
-		if _, dup := seen[k]; dup {
-			continue
-		}
-
-		translated, observable, err := translateObservable(sme, submodelID, changePath, reg, r.Cache)
-		if err != nil {
-			// Unreachable in practice: the path-derived fallback is always a
-			// valid Reference. Kept so a future builder error cannot pass a
-			// malformed observable on.
-			log.WarnContext(ctx, "route: skipping registration whose observable has no valid Reference",
-				"submodel_id", submodelID, "bee_path", reg.EventElementIDShortPath, "error", err)
-			continue
-		}
-		if translated == nil {
-			continue
-		}
-		// Filter on the observable's translated lifecycle, not the raw change
-		// (a child's delete is an update of the observed container), and
-		// before claiming the dedup key: BEEs modelled per change type
-		// (create/update/delete) on one observable and destination share that
-		// key, and the one that matches must not lose it to one that does not.
-		if !vocab.admits(reg, changeKindOf(translated.Type)) {
-			continue
-		}
-		seen[k] = struct{}{}
-		env := r.registrationEnvelope(ctx, reg, log)
-		env.Observable, env.ObservableSemanticID = observable.ref, observable.semanticID
-		r.warnUnmappedBroker(ctx, k.broker, submodelID, log)
-		out = append(out, newRoutedEvent(
-			mirror.RoutedEvent{Event: translated, Envelope: env, Topic: k.topic, BrokerRef: k.broker},
-			changeKindOf(translated.Type), reg.ObservedIDShortPath, reg.ObservedIDShortPath))
-	}
-	return out
-}
-
-// submodelSnapshot stores the JSON-serialised submodel elements keyed by
-// idShort, used for change detection in cache-based SME expansion.
-type submodelSnapshot struct {
-	elements map[string][]byte
-}
-
-// changedIDs returns the idShort values whose element differs between the
-// cached snapshot and other, including elements removed in other (an observed
-// element's removal must surface as a delete — dropping it would break the
-// observable perspective's "a real deletion is never lost" contract).
-// Comparison is by raw JSON bytes.
-func (s *submodelSnapshot) changedIDs(other *submodelSnapshot) []string {
-	var changed []string
-	for id := range s.elements {
-		if _, exists := other.elements[id]; !exists {
-			changed = append(changed, id)
-		}
-	}
-	for id, newBytes := range other.elements {
-		oldBytes, exists := s.elements[id]
-		if !exists || len(oldBytes) != len(newBytes) {
-			changed = append(changed, id)
-			continue
-		}
-		// Compare byte-by-byte. Inlined to avoid bytes.Equal overhead at scale.
-		different := false
-		for i := range oldBytes {
-			if oldBytes[i] != newBytes[i] {
-				different = true
-				break
-			}
-		}
-		if different {
-			changed = append(changed, id)
-		}
-	}
-	return changed
-}
-
-// snapshotFromSubmodel builds a submodelSnapshot from an ISubmodel by
-// serialising each SubmodelElement to JSON via the SDK.
-func snapshotFromSubmodel(sm aastypes.ISubmodel) (*submodelSnapshot, error) {
-	elems := sm.SubmodelElements()
-	snap := &submodelSnapshot{
-		elements: make(map[string][]byte, len(elems)),
-	}
-	for _, el := range elems {
-		id := el.IDShort()
-		if id == nil || *id == "" {
-			continue
-		}
-		m, err := jsonization.ToJsonable(el)
-		if err != nil {
-			return nil, fmt.Errorf("jsonize element %s: %w", *id, err)
-		}
-		data, err := json.Marshal(m)
-		if err != nil {
-			return nil, fmt.Errorf("marshal element %s: %w", *id, err)
-		}
-		snap.elements[*id] = data
-	}
-	return snap, nil
-}
-
-// element decodes the cached JSON of the element idShort back into an SDK
-// element. Nil when the snapshot does not hold it or it no longer decodes.
-func (s *submodelSnapshot) element(idShort string) aastypes.ISubmodelElement {
-	data, ok := s.elements[idShort]
-	if !ok {
-		return nil
-	}
-	var m any
-	if err := json.Unmarshal(data, &m); err != nil {
-		return nil
-	}
-	el, err := jsonization.SubmodelElementFromJsonable(m)
-	if err != nil {
-		return nil
-	}
-	return el
-}
-
-// EvictSubmodelSnapshot drops the cached snapshot of submodelID, if any. It
-// is the target of Index.SetOnSubmodelEmptied: once a submodel's last
-// BasicEventElement registration disappears, its snapshot must not linger.
-func (r *BasicEventElementRouter) EvictSubmodelSnapshot(submodelID string) {
-	r.submodelCacheMu.Lock()
-	delete(r.submodelCache, submodelID)
-	r.submodelCacheMu.Unlock()
-}
-
-// maintainCache updates the element-diff cache based on the event type:
-//   - SmCreated / SmUpdated with a full submodel → store snapshot
-//   - SmDeleted → evict
-//   - SME-level events → patch the cached element (sources may emit them
-//     natively, e.g. the MongoDB pre-image expansion and the PostgreSQL
-//     WAL adapter; without patching, a later SmUpdated would be diffed
-//     against a stale snapshot and re-report those element changes)
-//
-// Only submodels with at least one registration in the Index are cached:
-// unsubscribed submodels never route anything, so caching them would
-// only grow the cache with the whole active stream. A snapshot found for a
-// meanwhile-unsubscribed submodel is evicted (safety net alongside the
-// Index's OnSubmodelEmptied hook).
-func (r *BasicEventElementRouter) maintainCache(sme *event.SubmodelEvent, submodelID string) {
-	if !r.Index.IsObservedSubmodel(submodelID) {
-		// Read-lock existence check first: the whole unmatched stream passes
-		// through here, and it must not serialize on the write lock.
-		r.submodelCacheMu.RLock()
-		_, cached := r.submodelCache[submodelID]
-		r.submodelCacheMu.RUnlock()
-		if cached {
-			r.EvictSubmodelSnapshot(submodelID)
-		}
-		return
-	}
-	// TOCTOU window: the maintainer may unregister the submodel (and fire the
-	// eviction hook) between the HasSubmodel check above and the store below,
-	// leaving a snapshot behind. The lazy eviction on this submodel's next
-	// event repairs it; the snapshot holds the last-seen state, so a diff
-	// against it after a re-subscription stays semantically correct.
-	switch sme.Type {
-	case event.SmDeleted:
-		r.submodelCacheMu.Lock()
-		delete(r.submodelCache, submodelID)
-		r.submodelCacheMu.Unlock()
-
-	case event.SmCreated, event.SmUpdated:
-		if sme.Submodel == nil {
-			return
-		}
-		snap, err := snapshotFromSubmodel(sme.Submodel)
-		if err != nil {
-			return
-		}
-		r.storeSnapshot(submodelID, snap)
-
-	case event.SmeCreated, event.SmeUpdated, event.SmeDeleted:
-		r.patchCachedElement(sme, submodelID)
-	}
-}
-
-// storeSnapshot installs snap as submodelID's cached element snapshot.
-func (r *BasicEventElementRouter) storeSnapshot(submodelID string, snap *submodelSnapshot) {
-	r.submodelCacheMu.Lock()
-	if r.submodelCache == nil {
-		r.submodelCache = make(map[string]*submodelSnapshot)
-	}
-	r.submodelCache[submodelID] = snap
-	r.submodelCacheMu.Unlock()
-}
-
-// patchCachedElement keeps an existing snapshot in sync with a native SME
-// event. The snapshot is keyed by top-level idShort, so a nested element path
-// cannot be patched — the whole snapshot is evicted instead (the next
-// SmUpdated then falls back to submodel-granular routing rather than diffing
-// against stale state). A missing snapshot stays missing: the cache is only
-// populated from full-submodel events.
-func (r *BasicEventElementRouter) patchCachedElement(sme *event.SubmodelEvent, submodelID string) {
-	path := sme.ElementIDShortPath
-	if path == "" {
-		return
-	}
-	r.submodelCacheMu.Lock()
-	defer r.submodelCacheMu.Unlock()
-	snap, ok := r.submodelCache[submodelID]
-	if !ok {
-		return
-	}
-	// "." and "/" mark a nested path; "[" marks an AASd-128
-	// SubmodelElementList index (e.g. "SML_1[0]") — both cases are top-level
-	// idShort keys the snapshot cannot address, not the keyed idShort itself.
-	if strings.ContainsAny(path, "./[") {
-		delete(r.submodelCache, submodelID)
-		return
-	}
-	if sme.Type == event.SmeDeleted {
-		delete(snap.elements, path)
-		return
-	}
-	if sme.Element == nil {
-		delete(r.submodelCache, submodelID)
-		return
-	}
-	m, err := jsonization.ToJsonable(sme.Element)
-	if err != nil {
-		delete(r.submodelCache, submodelID)
-		return
-	}
-	data, err := json.Marshal(m)
-	if err != nil {
-		delete(r.submodelCache, submodelID)
-		return
-	}
-	snap.elements[path] = data
-}
-
-// trySMEExpansion attempts cache-based SME expansion for an SmUpdated event.
-// It returns RoutedEvents for SME events of the changed elements (nil if
-// expansion is not possible: no cache entry, no changes detected), plus the
-// snapshot it diffed against the cache — the caller stores this back into the
-// cache itself on success, rather than recomputing it via maintainCache.
+// trySMEExpansion routes the per-element events the snapshot differ derives
+// from the SmUpdated sme (differ.go). It returns the routed fan-out — nil
+// when there is nothing to expand or no derived event matched a registration
+// — and the snapshot the differ compared against, for the caller to store.
 func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *event.SubmodelEvent, submodelID string, log *slog.Logger) ([]routedEvent, *submodelSnapshot) {
-	r.submodelCacheMu.RLock()
-	prev, ok := r.submodelCache[submodelID]
-	r.submodelCacheMu.RUnlock()
-	if !ok {
+	elementEvents, curr := r.snapshots.expand(sme, submodelID)
+	if len(elementEvents) == 0 {
 		return nil, nil
 	}
-
-	curr, err := snapshotFromSubmodel(sme.Submodel)
-	if err != nil {
-		return nil, nil
+	changed := make([]string, len(elementEvents))
+	for i, e := range elementEvents {
+		changed[i] = e.ElementIDShortPath
 	}
-
-	changed := prev.changedIDs(curr)
-	if len(changed) == 0 {
-		return nil, nil
-	}
-
 	log.DebugContext(ctx, "route: sme expansion detected changed elements",
 		"submodel_id", submodelID, "changed", changed)
 
 	var out []routedEvent
-	for _, idShort := range changed {
-		smEvent := &event.SubmodelEvent{
-			Type:               event.SmeUpdated,
-			SubmodelID:         submodelID,
-			ElementIDShortPath: idShort,
-			Timestamp:          sme.Timestamp,
-		}
-		// Find the element in the current submodel for the payload. Absent
-		// means the element was removed in this update: emit its deletion.
-		for _, el := range sme.Submodel.SubmodelElements() {
-			if el == nil {
-				continue
-			}
-			if s := el.IDShort(); s != nil && *s == idShort {
-				smEvent.Element = el
-				break
-			}
-		}
-		if smEvent.Element == nil {
-			smEvent.Type = event.SmeDeleted
-			// The cached snapshot is the deleted element's pre-image: it types
-			// the reference key and supplies the semanticId.
-			smEvent.PriorElement = prev.element(idShort)
-		}
-		routed := r.routeToDestinations(ctx, smEvent, submodelID, idShort, false, log)
-		out = append(out, routed...)
+	for _, e := range elementEvents {
+		out = append(out, r.routeToDestinations(ctx, e, submodelID, e.ElementIDShortPath, false, log)...)
 	}
 	return out, curr
 }

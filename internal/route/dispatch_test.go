@@ -1,0 +1,260 @@
+package route
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
+	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
+)
+
+// These tests pin the dispatcher on its own, independent of how a router
+// looked the registrations up.
+
+func newTestDispatcher() *dispatcher {
+	return &dispatcher{vocab: newChangeTypeVocabulary(event.ChangeTypeSemantics{})}
+}
+
+// survivors is the set of (submodel, BEE path, topic) that produced an
+// event, recovered from each event's source reference.
+func survivors(t *testing.T, evs []routedEvent) map[string]bool {
+	t.Helper()
+	out := map[string]bool{}
+	for _, e := range evs {
+		keys := aasref.ReferenceKeys(refMap(e.Envelope.Source))
+		if len(keys) < 2 {
+			t.Fatalf("event on %s has no source", e.Topic)
+		}
+		out[keys[0].Value+"|"+keys[len(keys)-1].Value+"|"+e.Topic] = true
+	}
+	return out
+}
+
+func bufLogger() (*slog.Logger, *bytes.Buffer) {
+	var buf bytes.Buffer
+	return slog.New(slog.NewTextHandler(&buf, nil)), &buf
+}
+
+// bee is a registration of the BasicEventElement at beePath in submodel
+// smID, observing smID's element observedPath, delivering to topic.
+func bee(smID, beePath, observedPath, topic string) scanner.DiscoveredEventElement {
+	r := mkElem(smID, observedPath, topic)
+	r.EventElementIDShortPath = beePath
+	return r
+}
+
+func dispatchedTopics(evs []routedEvent) []string {
+	out := make([]string, len(evs))
+	for i, e := range evs {
+		out[i] = e.Topic
+	}
+	return out
+}
+
+var updatedEvent = &event.SubmodelEvent{Type: event.SmUpdated, SubmodelID: "urn:sm:1", ElementIDShortPath: "Prop_A"}
+
+// Duplicate registrations of one BEE towards one destination collapse,
+// distinct BEEs towards the same destination each produce an event, and a
+// BEE's identity includes its submodel (template reuse).
+func TestDispatcher_ChangeDedupByBEEAndDestination(t *testing.T) {
+	d := newTestDispatcher()
+	log, _ := bufLogger()
+	regs := []scanner.DiscoveredEventElement{
+		bee("urn:sm:1", "Evt_1", "Prop_A", "t"),
+		bee("urn:sm:1", "Evt_1", "Prop_A", "t"), // duplicate
+		bee("urn:sm:1", "Evt_2", "Prop_A", "t"), // other BEE, same topic
+		bee("urn:sm:2", "Evt_1", "Prop_A", "t"), // same path in another submodel
+		bee("urn:sm:1", "Evt_1", "Prop_A", "u"), // same BEE, other topic
+	}
+	out := d.change(context.Background(), updatedEvent, "urn:sm:1", regs, log, kindUpdated, kindUpdated, "Prop_A")
+	if len(out) != 4 {
+		t.Fatalf("got %d events %v, want 4", len(out), dispatchedTopics(out))
+	}
+	got := survivors(t, out)
+	for _, want := range []string{"urn:sm:1|Evt_1|t", "urn:sm:1|Evt_2|t", "urn:sm:2|Evt_1|t", "urn:sm:1|Evt_1|u"} {
+		if !got[want] {
+			t.Errorf("missing %s, got %v", want, got)
+		}
+	}
+	for _, e := range out {
+		if e.Event != updatedEvent {
+			t.Error("an outgoing event is not the shared input event")
+		}
+	}
+}
+
+// Only BEEs admitting the wire kind take part, and a restricted BEE cannot
+// claim the dedup identity of an unrestricted duplicate.
+func TestDispatcher_ChangeFiltersBeforeDedup(t *testing.T) {
+	d := newTestDispatcher()
+	log, _ := bufLogger()
+	createOnly := bee("urn:sm:1", "Evt", "Prop_A", "t")
+	createOnly.SemanticID = semRefMap(DiscussionPaperEventCreate)
+	plain := bee("urn:sm:1", "Evt", "Prop_A", "t")
+
+	// The two registrations tie on every sort key, so both input orders are
+	// tried: the restricted one must not win the identity in either.
+	for _, regs := range [][]scanner.DiscoveredEventElement{{createOnly, plain}, {plain, createOnly}} {
+		out := d.change(context.Background(), updatedEvent, "urn:sm:1", regs, log, kindUpdated, kindUpdated, "Prop_A")
+		if len(out) != 1 {
+			t.Fatalf("got %d events, want 1 (the unrestricted registration)", len(out))
+		}
+		if out[0].Envelope.SourceSemanticID != nil {
+			t.Errorf("sourceSemanticId = %v, want the unrestricted registration's (none)", out[0].Envelope.SourceSemanticID)
+		}
+	}
+
+	if none := d.change(context.Background(), updatedEvent, "urn:sm:1",
+		[]scanner.DiscoveredEventElement{createOnly}, log, kindUpdated, kindUpdated, "Prop_A"); len(none) != 0 {
+		t.Fatalf("a create-only BEE received an update: %v", dispatchedTopics(none))
+	}
+}
+
+// The filter uses the wire kind, the ordering the sort kind: an AAS
+// submodel-reference removal sorts as a delete but goes out as an update.
+func TestDispatcher_ChangeFiltersOnWireKindAndOrdersBySortKind(t *testing.T) {
+	d := newTestDispatcher()
+	log, _ := bufLogger()
+	updateOnly := bee("urn:sm:1", "Evt", "", "t")
+	updateOnly.SemanticID = semRefMap(DiscussionPaperEventUpdate)
+	out := d.change(context.Background(), &event.AasEvent{Type: event.SmRefDeleted}, "urn:aas:1",
+		[]scanner.DiscoveredEventElement{updateOnly}, log, kindDeleted, kindUpdated, "")
+	if len(out) != 1 {
+		t.Fatalf("got %d events, want 1: the wire kind is updated", len(out))
+	}
+	if out[0].kind != kindDeleted {
+		t.Errorf("ordering kind = %v, want deleted", out[0].kind)
+	}
+}
+
+// Each event carries its registration's source; an unknown BEE path omits it.
+func TestDispatcher_ChangeEnvelopePerRegistration(t *testing.T) {
+	d := newTestDispatcher()
+	log, _ := bufLogger()
+	known := bee("urn:sm:1", "Evt", "Prop_A", "t")
+	unknown := bee("urn:sm:1", "", "Prop_A", "u")
+	out := d.change(context.Background(), updatedEvent, "urn:sm:1",
+		[]scanner.DiscoveredEventElement{known, unknown}, log, kindUpdated, kindUpdated, "Prop_A")
+	if len(out) != 2 {
+		t.Fatalf("got %d events, want 2", len(out))
+	}
+	for _, e := range out {
+		switch e.Topic {
+		case "t":
+			if e.Envelope.Source == nil {
+				t.Error("known BEE: source missing")
+			}
+		case "u":
+			if e.Envelope.Source != nil {
+				t.Error("unknown BEE path: source set, want omitted")
+			}
+		}
+	}
+}
+
+// An unmapped messageBroker is reported once per reference, and the event
+// still goes out, addressed with the broker reference.
+func TestDispatcher_WarnsUnmappedBrokerOnce(t *testing.T) {
+	d := newTestDispatcher()
+	log, buf := bufLogger()
+	reg := bee("urn:sm:1", "Evt", "Prop_A", "t")
+	reg.MessageBroker = "broker-ref"
+	for i := 0; i < 3; i++ {
+		out := d.change(context.Background(), updatedEvent, "urn:sm:1", []scanner.DiscoveredEventElement{reg}, log, kindUpdated, kindUpdated, "Prop_A")
+		if len(out) != 1 || out[0].BrokerRef != "broker-ref" {
+			t.Fatalf("call %d: got %+v, want one event with the broker reference", i, out)
+		}
+	}
+	if n := strings.Count(buf.String(), "messageBroker reference not mapped"); n != 1 {
+		t.Errorf("warned %d times, want once:\n%s", n, buf.String())
+	}
+}
+
+// An invalid semanticId is reported once per registration and omitted.
+func TestDispatcher_WarnsInvalidRegistrationOnce(t *testing.T) {
+	d := newTestDispatcher()
+	log, buf := bufLogger()
+	reg := bee("urn:sm:1", "Evt", "Prop_A", "t")
+	reg.SemanticID = map[string]any{"type": "NoSuchType"}
+	for i := 0; i < 3; i++ {
+		out := d.change(context.Background(), updatedEvent, "urn:sm:1", []scanner.DiscoveredEventElement{reg}, log, kindUpdated, kindUpdated, "Prop_A")
+		if len(out) != 1 || out[0].Envelope.SourceSemanticID != nil {
+			t.Fatalf("call %d: got %+v, want one event without sourceSemanticId", i, out)
+		}
+	}
+	if n := strings.Count(buf.String(), "semanticId is not a valid Reference"); n != 1 {
+		t.Errorf("warned %d times, want once:\n%s", n, buf.String())
+	}
+}
+
+// The observable perspective skips registrations it cannot translate and
+// collapses BEEs observing the same observable towards one destination.
+func TestDispatcher_ObservableSkipsUnroutableAndDedups(t *testing.T) {
+	d := newTestDispatcher()
+	log, _ := bufLogger()
+	a := regObserving("P")
+	b := regObserving("P")
+	b.EventElementIDShortPath = "Evt_other" // same observable, same topic
+	aasKind := regObserving("")
+	aasKind.ObservedKind = "AssetAdministrationShell"
+	aasKind.MessageTopic = "aas"
+
+	// Unsorted input: the dispatcher sorts itself, so the BEE first in sort
+	// order ("Evt" < "Evt_other") wins `source`.
+	sme := smeChange(event.SmeUpdated, "P", buildProp("P"))
+	out := d.observable(context.Background(), sme, "urn:sm:1", "P",
+		[]scanner.DiscoveredEventElement{b, aasKind, a}, log)
+	if len(out) != 1 || out[0].Topic != "t" {
+		t.Fatalf("got %v, want one event on t", dispatchedTopics(out))
+	}
+	if out[0].Envelope.Observable == nil {
+		t.Error("observable envelope missing")
+	}
+	if got := survivors(t, out); !got["urn:sm:1|Evt|t"] {
+		t.Errorf("source = %v, want the BEE first in sort order (Evt)", got)
+	}
+}
+
+// The observable perspective filters on the translated lifecycle: deleting a
+// child is an update of the observed container, so an update-only BEE on the
+// container receives it and a delete-only one does not.
+func TestDispatcher_ObservableFiltersOnTranslatedKind(t *testing.T) {
+	d := newTestDispatcher()
+	log, _ := bufLogger()
+	updateOnly := regObserving("SMC")
+	updateOnly.SemanticID = semRefMap(DiscussionPaperEventUpdate)
+	updateOnly.MessageTopic = "upd"
+	deleteOnly := regObserving("SMC")
+	deleteOnly.SemanticID = semRefMap(DiscussionPaperEventDelete)
+	deleteOnly.MessageTopic = "del"
+
+	sme := smeChange(event.SmeDeleted, "SMC.P", nil)
+	out := d.observable(context.Background(), sme, "urn:sm:1", "SMC.P",
+		[]scanner.DiscoveredEventElement{updateOnly, deleteOnly}, log)
+	if len(out) != 1 || out[0].Topic != "upd" {
+		t.Fatalf("got %v, want only the update-only BEE", dispatchedTopics(out))
+	}
+}
+
+// The router wires its exported configuration into the dispatcher.
+func TestRouterSetupWiresDispatcher(t *testing.T) {
+	cache := NewObservedCache()
+	r := &BasicEventElementRouter{
+		Perspective: PerspectiveObservable, Cache: cache,
+		ChangeTypes: event.ChangeTypeSemantics{Created: "urn:ct:c", Updated: "urn:ct:u", Deleted: "urn:ct:d"},
+	}
+	r.setup()
+	if r.disp.cache != cache {
+		t.Errorf("dispatcher cache %p, want the router's %p", r.disp.cache, cache)
+	}
+	if r.disp.vocab["urn:ct:u"] != kindUpdated || r.disp.vocab[DiscussionPaperEventCreate] != kindCreated {
+		t.Errorf("vocabulary = %v, want the configured and the Discussion Paper IRIs", r.disp.vocab)
+	}
+	if r.log == nil {
+		t.Error("no logger set up")
+	}
+}

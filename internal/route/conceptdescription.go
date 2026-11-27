@@ -35,13 +35,12 @@ func (r *BasicEventElementRouter) routeConceptDescriptionEvent(ctx context.Conte
 
 // emitConceptDescriptionChange delivers the ConceptDescription event at its
 // native granularity, once per (BasicEventElement identity, destination) —
-// same dedup semantics as emitChange/emitAasChange: two distinct BEEs
+// same dedup semantics as dispatcher.change: two distinct BEEs
 // observing the same ConceptDescription towards the same destination emit
 // two events with distinct `source`, duplicate registrations of the same BEE
 // collapse.
 func (r *BasicEventElementRouter) emitConceptDescriptionChange(ctx context.Context, cdEv *event.ConceptDescriptionEvent, cdID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
-	sortRegistrations(regs)
-	return r.emitToDestinations(ctx, cdEv, cdID, regs, log, cdChangeKindOf(cdEv.Type), cdChangeKindOf(cdEv.Type), "")
+	return r.disp.change(ctx, cdEv, cdID, regs, log, cdChangeKindOf(cdEv.Type), cdChangeKindOf(cdEv.Type), "")
 }
 
 // cdChangeKindOf collapses the ConceptDescription event types into the three
