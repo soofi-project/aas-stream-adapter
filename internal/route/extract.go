@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/FriedJannik/aas-go-sdk/stringification"
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
@@ -120,6 +121,12 @@ func discoveredFromBEE(submodelID string, bee aastypes.IBasicEventElement) scann
 	}
 	d.MessageBroker = referenceID(bee.MessageBroker())
 	d.SemanticID = aasref.ReferenceJSON(bee.SemanticID())
+	if dir, ok := stringification.DirectionToString(bee.Direction()); ok {
+		d.Direction = scanner.DirectionLiteral(dir)
+	}
+	if st, ok := stringification.StateOfEventToString(bee.State()); ok {
+		d.State = scanner.StateLiteral(st)
+	}
 
 	if observed := bee.Observed(); observed != nil {
 		target := observedTarget(observed)

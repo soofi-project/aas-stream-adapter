@@ -245,6 +245,12 @@ func TestScanAndStreamDiscoveryAgreePostgres(t *testing.T) {
 	if top.MessageBroker != "urn:parity:infra/Kafka" || top.MessageTopic != "t-top" {
 		t.Errorf("TopBEE broker %q topic %q", top.MessageBroker, top.MessageTopic)
 	}
+	if got := gotScan["Events[1]"]; got.Direction != "input" || got.State != "off" || got.Active() {
+		t.Errorf("Events[1] = %q/%q active=%v, want input/off inactive", got.Direction, got.State, got.Active())
+	}
+	if got := gotScan["TopBEE"]; got.Direction != "output" || got.State != "on" {
+		t.Errorf("TopBEE = %q/%q, want output/on", got.Direction, got.State)
+	}
 	for _, path := range []string{"CdBEE", "IndexBEE"} {
 		if sem := gotScan[path].SemanticID; sem == nil || sem["type"] != "ModelReference" {
 			t.Errorf("%s semanticId %v, want the ModelReference", path, sem)

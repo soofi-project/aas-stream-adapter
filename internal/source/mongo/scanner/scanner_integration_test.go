@@ -4,9 +4,11 @@ package scanner
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
@@ -177,4 +179,87 @@ func TestScan_DiscoversNestedBEE(t *testing.T) {
 	if elems[0].MessageTopic != observedTopic {
 		t.Errorf("MessageTopic = %q, want %q", elems[0].MessageTopic, observedTopic)
 	}
+}
+
+// BaSyx Java stores Direction and StateOfEvent as Java constant names
+// ("INPUT", "OFF"). The scan must read them as the Part 1 literals, so an
+// inactive BEE is recognised as inactive on the MongoDB path too.
+func TestScan_ReadsJavaDirectionAndState(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	uri := itest.StartMongo(ctx, t)
+
+	client, err := mongo.Connect(options.Client().ApplyURI(uri))
+	if err != nil {
+		t.Fatalf("mongo connect: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Disconnect(context.Background()) })
+	coll := client.Database(itestDatabase).Collection(itestCollection)
+
+	cases := map[string]struct {
+		direction, state   string
+		wantDir, wantState string
+		wantActive         bool
+	}{
+		"https://example.com/sm/mode-out-on":  {"OUTPUT", "ON", "output", "on", true},
+		"https://example.com/sm/mode-in-on":   {"INPUT", "ON", "input", "on", false},
+		"https://example.com/sm/mode-out-off": {"OUTPUT", "OFF", "output", "off", false},
+	}
+	for smID, c := range cases {
+		doc := itest.SubmodelWithBEEDoc(t, smID, "Temperature", "events/mode")
+		setBEEField(t, doc, "direction", c.direction)
+		setBEEField(t, doc, "state", c.state)
+		if _, err := coll.InsertOne(ctx, doc); err != nil {
+			t.Fatalf("InsertOne %s: %v", smID, err)
+		}
+	}
+
+	s, err := New(ctx, Config{URI: uri, DatabaseName: itestDatabase, CollectionName: itestCollection})
+	if err != nil {
+		t.Fatalf("scanner.New: %v", err)
+	}
+	elems, _, err := s.Scan(ctx)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(elems) != len(cases) {
+		t.Fatalf("Scan discovered %d elements, want %d", len(elems), len(cases))
+	}
+	for _, d := range elems {
+		c := cases[d.SubmodelID]
+		if d.Direction != c.wantDir || d.State != c.wantState || d.Active() != c.wantActive {
+			t.Errorf("%s: got %q/%q active=%v, want %q/%q active=%v",
+				d.SubmodelID, d.Direction, d.State, d.Active(), c.wantDir, c.wantState, c.wantActive)
+		}
+	}
+}
+
+// setBEEField overwrites key on the BasicEventElement among doc's top-level
+// submodelElements.
+func setBEEField(t *testing.T, doc bson.D, key, value string) {
+	t.Helper()
+	for _, top := range doc {
+		if top.Key != "submodelElements" {
+			continue
+		}
+		for _, el := range top.Value.(bson.A) {
+			elem := el.(bson.D)
+			isBEE := false
+			for _, f := range elem {
+				if f.Key == "_class" && strings.HasSuffix(f.Value.(string), "DefaultBasicEventElement") {
+					isBEE = true
+				}
+			}
+			if !isBEE {
+				continue
+			}
+			for i := range elem {
+				if elem[i].Key == key {
+					elem[i].Value = value
+					return
+				}
+			}
+		}
+	}
+	t.Fatalf("no BasicEventElement field %q in doc", key)
 }

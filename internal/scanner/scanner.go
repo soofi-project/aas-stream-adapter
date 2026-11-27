@@ -119,6 +119,14 @@ type DiscoveredEventElement struct {
 	// the wire.
 	EventElementIDShortPath string
 
+	// Direction is the BasicEventElement's "direction" as its Part 1 literal,
+	// "input" or "output". Empty when absent or not a defined literal.
+	Direction string
+
+	// State is the BasicEventElement's "state" as its Part 1 literal, "on" or
+	// "off". Empty when absent or not a defined literal.
+	State string
+
 	// EventElementKeys address the BasicEventElement within its Submodel, one
 	// key per level from the top-level element down to the BEE, each with its
 	// concrete key type; a key following a SubmodelElementList key carries the
@@ -140,3 +148,36 @@ type DiscoveredEventElement struct {
 // ResumeAfter. The PostgreSQL scanner still returns a pglogrepl.LSN; it is
 // converted when its streaming tier lands.
 type ResumeToken any
+
+// Active reports whether the BasicEventElement emits outgoing events. A BEE
+// with direction "input" describes events flowing into the AAS, and one with
+// state "off" has publishing switched off (IDTA AAS Events Discussion Paper,
+// 05/2025). A missing or undefined value counts as active, so a model that
+// omits either attribute keeps emitting.
+func (d DiscoveredEventElement) Active() bool {
+	return d.Direction != DirectionInput && d.State != StateOff
+}
+
+// Part 1 literals of Direction and StateOfEvent.
+const (
+	DirectionInput  = "input"
+	DirectionOutput = "output"
+	StateOn         = "on"
+	StateOff        = "off"
+)
+
+// DirectionLiteral returns s if it is a Direction literal, else "".
+func DirectionLiteral(s string) string {
+	if s == DirectionInput || s == DirectionOutput {
+		return s
+	}
+	return ""
+}
+
+// StateLiteral returns s if it is a StateOfEvent literal, else "".
+func StateLiteral(s string) string {
+	if s == StateOn || s == StateOff {
+		return s
+	}
+	return ""
+}
