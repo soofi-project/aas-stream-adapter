@@ -268,7 +268,6 @@ type commitMaintainerHarness struct {
 	st      *memStore
 	applied *Watermark
 	routed  *Watermark
-	cache   *ObservedCache
 	errCh   <-chan error
 }
 
@@ -279,14 +278,12 @@ func newCommitMaintainerHarness(t *testing.T, ctx context.Context, elems ...scan
 		st:      &memStore{},
 		applied: NewWatermark(numericCompare),
 		routed:  NewWatermark(numericCompare),
-		cache:   NewObservedCache(),
 	}
 	m, err := NewMaintainer(MaintainerConfig{
 		Scanner:              &fakeScanner{token: []byte("scan-token"), elems: elems, seedCommitID: "100"},
 		Source:               h.src,
 		Store:                h.st,
 		Index:                NewIndex(),
-		Cache:                h.cache,
 		Applied:              h.applied,
 		PipelineRouted:       h.routed,
 		DeleteBarrierTimeout: raceTimeout,
@@ -372,38 +369,6 @@ func TestMaintainer_CreateThenDeleteInOneCommitRemovesAfterRouted(t *testing.T) 
 	h.routed.Advance(commitC)
 	h.waitStored(t, 2)
 	assertTopics(t, h.index().Lookup("urn:sm:S", "Prop_A"))
-}
-
-// The observed-subtree cache follows the same rule as the Index: a deleted
-// submodel's entry stays until the commit's end, because the Pipeline may
-// still translate a later item of that commit through it.
-func TestMaintainer_DeleteClearsCacheAtCommitEnd(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	h := newCommitMaintainerHarness(t, ctx)
-
-	h.src.items <- mirror.StreamItem{
-		Event:      commitEvent(event.SmCreated, submodelWithBEE("urn:sm:S", "", "t1")),
-		Checkpoint: mirror.Checkpoint("m-0"),
-		CommitID:   "150",
-	}
-	h.waitStored(t, 1)
-	if _, ok := h.cache.Get("Submodel", "urn:sm:S", ""); !ok {
-		t.Fatal("expected a cache entry before the delete")
-	}
-
-	h.src.items <- item(commitEvent(event.SmDeleted, aastypes.NewSubmodel("urn:sm:S")), "m-1", true)
-	h.waitStored(t, 2)
-	if _, ok := h.cache.Get("Submodel", "urn:sm:S", ""); !ok {
-		t.Fatal("cache entry cleared before the commit ended")
-	}
-
-	h.src.items <- item(commitEvent(event.SmUpdated, aastypes.NewSubmodel("urn:sm:Other")), "m-2", false)
-	h.routed.Advance(commitC)
-	h.waitStored(t, 3)
-	if _, ok := h.cache.Get("Submodel", "urn:sm:S", ""); ok {
-		t.Error("cache entry still present after the commit ended")
-	}
 }
 
 // A source that starts the next commit without marking the end of the

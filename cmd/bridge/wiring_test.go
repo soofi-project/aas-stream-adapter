@@ -194,3 +194,29 @@ func TestBuildConceptDescriptionSourceErrorPostgres(t *testing.T) {
 		t.Fatalf("expected build conceptdescription source error, got %v", err)
 	}
 }
+
+// The submodel source attaches post-images in the observable perspective
+// only, and the caller's configuration is left as it was.
+func TestBridgeSourceConfigAttachesPostImageForObservableOnly(t *testing.T) {
+	for _, c := range []struct {
+		perspective config.Perspective
+		want        bool
+	}{
+		{"", false},
+		{config.PerspectiveChange, false},
+		{config.PerspectiveObservable, true},
+	} {
+		cfg := postgresBridgeConfig()
+		cfg.Perspective = c.perspective
+		src := bridgeSourceConfig(cfg)
+		if src.AttachSubmodelPostImage != c.want {
+			t.Errorf("perspective %q: AttachSubmodelPostImage = %v, want %v", c.perspective, src.AttachSubmodelPostImage, c.want)
+		}
+		if cfg.Source.AttachSubmodelPostImage {
+			t.Errorf("perspective %q: the caller's configuration was changed", c.perspective)
+		}
+		if src.Type != cfg.Source.Type || src.URI != cfg.Source.URI {
+			t.Errorf("perspective %q: source configuration not carried over: %+v", c.perspective, src)
+		}
+	}
+}

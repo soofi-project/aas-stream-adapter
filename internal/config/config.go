@@ -92,26 +92,6 @@ const (
 	ContentReadLive ContentRead = "live"
 )
 
-// ObservedCache selects whether the bridge materializes the full observed-
-// subtree cache PerspectiveObservable's relChangeBelow case reads from
-// (EVENT_PERSPECTIVE_CACHE). Only meaningful when Perspective ==
-// PerspectiveObservable; ignored otherwise (change perspective never
-// consults the cache).
-type ObservedCache string
-
-const (
-	// ObservedCacheOn (default): materialize the cache, trading memory
-	// (proportional to registered ancestor-BEEs' observed subtrees) and
-	// barrier-wait latency for observable-perspective payloads that carry
-	// the full current state on a descendant change.
-	ObservedCacheOn ObservedCache = "on"
-	// ObservedCacheOff: skip the cache and its seed-reader connection.
-	// relChangeBelow falls back to today's changed-child-only payload, and
-	// the create/update Barrier is not gated for SmeCreated/SmeUpdated/
-	// SmeDeleted events.
-	ObservedCacheOff ObservedCache = "off"
-)
-
 // Metrics selects whether the pipeline records per-change timing spans
 // (EVENT_METRICS). Off is the default so the adapter's timing behaviour is
 // unchanged unless a run opts in; the ordering harness opts in to attribute
@@ -149,10 +129,10 @@ type Config struct {
 	// routing has no registrations to translate against.
 	Perspective Perspective
 
-	// ObservedCache selects whether cmd/bridge materializes the full
-	// observed-subtree cache (EVENT_PERSPECTIVE_CACHE). Only meaningful when
-	// Perspective == PerspectiveObservable. Defaults to ObservedCacheOn.
-	ObservedCache ObservedCache
+	// Warnings lists settings Load accepted but ignores, for the binary to log
+	// once its logger is configured: an obsolete variable an existing
+	// deployment may still set must neither stop it nor pass silently.
+	Warnings []string
 
 	// AASRepoURL is the reachable URL of the AAS repository (BaSyx
 	// aas-environment). Used by downstream consumers of adapter events (e.g. the
@@ -218,6 +198,14 @@ type SourceConfig struct {
 	// ContentRead selects where PostgreSQL event content is read from
 	// (SOURCE_CONTENT_READ). Defaults to ContentReadReplica.
 	ContentRead ContentRead
+	// AttachSubmodelPostImage makes the submodel source set the whole
+	// submodel as the commit left it on every element event. It is not read
+	// from the environment: cmd/bridge sets it for
+	// EVENT_PERSPECTIVE=observable, whose translation extracts the observed
+	// container from that post-image, and cmd/adapter never does. It only
+	// enlarges events (on PostgreSQL the outbox rows); element payloads never
+	// read it.
+	AttachSubmodelPostImage bool
 }
 
 // SinkConfig configures the message-broker sink.
@@ -277,14 +265,22 @@ func Load() (*Config, error) {
 			Type:  SinkType(enum("CHECKPOINT_TYPE")),
 			Topic: trimmed("CHECKPOINT_TOPIC"),
 		},
-		Encoding:      Encoding(enumDefault("PAYLOAD_ENCODING", string(EncodingJSON))),
-		Perspective:   Perspective(enumDefault("EVENT_PERSPECTIVE", string(PerspectiveChange))),
-		ObservedCache: ObservedCache(enumDefault("EVENT_PERSPECTIVE_CACHE", string(ObservedCacheOn))),
+		Encoding:    Encoding(enumDefault("PAYLOAD_ENCODING", string(EncodingJSON))),
+		Perspective: Perspective(enumDefault("EVENT_PERSPECTIVE", string(PerspectiveChange))),
 
 		Metrics: Metrics(enumDefault("EVENT_METRICS", string(MetricsOff))),
 
 		AASRepoURL: trimmed("AAS_REPO_URL"),
 		SMRepoURL:  trimmed("SM_REPO_URL"),
+	}
+
+	// EVENT_PERSPECTIVE_CACHE switched the observable perspective's
+	// observed-subtree cache. The perspective now reads the observable from
+	// each event's own post-image, so there is nothing left to switch; a
+	// deployment that still sets it starts and is told so.
+	if trimmed("EVENT_PERSPECTIVE_CACHE") != "" {
+		cfg.Warnings = append(cfg.Warnings,
+			"EVENT_PERSPECTIVE_CACHE is no longer used and is ignored: the observable perspective reads the observable from each event's post-image; remove it")
 	}
 
 	// The HTTP sink is a fire-and-forget eventing transport with no checkpoint
@@ -447,12 +443,6 @@ func (c *Config) validate() error {
 	case PerspectiveChange, PerspectiveObservable:
 	default:
 		return fmt.Errorf("config: invalid EVENT_PERSPECTIVE %q (want change or observable)", c.Perspective)
-	}
-
-	switch c.ObservedCache {
-	case ObservedCacheOn, ObservedCacheOff:
-	default:
-		return fmt.Errorf("config: invalid EVENT_PERSPECTIVE_CACHE %q (want on or off)", c.ObservedCache)
 	}
 
 	switch c.Metrics {

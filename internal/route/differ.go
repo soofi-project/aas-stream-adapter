@@ -18,9 +18,7 @@ import (
 // changed element.
 //
 // It is fed from the pipeline's own stream, in that stream's order, because a
-// diff is only correct against the previous event this pipeline saw. That is
-// why it is separate from ObservedCache, which the Maintainer feeds from its
-// own stream for the observable perspective's payloads.
+// diff is only correct against the previous event this pipeline saw.
 //
 // The zero value is ready to use. The memory is lost on restart: the first
 // SmUpdated after a restart, or after a new subscription, has nothing to diff
@@ -178,7 +176,12 @@ func (d *snapshotDiffer) expand(sme *event.SubmodelEvent, submodelID string) ([]
 			Type:               event.SmeUpdated,
 			SubmodelID:         submodelID,
 			ElementIDShortPath: idShort,
-			Timestamp:          sme.Timestamp,
+			// The expanded update's submodel is the post-image of every
+			// derived element event, as the sources attach it: the
+			// observable perspective extracts an observed ancestor from it.
+			// Element payloads never read it.
+			Submodel:  sme.Submodel,
+			Timestamp: sme.Timestamp,
 		}
 		// Find the element in the current submodel for the payload. Absent
 		// means the element was removed in this update: emit its deletion.
@@ -255,6 +258,11 @@ func snapshotFromSubmodel(sm aastypes.ISubmodel) (*submodelSnapshot, error) {
 		elements: make(map[string][]byte, len(elems)),
 	}
 	for _, el := range elems {
+		if el == nil {
+			// expand skips nil elements too; a nil here must not panic the
+			// pipeline.
+			continue
+		}
 		id := el.IDShort()
 		if id == nil || *id == "" {
 			continue

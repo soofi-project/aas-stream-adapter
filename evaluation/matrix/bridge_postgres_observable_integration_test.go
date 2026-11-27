@@ -318,6 +318,61 @@ func assertWholeSubmodelObservable(t *testing.T, p *bridgeProc, natsURL, submode
 			{Type: "BasicEventElement", Value: "BEE_R4"},
 		}, what+": source")
 	}
+	// The mutation is the only write past the baseline, so the first fresh
+	// message is its event. A change below the whole-submodel observable
+	// carries the observable itself: the whole submodel as the mutation's
+	// commit left it, extracted from the event's post-image.
+	assertWholeSubmodelPayload(t, decodePayloadBytes(t, fresh[0]), submodelID, scID)
+}
+
+// r4PayloadState is, per scenario, what the whole submodel must show after
+// the mutation: the leaf's value, or "" for a leaf that must be gone.
+var r4PayloadState = map[string]struct {
+	path  []string
+	value string
+}{
+	"S1": {path: []string{"Prop1"}, value: "after"},
+	"S2": {path: []string{"Container", "Prop1"}, value: "after"},
+	"S6": {path: []string{"Container", "Prop1"}, value: ""},
+}
+
+// assertWholeSubmodelPayload checks that pl's payload is the submodel
+// submodelID in the state the scenario's mutation left it.
+func assertWholeSubmodelPayload(t *testing.T, pl idtaPayload, submodelID, scID string) {
+	t.Helper()
+	what := scID + "/R4 payload"
+	sm, ok := pl.Payload.(map[string]any)
+	if !ok || sm["id"] != submodelID || sm["modelType"] != "Submodel" {
+		t.Errorf("%s: got %v, want the whole submodel %s", what, pl.Payload, submodelID)
+		return
+	}
+	want, ok := r4PayloadState[scID]
+	if !ok {
+		t.Fatalf("%s: no expected payload state", what)
+	}
+	el := payloadElementAt(sm["submodelElements"], want.path)
+	switch {
+	case want.value == "" && el != nil:
+		t.Errorf("%s: %v still present after the delete: %v", what, want.path, el)
+	case want.value != "" && (el == nil || el["value"] != want.value):
+		t.Errorf("%s: %v = %v, want value %q (the mutation's commit)", what, want.path, el, want.value)
+	}
+}
+
+// payloadElementAt walks an AAS-JSON element list down an idShort path.
+func payloadElementAt(elems any, path []string) map[string]any {
+	list, _ := elems.([]any)
+	for _, e := range list {
+		m, _ := e.(map[string]any)
+		if m == nil || m["idShort"] != path[0] {
+			continue
+		}
+		if len(path) == 1 {
+			return m
+		}
+		return payloadElementAt(m["value"], path[1:])
+	}
+	return nil
 }
 
 // assertObservableDedup pins the observable perspective's deduplication rule:

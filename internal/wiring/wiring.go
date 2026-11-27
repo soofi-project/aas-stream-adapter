@@ -134,6 +134,7 @@ func newMongoSource(ctx context.Context, cfg config.SourceConfig, logger *slog.L
 			CollectionName:   cfg.CollectionFor(config.EntitySubmodel),
 			Logger:           logger,
 			LossyNoPreImages: lossy,
+			AttachPostImage:  cfg.AttachSubmodelPostImage,
 			Metrics:          spans,
 		})
 	case config.EntityConceptDescription:
@@ -159,7 +160,9 @@ const (
 )
 
 // pgStream returns the stream spec of a logical PostgreSQL source.
-func pgStream(name string, logger *slog.Logger) pgsource.Stream {
+// attachPostImage (config.SourceConfig.AttachSubmodelPostImage) applies to
+// the submodel stream only.
+func pgStream(name string, logger *slog.Logger, attachPostImage bool) pgsource.Stream {
 	switch name {
 	case PGStreamAAS:
 		return pgsource.Stream{Name: name, SourceName: pgAAS.SourceName,
@@ -170,8 +173,10 @@ func pgStream(name string, logger *slog.Logger) pgsource.Stream {
 		return pgsource.Stream{Name: name, SourceName: pgSubmodel.SourceName + "-maintainer",
 			Deriver: pgSubmodel.NewDeriver(true, logger), ReplicaIdentityFull: pgSubmodel.ReplicaIdentityFullTables}
 	default:
+		d := pgSubmodel.NewDeriver(false, logger)
+		d.AttachPostImage = attachPostImage
 		return pgsource.Stream{Name: name, SourceName: pgSubmodel.SourceName,
-			Deriver: pgSubmodel.NewDeriver(false, logger), ReplicaIdentityFull: pgSubmodel.ReplicaIdentityFullTables}
+			Deriver: d, ReplicaIdentityFull: pgSubmodel.ReplicaIdentityFullTables}
 	}
 }
 
@@ -179,7 +184,7 @@ func pgStream(name string, logger *slog.Logger) pgsource.Stream {
 func openPostgres(ctx context.Context, cfg config.SourceConfig, slot string, streams []string, logger *slog.Logger, spans measure.Recorder) (*pgsource.Process, error) {
 	specs := make([]pgsource.Stream, len(streams))
 	for i, s := range streams {
-		specs[i] = pgStream(s, logger)
+		specs[i] = pgStream(s, logger, cfg.AttachSubmodelPostImage)
 	}
 	return pgsource.Open(ctx, pgsource.Config{
 		PrimaryURI: cfg.URI,

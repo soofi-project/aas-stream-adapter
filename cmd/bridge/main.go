@@ -45,6 +45,9 @@ func main() {
 
 	logger = wiring.NewLogger(cfg.LogLevel)
 	slog.SetDefault(logger)
+	for _, w := range cfg.Warnings {
+		logger.Warn("configuration warning", "warning", w)
+	}
 
 	// Cancel the root context on SIGINT/SIGTERM so the pipeline drains and shuts
 	// down gracefully (the source closes its channel, run returns).

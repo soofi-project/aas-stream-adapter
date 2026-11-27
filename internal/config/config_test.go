@@ -299,37 +299,37 @@ func TestLoad_IdentityIndexIgnoredForMongo(t *testing.T) {
 	}
 }
 
-func TestLoad_ObservedCacheDefaultsToOn(t *testing.T) {
-	setRequired(t) // no EVENT_PERSPECTIVE_CACHE
-
+// EVENT_PERSPECTIVE_CACHE is obsolete: an existing deployment that still sets
+// it, to any value, starts and gets a warning to log; without it there is no
+// warning.
+func TestLoad_ObsoletePerspectiveCacheIsIgnoredWithWarning(t *testing.T) {
+	setRequired(t)
 	cfg, err := config.Load()
 	if err != nil {
 		t.Fatalf("Load() returned error: %v", err)
 	}
-	if cfg.ObservedCache != config.ObservedCacheOn {
-		t.Errorf("ObservedCache default = %q, want %q", cfg.ObservedCache, config.ObservedCacheOn)
+	if len(cfg.Warnings) != 0 {
+		t.Errorf("Warnings = %v without EVENT_PERSPECTIVE_CACHE, want none", cfg.Warnings)
 	}
-}
 
-func TestLoad_ObservedCacheOffAccepted(t *testing.T) {
+	for _, v := range []string{"on", "  OFF ", "maybe"} {
+		t.Run(v, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("EVENT_PERSPECTIVE_CACHE", v)
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatalf("Load() with EVENT_PERSPECTIVE_CACHE=%q: %v, want it ignored", v, err)
+			}
+			if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "EVENT_PERSPECTIVE_CACHE") {
+				t.Errorf("Warnings = %v, want one naming EVENT_PERSPECTIVE_CACHE", cfg.Warnings)
+			}
+		})
+	}
+
 	setRequired(t)
-	t.Setenv("EVENT_PERSPECTIVE_CACHE", "  OFF ")
-
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatalf("Load() returned error: %v", err)
-	}
-	if cfg.ObservedCache != config.ObservedCacheOff {
-		t.Errorf("ObservedCache = %q, want %q (case-insensitive)", cfg.ObservedCache, config.ObservedCacheOff)
-	}
-}
-
-func TestLoad_RejectsUnknownObservedCache(t *testing.T) {
-	setRequired(t)
-	t.Setenv("EVENT_PERSPECTIVE_CACHE", "maybe")
-
-	if _, err := config.Load(); err == nil {
-		t.Fatal("Load() accepted EVENT_PERSPECTIVE_CACHE=maybe, want an error")
+	t.Setenv("EVENT_PERSPECTIVE_CACHE", "   ")
+	if cfg, err := config.Load(); err != nil || len(cfg.Warnings) != 0 {
+		t.Errorf("blank EVENT_PERSPECTIVE_CACHE: err %v, cfg %+v; want no error and no warning", err, cfg)
 	}
 }
 

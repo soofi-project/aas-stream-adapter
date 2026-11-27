@@ -34,10 +34,9 @@ type commitGate struct {
 	applied *Watermark
 	timeout time.Duration
 	routed  *Watermark
-	// gateElementEvents also holds element-level events (SmeCreated,
-	// SmeUpdated, SmeDeleted). Set when the observable perspective reads the
-	// Maintainer-fed ObservedCache, which must be as fresh as the commit.
-	gateElementEvents bool
+	// holdElementEvents also holds element events (SmeCreated, SmeUpdated,
+	// SmeDeleted). Set for the observable perspective, see gates.
+	holdElementEvents bool
 	log               *slog.Logger
 
 	timedOut atomic.Bool
@@ -46,12 +45,25 @@ type commitGate struct {
 
 // gates reports whether await holds sme until the applied watermark passed
 // its commit.
+//
+// Creates and updates of a whole submodel are always held: they can add
+// registrations. Element events can add or change registrations too: a
+// BasicEventElement written into an existing submodel reaches this pipeline
+// as an element event, while the Maintainer learns of it from its own
+// whole-submodel stream. Routing a later element event before the Maintainer
+// applied that commit would miss the new registration and drop the event.
+// With holdElementEvents (the observable perspective) element events wait for
+// their own commit, which closes that gap within a commit and across commits.
+// The change perspective does not hold them, a known gap (#248);
+// holding them there would add latency to every element write for a case
+// that is rare. Deletes are never held: their direction is closed on the
+// Maintainer side (MaintainerConfig.PipelineRouted).
 func (g *commitGate) gates(sme *event.SubmodelEvent) bool {
 	switch sme.Type {
 	case event.SmCreated, event.SmUpdated:
 		return true
 	case event.SmeCreated, event.SmeUpdated, event.SmeDeleted:
-		return g.gateElementEvents
+		return g.holdElementEvents
 	}
 	return false
 }
@@ -84,7 +96,7 @@ func (g *commitGate) await(ctx context.Context, ev event.Event, commitID string)
 		if log == nil {
 			log = slog.Default()
 		}
-		log.WarnContext(ctx, "route: barrier wait timed out, proceeding without confirmed registrations/cache freshness",
+		log.WarnContext(ctx, "route: barrier wait timed out, proceeding without confirmed registrations",
 			"submodel_id", submodelIDOf(sme), "commit_id", commitID, "reason", "barrier_timeout")
 		return nil
 	}

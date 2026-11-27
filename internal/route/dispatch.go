@@ -27,7 +27,6 @@ import (
 // What differs per entity — how a change is looked up, which change kind it
 // carries, and which perspective applies — stays with the caller.
 type dispatcher struct {
-	cache *ObservedCache
 	vocab changeTypeVocabulary
 
 	// warnedBrokers gates the unmapped-messageBroker warning to once per
@@ -109,7 +108,7 @@ func (d *dispatcher) observable(ctx context.Context, sme *event.SubmodelEvent, s
 			continue
 		}
 
-		translated, observable, err := translateObservable(sme, submodelID, changePath, reg, d.cache)
+		translated, observable, err := translateObservable(sme, submodelID, changePath, reg)
 		if err != nil {
 			// Unreachable in practice: the path-derived fallback is always a
 			// valid Reference. Kept so a future builder error cannot pass a

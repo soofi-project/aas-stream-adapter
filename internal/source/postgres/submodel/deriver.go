@@ -69,7 +69,16 @@ var ReplicaIdentityFullTables = []string{"submodel", "submodel_element", "multil
 // touched.
 type Deriver struct {
 	WholeEntity bool
-	log         *slog.Logger
+	// AttachPostImage sets the whole submodel as the commit left it on every
+	// element event of the submodel stream, deletes included. The bridge sets
+	// it for EVENT_PERSPECTIVE=observable only: that perspective extracts the
+	// observed container from it, so its payload is the state of exactly this
+	// commit. It makes the stream's outbox rows larger; element payloads never
+	// read it, so the change perspective's output is the same either way. The
+	// reconstruction is shared with the maintainer stream through the
+	// commit's replica.CommitMemo. Ignored with WholeEntity set.
+	AttachPostImage bool
+	log             *slog.Logger
 	// reader is a test seam; production reads through dbReader.
 	reader func(q pgq.Querier) stateReader
 }
@@ -136,6 +145,37 @@ func (r dbReader) readElement(ctx context.Context, rootID string) (aastypes.ISub
 
 func (r dbReader) readSubmodel(ctx context.Context, smID string) (aastypes.ISubmodel, error) {
 	return readFullSubmodel(ctx, r.q, smID)
+}
+
+// postSubmodelKey keys a submodel's post-commit reconstruction in the
+// commit's replica.CommitMemo.
+type postSubmodelKey string
+
+// readPostSubmodel reads the submodel smID as the commit left it, once per
+// commit across all streams: the maintainer stream and the submodel stream
+// (AttachPostImage) both need it. Only Derive calls it, on the state after
+// the apply, which is the only state the engine's memo exists for.
+func readPostSubmodel(ctx context.Context, post stateReader, smID string) (aastypes.ISubmodel, error) {
+	memo := replica.CommitMemoFrom(ctx)
+	if v, ok := memo.Load(postSubmodelKey(smID)); ok {
+		return v.(aastypes.ISubmodel), nil
+	}
+	sm, err := post.readSubmodel(ctx, smID)
+	if err != nil {
+		return nil, err
+	}
+	memo.Store(postSubmodelKey(smID), sm)
+	return sm, nil
+}
+
+// ensureCommitMemo returns ctx with a commit memo: the engine's, or one for
+// this Derive call alone, so a submodel touched by several roots of one
+// commit is still reconstructed once.
+func ensureCommitMemo(ctx context.Context) context.Context {
+	if replica.CommitMemoFrom(ctx) != nil {
+		return ctx
+	}
+	return replica.WithCommitMemo(ctx)
 }
 
 // Resolve implements replica.Deriver: identity and classification against the
@@ -220,7 +260,7 @@ func (s *submodelDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event
 			if r.Outcome == cdc.RootUpdated {
 				typ = event.SmUpdated
 			}
-			sm, err := post.readSubmodel(ctx, r.ID)
+			sm, err := readPostSubmodel(ctx, post, r.ID)
 			if err != nil {
 				return nil, fmt.Errorf("read submodel %q after the commit: %w", r.ID, err)
 			}
@@ -388,6 +428,7 @@ type elementDerivation struct {
 // Derive implements replica.Derivation.
 func (e *elementDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.Event, error) {
 	post := e.d.reader(q)
+	ctx = ensureCommitMemo(ctx)
 	roots := e.roots
 	if len(e.deferred) > 0 {
 		seen := make(map[string]bool, len(roots))
@@ -428,6 +469,13 @@ func (e *elementDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.
 		if err != nil {
 			return nil, err
 		}
+		if e.d.AttachPostImage {
+			sm, err := readPostSubmodel(ctx, post, re.smID)
+			if err != nil {
+				return nil, fmt.Errorf("read submodel %s after element change: %w", re.smID, err)
+			}
+			ev.Submodel = sm
+		}
 		events = append(events, ev)
 	}
 	return events, nil
@@ -436,7 +484,7 @@ func (e *elementDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.
 // elementEvent builds the event of one root element. A delete reads nothing:
 // its identity is complete from before the commit. A create or update reads
 // the element as the commit left it.
-func (e *elementDerivation) elementEvent(ctx context.Context, post stateReader, re resolvedElement) (event.Event, error) {
+func (e *elementDerivation) elementEvent(ctx context.Context, post stateReader, re resolvedElement) (*event.SubmodelEvent, error) {
 	ts := e.tg.CommitTime
 	if re.typ == cdc.Delete {
 		return &event.SubmodelEvent{
@@ -484,7 +532,7 @@ func (e *elementDerivation) wholeEntityEvents(ctx context.Context, post stateRea
 			continue
 		}
 		seen[re.smID] = true
-		sm, err := post.readSubmodel(ctx, re.smID)
+		sm, err := readPostSubmodel(ctx, post, re.smID)
 		if err != nil {
 			return nil, fmt.Errorf("read submodel %s after element change: %w", re.smID, err)
 		}

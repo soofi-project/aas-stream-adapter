@@ -81,19 +81,20 @@ func TestCommitGate_NeverHoldsSubmodelDelete(t *testing.T) {
 	assertNotHeld(t, g, gateEvent(event.SmDeleted))
 }
 
-// Element events are held only when the observable perspective reads the
-// Maintainer-fed cache (gateElementEvents).
+// Element events are held only with holdElementEvents (the observable
+// perspective): an element write can add a registration the Maintainer has
+// not applied yet.
 func TestCommitGate_HoldsElementEventsOnlyWhenAsked(t *testing.T) {
 	for _, typ := range []event.SubmodelEventType{event.SmeCreated, event.SmeUpdated, event.SmeDeleted} {
 		t.Run(typ.String(), func(t *testing.T) {
 			assertNotHeld(t, &commitGate{applied: NewWatermark(numericCompare), timeout: 5 * time.Second}, gateEvent(typ))
 
 			applied := NewWatermark(numericCompare)
-			held := &commitGate{applied: applied, timeout: 5 * time.Second, gateElementEvents: true}
+			held := &commitGate{applied: applied, timeout: 5 * time.Second, holdElementEvents: true}
 			done := awaitAsync(held, context.Background(), gateEvent(typ), "7")
 			select {
 			case err := <-done:
-				t.Fatalf("with gateElementEvents: await returned %v before the commit was applied", err)
+				t.Fatalf("with holdElementEvents: await returned %v before the commit was applied", err)
 			case <-time.After(gateWindow):
 			}
 			applied.Advance("7")
@@ -107,12 +108,15 @@ func TestCommitGate_HoldsElementEventsOnlyWhenAsked(t *testing.T) {
 			}
 		})
 	}
+	// A delete is never held, also with holdElementEvents.
+	assertNotHeld(t, &commitGate{applied: NewWatermark(numericCompare), timeout: 5 * time.Second, holdElementEvents: true},
+		gateEvent(event.SmDeleted))
 }
 
 // AAS and ConceptDescription events are never held, nor is anything when no
 // applied watermark is configured.
 func TestCommitGate_IgnoresOtherEventsAndMissingWatermark(t *testing.T) {
-	g := &commitGate{applied: NewWatermark(numericCompare), timeout: 5 * time.Second, gateElementEvents: true}
+	g := &commitGate{applied: NewWatermark(numericCompare), timeout: 5 * time.Second, holdElementEvents: true}
 	for _, ev := range []event.Event{
 		&event.AasEvent{Type: event.AasUpdated},
 		&event.ConceptDescriptionEvent{Type: event.CdUpdated},
@@ -174,8 +178,8 @@ func TestCommitGate_ConfirmRouted(t *testing.T) {
 }
 
 // The router wires its exported configuration into the gate: Barrier,
-// BarrierTimeout, Routed, and element gating only for the observable
-// perspective with a cache.
+// BarrierTimeout, Routed, and holding element events only in the observable
+// perspective.
 func TestRouterSetupWiresGate(t *testing.T) {
 	applied, routed := NewWatermark(numericCompare), NewWatermark(numericCompare)
 	cases := []struct {
@@ -184,9 +188,8 @@ func TestRouterSetupWiresGate(t *testing.T) {
 		wantElement bool
 	}{
 		{"change", &BasicEventElementRouter{Barrier: applied, BarrierTimeout: time.Second, Routed: routed}, false},
-		{"observable without cache", &BasicEventElementRouter{Barrier: applied, Perspective: PerspectiveObservable}, false},
-		{"observable with cache", &BasicEventElementRouter{Barrier: applied, Perspective: PerspectiveObservable, Cache: NewObservedCache()}, true},
-		{"change with cache", &BasicEventElementRouter{Barrier: applied, Cache: NewObservedCache()}, false},
+		{"explicit change", &BasicEventElementRouter{Barrier: applied, Perspective: PerspectiveChange}, false},
+		{"observable", &BasicEventElementRouter{Barrier: applied, Perspective: PerspectiveObservable}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -194,8 +197,8 @@ func TestRouterSetupWiresGate(t *testing.T) {
 			if tc.r.gate.applied != applied {
 				t.Error("gate.applied is not Barrier")
 			}
-			if tc.r.gate.gateElementEvents != tc.wantElement {
-				t.Errorf("gateElementEvents = %v, want %v", tc.r.gate.gateElementEvents, tc.wantElement)
+			if tc.r.gate.holdElementEvents != tc.wantElement {
+				t.Errorf("holdElementEvents = %v, want %v", tc.r.gate.holdElementEvents, tc.wantElement)
 			}
 		})
 	}

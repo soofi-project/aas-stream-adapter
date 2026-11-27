@@ -90,23 +90,6 @@ cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
 cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
   go test ./matrix/ -tags=integration -run=TestBridgePostgresObservable -v -timeout=30m
 
-# bridge × MongoDB/PostgreSQL → NATS, publish-latency overhead of the
-# materialized observed-state cache: exact-match (relExact, cache never
-# consulted) vs. ancestor (relChangeBelow, cache.Get() + freshness-barrier
-# gate) registration, under EVENT_PERSPECTIVE=observable with
-# EVENT_PERSPECTIVE_CACHE on and off — the empirical basis for the paper's
-# "Two Perspectives" contribution. Reports both per-arm latency and, via a
-# sequence token embedded in each written value, the paired same-write delta
-# between the two arms. Override OBSERVED_CACHE_LATENCY_OPS/_WARMUP (default
-# 15/3) for a paper-quality run. Raw output goes to evaluation/matrix/results/
-# (gitignored, machine-local); curate representative runs into
-# evaluation/docs/observed-cache-latency-results/ for the paper, matching the
-# writepath-results/ and latency-results/ convention.
-cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
-  go test ./matrix/ -tags=integration -run=TestObservedCacheLatencyMongo -v -timeout=30m
-cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
-  go test ./matrix/ -tags=integration -run=TestObservedCacheLatencyPostgres -v -timeout=30m
-
 # sink dimension: adapter × MongoDB → NATS / MQTT / HTTP, scenario S1
 cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
   go test ./matrix/ -tags=integration -run=TestSinkSmokes -v -timeout=30m

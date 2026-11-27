@@ -588,3 +588,95 @@ func TestRoute_CrossSubmodel_EndToEnd(t *testing.T) {
 		}
 	})
 }
+
+// propValueIn returns the value of SMC_1.P in a submodel built by smWithSMC.
+func propValueIn(t *testing.T, sm aastypes.ISubmodel) string {
+	t.Helper()
+	el := findElementAtPath(sm.SubmodelElements(), "SMC_1.P")
+	p, ok := el.(aastypes.IProperty)
+	if !ok || p.Value() == nil {
+		t.Fatalf("submodel %s has no SMC_1.P value", sm.ID())
+	}
+	return *p.Value()
+}
+
+// A change below a whole-submodel observable in another submodel, routed
+// while the pipeline lags behind two commits: each routed event's payload is
+// the observed submodel as its own commit left it, read from the post-image
+// the source attached -- not the later commit's state, and not the changed
+// child alone.
+func TestRoute_ObservableMode_ChangeBelowPayloadIsEachCommitsPostImage(t *testing.T) {
+	reg := crossSubmodelBeeElem("urn:sm:A", "urn:sm:B", "", "Events.Evt", "obs")
+	r := &BasicEventElementRouter{Index: indexWith(reg), Perspective: PerspectiveObservable}
+
+	first, second := smWithSMC("urn:sm:B", "one"), smWithSMC("urn:sm:B", "two")
+	var outs [][]mirror.RoutedEvent
+	for _, post := range []aastypes.ISubmodel{first, second} {
+		outs = append(outs, routeDests(t, r, &event.SubmodelEvent{
+			Type: event.SmeUpdated, SubmodelID: "urn:sm:B", ElementIDShortPath: "SMC_1",
+			Element: post.SubmodelElements()[0], Submodel: post, Timestamp: time.Now(),
+		}))
+	}
+	for i, want := range []string{"one", "two"} {
+		if len(outs[i]) != 1 {
+			t.Fatalf("event %d: Route = %v, want 1 event", i+1, outs[i])
+		}
+		got := outs[i][0].Event.(*event.SubmodelEvent)
+		if got.Type != event.SmUpdated || got.Submodel == nil || got.Element != nil {
+			t.Fatalf("event %d: %v Submodel %v Element %v, want SmUpdated with the submodel", i+1, got.Type, got.Submodel, got.Element)
+		}
+		if v := propValueIn(t, got.Submodel); v != want {
+			t.Errorf("event %d: payload SMC_1.P = %q, want %q (its own commit)", i+1, v, want)
+		}
+		p, err := event.ToIDTAPayload(got, outs[i][0].Envelope, event.ChangeTypeSemantics{Created: "C", Updated: "U", Deleted: "D"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m, ok := p.Payload.(map[string]any); !ok || m["id"] != "urn:sm:B" {
+			t.Errorf("event %d: wire payload = %v, want the whole submodel urn:sm:B", i+1, p.Payload)
+		}
+	}
+}
+
+// SME expansion in the observable perspective: the element events derived
+// from a whole-submodel update carry that update's submodel, so a
+// whole-submodel observable receives the submodel as the update left it.
+func TestRoute_ObservableMode_SMEExpansionCarriesTheUpdatesSubmodel(t *testing.T) {
+	r := &BasicEventElementRouter{
+		Index:       indexWith(beeElem("urn:sm:1", "", "Evt", "t")),
+		Perspective: PerspectiveObservable,
+	}
+	_, _ = r.Route(context.Background(), &event.SubmodelEvent{
+		Type: event.SmCreated, Submodel: smWithSMC("urn:sm:1", "old"), Timestamp: time.Now(),
+	})
+	update := smWithSMC("urn:sm:1", "new")
+	out := routeDests(t, r, &event.SubmodelEvent{Type: event.SmUpdated, Submodel: update, Timestamp: time.Now()})
+	if len(out) != 1 {
+		t.Fatalf("Route = %v, want 1 translated event", out)
+	}
+	got := out[0].Event.(*event.SubmodelEvent)
+	if got.Type != event.SmUpdated || got.Submodel != update {
+		t.Fatalf("event = %v with Submodel %v, want SmUpdated with the update's submodel", got.Type, got.Submodel)
+	}
+}
+
+// The same expansion in the change perspective still delivers the changed
+// element, never the attached submodel.
+func TestRoute_ChangeMode_SMEExpansionPayloadIsTheElement(t *testing.T) {
+	r := &BasicEventElementRouter{Index: indexWith(beeElem("urn:sm:1", "", "Evt", "t"))}
+	_, _ = r.Route(context.Background(), &event.SubmodelEvent{
+		Type: event.SmCreated, Submodel: smWithSMC("urn:sm:1", "old"), Timestamp: time.Now(),
+	})
+	out := routeDests(t, r, &event.SubmodelEvent{Type: event.SmUpdated, Submodel: smWithSMC("urn:sm:1", "new"), Timestamp: time.Now()})
+	if len(out) != 1 {
+		t.Fatalf("Route = %v, want 1 event", out)
+	}
+	p, err := event.ToIDTAPayload(out[0].Event, out[0].Envelope, event.ChangeTypeSemantics{Created: "C", Updated: "U", Deleted: "D"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := p.Payload.(map[string]any)
+	if !ok || m["idShort"] != "SMC_1" || m["id"] != nil {
+		t.Errorf("wire payload = %v, want the element SMC_1", p.Payload)
+	}
+}

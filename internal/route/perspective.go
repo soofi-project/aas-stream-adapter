@@ -123,17 +123,22 @@ func changeKindOf(t event.SubmodelEventType) changeKind {
 // submodel-level events). It returns nil when the observable emits no event
 // (cases 8 and 12).
 //
-// Payload of the synthesized event (design point): on an exact match the
-// event's own post-image; for a change below the observed path, the
-// observable's current state as materialized in cache (fed from the
-// Maintainer's independent whole-document stream) -- falling back to just the
-// changed child when there is no usable cached state: a nil cache, a cold
-// start before the cache's first refresh, or a hit whose observed path never
-// resolved against the cached document (a dangling registration). None of
-// these ever emit an empty payload; for a parent change with the
-// observable present, the observable extracted from the post-image; deleted
-// lifecycles carry no payload.
-func translateObservable(sme *event.SubmodelEvent, submodelID, changePath string, reg scanner.DiscoveredEventElement, cache *ObservedCache) (*event.SubmodelEvent, observableOverride, error) {
+// Payload of the synthesized event (design point): the observable's state as
+// the event's own commit left it, never a state read elsewhere.
+//   - Exact match: the event's own post-image (its element or submodel).
+//   - Change below the observed path: the observable extracted from the
+//     submodel post-image the source attaches to element events in this
+//     perspective (config.SourceConfig.AttachSubmodelPostImage) -- the whole
+//     submodel for a submodel-level observable, else the element at the
+//     observed path. Every current source reports top-level elements, so in
+//     practice this is the whole-submodel observable. Without a post-image,
+//     or when the observed path does not resolve in it (a dangling
+//     registration), the payload falls back to the changed child rather
+//     than staying empty.
+//   - Parent change with the observable present: the observable extracted
+//     from the post-image.
+//   - Deleted lifecycles carry no payload.
+func translateObservable(sme *event.SubmodelEvent, submodelID, changePath string, reg scanner.DiscoveredEventElement) (*event.SubmodelEvent, observableOverride, error) {
 	kind := changeKindOf(sme.Type)
 	rel := relate(changePath, reg.ObservedIDShortPath)
 
@@ -234,17 +239,20 @@ func translateObservable(sme *event.SubmodelEvent, submodelID, changePath string
 		out.Element = sme.Element
 		setObservableSemanticID(&obs, out.Submodel, out.Element)
 	case relChangeBelow:
-		state, ok := cache.Get(reg.ObservedKind, reg.ObservedTargetID, reg.ObservedIDShortPath)
-		if ok && (state.submodel != nil || state.element != nil) {
-			out.Submodel = state.submodel
-			out.Element = state.element
-			setObservableSemanticID(&obs, out.Submodel, out.Element)
-		} else {
-			// Cold start / disabled cache, or a hit whose observed path never
-			// resolved against the cached document (dangling registration):
-			// preserve today's fallback rather than emit an empty payload.
-			// The payload is then the changed child, not the observable, so
-			// observableSemanticId keeps the registration's default.
+		switch {
+		case sme.Submodel != nil && smLevel:
+			out.Submodel = sme.Submodel
+			setObservableSemanticID(&obs, out.Submodel, nil)
+		case sme.Submodel != nil:
+			out.Element = findElementAtPath(sme.Submodel.SubmodelElements(), reg.ObservedIDShortPath)
+			setObservableSemanticID(&obs, nil, out.Element)
+		}
+		if out.Submodel == nil && out.Element == nil {
+			// No post-image (a source or mode that does not attach one), or
+			// an observed path that does not resolve in it: keep the changed
+			// child rather than emit an empty payload. The payload is then
+			// not the observable, so observableSemanticId keeps the
+			// registration's default.
 			out.Element = sme.Element
 		}
 	case relChangeAbove:

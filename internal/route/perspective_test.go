@@ -86,7 +86,7 @@ func perLevel(path string) string {
 
 func TestTranslate_Case01_ExactCreated(t *testing.T) {
 	reg := regObserving("P")
-	got := translateT(t, smeChange(event.SmeCreated, "P", buildProp("P")), "urn:sm:1", "P", reg, nil)
+	got := translateT(t, smeChange(event.SmeCreated, "P", buildProp("P")), "urn:sm:1", "P", reg)
 	wantType(t, got, event.SmeCreated, reg)
 	if got.Element == nil || *got.Element.IDShort() != "P" {
 		t.Errorf("Element = %v, want the event's own post-image", got.Element)
@@ -95,13 +95,13 @@ func TestTranslate_Case01_ExactCreated(t *testing.T) {
 
 func TestTranslate_Case02_ExactUpdated(t *testing.T) {
 	reg := regObserving("P")
-	got := translateT(t, smeChange(event.SmeUpdated, "P", buildProp("P")), "urn:sm:1", "P", reg, nil)
+	got := translateT(t, smeChange(event.SmeUpdated, "P", buildProp("P")), "urn:sm:1", "P", reg)
 	wantType(t, got, event.SmeUpdated, reg)
 }
 
 func TestTranslate_Case03_ExactDeleted(t *testing.T) {
 	reg := regObserving("P")
-	got := translateT(t, smeChange(event.SmeDeleted, "P", nil), "urn:sm:1", "P", reg, nil)
+	got := translateT(t, smeChange(event.SmeDeleted, "P", nil), "urn:sm:1", "P", reg)
 	wantType(t, got, event.SmeDeleted, reg)
 	if got.Element != nil {
 		t.Errorf("Element = %v, want nil for a deleted lifecycle", got.Element)
@@ -111,7 +111,7 @@ func TestTranslate_Case03_ExactDeleted(t *testing.T) {
 func TestTranslate_Case04_ChildCreated_ContainerUpdated(t *testing.T) {
 	reg := regObserving("SMC_1")
 	child := buildProp("P")
-	got := translateT(t, smeChange(event.SmeCreated, "SMC_1.P", child), "urn:sm:1", "SMC_1.P", reg, nil)
+	got := translateT(t, smeChange(event.SmeCreated, "SMC_1.P", child), "urn:sm:1", "SMC_1.P", reg)
 	wantType(t, got, event.SmeUpdated, reg)
 	// Fallback payload: the changed element (the observable's full state is
 	// not in the event).
@@ -120,90 +120,175 @@ func TestTranslate_Case04_ChildCreated_ContainerUpdated(t *testing.T) {
 	}
 }
 
-func TestTranslate_Case04_ChildCreated_CacheHit_SubmodelKind(t *testing.T) {
+// valuedProp returns a string Property with a value, so a test can tell which
+// commit's state a payload shows.
+func valuedProp(idShort, value string) *aastypes.Property {
+	p := buildProp(idShort)
+	p.SetValue(strptr(value))
+	return p
+}
+
+// semRef is the IReference form of semRefMap.
+func semRef(iri string) aastypes.IReference {
+	return aastypes.NewReference(aastypes.ReferenceTypesExternalReference,
+		[]aastypes.IKey{aastypes.NewKey(aastypes.KeyTypesGlobalReference, iri)})
+}
+
+// postImageOf returns a submodel urn:sm:1 with the given top-level elements
+// and a semanticId, standing for the post-image a source attaches.
+func postImageOf(elems ...aastypes.ISubmodelElement) aastypes.ISubmodel {
+	sm := aastypes.NewSubmodel("urn:sm:1")
+	sm.SetSemanticID(semRef("urn:sem:sm"))
+	sm.SetSubmodelElements(elems)
+	return sm
+}
+
+// withPostImage attaches sm to an element change event, as a source does in
+// the observable perspective.
+func withPostImage(ev *event.SubmodelEvent, sm aastypes.ISubmodel) *event.SubmodelEvent {
+	ev.Submodel = sm
+	return ev
+}
+
+// Case 4 on a whole-submodel observable: the payload is the submodel as the
+// event's commit left it, and observableSemanticId is the submodel's.
+func TestTranslate_Case04_ChildCreated_PostImage_SubmodelKind(t *testing.T) {
 	reg := regObserving("")
-	sm := aastypes.NewSubmodel("urn:sm:1")
-	cache := NewObservedCache()
-	cache.RefreshSubmodel("urn:sm:1", sm, []scanner.DiscoveredEventElement{reg})
+	sm := postImageOf(valuedProp("P", "1"), valuedProp("Q", "x"))
 
-	got := translateT(t, smeChange(event.SmeCreated, "P", buildProp("P")), "urn:sm:1", "P", reg, cache)
+	got := translateT(t, withPostImage(smeChange(event.SmeCreated, "P", sm.SubmodelElements()[0]), sm), "urn:sm:1", "P", reg)
 	wantType(t, got, event.SmUpdated, reg)
-	if got.Submodel == nil {
-		t.Error("Submodel is nil, want the cached whole document (today's bug: nil)")
+	if got.Submodel != sm {
+		t.Errorf("Submodel = %v, want the event's post-image", got.Submodel)
+	}
+	if got.Element != nil {
+		t.Errorf("Element = %v, want nil (the observable is the submodel)", got.Element)
+	}
+	if !reflect.DeepEqual(got.ObservableSemanticID, semRefMap("urn:sem:sm")) {
+		t.Errorf("ObservableSemanticID = %v, want the submodel's", got.ObservableSemanticID)
 	}
 }
 
-func TestTranslate_Case04_ChildCreated_CacheHit_ElementKind(t *testing.T) {
+// Case 4 on a container observable: the payload is the container extracted
+// from the post-image, not the changed child.
+func TestTranslate_Case04_ChildCreated_PostImage_ElementKind(t *testing.T) {
 	reg := regObserving("SMC_1")
-	sm := aastypes.NewSubmodel("urn:sm:1")
-	cached := buildSMC("SMC_1", buildProp("Cached"))
-	sm.SetSubmodelElements([]aastypes.ISubmodelElement{cached})
-	cache := NewObservedCache()
-	cache.RefreshSubmodel("urn:sm:1", sm, []scanner.DiscoveredEventElement{reg})
+	smc := buildSMC("SMC_1", valuedProp("P", "1"))
+	smc.SetSemanticID(semRef("urn:sem:smc"))
+	sm := postImageOf(smc)
 
-	got := translateT(t, smeChange(event.SmeCreated, "SMC_1.P", buildProp("P")), "urn:sm:1", "SMC_1.P", reg, cache)
+	got := translateT(t, withPostImage(smeChange(event.SmeCreated, "SMC_1.P", buildProp("P")), sm), "urn:sm:1", "SMC_1.P", reg)
 	wantType(t, got, event.SmeUpdated, reg)
-	if got.Element == nil || *got.Element.IDShort() != "SMC_1" {
-		t.Errorf("Element = %v, want the cached subtree SMC_1, not the changed child", got.Element)
+	if got.Element != smc {
+		t.Errorf("Element = %v, want SMC_1 from the post-image, not the changed child", got.Element)
+	}
+	if got.Submodel != nil {
+		t.Errorf("Submodel = %v, want nil (the observable is SMC_1)", got.Submodel)
+	}
+	if !reflect.DeepEqual(got.ObservableSemanticID, semRefMap("urn:sem:smc")) {
+		t.Errorf("ObservableSemanticID = %v, want SMC_1's", got.ObservableSemanticID)
 	}
 }
 
-func TestTranslate_Case04_ChildCreated_CacheMiss_FallsBackToChangedChild(t *testing.T) {
+// A BasicEventElement in another submodel observing urn:sm:1 as a whole: the
+// payload is urn:sm:1's post-image, the state of the routed commit.
+func TestTranslate_Case04_PostImage_CrossSubmodelObservable(t *testing.T) {
+	reg := regObserving("")
+	reg.SubmodelID = "urn:sm:bee"
+	sm := postImageOf(valuedProp("P", "7"))
+
+	got := translateT(t, withPostImage(smeChange(event.SmeUpdated, "P", sm.SubmodelElements()[0]), sm), "urn:sm:1", "P", reg)
+	wantType(t, got, event.SmUpdated, reg)
+	if got.Submodel != sm {
+		t.Errorf("Submodel = %v, want urn:sm:1's post-image", got.Submodel)
+	}
+}
+
+// The pipeline lags: two updates of urn:sm:1 are routed back to back, each
+// with its own post-image. Each translated event carries the state of its own
+// commit -- the second commit's state never shows up in the first event.
+func TestTranslate_Case05_LaggingPipelineKeepsEachCommitsState(t *testing.T) {
+	reg := regObserving("")
+	first := postImageOf(valuedProp("P", "1"))
+	second := postImageOf(valuedProp("P", "2"))
+	ev1 := withPostImage(smeChange(event.SmeUpdated, "P", first.SubmodelElements()[0]), first)
+	ev2 := withPostImage(smeChange(event.SmeUpdated, "P", second.SubmodelElements()[0]), second)
+
+	got1 := translateT(t, ev1, "urn:sm:1", "P", reg)
+	got2 := translateT(t, ev2, "urn:sm:1", "P", reg)
+	for i, c := range []struct {
+		got  *translated
+		want string
+	}{{got1, "1"}, {got2, "2"}} {
+		p, ok := c.got.Submodel.SubmodelElements()[0].(aastypes.IProperty)
+		if !ok || p.Value() == nil || *p.Value() != c.want {
+			t.Errorf("event %d: payload P = %v, want %s (its own commit)", i+1, c.got.Submodel.SubmodelElements()[0], c.want)
+		}
+	}
+}
+
+// Case 6 on a whole-submodel observable: a deleted child still leaves the
+// submodel, whose post-image (without the child) is the payload.
+func TestTranslate_Case06_ChildDeleted_PostImage(t *testing.T) {
+	reg := regObserving("")
+	sm := postImageOf(valuedProp("Q", "x"))
+
+	got := translateT(t, withPostImage(smeChange(event.SmeDeleted, "P", nil), sm), "urn:sm:1", "P", reg)
+	wantType(t, got, event.SmUpdated, reg)
+	if got.Submodel != sm {
+		t.Errorf("Submodel = %v, want the post-image without the deleted child", got.Submodel)
+	}
+}
+
+// Without a post-image (a source or mode that does not attach one) the
+// payload falls back to the changed child, and observableSemanticId keeps
+// the registration's default.
+func TestTranslate_Case04_NoPostImage_FallsBackToChangedChild(t *testing.T) {
+	for _, reg := range []scanner.DiscoveredEventElement{regObserving("SMC_1"), regObserving("")} {
+		child := buildProp("P")
+		path := "SMC_1.P"
+		if reg.ObservedIDShortPath == "" {
+			path = "P"
+		}
+		got := translateT(t, smeChange(event.SmeCreated, path, child), "urn:sm:1", path, reg)
+		if got.Element != child || got.Submodel != nil {
+			t.Errorf("observed %q: Element %v Submodel %v, want the changed child only", reg.ObservedIDShortPath, got.Element, got.Submodel)
+		}
+		if got.ObservableSemanticID != nil {
+			t.Errorf("observed %q: ObservableSemanticID = %v, want the registration's (none)", reg.ObservedIDShortPath, got.ObservableSemanticID)
+		}
+	}
+}
+
+// An observed path that does not resolve in the post-image (a dangling
+// registration) falls back to the changed child rather than an empty payload.
+func TestTranslate_Case04_PostImage_UnresolvedPath_FallsBack(t *testing.T) {
 	reg := regObserving("SMC_1")
 	child := buildProp("P")
-
-	// nil cache.
-	got := translateT(t, smeChange(event.SmeCreated, "SMC_1.P", child), "urn:sm:1", "SMC_1.P", reg, nil)
+	got := translateT(t, withPostImage(smeChange(event.SmeCreated, "SMC_1.P", child), postImageOf(valuedProp("Other", "x"))),
+		"urn:sm:1", "SMC_1.P", reg)
 	wantType(t, got, event.SmeUpdated, reg)
-	if got.Element == nil || *got.Element.IDShort() != "P" {
-		t.Errorf("Element = %v, want the changed child element (nil cache)", got.Element)
-	}
-
-	// Empty (non-nil) cache: no entry for this key yet.
-	got = translateT(t, smeChange(event.SmeCreated, "SMC_1.P", child), "urn:sm:1", "SMC_1.P", reg, NewObservedCache())
-	wantType(t, got, event.SmeUpdated, reg)
-	if got.Element == nil || *got.Element.IDShort() != "P" {
-		t.Errorf("Element = %v, want the changed child element (cold cache)", got.Element)
-	}
-}
-
-func TestTranslate_Case04_ChildCreated_CacheHit_UnresolvedPath_FallsBack(t *testing.T) {
-	reg := regObserving("SMC_1")
-	// The cache was refreshed from a document that never actually contained
-	// SMC_1 (e.g. it was removed since) -- a dangling registration. Get still
-	// reports a hit, but with a nil element; this must be treated like a
-	// miss, not emit an empty payload.
-	sm := aastypes.NewSubmodel("urn:sm:1")
-	cache := NewObservedCache()
-	cache.RefreshSubmodel("urn:sm:1", sm, []scanner.DiscoveredEventElement{reg})
-	if _, ok := cache.Get(reg.ObservedKind, reg.ObservedTargetID, reg.ObservedIDShortPath); !ok {
-		t.Fatal("test setup: expected a cache hit (with an unresolved element)")
-	}
-
-	child := buildProp("P")
-	got := translateT(t, smeChange(event.SmeCreated, "SMC_1.P", child), "urn:sm:1", "SMC_1.P", reg, cache)
-	wantType(t, got, event.SmeUpdated, reg)
-	if got.Element == nil || *got.Element.IDShort() != "P" {
-		t.Errorf("Element = %v, want the changed child element (unresolved cache entry must fall back)", got.Element)
+	if got.Element != child {
+		t.Errorf("Element = %v, want the changed child element (unresolved path must fall back)", got.Element)
 	}
 }
 
 func TestTranslate_Case05_ChildUpdated_ContainerUpdated(t *testing.T) {
 	reg := regObserving("SMC_1")
-	got := translateT(t, smeChange(event.SmeUpdated, "SMC_1.P", buildProp("P")), "urn:sm:1", "SMC_1.P", reg, nil)
+	got := translateT(t, smeChange(event.SmeUpdated, "SMC_1.P", buildProp("P")), "urn:sm:1", "SMC_1.P", reg)
 	wantType(t, got, event.SmeUpdated, reg)
 }
 
 func TestTranslate_Case06_ChildDeleted_ContainerUpdated(t *testing.T) {
 	reg := regObserving("SMC_1")
-	got := translateT(t, smeChange(event.SmeDeleted, "SMC_1.P", nil), "urn:sm:1", "SMC_1.P", reg, nil)
+	got := translateT(t, smeChange(event.SmeDeleted, "SMC_1.P", nil), "urn:sm:1", "SMC_1.P", reg)
 	wantType(t, got, event.SmeUpdated, reg)
 }
 
 func TestTranslate_Case07_ParentCreated_ObservablePresent(t *testing.T) {
 	reg := regObserving("SMC_1.P")
 	parent := buildSMC("SMC_1", buildProp("P"))
-	got := translateT(t, smeChange(event.SmeCreated, "SMC_1", parent), "urn:sm:1", "SMC_1", reg, nil)
+	got := translateT(t, smeChange(event.SmeCreated, "SMC_1", parent), "urn:sm:1", "SMC_1", reg)
 	wantType(t, got, event.SmeCreated, reg)
 	// Payload: the observable extracted from the parent's post-image.
 	if got.Element == nil || *got.Element.IDShort() != "P" {
@@ -214,7 +299,7 @@ func TestTranslate_Case07_ParentCreated_ObservablePresent(t *testing.T) {
 func TestTranslate_Case08_ParentCreated_ObservableAbsent_NoEvent(t *testing.T) {
 	reg := regObserving("SMC_1.P")
 	parent := buildSMC("SMC_1", buildProp("Other"))
-	got := translateT(t, smeChange(event.SmeCreated, "SMC_1", parent), "urn:sm:1", "SMC_1", reg, nil)
+	got := translateT(t, smeChange(event.SmeCreated, "SMC_1", parent), "urn:sm:1", "SMC_1", reg)
 	if got != nil {
 		t.Fatalf("translateObservable = %+v, want nil (case 8)", got)
 	}
@@ -223,7 +308,7 @@ func TestTranslate_Case08_ParentCreated_ObservableAbsent_NoEvent(t *testing.T) {
 func TestTranslate_Case09_ParentUpdated_ObservablePresent(t *testing.T) {
 	reg := regObserving("SMC_1.P")
 	parent := buildSMC("SMC_1", buildProp("P"))
-	got := translateT(t, smeChange(event.SmeUpdated, "SMC_1", parent), "urn:sm:1", "SMC_1", reg, nil)
+	got := translateT(t, smeChange(event.SmeUpdated, "SMC_1", parent), "urn:sm:1", "SMC_1", reg)
 	wantType(t, got, event.SmeUpdated, reg)
 	if got.Element == nil || *got.Element.IDShort() != "P" {
 		t.Errorf("Element = %v, want the extracted observable P", got.Element)
@@ -233,7 +318,7 @@ func TestTranslate_Case09_ParentUpdated_ObservablePresent(t *testing.T) {
 func TestTranslate_Case10_ParentUpdated_ObservableAbsent_SpuriousDelete(t *testing.T) {
 	reg := regObserving("SMC_1.P")
 	parent := buildSMC("SMC_1", buildProp("Other"))
-	got := translateT(t, smeChange(event.SmeUpdated, "SMC_1", parent), "urn:sm:1", "SMC_1", reg, nil)
+	got := translateT(t, smeChange(event.SmeUpdated, "SMC_1", parent), "urn:sm:1", "SMC_1", reg)
 	// SPEC "Randfall 10": absent from the post-image on an update emits
 	// deleted — a real deletion must never be lost; consumers treat deletes
 	// idempotently.
@@ -245,19 +330,19 @@ func TestTranslate_Case10_ParentUpdated_ObservableAbsent_SpuriousDelete(t *testi
 
 func TestTranslate_Case11_ParentDeleted(t *testing.T) {
 	reg := regObserving("SMC_1.P")
-	got := translateT(t, smeChange(event.SmeDeleted, "SMC_1", nil), "urn:sm:1", "SMC_1", reg, nil)
+	got := translateT(t, smeChange(event.SmeDeleted, "SMC_1", nil), "urn:sm:1", "SMC_1", reg)
 	wantType(t, got, event.SmeDeleted, reg)
 }
 
 func TestTranslate_Case11_SubmodelDeleted_EmptyChangePath(t *testing.T) {
 	reg := regObserving("SMC_1.P")
-	got := translateT(t, smChange(event.SmDeleted, nil), "urn:sm:1", "", reg, nil)
+	got := translateT(t, smChange(event.SmDeleted, nil), "urn:sm:1", "", reg)
 	wantType(t, got, event.SmeDeleted, reg)
 }
 
 func TestTranslate_Case12_UnrelatedBranch_NoEvent(t *testing.T) {
 	reg := regObserving("SMC_1.P")
-	got := translateT(t, smeChange(event.SmeUpdated, "Other.X", buildProp("X")), "urn:sm:1", "Other.X", reg, nil)
+	got := translateT(t, smeChange(event.SmeUpdated, "Other.X", buildProp("X")), "urn:sm:1", "Other.X", reg)
 	if got != nil {
 		t.Fatalf("translateObservable = %+v, want nil (case 12)", got)
 	}
@@ -267,7 +352,7 @@ func TestTranslate_Case12_UnrelatedBranch_NoEvent(t *testing.T) {
 // fall into cases 4–6 (container updated), SM events into cases 1–3.
 func TestTranslate_EmptyObservedPath_SMEEvent_SmUpdated(t *testing.T) {
 	reg := regObserving("")
-	got := translateT(t, smeChange(event.SmeCreated, "P", buildProp("P")), "urn:sm:1", "P", reg, nil)
+	got := translateT(t, smeChange(event.SmeCreated, "P", buildProp("P")), "urn:sm:1", "P", reg)
 	wantType(t, got, event.SmUpdated, reg)
 	if ref := event.ObservableReferenceID(got.ObservableOverride); ref != "urn:sm:1" {
 		t.Errorf("ObservableOverride = %q, want urn:sm:1 (whole submodel)", ref)
@@ -281,7 +366,7 @@ func TestTranslate_EmptyObservedPath_SMEEvent_SmUpdated(t *testing.T) {
 func TestTranslate_EmptyObservedPath_SMEvent_Exact(t *testing.T) {
 	reg := regObserving("")
 	sm := aastypes.NewSubmodel("urn:sm:1")
-	got := translateT(t, smChange(event.SmCreated, sm), "urn:sm:1", "", reg, nil)
+	got := translateT(t, smChange(event.SmCreated, sm), "urn:sm:1", "", reg)
 	wantType(t, got, event.SmCreated, reg)
 	if got.Submodel == nil {
 		t.Error("Submodel is nil, want the event's own post-image")
@@ -294,7 +379,7 @@ func TestTranslate_SubmodelUpdated_DeepObservable_Present(t *testing.T) {
 	reg := regObserving("SMC_1.P")
 	sm := aastypes.NewSubmodel("urn:sm:1")
 	sm.SetSubmodelElements([]aastypes.ISubmodelElement{buildSMC("SMC_1", buildProp("P"))})
-	got := translateT(t, smChange(event.SmUpdated, sm), "urn:sm:1", "", reg, nil)
+	got := translateT(t, smChange(event.SmUpdated, sm), "urn:sm:1", "", reg)
 	wantType(t, got, event.SmeUpdated, reg)
 	if got.Element == nil || *got.Element.IDShort() != "P" {
 		t.Errorf("Element = %v, want the extracted observable P", got.Element)
@@ -305,7 +390,7 @@ func TestTranslate_SubmodelUpdated_DeepObservable_Absent_SpuriousDelete(t *testi
 	reg := regObserving("SMC_1.P")
 	sm := aastypes.NewSubmodel("urn:sm:1")
 	sm.SetSubmodelElements([]aastypes.ISubmodelElement{buildSMC("SMC_1")})
-	got := translateT(t, smChange(event.SmUpdated, sm), "urn:sm:1", "", reg, nil)
+	got := translateT(t, smChange(event.SmUpdated, sm), "urn:sm:1", "", reg)
 	wantType(t, got, event.SmeDeleted, reg)
 }
 
@@ -313,7 +398,7 @@ func TestTranslate_SubmodelUpdated_DeepObservable_Absent_SpuriousDelete(t *testi
 func TestTranslate_SMLBracketPath_Present(t *testing.T) {
 	reg := regObserving("SML_1[1]")
 	sml := buildSML("SML_1", buildProp("A"), buildProp("B"))
-	got := translateT(t, smeChange(event.SmeUpdated, "SML_1", sml), "urn:sm:1", "SML_1", reg, nil)
+	got := translateT(t, smeChange(event.SmeUpdated, "SML_1", sml), "urn:sm:1", "SML_1", reg)
 	wantType(t, got, event.SmeUpdated, reg)
 	if got.Element == nil || *got.Element.IDShort() != "B" {
 		t.Errorf("Element = %v, want SML_1[1] (B)", got.Element)
@@ -323,7 +408,7 @@ func TestTranslate_SMLBracketPath_Present(t *testing.T) {
 func TestTranslate_SMLBracketPath_Absent_SpuriousDelete(t *testing.T) {
 	reg := regObserving("SML_1[5]")
 	sml := buildSML("SML_1", buildProp("A"))
-	got := translateT(t, smeChange(event.SmeUpdated, "SML_1", sml), "urn:sm:1", "SML_1", reg, nil)
+	got := translateT(t, smeChange(event.SmeUpdated, "SML_1", sml), "urn:sm:1", "SML_1", reg)
 	wantType(t, got, event.SmeDeleted, reg)
 }
 
@@ -331,11 +416,11 @@ func TestTranslate_SMLBracketPath_Absent_SpuriousDelete(t *testing.T) {
 // absent — case 10, not a crash.
 func TestTranslate_MissingPostImage_CountsAsAbsent(t *testing.T) {
 	reg := regObserving("SMC_1.P")
-	got := translateT(t, smeChange(event.SmeUpdated, "SMC_1", nil), "urn:sm:1", "SMC_1", reg, nil)
+	got := translateT(t, smeChange(event.SmeUpdated, "SMC_1", nil), "urn:sm:1", "SMC_1", reg)
 	wantType(t, got, event.SmeDeleted, reg)
 
 	regDeep := regObserving("X.Y")
-	gotSm := translateT(t, smChange(event.SmUpdated, nil), "urn:sm:1", "", regDeep, nil)
+	gotSm := translateT(t, smChange(event.SmUpdated, nil), "urn:sm:1", "", regDeep)
 	wantType(t, gotSm, event.SmeDeleted, regDeep)
 }
 
@@ -350,12 +435,12 @@ func TestTranslate_ObservableSemanticID_FromRegistration(t *testing.T) {
 	reg := regObserving("P")
 	reg.ObservedSemanticID = semRefMap("urn:sem:observable")
 
-	got := translateT(t, smeChange(event.SmeUpdated, "P", buildProp("P")), "urn:sm:1", "P", reg, nil)
+	got := translateT(t, smeChange(event.SmeUpdated, "P", buildProp("P")), "urn:sm:1", "P", reg)
 	if !reflect.DeepEqual(got.ObservableSemanticID, reg.ObservedSemanticID) {
 		t.Errorf("ObservableSemanticID = %v, want the registration's", got.ObservableSemanticID)
 	}
 
-	gotDel := translateT(t, smeChange(event.SmeDeleted, "P", nil), "urn:sm:1", "P", reg, nil)
+	gotDel := translateT(t, smeChange(event.SmeDeleted, "P", nil), "urn:sm:1", "P", reg)
 	if !reflect.DeepEqual(gotDel.ObservableSemanticID, reg.ObservedSemanticID) {
 		t.Errorf("deleted lifecycle: ObservableSemanticID = %v, want the registration's", gotDel.ObservableSemanticID)
 	}
@@ -370,14 +455,14 @@ func TestTranslate_ObservableSemanticID_FromObservableItself(t *testing.T) {
 	prop.SetSemanticID(aastypes.NewReference(aastypes.ReferenceTypesExternalReference,
 		[]aastypes.IKey{aastypes.NewKey(aastypes.KeyTypesGlobalReference, "urn:sem:actual")}))
 
-	got := translateT(t, smeChange(event.SmeUpdated, "P", prop), "urn:sm:1", "P", reg, nil)
+	got := translateT(t, smeChange(event.SmeUpdated, "P", prop), "urn:sm:1", "P", reg)
 	if !reflect.DeepEqual(got.ObservableSemanticID, semRefMap("urn:sem:actual")) {
 		t.Errorf("ObservableSemanticID = %v, want the observable's own semanticId", got.ObservableSemanticID)
 	}
 }
 
 func TestTranslate_ObservableSemanticID_AbsentStaysEmpty(t *testing.T) {
-	got := translateT(t, smeChange(event.SmeUpdated, "P", buildProp("P")), "urn:sm:1", "P", regObserving("P"), nil)
+	got := translateT(t, smeChange(event.SmeUpdated, "P", buildProp("P")), "urn:sm:1", "P", regObserving("P"))
 	if got.ObservableSemanticID != nil {
 		t.Errorf("ObservableSemanticID = %v, want nil without any semantic ID", got.ObservableSemanticID)
 	}

@@ -82,6 +82,13 @@ type Config struct {
 	// differential pipeline source against the same collection, and the
 	// pipeline depends on the pre-images the maintainer does not want.
 	WholeEntityEvents bool
+	// AttachPostImage sets the submodel as the change left it (the
+	// change-stream post-image) on every element event of the differential
+	// expansion. The bridge sets it for EVENT_PERSPECTIVE=observable only:
+	// that perspective extracts the observed container from it, so its
+	// payload reflects exactly this commit. Element payloads never read it,
+	// so the change perspective's output is the same either way.
+	AttachPostImage bool
 	// LossyNoPreImages is a measurement-only switch. It turns
 	// changeStreamPreAndPostImages off on the collection, degrading to
 	// whole-entity SmUpdated events built from a document read back when the
@@ -114,6 +121,9 @@ type Adapter struct {
 	coll        *mongo.Collection
 	log         *slog.Logger
 	wholeEntity bool
+	// attachPostImage sets the submodel's post-image on element events
+	// (Config.AttachPostImage).
+	attachPostImage bool
 	// metrics records per-change timing spans when the configuration enabled
 	// them; nil keeps the pump free of timestamp bookkeeping.
 	metrics measure.Recorder
@@ -197,12 +207,13 @@ func New(ctx context.Context, cfg Config) (*Adapter, error) {
 	}
 
 	return &Adapter{
-		client:      client,
-		coll:        coll,
-		log:         logger,
-		wholeEntity: cfg.WholeEntityEvents,
-		metrics:     cfg.Metrics,
-		preImages:   preImages,
+		client:          client,
+		coll:            coll,
+		log:             logger,
+		wholeEntity:     cfg.WholeEntityEvents,
+		attachPostImage: cfg.AttachPostImage,
+		metrics:         cfg.Metrics,
+		preImages:       preImages,
 	}, nil
 }
 
@@ -353,7 +364,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			a.recordSpan(measure.SpanReceive, commitTime, commitID, receivedAt, reconstructStart)
 		}
 
-		events, err := mapDecodedChangeEvents(ce, a.log, a.wholeEntity)
+		events, err := mapDecodedChangeEvents(ce, a.log, mapOptions{wholeEntity: a.wholeEntity, attachPostImage: a.attachPostImage})
 		if err != nil {
 			a.log.Error("mongo/submodel: failed to map change-stream event, dropping it", "error", err)
 			continue
