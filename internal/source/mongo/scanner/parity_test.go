@@ -52,7 +52,10 @@ func TestScanAndStreamDiscoveryAgree(t *testing.T) {
 	// variable on neither.
 	ent := aastypes.NewEntity()
 	ent.SetIDShort(str("Ent"))
-	ent.SetStatements([]aastypes.ISubmodelElement{newBEE(str("InEntity"))})
+	inEntity := newBEE(str("InEntity")) // inactive, so parity covers direction/state
+	inEntity.SetDirection(aastypes.DirectionInput)
+	inEntity.SetState(aastypes.StateOfEventOff)
+	ent.SetStatements([]aastypes.ISubmodelElement{inEntity})
 	op := aastypes.NewOperation()
 	op.SetIDShort(str("Op"))
 	op.SetInputVariables([]aastypes.IOperationVariable{aastypes.NewOperationVariable(newBEE(str("InOp")))})

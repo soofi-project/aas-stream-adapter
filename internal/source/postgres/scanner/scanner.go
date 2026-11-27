@@ -117,6 +117,8 @@ type scanRow struct {
 	MessageBroker *string
 	Observed      *string
 	IDShortPath   *string
+	Direction     *int // BaSyx Go's Direction enum column
+	State         *int // BaSyx Go's StateOfEvent enum column
 }
 
 // Scan implements scanner.BasicEventElementScanner.
@@ -149,7 +151,9 @@ func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEl
 			bee.message_topic,
 			bee.message_broker,
 			bee.observed,
-			sme.idshort_path
+			sme.idshort_path,
+			bee.direction,
+			bee.state
 		FROM %s bee
 		JOIN %s sme ON bee.id = sme.id
 		JOIN %s sm ON sme.submodel_id = sm.id
@@ -164,7 +168,7 @@ func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEl
 	var discovered []scanner.DiscoveredEventElement
 	for rows.Next() {
 		var r scanRow
-		if err := rows.Scan(&r.SMEID, &r.SubmodelID, &r.MessageTopic, &r.MessageBroker, &r.Observed, &r.IDShortPath); err != nil {
+		if err := rows.Scan(&r.SMEID, &r.SubmodelID, &r.MessageTopic, &r.MessageBroker, &r.Observed, &r.IDShortPath, &r.Direction, &r.State); err != nil {
 			s.log.Warn("postgres/scanner: skip row: scan failed", "error", err)
 			continue
 		}
@@ -206,6 +210,16 @@ func rowToDiscovered(r scanRow) scanner.DiscoveredEventElement {
 	}
 	if r.IDShortPath != nil {
 		d.EventElementIDShortPath = *r.IDShortPath
+	}
+	if r.Direction != nil {
+		if dir, ok := stringification.DirectionToString(aastypes.Direction(*r.Direction)); ok {
+			d.Direction = scanner.DirectionLiteral(dir)
+		}
+	}
+	if r.State != nil {
+		if st, ok := stringification.StateOfEventToString(aastypes.StateOfEvent(*r.State)); ok {
+			d.State = scanner.StateLiteral(st)
+		}
 	}
 	if r.Observed != nil && *r.Observed != "" {
 		var ref map[string]any

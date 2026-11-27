@@ -369,6 +369,12 @@ func elementToDiscovered(submodelID string, elem map[string]any) scanner.Discove
 	}
 
 	d.SemanticID = aasref.CanonicalReference(elem["semanticId"])
+	// cdc.DecodeDocument has already mapped BaSyx Java's constant names
+	// ("INPUT", "OFF") to the Part 1 literals.
+	dir, _ := elem["direction"].(string)
+	d.Direction = scanner.DirectionLiteral(dir)
+	st, _ := elem["state"].(string)
+	d.State = scanner.StateLiteral(st)
 
 	if observed, ok := elem["observed"].(map[string]any); ok {
 		target := aasref.ExtractObservedTarget(observed)

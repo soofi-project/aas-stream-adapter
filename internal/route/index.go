@@ -31,8 +31,9 @@ func Key(targetID, observedPath string) string {
 type Index struct {
 	mu sync.RWMutex
 	// entries is the match structure: keyed by Key(e.ObservedTargetID,
-	// e.ObservedIDShortPath). Only routable-kind registrations (ObservedKind
-	// Submodel/SubmodelElement) are present -- see unroutableObservedKind.
+	// e.ObservedIDShortPath). Only active, routable-kind registrations
+	// (ObservedKind Submodel/SubmodelElement) are present -- see
+	// unroutableObservedKind and DiscoveredEventElement.Active.
 	entries map[string][]scanner.DiscoveredEventElement
 	// byTargetID groups entries' keys by ObservedTargetID, for Lookup's
 	// descendant scan and LookupSubmodel.
@@ -318,10 +319,16 @@ func (ix *Index) Apply(ev event.Event) {
 // registrations land in aasEntries (matched via LookupAAS),
 // ConceptDescription-kind registrations land in cdEntries (matched via
 // LookupConceptDescription), submodel kinds land in entries/byTargetID,
-// everything else stays bookkeeping-only. Caller must hold mu.
+// everything else stays bookkeeping-only. An inactive registration
+// (direction=input or state=off, see DiscoveredEventElement.Active) is also
+// bookkeeping-only: no lookup returns it, so no router emits for it. A state
+// toggle takes effect through the submodel's next re-extraction. Caller must
+// hold mu.
 func (ix *Index) add(containingSubmodelID string, e scanner.DiscoveredEventElement) {
 	ix.byContaining[containingSubmodelID] = append(ix.byContaining[containingSubmodelID], e)
 	switch {
+	case !e.Active():
+		return
 	case e.ObservedKind == "AssetAdministrationShell":
 		ix.aasEntries[e.ObservedTargetID] = append(ix.aasEntries[e.ObservedTargetID], e)
 	case e.ObservedKind == "ConceptDescription":
@@ -349,6 +356,8 @@ func (ix *Index) add(containingSubmodelID string, e scanner.DiscoveredEventEleme
 func (ix *Index) remove(containingSubmodelID string) {
 	for _, e := range ix.byContaining[containingSubmodelID] {
 		switch {
+		case !e.Active():
+			continue // never made matchable by add
 		case e.ObservedKind == "AssetAdministrationShell":
 			filtered := ix.aasEntries[e.ObservedTargetID][:0]
 			for _, existing := range ix.aasEntries[e.ObservedTargetID] {
