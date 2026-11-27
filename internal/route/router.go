@@ -161,9 +161,13 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 	// For SmUpdated: try SME expansion BEFORE updating the snapshot, so the
 	// old snapshot is still available for diffing.
 	if sme.Type == event.SmUpdated && sme.Submodel != nil {
-		if expanded, curr := r.trySMEExpansion(ctx, sme, submodelID, log); expanded != nil {
-			// curr is the snapshot expand diffed with; storing it saves
-			// observe a second full JSON-marshal of every element.
+		if expanded, curr := r.trySMEExpansion(ctx, sme, submodelID, log); curr != nil {
+			// The diff found changed elements: they are the whole change, so
+			// exactly their events go out, none at all when no registration
+			// observes them. Falling back to submodel-level routing here
+			// would hand an SmUpdated to observers of elements that did not
+			// change. curr is the snapshot expand diffed with; storing it
+			// saves observe a second full JSON-marshal of every element.
 			r.snapshots.store(submodelID, curr)
 			return finishRouted(expanded), nil
 		}
@@ -328,9 +332,10 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 }
 
 // trySMEExpansion routes the per-element events the snapshot differ derives
-// from the SmUpdated sme (differ.go). It returns the routed fan-out — nil
-// when there is nothing to expand or no derived event matched a registration
-// — and the snapshot the differ compared against, for the caller to store.
+// from the SmUpdated sme (differ.go). It returns the routed fan-out (nil when
+// no derived event matched a registration) and the snapshot the differ
+// compared against, for the caller to store. A nil snapshot means there was
+// nothing to expand: no snapshot to diff against, or no element changed.
 func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *event.SubmodelEvent, submodelID string, log *slog.Logger) ([]routedEvent, *submodelSnapshot) {
 	elementEvents, curr := r.snapshots.expand(sme, submodelID)
 	if len(elementEvents) == 0 {

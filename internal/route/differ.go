@@ -147,9 +147,10 @@ func (d *snapshotDiffer) patch(sme *event.SubmodelEvent, submodelID string) {
 }
 
 // expand breaks the SmUpdated sme down into one event per top-level element
-// that differs from the held snapshot: SmeUpdated with the current element,
-// or SmeDeleted with the snapshot's copy as PriorElement when the element is
-// gone. It also returns the snapshot of sme's submodel it diffed with, for
+// that differs from the held snapshot: SmeCreated with the current element
+// when the snapshot does not hold it, SmeUpdated with the current element
+// when it changed, or SmeDeleted with the snapshot's copy as PriorElement
+// when the element is gone. It also returns the snapshot of sme's submodel it diffed with, for
 // the caller to store once the expansion was used. Both are nil when there is
 // no snapshot to diff against, the submodel cannot be snapshotted, or nothing
 // changed. expand does not change the held snapshot.
@@ -189,6 +190,12 @@ func (d *snapshotDiffer) expand(sme *event.SubmodelEvent, submodelID string) ([]
 				smEvent.Element = el
 				break
 			}
+		}
+		if _, existed := prev.elements[idShort]; !existed {
+			// Added by this update. The MongoDB pre-image diff reports the
+			// same case as SmeCreated, and a BasicEventElement restricted to
+			// create must receive it.
+			smEvent.Type = event.SmeCreated
 		}
 		if smEvent.Element == nil {
 			smEvent.Type = event.SmeDeleted
