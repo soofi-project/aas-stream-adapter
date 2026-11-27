@@ -1,7 +1,6 @@
 package route
 
 import (
-	"context"
 	"reflect"
 	"testing"
 	"time"
@@ -9,6 +8,7 @@ import (
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
 
@@ -32,7 +32,7 @@ func aasEv(aasID string, typ event.AasEventType) *event.AasEvent {
 }
 
 func TestRoute_ChangeMode_AasEventRoutedToMatchingBEE(t *testing.T) {
-	r := &BasicEventElementRouter{Index: indexWith(aasBeeElem("urn:sm:A", "urn:aas:1", "Events.Evt", "aas/topic"))}
+	r := &AasRouter{Index: indexWith(aasBeeElem("urn:sm:A", "urn:aas:1", "Events.Evt", "aas/topic"))}
 	out := routeDests(t, r, aasEv("urn:aas:1", event.AasUpdated))
 	if len(out) != 1 {
 		t.Fatalf("Route = %v, want 1 routed event", out)
@@ -47,19 +47,21 @@ func TestRoute_ChangeMode_AasEventRoutedToMatchingBEE(t *testing.T) {
 }
 
 func TestRoute_ChangeMode_AasEvent_NoMatchForWrongAasID(t *testing.T) {
-	r := &BasicEventElementRouter{Index: indexWith(aasBeeElem("urn:sm:A", "urn:aas:1", "Events.Evt", "aas/topic"))}
+	r := &AasRouter{Index: indexWith(aasBeeElem("urn:sm:A", "urn:aas:1", "Events.Evt", "aas/topic"))}
 	if out := routeDests(t, r, aasEv("urn:aas:other", event.AasUpdated)); len(out) != 0 {
 		t.Errorf("Route = %v, want drop (empty)", out)
 	}
 	// A submodel event carrying the AAS id as its submodel id must not match
-	// either — the AAS-id keyspace is separate from the submodel-id keyspace.
-	if out := routeDests(t, r, smEvent("urn:aas:1")); len(out) != 0 {
+	// either — the AAS-id keyspace is separate from the submodel-id keyspace,
+	// so the submodel router sharing the Index finds nothing.
+	sm := &BasicEventElementRouter{Index: r.Index}
+	if out := routeDests(t, sm, smEvent("urn:aas:1")); len(out) != 0 {
 		t.Errorf("Route(submodel urn:aas:1) = %v, want drop (empty)", out)
 	}
 }
 
 func TestRoute_ChangeMode_TwoBEEsSameDestinationEmitDistinctSourcesAAS(t *testing.T) {
-	r := &BasicEventElementRouter{Index: indexWith(
+	r := &AasRouter{Index: indexWith(
 		aasBeeElem("urn:sm:A", "urn:aas:1", "Evt_1", "same/topic"),
 		aasBeeElem("urn:sm:B", "urn:aas:1", "Evt_2", "same/topic"),
 	)}
@@ -77,7 +79,7 @@ func TestRoute_ChangeMode_TwoBEEsSameDestinationEmitDistinctSourcesAAS(t *testin
 func TestRoute_ChangeMode_DuplicateRegistrationCollapsesAAS(t *testing.T) {
 	// The same BEE matched via two registrations towards the same destination
 	// collapses into one event (same dedup semantics as submodel events).
-	r := &BasicEventElementRouter{Index: indexWith(
+	r := &AasRouter{Index: indexWith(
 		aasBeeElem("urn:sm:A", "urn:aas:1", "Evt_1", "same/topic"),
 		aasBeeElem("urn:sm:A", "urn:aas:1", "Evt_1", "same/topic"),
 	)}
@@ -89,7 +91,7 @@ func TestRoute_ChangeMode_DuplicateRegistrationCollapsesAAS(t *testing.T) {
 
 func TestRoute_ChangeMode_AasEvent_NativeGranularityUntouched(t *testing.T) {
 	// The AAS event is delivered as-is: same type, same shell, no translation.
-	r := &BasicEventElementRouter{Index: indexWith(aasBeeElem("urn:sm:A", "urn:aas:1", "Events.Evt", "aas/topic"))}
+	r := &AasRouter{Index: indexWith(aasBeeElem("urn:sm:A", "urn:aas:1", "Events.Evt", "aas/topic"))}
 	ev := aasEv("urn:aas:1", event.SmRefAdded)
 	out := routeDests(t, r, ev)
 	if len(out) != 1 {
@@ -113,7 +115,7 @@ func TestRoute_ChangeMode_AasEvent_NativeGranularityUntouched(t *testing.T) {
 // regression for this path: the observable perspective has no AAS-level
 // lifecycle translation, so AAS events must keep dropping (and not panic).
 func TestRoute_PerspectiveObservable_DropsAasEvent(t *testing.T) {
-	r := &BasicEventElementRouter{
+	r := &AasRouter{
 		Index:       indexWith(aasBeeElem("urn:sm:A", "urn:aas:1", "Events.Evt", "aas/topic")),
 		Perspective: PerspectiveObservable,
 	}
@@ -124,7 +126,7 @@ func TestRoute_PerspectiveObservable_DropsAasEvent(t *testing.T) {
 }
 
 func TestRoute_ChangeMode_AasEvent_NilAAS(t *testing.T) {
-	r := &BasicEventElementRouter{Index: indexWith(aasBeeElem("urn:sm:A", "urn:aas:1", "Events.Evt", "aas/topic"))}
+	r := &AasRouter{Index: indexWith(aasBeeElem("urn:sm:A", "urn:aas:1", "Events.Evt", "aas/topic"))}
 
 	// An event without a shell carries no id to look up — drop, not panic.
 	out := routeDests(t, r, &event.AasEvent{Type: event.AasUpdated, Timestamp: time.Now()})
@@ -140,18 +142,38 @@ func TestRoute_ChangeMode_AasEvent_NilAAS(t *testing.T) {
 	}
 }
 
-// Await must be a no-op for AAS events even with a Barrier configured: the
-// barrier only gates SmCreated/SmUpdated, and an AAS event must neither block
-// nor error on it.
-func TestAwait_AasEvent_NoOp(t *testing.T) {
-	r := &BasicEventElementRouter{
-		Index:   indexWith(aasBeeElem("urn:sm:A", "urn:aas:1", "Events.Evt", "aas/topic")),
-		Barrier: NewWatermark(numericCompare),
+// AAS events are never held for the route index Maintainer and nothing waits
+// for the AAS pipeline, so AasRouter offers mirror.Run neither a barrier nor
+// a routed confirmation: there is nothing to configure that could silently
+// do nothing.
+func TestAasRouter_HasNoCommitCoordination(t *testing.T) {
+	var r mirror.Router = &AasRouter{Index: NewIndex()}
+	if _, ok := r.(mirror.EventBarrier); ok {
+		t.Error("AasRouter implements mirror.EventBarrier, want not")
 	}
-	if err := r.Await(context.Background(), aasEv("urn:aas:1", event.AasUpdated), "99"); err != nil {
-		t.Fatalf("Await = %v, want nil (no-op for AAS events)", err)
+	if _, ok := r.(mirror.RoutedConfirmer); ok {
+		t.Error("AasRouter implements mirror.RoutedConfirmer, want not")
 	}
 }
+
+// AasRouter drops every event that is not an AAS event.
+func TestAasRouter_DropsOtherEvents(t *testing.T) {
+	r := &AasRouter{Index: indexWith(
+		mkElem("urn:sm:1", "", "sm/topic"),
+		cdBeeElem("urn:sm:A", "urn:cd:1", "Events.Evt", "cd/topic"),
+	)}
+	for _, ev := range []event.Event{smEvent("urn:sm:1"), cdEv("urn:cd:1", event.CdUpdated), stubOtherEvent{}} {
+		if out := routeDests(t, r, ev); len(out) != 0 {
+			t.Errorf("%T routed to %v, want drop", ev, out)
+		}
+	}
+}
+
+// stubOtherEvent is an event of no known entity.
+type stubOtherEvent struct{}
+
+func (stubOtherEvent) ChangeType() string    { return "OTHER" }
+func (stubOtherEvent) OccurredAt() time.Time { return time.Time{} }
 
 // TestAasChangeKindOf: aasChangeKindOf orders routed events by their native granularity, which
 // differs from the wire change type for SmRefDeleted: it sorts as a delete so
@@ -187,7 +209,7 @@ func TestRoute_AasEvent_ChangeTypeRestrictionUsesWireKind(t *testing.T) {
 	onUpdate.SemanticID = semRefMap(DiscussionPaperEventUpdate)
 	onDelete := aasBeeElem("urn:sm:A", "urn:aas:1", "OnDelete", "aas/topic")
 	onDelete.SemanticID = semRefMap(DiscussionPaperEventDelete)
-	r := &BasicEventElementRouter{Index: indexWith(onUpdate, onDelete)}
+	r := &AasRouter{Index: indexWith(onUpdate, onDelete)}
 
 	out := routeDests(t, r, aasEv("urn:aas:1", event.SmRefDeleted))
 	if len(out) != 1 {

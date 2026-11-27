@@ -2,11 +2,56 @@ package route
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
+
+// ConceptDescriptionRouter is the routing policy of the bridge's
+// ConceptDescription pipeline: a ConceptDescription change is published once
+// per BasicEventElement observing it (ObservedKind "ConceptDescription"),
+// addressed at the destination the element declares. Deduplication, the
+// change-type restriction and the envelope follow the submodel router
+// (dispatcher.change).
+//
+// It implements only mirror.Router, like AasRouter. Each pipeline needs its
+// own router instance; they may share the Index.
+type ConceptDescriptionRouter struct {
+	// Index is the routing table of BasicEventElement registrations. Required.
+	Index *Index
+	// Log receives drop/diagnostic messages. Defaults to slog.Default().
+	Log *slog.Logger
+	// Perspective is the bridge's configured perspective. The observable
+	// perspective has no ConceptDescription lifecycle translation yet and
+	// drops every ConceptDescription event.
+	Perspective Perspective
+	// ChangeTypes is the adapter's change-type vocabulary; zero loads it from
+	// the environment (see BasicEventElementRouter.ChangeTypes).
+	ChangeTypes event.ChangeTypeSemantics
+
+	base entityRouterBase
+}
+
+// Route implements mirror.Router. Events other than ConceptDescription events
+// are dropped.
+func (r *ConceptDescriptionRouter) Route(ctx context.Context, ev event.Event) ([]mirror.RoutedEvent, error) {
+	r.base.setup(r.Log, r.ChangeTypes)
+	cdEv, ok := ev.(*event.ConceptDescriptionEvent)
+	if !ok {
+		r.base.log.DebugContext(ctx, "route: dropping event the ConceptDescription router does not route",
+			"event_type", fmt.Sprintf("%T", ev))
+		return nil, nil
+	}
+	if cdEv == nil {
+		return nil, nil
+	}
+	return finishRouted(r.routeConceptDescriptionEvent(ctx, cdEv, r.base.log)), nil
+}
+
+var _ mirror.Router = (*ConceptDescriptionRouter)(nil)
 
 // routeConceptDescriptionEvent routes a ConceptDescription-level change event
 // to the registrations observing that ConceptDescription (ObservedKind
@@ -14,7 +59,7 @@ import (
 // ConceptDescription-level events: the observable perspective has no
 // translation for ConceptDescription lifecycle yet, so they are dropped
 // there.
-func (r *BasicEventElementRouter) routeConceptDescriptionEvent(ctx context.Context, cdEv *event.ConceptDescriptionEvent, log *slog.Logger) []routedEvent {
+func (r *ConceptDescriptionRouter) routeConceptDescriptionEvent(ctx context.Context, cdEv *event.ConceptDescriptionEvent, log *slog.Logger) []routedEvent {
 	if r.Perspective == PerspectiveObservable {
 		log.DebugContext(ctx, "route: dropping ConceptDescription event under observable perspective (not yet supported)",
 			"change_type", cdEv.ChangeType())
@@ -39,8 +84,8 @@ func (r *BasicEventElementRouter) routeConceptDescriptionEvent(ctx context.Conte
 // observing the same ConceptDescription towards the same destination emit
 // two events with distinct `source`, duplicate registrations of the same BEE
 // collapse.
-func (r *BasicEventElementRouter) emitConceptDescriptionChange(ctx context.Context, cdEv *event.ConceptDescriptionEvent, cdID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
-	return r.disp.change(ctx, cdEv, cdID, regs, log, cdChangeKindOf(cdEv.Type), cdChangeKindOf(cdEv.Type), "")
+func (r *ConceptDescriptionRouter) emitConceptDescriptionChange(ctx context.Context, cdEv *event.ConceptDescriptionEvent, cdID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
+	return r.base.disp.change(ctx, cdEv, cdID, regs, log, cdChangeKindOf(cdEv.Type), cdChangeKindOf(cdEv.Type), "")
 }
 
 // cdChangeKindOf collapses the ConceptDescription event types into the three

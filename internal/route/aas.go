@@ -2,18 +2,63 @@ package route
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
+
+// AasRouter is the routing policy of the bridge's AAS pipeline: an AAS change
+// is published once per BasicEventElement observing that shell (ObservedKind
+// "AssetAdministrationShell", IDTA Discussion Paper Sec. 5.3 — e.g. "notify
+// on new submodel added"), addressed at the destination the element declares.
+// Deduplication, the change-type restriction and the envelope follow the
+// submodel router (dispatcher.change).
+//
+// It implements only mirror.Router: AAS events are never held for the route
+// index Maintainer, and nothing waits for this pipeline. Each pipeline needs
+// its own router instance; they may share the Index.
+type AasRouter struct {
+	// Index is the routing table of BasicEventElement registrations. Required.
+	Index *Index
+	// Log receives drop/diagnostic messages. Defaults to slog.Default().
+	Log *slog.Logger
+	// Perspective is the bridge's configured perspective. The observable
+	// perspective has no AAS lifecycle translation yet and drops every AAS
+	// event.
+	Perspective Perspective
+	// ChangeTypes is the adapter's change-type vocabulary; zero loads it from
+	// the environment (see BasicEventElementRouter.ChangeTypes).
+	ChangeTypes event.ChangeTypeSemantics
+
+	base entityRouterBase
+}
+
+// Route implements mirror.Router. Events other than AAS events are dropped.
+func (r *AasRouter) Route(ctx context.Context, ev event.Event) ([]mirror.RoutedEvent, error) {
+	r.base.setup(r.Log, r.ChangeTypes)
+	aasEv, ok := ev.(*event.AasEvent)
+	if !ok {
+		r.base.log.DebugContext(ctx, "route: dropping event the AAS router does not route",
+			"event_type", fmt.Sprintf("%T", ev))
+		return nil, nil
+	}
+	if aasEv == nil {
+		return nil, nil
+	}
+	return finishRouted(r.routeAasEvent(ctx, aasEv, r.base.log)), nil
+}
+
+var _ mirror.Router = (*AasRouter)(nil)
 
 // routeAasEvent routes an AAS-level change event to the registrations
 // observing that AAS (ObservedKind "AssetAdministrationShell", IDTA
 // Discussion Paper Sec. 5.3 — e.g. "notify on new submodel added"). Only the
 // change perspective supports AAS-level events: the observable perspective
 // has no translation for AAS lifecycle yet, so they are dropped there.
-func (r *BasicEventElementRouter) routeAasEvent(ctx context.Context, aasEv *event.AasEvent, log *slog.Logger) []routedEvent {
+func (r *AasRouter) routeAasEvent(ctx context.Context, aasEv *event.AasEvent, log *slog.Logger) []routedEvent {
 	if r.Perspective == PerspectiveObservable {
 		log.DebugContext(ctx, "route: dropping AAS event under observable perspective (not yet supported)",
 			"change_type", aasEv.ChangeType())
@@ -37,8 +82,8 @@ func (r *BasicEventElementRouter) routeAasEvent(ctx context.Context, aasEv *even
 // submodel events (dispatcher.change): two distinct BEEs observing the same AAS
 // towards the same destination emit two events with distinct `source`,
 // duplicate registrations of the same BEE collapse.
-func (r *BasicEventElementRouter) emitAasChange(ctx context.Context, aasEv *event.AasEvent, aasID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
-	return r.disp.change(ctx, aasEv, aasID, regs, log, aasChangeKindOf(aasEv.Type), aasWireKindOf(aasEv.Type), "")
+func (r *AasRouter) emitAasChange(ctx context.Context, aasEv *event.AasEvent, aasID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
+	return r.base.disp.change(ctx, aasEv, aasID, regs, log, aasChangeKindOf(aasEv.Type), aasWireKindOf(aasEv.Type), "")
 }
 
 // aasChangeKindOf collapses the AAS event types into the three change kinds
