@@ -106,22 +106,81 @@ func TestBridgePostgresSkipsInactiveBEEs(t *testing.T) {
 	stop, errCh = startBridge(ctx, t, cfg)
 
 	must(st.API.PatchValue(smID, "PropA", "v3"))
-	msgs := collectNATSMessages(t, natsURL, topic, 4, 120*time.Second)
-	got = sourcesOf(t, msgs)
-	seen := map[string]int{}
-	for _, s := range got[2:] {
-		seen[s]++
+
+	// Identify the third patch's events by value, not by stream position: if
+	// the first run stopped between publishing v2 and storing its checkpoint,
+	// the restart replays v2 against the current index (EventOff now on),
+	// which at-least-once permits. Wait for the v3 pair, then for the stream
+	// to go quiet, and judge the whole stream.
+	v3Pair := func(ms []modeMsg) bool {
+		on, off := 0, 0
+		for _, m := range ms {
+			if m.value == "v3" && m.source == smID+"/EventOn" {
+				on++
+			}
+			if m.value == "v3" && m.source == smID+"/EventOff" {
+				off++
+			}
+		}
+		return on >= 1 && off >= 1
 	}
-	if seen[smID+"/EventOn"] != 1 || seen[smID+"/EventOff"] != 1 || len(got) != 4 {
-		t.Errorf("after switching EventOff on: sources %v, want EventOn and EventOff once each for the third patch", got)
-	}
-	for _, s := range got {
-		if s == smID+"/EventIn" {
-			t.Errorf("the direction=input BEE emitted: %v", got)
+	all := awaitModeMsgs(t, natsURL, topic, v3Pair, 120*time.Second)
+	time.Sleep(3 * time.Second) // let any further (wrong) event arrive
+	all = awaitModeMsgs(t, natsURL, topic, v3Pair, 30*time.Second)
+
+	count := map[string]int{}
+	for _, m := range all {
+		if m.source == smID+"/EventIn" {
+			t.Errorf("the direction=input BEE emitted: %+v", all)
+		}
+		if m.value == "v3" {
+			count[m.source]++
+		}
+		if m.source == smID+"/EventOff" && m.value == "v1" {
+			t.Errorf("EventOff emitted for v1, a commit routed while it was off: %+v", all)
 		}
 	}
-	if n, err := streamMessageCount(natsURL, topic); err != nil || n != 4 {
-		t.Errorf("topic carries %d messages (err %v), want 4", n, err)
+	if count[smID+"/EventOn"] != 1 || count[smID+"/EventOff"] != 1 || len(count) != 2 {
+		t.Errorf("v3 events per source = %v, want EventOn and EventOff once each", count)
 	}
 	awaitBridgeStop(t, stop, errCh)
+}
+
+// modeMsg is one decoded event: its source BEE and the observed value.
+type modeMsg struct{ source, value string }
+
+// awaitModeMsgs reads the whole topic until done holds or timeout passes.
+func awaitModeMsgs(t *testing.T, url, subject string, done func([]modeMsg) bool, timeout time.Duration) []modeMsg {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		raws, _ := tryCollectNATSMessages(url, subject, 1000, time.Second)
+		var ms []modeMsg
+		for _, raw := range raws {
+			ms = append(ms, decodeModeMsg(t, raw))
+		}
+		if done(ms) {
+			return ms
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out on %q, have %+v", subject, ms)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+func decodeModeMsg(t *testing.T, raw []byte) modeMsg {
+	t.Helper()
+	var p struct {
+		Source  map[string]any `json:"source"`
+		Payload map[string]any `json:"payload"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	if p.Source == nil {
+		t.Fatalf("message without source: %s", raw)
+	}
+	v, _ := p.Payload["value"].(string)
+	return modeMsg{source: event.ObservableReferenceID(p.Source), value: v}
 }

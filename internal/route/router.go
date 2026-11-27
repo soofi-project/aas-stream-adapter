@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -286,8 +287,11 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 		// itself rather than consulting the Index: the whole point of this
 		// check is to catch the Index having *missed* a registration the
 		// document declares, so it must not use the Index as its own oracle.
+		// Only an active BEE counts: an input-only or switched-off BEE is
+		// never matchable, so its submodel's traffic is not a gap.
 		isCreateOrUpdate := (sme.Type == event.SmCreated || sme.Type == event.SmUpdated) &&
-			sme.Submodel != nil && len(DiscoverFromSubmodel(sme.Submodel)) > 0
+			sme.Submodel != nil &&
+			slices.ContainsFunc(DiscoverFromSubmodel(sme.Submodel), scanner.DiscoveredEventElement.Active)
 		switch {
 		case isCreateOrUpdate && barrierTimedOut:
 			// Already warned about in Await (reason=barrier_timeout); do not

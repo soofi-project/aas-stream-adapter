@@ -166,3 +166,37 @@ func TestRoute_InactiveBEEEmitsNothing(t *testing.T) {
 		t.Errorf("CD router: Route = %v, want none", out)
 	}
 }
+
+// A submodel whose only BEEs are inactive is ordinary traffic, not a
+// registration gap: the index rightly holds nothing matchable for it, so a
+// create/update must neither count in DroppedAfterBarrierCount nor warn.
+// An active BEE the index missed is still counted.
+func TestRoute_InactiveOnlySubmodelIsNotABarrierGap(t *testing.T) {
+	smWith := func(id string, direction aastypes.Direction, state aastypes.StateOfEvent) aastypes.ISubmodel {
+		bee := aastypes.NewBasicEventElement(
+			modelRef(aastypes.NewKey(aastypes.KeyTypesSubmodel, id)), direction, state)
+		bee.SetIDShort(strptr("Evt"))
+		sm := aastypes.NewSubmodel(id)
+		sm.SetSubmodelElements([]aastypes.ISubmodelElement{bee})
+		return sm
+	}
+	r := &BasicEventElementRouter{Index: NewIndex()}
+	for _, ev := range []*event.SubmodelEvent{
+		{Type: event.SmCreated, SubmodelID: "urn:sm:in", Submodel: smWith("urn:sm:in", aastypes.DirectionInput, aastypes.StateOfEventOn)},
+		{Type: event.SmUpdated, SubmodelID: "urn:sm:off", Submodel: smWith("urn:sm:off", aastypes.DirectionOutput, aastypes.StateOfEventOff)},
+	} {
+		if out := routeDests(t, r, ev); len(out) != 0 {
+			t.Errorf("%s: Route = %v, want drop", ev.SubmodelID, out)
+		}
+	}
+	if got := r.DroppedAfterBarrierCount(); got != 0 {
+		t.Errorf("DroppedAfterBarrierCount = %d, want 0 for inactive-only submodels", got)
+	}
+
+	gap := &event.SubmodelEvent{Type: event.SmUpdated, SubmodelID: "urn:sm:on",
+		Submodel: smWith("urn:sm:on", aastypes.DirectionOutput, aastypes.StateOfEventOn)}
+	routeDests(t, r, gap)
+	if got := r.DroppedAfterBarrierCount(); got != 1 {
+		t.Errorf("DroppedAfterBarrierCount = %d, want 1 for the active BEE the index missed", got)
+	}
+}
