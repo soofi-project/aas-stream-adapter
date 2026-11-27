@@ -252,9 +252,10 @@ func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEleme
 }
 
 // walkBasicEventElements traverses the SubmodelElement tree rooted at v and
-// calls visit for every BasicEventElement found anywhere in the tree —
-// including elements nested in SubmodelElementCollections and -Lists (whose
-// children live under a `value` array). It mirrors route.DiscoverFromSubmodel's
+// calls visit for every BasicEventElement at top level or nested in
+// SubmodelElementCollections and -Lists (whose children live under a `value`
+// array) and in Entity statements. Operation variables are not descended, as
+// on every other discovery path. It mirrors route.DiscoverFromSubmodel's
 // walkElements traversal so the startup scan and the live change stream
 // agree on which BEEs exist — including the visited element's own idShort path
 // (AASd-128 brackets for SML children) and its typed key chain (one key per

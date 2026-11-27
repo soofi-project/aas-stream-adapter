@@ -47,8 +47,17 @@ func TestScanAndStreamDiscoveryAgree(t *testing.T) {
 	events.SetIDShort(str("Events"))
 	events.SetValue([]aastypes.ISubmodelElement{top, hooks})
 
+	// An Entity statement is discovered on both paths, a BEE in an Operation
+	// variable on neither.
+	ent := aastypes.NewEntity()
+	ent.SetIDShort(str("Ent"))
+	ent.SetStatements([]aastypes.ISubmodelElement{newBEE(str("InEntity"))})
+	op := aastypes.NewOperation()
+	op.SetIDShort(str("Op"))
+	op.SetInputVariables([]aastypes.IOperationVariable{aastypes.NewOperationVariable(newBEE(str("InOp")))})
+
 	sm := aastypes.NewSubmodel("urn:sm:1")
-	sm.SetSubmodelElements([]aastypes.ISubmodelElement{events})
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{events, ent, op})
 
 	stream := route.DiscoverFromSubmodel(sm)
 
@@ -64,8 +73,8 @@ func TestScanAndStreamDiscoveryAgree(t *testing.T) {
 		scan = append(scan, d)
 	})
 
-	if len(stream) != 2 || len(scan) != 2 {
-		t.Fatalf("discovered %d (stream) / %d (scan) BEEs, want 2 each", len(stream), len(scan))
+	if len(stream) != 3 || len(scan) != 3 {
+		t.Fatalf("discovered %d (stream) / %d (scan) BEEs, want 3 each", len(stream), len(scan))
 	}
 	for i := range stream {
 		if !reflect.DeepEqual(scan[i], stream[i]) {
