@@ -15,12 +15,15 @@ import (
 )
 
 // DiscoverFromSubmodel returns one DiscoveredEventElement per
-// BasicEventElement found anywhere in sm, including elements nested in
-// SubmodelElementCollections/-Lists (Descend traverses the full tree).
+// BasicEventElement in sm: at top level and nested in
+// SubmodelElementCollections, SubmodelElementLists and Entity statements.
+// BEEs inside Operation variables are not discovered. No source path finds
+// them: PostgreSQL stores Operation variables as JSONB, so such a BEE has no
+// basic_event_element row for the startup scan to read.
 //
 // This is the stream-side counterpart of the MongoDB scanner's Go-side tree
-// walk (walkBasicEventElements); both descend the full SME tree so the startup
-// scan and the live change stream agree on which BEEs exist.
+// walk (walkBasicEventElements). Both descend the same containers so the
+// startup scan and the live change stream agree on which BEEs exist.
 //
 // The field mapping mirrors the scanners' map-based extraction
 // (internal/aasref, elementToDiscovered): the element's own semanticId feeds

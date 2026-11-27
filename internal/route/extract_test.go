@@ -555,3 +555,155 @@ func TestObservedTarget(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscoverFromSubmodel_NilSubmodel(t *testing.T) {
+	if got := DiscoverFromSubmodel(nil); got != nil {
+		t.Fatalf("DiscoverFromSubmodel(nil) = %v, want nil", got)
+	}
+}
+
+// A BEE inside an Operation variable is not discovered. No source path finds
+// it (PostgreSQL stores Operation variables as JSONB), so the live stream must
+// not either, or scan and stream would disagree.
+func TestDiscoverFromSubmodel_IgnoresOperationVariables(t *testing.T) {
+	inner := newBEE(modelRef(aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:1")))
+	inner.SetIDShort(strptr("OpBEE"))
+	op := aastypes.NewOperation()
+	op.SetIDShort(strptr("Op"))
+	op.SetInputVariables([]aastypes.IOperationVariable{aastypes.NewOperationVariable(inner)})
+	op.SetOutputVariables([]aastypes.IOperationVariable{aastypes.NewOperationVariable(inner)})
+	op.SetInoutputVariables([]aastypes.IOperationVariable{aastypes.NewOperationVariable(inner)})
+
+	sm := aastypes.NewSubmodel("urn:sm:1")
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{op})
+
+	if got := DiscoverFromSubmodel(sm); len(got) != 0 {
+		t.Fatalf("DiscoverFromSubmodel = %v, want no registrations", got)
+	}
+}
+
+// Nil elements at any level are skipped without a panic, and their siblings
+// keep their positions: a list item's index counts the nil slot, because the
+// index is the element's position in the stored array (AASd-128).
+func TestDiscoverFromSubmodel_SkipsNilElements(t *testing.T) {
+	obs := modelRef(aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:1"))
+	top := newBEE(obs)
+	top.SetIDShort(strptr("Top"))
+	item := newBEE(obs)
+	list := aastypes.NewSubmodelElementList(aastypes.AASSubmodelElementsBasicEventElement)
+	list.SetIDShort(strptr("L"))
+	list.SetValue([]aastypes.ISubmodelElement{nil, item})
+	coll := aastypes.NewSubmodelElementCollection()
+	coll.SetIDShort(strptr("C"))
+	coll.SetValue([]aastypes.ISubmodelElement{nil, list})
+
+	sm := aastypes.NewSubmodel("urn:sm:1")
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{nil, top, coll})
+
+	got := DiscoverFromSubmodel(sm)
+	var paths []string
+	for _, d := range got {
+		paths = append(paths, d.EventElementIDShortPath)
+	}
+	if want := []string{"Top", "C.L[1]"}; !reflect.DeepEqual(paths, want) {
+		t.Fatalf("paths = %v, want %v", paths, want)
+	}
+	wantKeys := []aasref.Key{
+		{Type: "SubmodelElementCollection", Value: "C"},
+		{Type: "SubmodelElementList", Value: "L"},
+		{Type: "BasicEventElement", Value: "1"},
+	}
+	if !reflect.DeepEqual(got[1].EventElementKeys, wantKeys) {
+		t.Errorf("keys = %v, want %v", got[1].EventElementKeys, wantKeys)
+	}
+}
+
+// An element without an idShort outside a list (invalid per AASd-117, but
+// possible in a stored model) adds no path segment and no key: its children
+// are addressed as if it were absent, the same as in the MongoDB walk.
+func TestDiscoverFromSubmodel_ContainerWithoutIDShort(t *testing.T) {
+	bee := newBEE(modelRef(aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:1")))
+	bee.SetIDShort(strptr("E"))
+	coll := aastypes.NewSubmodelElementCollection()
+	coll.SetIDShort(strptr(""))
+	coll.SetValue([]aastypes.ISubmodelElement{bee})
+
+	sm := aastypes.NewSubmodel("urn:sm:1")
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{coll})
+
+	got := DiscoverFromSubmodel(sm)
+	if len(got) != 1 || got[0].EventElementIDShortPath != "E" {
+		t.Fatalf("got %+v, want one registration at path E", got)
+	}
+	if want := []aasref.Key{{Type: "BasicEventElement", Value: "E"}}; !reflect.DeepEqual(got[0].EventElementKeys, want) {
+		t.Errorf("keys = %v, want %v", got[0].EventElementKeys, want)
+	}
+}
+
+// observedPath skips Submodel keys and keys with an empty value, and resolves
+// a list index after every SubmodelElementList key, also for lists in lists.
+func TestObservedPath(t *testing.T) {
+	k := aastypes.NewKey
+	cases := []struct {
+		name string
+		keys []aastypes.IKey
+		want string
+	}{
+		{"whole submodel", []aastypes.IKey{k(aastypes.KeyTypesSubmodel, "urn:sm:1")}, ""},
+		{"empty key value skipped", []aastypes.IKey{
+			k(aastypes.KeyTypesSubmodel, "urn:sm:1"),
+			k(aastypes.KeyTypesSubmodelElementCollection, ""),
+			k(aastypes.KeyTypesProperty, "P"),
+		}, "P"},
+		{"list in list", []aastypes.IKey{
+			k(aastypes.KeyTypesSubmodel, "urn:sm:1"),
+			k(aastypes.KeyTypesSubmodelElementList, "Outer"),
+			k(aastypes.KeyTypesSubmodelElementList, "0"),
+			k(aastypes.KeyTypesProperty, "2"),
+		}, "Outer[0][2]"},
+		{"entity statement", []aastypes.IKey{
+			k(aastypes.KeyTypesSubmodel, "urn:sm:1"),
+			k(aastypes.KeyTypesEntity, "Ent"),
+			k(aastypes.KeyTypesProperty, "P"),
+		}, "Ent.P"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := observedPath(modelRef(c.keys...)); got != c.want {
+				t.Errorf("observedPath = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// observedTarget yields the zero target for a nil reference, one without
+// keys, and one whose first key is not an Identifiable the router knows.
+func TestObservedTarget_Unresolvable(t *testing.T) {
+	for name, ref := range map[string]aastypes.IReference{
+		"nil":              nil,
+		"no keys":          modelRef(),
+		"global reference": globalRef("urn:ext"),
+		"element first":    modelRef(aastypes.NewKey(aastypes.KeyTypesProperty, "P")),
+	} {
+		if got := observedTarget(ref); got != (aasref.ObservedTarget{}) {
+			t.Errorf("%s: observedTarget = %+v, want zero", name, got)
+		}
+	}
+}
+
+func TestReferenceID(t *testing.T) {
+	if got := referenceID(nil); got != "" {
+		t.Errorf("referenceID(nil) = %q, want empty", got)
+	}
+	if got := referenceID(modelRef()); got != "" {
+		t.Errorf("referenceID(no keys) = %q, want empty", got)
+	}
+	// A GlobalReference key wins over the others, wherever it sits.
+	mixed := modelRef(
+		aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:x"),
+		aastypes.NewKey(aastypes.KeyTypesGlobalReference, "urn:broker:g"),
+	)
+	if got := referenceID(mixed); got != "urn:broker:g" {
+		t.Errorf("referenceID(mixed) = %q, want the GlobalReference value", got)
+	}
+}
