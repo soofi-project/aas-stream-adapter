@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"bytes"
+	"log"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -11,12 +12,19 @@ import (
 )
 
 // captureDefaultLog routes slog.Default to a buffer for the test's duration.
+// slog.SetDefault also redirects the standard log package, and restoring the
+// built-in default logger does not undo that, so log's writer and flags are
+// restored explicitly.
 func captureDefaultLog(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	var buf bytes.Buffer
-	prev := slog.Default()
+	prev, prevOut, prevFlags := slog.Default(), log.Writer(), log.Flags()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(prevOut)
+		log.SetFlags(prevFlags)
+	})
 	return &buf
 }
 
@@ -24,7 +32,7 @@ func captureDefaultLog(t *testing.T) *bytes.Buffer {
 // warn about it: Operation is a known element whose variables are not
 // descended on any discovery path.
 func TestWalkBasicEventElements_IgnoresOperationVariables(t *testing.T) {
-	log := captureDefaultLog(t)
+	buf := captureDefaultLog(t)
 	bee := map[string]any{"modelType": "BasicEventElement", "idShort": "OpBEE"}
 	elems := []any{
 		map[string]any{"modelType": "Operation", "idShort": "Op",
@@ -36,8 +44,8 @@ func TestWalkBasicEventElements_IgnoresOperationVariables(t *testing.T) {
 	if got := beePaths(elems); len(got) != 0 {
 		t.Fatalf("visited %v, want nothing", got)
 	}
-	if log.Len() != 0 {
-		t.Errorf("unexpected warning: %s", log)
+	if buf.Len() != 0 {
+		t.Errorf("unexpected warning: %s", buf)
 	}
 }
 
@@ -56,18 +64,18 @@ func TestWalkBasicEventElements_WarnsOnUnknownContainerShape(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			log := captureDefaultLog(t)
+			buf := captureDefaultLog(t)
 			if got := beePaths([]any{c.elem}); len(got) != 0 {
 				t.Fatalf("visited %v, want nothing", got)
 			}
 			if c.want == "" {
-				if log.Len() != 0 {
-					t.Errorf("unexpected warning: %s", log)
+				if buf.Len() != 0 {
+					t.Errorf("unexpected warning: %s", buf)
 				}
 				return
 			}
-			if !strings.Contains(log.String(), c.want) {
-				t.Errorf("log %q does not contain %q", log, c.want)
+			if !strings.Contains(buf.String(), c.want) {
+				t.Errorf("log %q does not contain %q", buf, c.want)
 			}
 		})
 	}

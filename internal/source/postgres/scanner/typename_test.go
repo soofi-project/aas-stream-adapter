@@ -9,9 +9,10 @@ import (
 )
 
 // keyTypeName and referenceTypeName decode BaSyx Go's integer enum columns.
-// They must agree with the SDK's own names for every defined value, so the
-// scan's semanticId matches the one the live stream reads from the
-// reconstructed submodel, and name an undefined value instead of guessing.
+// These tests pin the decoders against the SDK's names and the marker for an
+// undefined value. Whether BaSyx Go writes the SDK's ordinals is checked
+// end to end by TestScanAndStreamDiscoveryAgreePostgres, whose fixture uses
+// ModelReference semanticIds with several key types.
 func TestKeyTypeName_MatchesSDK(t *testing.T) {
 	for kt := 0; ; kt++ {
 		want, ok := stringification.KeyTypesToString(aastypes.KeyTypes(kt))

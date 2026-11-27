@@ -42,6 +42,7 @@ func TestScanAndStreamDiscoveryAgree(t *testing.T) {
 	listItem := newBEE(nil) // list items carry no idShort (AASd-120)
 	hooks := aastypes.NewSubmodelElementList(aastypes.AASSubmodelElementsBasicEventElement)
 	hooks.SetIDShort(str("Hooks"))
+	hooks.SetSemanticIDListElement(gref("urn:sem:alarm")) // AASd-107: the item carries this semanticId
 	hooks.SetValue([]aastypes.ISubmodelElement{listItem})
 	events := aastypes.NewSubmodelElementCollection()
 	events.SetIDShort(str("Events"))
@@ -73,8 +74,17 @@ func TestScanAndStreamDiscoveryAgree(t *testing.T) {
 		scan = append(scan, d)
 	})
 
-	if len(stream) != 3 || len(scan) != 3 {
-		t.Fatalf("discovered %d (stream) / %d (scan) BEEs, want 3 each", len(stream), len(scan))
+	// Pin the discovered set, so a change applied to both walks alike (e.g.
+	// descending Operation instead of Entity) cannot pass on agreement alone.
+	want := []string{"Events.OnTop", "Events.Hooks[0]", "Ent.InEntity"}
+	for name, ds := range map[string][]scn.DiscoveredEventElement{"stream": stream, "scan": scan} {
+		var paths []string
+		for _, d := range ds {
+			paths = append(paths, d.EventElementIDShortPath)
+		}
+		if !reflect.DeepEqual(paths, want) {
+			t.Fatalf("%s discovered %v, want %v", name, paths, want)
+		}
 	}
 	for i := range stream {
 		if !reflect.DeepEqual(scan[i], stream[i]) {

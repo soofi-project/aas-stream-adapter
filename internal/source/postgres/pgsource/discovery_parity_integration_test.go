@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/itest"
 	"github.com/soofi-project/aas-stream-adapter/internal/route"
@@ -41,13 +43,26 @@ func parityBEE(idShort string, observed, semanticID, broker map[string]any, topi
 	return bee
 }
 
+// withListAttr sets one more attribute on a list map and returns it.
+func withListAttr(l map[string]any, key string, value any) map[string]any {
+	l[key] = value
+	return l
+}
+
 // paritySubmodel places BasicEventElements at every position the startup scan
 // and the live stream must agree on: top level, in a collection, as list
 // items, in a list nested in a list, in Entity statements, plus one inside an
 // Operation variable that neither path discovers. The observed references
 // cover every target kind (whole submodel, element, element via a list index,
-// AAS, ConceptDescription, ExternalReference) with and without
-// referredSemanticId, the brokers both reference types.
+// AAS, ConceptDescription) with and without referredSemanticId. semanticIds
+// are ExternalReferences and ModelReferences with several key types, so the
+// scan's integer enum decoding is compared for more than GlobalReference.
+//
+// Two inputs are deliberately invalid per Part 1, as robustness cases that
+// BaSyx Go accepts and both paths must still treat alike: ExtBEE observes an
+// ExternalReference (observed is ModelReference<Referable>), and CollBEE's
+// messageBroker is an ExternalReference (it must refer to a Submodel, SML,
+// SMC or Entity).
 func paritySubmodel(smID string) map[string]any {
 	sm := func(keys ...map[string]any) map[string]any {
 		return akModelRef(append([]map[string]any{akKey("Submodel", smID)}, keys...)...)
@@ -78,18 +93,19 @@ func paritySubmodel(smID string) map[string]any {
 				parityBEE("CollBEE", sm(akKey("SubmodelElementCollection", "Coll"), akKey("Property", "Inner")),
 					nil, globalBroker, "", "output", "on"),
 			),
-			list("Values", "Property",
+			withListAttr(list("Values", "Property",
 				map[string]any{"modelType": "Property", "valueType": "xs:int", "value": "10"},
 				map[string]any{"modelType": "Property", "valueType": "xs:int", "value": "11"},
-			),
+			), "valueTypeListElement", "xs:int"), // AASd-109
 			parityBEE("TopBEE", withRSID(sm(akKey("Property", "Temp")), "urn:parity:sem:temp"),
 				akExt("urn:parity:sem:alarm"), modelBroker, "t-top", "output", "on"),
 			parityBEE("IndexBEE", withRSID(sm(akKey("SubmodelElementList", "Values"), akKey("Property", "1")), "urn:parity:sem:value"),
-				akExt("urn:parity:sem:index"), nil, "t-index", "output", "on"),
-			list("Events", "BasicEventElement",
+				akModelRef(akKey("ConceptDescription", "urn:parity:cd:index")), nil, "t-index", "output", "on"),
+			// AASd-107: an item's semanticId equals semanticIdListElement.
+			withListAttr(list("Events", "BasicEventElement",
 				parityBEE("", sm(), akExt("urn:parity:sem:whole"), nil, "t-list", "output", "on"),
 				parityBEE("", sm(akKey("Property", "Temp")), nil, nil, "", "input", "off"),
-			),
+			), "semanticIdListElement", akExt("urn:parity:sem:whole")),
 			list("Outer", "SubmodelElementList",
 				list("", "BasicEventElement",
 					parityBEE("", sm(akKey("SubmodelElementCollection", "Coll")), nil, modelBroker, "t-nested", "output", "on"),
@@ -103,7 +119,9 @@ func paritySubmodel(smID string) map[string]any {
 						akExt("urn:parity:sem:aas"), nil, "t-aas", "output", "on"),
 				},
 			},
-			parityBEE("CdBEE", akModelRef(akKey("ConceptDescription", "urn:parity:cd")), nil, nil, "t-cd", "output", "on"),
+			parityBEE("CdBEE", akModelRef(akKey("ConceptDescription", "urn:parity:cd")),
+				akModelRef(akKey("Submodel", "urn:parity:sem:sm"), akKey("SubmodelElementCollection", "Group"), akKey("Property", "P")),
+				nil, "t-cd", "output", "on"),
 			parityBEE("ExtBEE", akExt("urn:parity:external"), nil, nil, "t-ext", "output", "on"),
 			map[string]any{
 				"modelType": "Operation", "idShort": "Op",
@@ -136,8 +154,8 @@ func TestScanAndStreamDiscoveryAgreePostgres(t *testing.T) {
 	const smID = "urn:parity:sm"
 	must(t, st.API.CreateSubmodel(paritySubmodel(smID)))
 
-	// BaSyx Go keeps the BEE inside the Operation variable, so its absence
-	// below is the discovery paths' doing, not a write that dropped it.
+	// BaSyx Go keeps the BEE inside the Operation variable. The stream-side
+	// check on the rebuilt submodel follows below.
 	raw, err := st.API.GetSubmodel(smID)
 	must(t, err)
 	if !strings.Contains(string(raw), `"OpBEE"`) {
@@ -154,6 +172,12 @@ func TestScanAndStreamDiscoveryAgreePostgres(t *testing.T) {
 	ev, ok := evs[0].(*event.SubmodelEvent)
 	if !ok || ev.Submodel == nil {
 		t.Fatalf("got %T, want a submodel event with a submodel", evs[0])
+	}
+	// The submodel pgsource rebuilt still carries the Operation-variable BEE,
+	// so its absence from the stream below is the walk's doing, not the
+	// rebuild's.
+	if !rebuiltHasOperationBEE(ev.Submodel, "Op", "OpBEE") {
+		t.Fatal("the rebuilt submodel lost the BEE in Op's input variables")
 	}
 	stream := route.DiscoverFromSubmodel(ev.Submodel)
 
@@ -221,6 +245,11 @@ func TestScanAndStreamDiscoveryAgreePostgres(t *testing.T) {
 	if top.MessageBroker != "urn:parity:infra/Kafka" || top.MessageTopic != "t-top" {
 		t.Errorf("TopBEE broker %q topic %q", top.MessageBroker, top.MessageTopic)
 	}
+	for _, path := range []string{"CdBEE", "IndexBEE"} {
+		if sem := gotScan[path].SemanticID; sem == nil || sem["type"] != "ModelReference" {
+			t.Errorf("%s semanticId %v, want the ModelReference", path, sem)
+		}
+	}
 	if got := gotScan["Coll.CollBEE"].MessageBroker; got != "urn:parity:broker:global" {
 		t.Errorf("CollBEE broker %q, want the GlobalReference value", got)
 	}
@@ -235,4 +264,21 @@ func TestScanAndStreamDiscoveryAgreePostgres(t *testing.T) {
 			t.Errorf("%s observed kind %q, want %q", path, got, kind)
 		}
 	}
+}
+
+// rebuiltHasOperationBEE reports whether sm has an Operation opID whose input
+// variables hold a BasicEventElement beeID.
+func rebuiltHasOperationBEE(sm aastypes.ISubmodel, opID, beeID string) bool {
+	for _, el := range sm.SubmodelElements() {
+		op, ok := el.(aastypes.IOperation)
+		if !ok || op.IDShort() == nil || *op.IDShort() != opID {
+			continue
+		}
+		for _, v := range op.InputVariables() {
+			if bee, ok := v.Value().(aastypes.IBasicEventElement); ok && bee.IDShort() != nil && *bee.IDShort() == beeID {
+				return true
+			}
+		}
+	}
+	return false
 }
