@@ -57,19 +57,6 @@ func (v changeTypeVocabulary) admits(reg scanner.DiscoveredEventElement, kind ch
 	return !restricted || only == kind
 }
 
-// vocabulary returns the router's change-type vocabulary, built once from
-// ChangeTypes (or the environment, when ChangeTypes is zero).
-func (r *BasicEventElementRouter) vocabulary() changeTypeVocabulary {
-	r.vocabOnce.Do(func() {
-		sem := r.ChangeTypes
-		if sem == (event.ChangeTypeSemantics{}) {
-			sem = event.LoadChangeTypeSemantics()
-		}
-		r.vocab = newChangeTypeVocabulary(sem)
-	})
-	return r.vocab
-}
-
 // aasWireKindOf is the change kind an AAS event carries on the wire
 // (aasChangeSemantic), which can differ from the kind it sorts by
 // (aasChangeKindOf): a removed submodel reference sorts as a delete but goes

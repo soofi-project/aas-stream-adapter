@@ -34,12 +34,11 @@ func (r *BasicEventElementRouter) routeAasEvent(ctx context.Context, aasEv *even
 
 // emitAasChange delivers the AAS event at its native granularity, once per
 // (BasicEventElement identity, destination) — same dedup semantics as
-// emitChange for submodel events: two distinct BEEs observing the same AAS
+// submodel events (dispatcher.change): two distinct BEEs observing the same AAS
 // towards the same destination emit two events with distinct `source`,
 // duplicate registrations of the same BEE collapse.
 func (r *BasicEventElementRouter) emitAasChange(ctx context.Context, aasEv *event.AasEvent, aasID string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
-	sortRegistrations(regs)
-	return r.emitToDestinations(ctx, aasEv, aasID, regs, log, aasChangeKindOf(aasEv.Type), aasWireKindOf(aasEv.Type), "")
+	return r.disp.change(ctx, aasEv, aasID, regs, log, aasChangeKindOf(aasEv.Type), aasWireKindOf(aasEv.Type), "")
 }
 
 // aasChangeKindOf collapses the AAS event types into the three change kinds

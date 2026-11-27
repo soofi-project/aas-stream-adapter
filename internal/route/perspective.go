@@ -1,9 +1,6 @@
 package route
 
 import (
-	"context"
-	"log/slog"
-
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
@@ -47,57 +44,6 @@ func sourceReference(reg scanner.DiscoveredEventElement) (aastypes.IReference, e
 	}
 	return aasref.TypedModelReference(append([]aasref.Key{{Type: "Submodel", Value: reg.SubmodelID}},
 		event.ElementPathKeys(reg.EventElementIDShortPath, "BasicEventElement")...))
-}
-
-// registrationEnvelope returns the Envelope one registration contributes:
-// `source` (the BEE) and `sourceSemanticId` (the BEE's own semanticId).
-// sourceSemanticId describes the element `source` names, so it only travels
-// with a known `source`. A part that is not a valid Reference is replaced by
-// its path-derived form (`source`) or omitted (`sourceSemanticId`), and
-// warnInvalidRegistration reports it once per registration.
-func (r *BasicEventElementRouter) registrationEnvelope(ctx context.Context, reg scanner.DiscoveredEventElement, log *slog.Logger) event.Envelope {
-	r.warnInvalidRegistration(ctx, reg, log)
-	src, err := sourceReference(reg)
-	if err != nil || src == nil {
-		return event.Envelope{}
-	}
-	sem, err := aasref.TypedReference(reg.SemanticID)
-	if err != nil {
-		sem = nil
-	}
-	return event.Envelope{Source: src, SourceSemanticID: sem}
-}
-
-// warnInvalidRegistration reports, once per registration rather than on
-// every matching event, which of its references are not valid Part 1
-// References and what the router does instead. A registration is identified
-// by its BasicEventElement (containing submodel and idShort path).
-func (r *BasicEventElementRouter) warnInvalidRegistration(ctx context.Context, reg scanner.DiscoveredEventElement, log *slog.Logger) {
-	key := reg.SubmodelID + "\x00" + reg.EventElementIDShortPath + "\x00" + reg.ObservedTargetID + "\x00" + reg.ObservedIDShortPath
-	if _, done := r.checkedRegistrations.LoadOrStore(key, struct{}{}); done {
-		return
-	}
-	attrs := []any{"submodel_id", reg.SubmodelID, "bee_path", reg.EventElementIDShortPath}
-	if len(reg.EventElementKeys) > 0 {
-		if _, err := aasref.TypedModelReference(reg.EventElementKeys); err != nil {
-			log.WarnContext(ctx, "route: the BasicEventElement key chain is not a valid Reference, deriving source from its idShort path (or omitting it)",
-				append(attrs, "error", err)...)
-		}
-	}
-	if _, err := aasref.TypedReference(reg.SemanticID); err != nil {
-		log.WarnContext(ctx, "route: the BasicEventElement semanticId is not a valid Reference, omitting sourceSemanticId",
-			append(attrs, "error", err)...)
-	}
-	if len(reg.ObservedKeys) > 0 {
-		if _, err := aasref.TypedModelReference(reg.ObservedKeys); err != nil {
-			log.WarnContext(ctx, "route: the observed reference is not a valid Reference, deriving the observable from the observed path",
-				append(attrs, "error", err)...)
-		}
-	}
-	if _, err := aasref.TypedReference(reg.ObservedSemanticID); err != nil {
-		log.WarnContext(ctx, "route: the observed referredSemanticId is not a valid Reference, omitting it as observableSemanticId",
-			append(attrs, "error", err)...)
-	}
 }
 
 // unroutableObservedKind reports whether a registration's resolved
