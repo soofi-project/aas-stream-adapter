@@ -73,10 +73,12 @@ const defaultPublishTimeout = 30 * time.Second
 // CheckpointStore treat it as an opaque blob and never interpret its contents.
 type Checkpoint []byte
 
-// StreamItem couples an observed event with the stream position immediately
-// AFTER it. Because the checkpoint marks the position after the event and a
-// source resumes BEHIND a checkpoint, a successfully stored checkpoint never
-// causes its own event to be replayed.
+// StreamItem couples an observed event with a stream position to resume
+// behind. For the last item of a change that position is immediately AFTER the
+// change, so a successfully stored checkpoint never causes its own event to be
+// replayed. When one change expands into several items (MongoDB), every item
+// but the last carries the position BEFORE the change, so a restart in the
+// middle of the expansion replays the whole change instead of losing its rest.
 //
 // When CheckpointOnly is true the item carries no Event — it exists solely to
 // advance the durable checkpoint for a change that mapped to zero outgoing
@@ -126,10 +128,12 @@ type SourceAdapter interface {
 
 	// Start begins emitting StreamItems on the returned channel.
 	//
-	// from == nil starts at the current position (live tail; no backfill of
-	// pre-existing data). from != nil resumes the stream BEHIND this
-	// checkpoint, so the first item emitted is the change that followed the
-	// checkpointed position.
+	// from == nil starts where the source has no history to replay: the
+	// current position for MongoDB, Kafka and NATS (live tail; no backfill of
+	// pre-existing data), the first remaining outbox row for the PostgreSQL
+	// replica, whose rows are undelivered by construction. from != nil
+	// resumes the stream BEHIND this checkpoint, so the first item emitted is
+	// the change that followed the checkpointed position.
 	//
 	// A non-nil error means the source could not be initialised at all; in
 	// that case no channel is returned. After a successful Start the adapter
@@ -161,13 +165,15 @@ type CheckpointConfirmer interface {
 }
 
 // ReadyNotifier is an optional extension of SourceAdapter for sources that can
-// tell when changes are no longer missed: the PostgreSQL replication slot exists
-// (it retains the WAL from its creation, so the stream may still be about to
-// start), or the MongoDB change stream is open. A change a producer commits
-// before that point can be missed (MongoDB on a first start; with a resume
-// token or a retaining slot it is replayed), so an orchestrator that starts the producer needs the
-// signal. OnReady registers fn, which the source calls once, from any
-// goroutine; if the source is already ready, fn runs immediately.
+// tell when changes are no longer missed: the PostgreSQL replication slot
+// exists, or the MongoDB change stream is open. The slot retains the WAL from
+// its creation, so it is ready even if its stream has not started yet.
+// A change committed before that point can be missed. That happens to MongoDB
+// on a first start; with a resume token, or with a slot that retains the WAL,
+// the change is replayed instead. An orchestrator that starts the producer
+// therefore waits for the signal. OnReady registers fn, which the source calls
+// once, from any goroutine; if the source is already ready, fn runs
+// immediately.
 type ReadyNotifier interface {
 	OnReady(fn func())
 }
@@ -287,12 +293,15 @@ type RoutedConfirmer interface {
 	ConfirmRouted(commitID string)
 }
 
-// CheckpointStore persists the last successfully published stream position, in
-// the broker itself (Kafka compacted topic, NATS JetStream KV, MQTT retained
-// message), so the adapter pod stays stateless across restarts.
+// CheckpointStore persists the last successfully published stream position.
+// The pipelines keep it in the broker itself (Kafka compacted topic, NATS
+// JetStream KV, MQTT retained message), so the adapter pod stays stateless
+// across restarts. The bridge's route index Maintainer has no broker of its
+// own and uses the file store (internal/checkpoint/file), which needs a volume
+// that survives restarts.
 type CheckpointStore interface {
 	// Load returns the last stored checkpoint, or nil if none has been stored
-	// yet (first start ⇒ live tail).
+	// yet (first start; see SourceAdapter.Start for where nil begins).
 	Load(ctx context.Context) (Checkpoint, error)
 
 	// Store durably persists cp as the new resume position. It must only be
