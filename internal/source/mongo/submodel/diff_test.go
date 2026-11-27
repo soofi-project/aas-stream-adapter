@@ -1,9 +1,11 @@
 package submodel
 
 import (
+	"strings"
 	"testing"
 	"time"
 
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
@@ -40,7 +42,7 @@ func propJSON(idShort, value string) string {
 
 func mapEvents(t *testing.T, fixture bson.D) []*event.SubmodelEvent {
 	t.Helper()
-	evs, err := mapChangeEvents(mustBSONMarshal(fixture), nil, false)
+	evs, err := mapChangeEvents(mustBSONMarshal(fixture), nil, mapOptions{})
 	if err != nil {
 		t.Fatalf("mapChangeEvents returned error: %v", err)
 	}
@@ -152,7 +154,7 @@ func TestDiff_NoOpWriteInWholeEntityModeStillEmitsSmUpdated(t *testing.T) {
 	wallTime := time.Date(2026, 7, 10, 9, 0, 0, 0, time.UTC)
 	doc := submodelWithElements(propJSON("Temperature", "20"))
 
-	evs, err := mapChangeEvents(mustBSONMarshal(makeUpdateEventWithPreImage(doc, doc, wallTime)), nil, true)
+	evs, err := mapChangeEvents(mustBSONMarshal(makeUpdateEventWithPreImage(doc, doc, wallTime)), nil, mapOptions{wholeEntity: true})
 	if err != nil {
 		t.Fatalf("mapChangeEvents returned error: %v", err)
 	}
@@ -274,7 +276,7 @@ func TestWholeEntityModeSkipsDiff(t *testing.T) {
 	pre := submodelWithElements(propJSON("Temperature", "20"))
 	post := submodelWithElements(propJSON("Temperature", "21"))
 
-	evs, err := mapChangeEvents(mustBSONMarshal(makeUpdateEventWithPreImage(pre, post, wallTime)), nil, true)
+	evs, err := mapChangeEvents(mustBSONMarshal(makeUpdateEventWithPreImage(pre, post, wallTime)), nil, mapOptions{wholeEntity: true})
 	if err != nil {
 		t.Fatalf("mapChangeEvents returned error: %v", err)
 	}
@@ -287,5 +289,82 @@ func TestWholeEntityModeSkipsDiff(t *testing.T) {
 	}
 	if smEv.Submodel == nil {
 		t.Error("whole-entity SmUpdated carries no Submodel payload")
+	}
+}
+
+// mapEventsWith is mapEvents with explicit options.
+func mapEventsWith(t *testing.T, fixture bson.D, opts mapOptions) []*event.SubmodelEvent {
+	t.Helper()
+	evs, err := mapChangeEvents(mustBSONMarshal(fixture), nil, opts)
+	if err != nil {
+		t.Fatalf("mapChangeEvents returned error: %v", err)
+	}
+	out := make([]*event.SubmodelEvent, len(evs))
+	for i, ev := range evs {
+		out[i] = ev.(*event.SubmodelEvent)
+	}
+	return out
+}
+
+// TestDiff_AttachPostImage: with the observable perspective's option, every
+// element event of the expansion -- delete, create and update -- carries the
+// submodel as this change left it; without it, none does.
+func TestDiff_AttachPostImage(t *testing.T) {
+	wallTime := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
+	pre := submodelWithElements(propJSON("Temperature", "20") + "," + propJSON("Pressure", "1000"))
+	post := submodelWithElements(propJSON("Temperature", "21") + "," + propJSON("Humidity", "40"))
+	fixture := makeUpdateEventWithPreImage(pre, post, wallTime)
+
+	with := mapEventsWith(t, fixture, mapOptions{attachPostImage: true})
+	if len(with) != 3 {
+		t.Fatalf("got %d events, want 3 (delete, create, update)", len(with))
+	}
+	seen := map[event.SubmodelEventType]bool{}
+	for _, ev := range with {
+		seen[ev.Type] = true
+		if ev.Submodel == nil {
+			t.Fatalf("%s %s: no post-image attached", ev.Type, ev.ElementIDShortPath)
+		}
+		if ev.Submodel.ID() != "https://example.com/sm/submodel-1" {
+			t.Errorf("%s: post-image id = %s", ev.Type, ev.Submodel.ID())
+		}
+		// The post-image is the state after the change: Pressure gone,
+		// Humidity added, Temperature at its new value.
+		got := map[string]string{}
+		for _, el := range ev.Submodel.SubmodelElements() {
+			if p, ok := el.(aastypes.IProperty); ok && p.Value() != nil {
+				got[*p.IDShort()] = *p.Value()
+			}
+		}
+		want := map[string]string{"Temperature": "21", "Humidity": "40"}
+		if len(got) != len(want) || got["Temperature"] != "21" || got["Humidity"] != "40" {
+			t.Errorf("%s: post-image elements = %v, want %v", ev.Type, got, want)
+		}
+	}
+	for _, typ := range []event.SubmodelEventType{event.SmeDeleted, event.SmeCreated, event.SmeUpdated} {
+		if !seen[typ] {
+			t.Errorf("no %s event", typ)
+		}
+	}
+
+	for _, ev := range mapEventsWith(t, fixture, mapOptions{}) {
+		if ev.Submodel != nil {
+			t.Errorf("%s %s: post-image attached without the option", ev.Type, ev.ElementIDShortPath)
+		}
+	}
+}
+
+// TestDiff_AttachPostImageKeepsNonElementUpdate: the trailing SmUpdated of a
+// non-element change carries the whole submodel in either mode.
+func TestDiff_AttachPostImageKeepsNonElementUpdate(t *testing.T) {
+	wallTime := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
+	pre := submodelWithElements(propJSON("Temperature", "20"))
+	post := strings.Replace(submodelWithElements(propJSON("Temperature", "21")), `"TestSubmodel"`, `"Renamed"`, 1)
+	evs := mapEventsWith(t, makeUpdateEventWithPreImage(pre, post, wallTime), mapOptions{attachPostImage: true})
+	if len(evs) != 2 || evs[0].Type != event.SmeUpdated || evs[1].Type != event.SmUpdated {
+		t.Fatalf("events = %v, want SME_UPDATED then SM_UPDATED", evs)
+	}
+	if evs[1].Submodel == nil || evs[0].Submodel != evs[1].Submodel {
+		t.Errorf("element event and trailing SmUpdated must share the post-image")
 	}
 }

@@ -35,21 +35,31 @@ import (
 // tryDiff. Without a pre-image or when the diff itself fails, the mapping
 // falls back to a single whole-entity SmUpdated so a real change is never
 // swallowed just because we could not inspect it. The fallback is logged via
-// log (nil-safe). wholeEntity skips the differential expansion entirely (see
-// Config.WholeEntityEvents).
-func mapChangeEvents(raw bson.Raw, log *slog.Logger, wholeEntity bool) ([]event.Event, error) {
+// log (nil-safe). opts selects whole-entity events or the post-image on
+// element events (mapOptions).
+func mapChangeEvents(raw bson.Raw, log *slog.Logger, opts mapOptions) ([]event.Event, error) {
 	ce, err := cdc.DecodeChangeEvent(raw)
 	if err != nil {
 		return nil, err
 	}
-	return mapDecodedChangeEvents(ce, log, wholeEntity)
+	return mapDecodedChangeEvents(ce, log, opts)
+}
+
+// mapOptions selects how a change is mapped to events.
+type mapOptions struct {
+	// wholeEntity skips the differential expansion entirely (see
+	// Config.WholeEntityEvents).
+	wholeEntity bool
+	// attachPostImage sets the submodel's post-image on every element event
+	// of the differential expansion (see Config.AttachPostImage).
+	attachPostImage bool
 }
 
 // mapDecodedChangeEvents is mapChangeEvents on an already decoded change. The
 // pump decodes once and calls this, so the change is not decoded twice when it
 // also needs the commit time and cluster time for a timing span — measurement
 // that decodes a second time would report its own cost as pipeline time.
-func mapDecodedChangeEvents(ce cdc.ChangeEvent, log *slog.Logger, wholeEntity bool) ([]event.Event, error) {
+func mapDecodedChangeEvents(ce cdc.ChangeEvent, log *slog.Logger, opts mapOptions) ([]event.Event, error) {
 	ts := ce.Timestamp()
 
 	switch ce.OperationType {
@@ -90,8 +100,8 @@ func mapDecodedChangeEvents(ce cdc.ChangeEvent, log *slog.Logger, wholeEntity bo
 		if err != nil {
 			return nil, fmt.Errorf("decode fullDocument for %s: %w", ce.OperationType, err)
 		}
-		if !wholeEntity {
-			if events := tryDiff(ce, sm, ts, log); events != nil {
+		if !opts.wholeEntity {
+			if events := tryDiff(ce, sm, ts, log, opts.attachPostImage); events != nil {
 				// A non-nil slice — including an empty one — is the
 				// authoritative diff result. An empty slice means a true
 				// no-op (pre == post at the SDK-visible level): emit nothing
@@ -123,7 +133,7 @@ func mapDecodedChangeEvents(ce cdc.ChangeEvent, log *slog.Logger, wholeEntity bo
 // intentionally emitting no event rather than a false-positive SmUpdated.
 // The trailing SmUpdated that diffEvents appends for a non-element
 // change (idShort/description/administration) is still emitted.
-func tryDiff(ce cdc.ChangeEvent, post aastypes.ISubmodel, ts time.Time, log *slog.Logger) []event.Event {
+func tryDiff(ce cdc.ChangeEvent, post aastypes.ISubmodel, ts time.Time, log *slog.Logger, attachPostImage bool) []event.Event {
 	if len(ce.FullDocumentBeforeChange) == 0 {
 		return nil
 	}
@@ -138,7 +148,7 @@ func tryDiff(ce cdc.ChangeEvent, post aastypes.ISubmodel, ts time.Time, log *slo
 			"submodel_id", post.ID(), "error", err)
 		return nil
 	}
-	events, err := diffEvents(pre, post, ts)
+	events, err := diffEvents(pre, post, ts, attachPostImage)
 	if err != nil {
 		log.Debug("mongo/submodel: differential expansion not possible, falling back to SM_UPDATED",
 			"submodel_id", post.ID(), "error", err)

@@ -242,15 +242,11 @@ func TestDispatcher_ObservableFiltersOnTranslatedKind(t *testing.T) {
 
 // The router wires its exported configuration into the dispatcher.
 func TestRouterSetupWiresDispatcher(t *testing.T) {
-	cache := NewObservedCache()
 	r := &BasicEventElementRouter{
-		Perspective: PerspectiveObservable, Cache: cache,
+		Perspective: PerspectiveObservable,
 		ChangeTypes: event.ChangeTypeSemantics{Created: "urn:ct:c", Updated: "urn:ct:u", Deleted: "urn:ct:d"},
 	}
 	r.setup()
-	if r.disp.cache != cache {
-		t.Errorf("dispatcher cache %p, want the router's %p", r.disp.cache, cache)
-	}
 	if r.disp.vocab["urn:ct:u"] != kindUpdated || r.disp.vocab[DiscussionPaperEventCreate] != kindCreated {
 		t.Errorf("vocabulary = %v, want the configured and the Discussion Paper IRIs", r.disp.vocab)
 	}

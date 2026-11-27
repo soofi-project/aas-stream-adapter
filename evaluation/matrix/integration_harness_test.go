@@ -284,7 +284,7 @@ func buildBridge(ctx context.Context, t *testing.T) string {
 
 // startBridge runs the bridge binary with env wired to point at the live
 // infra. extraEnv is overlaid last (nil is fine), so a caller can add
-// EVENT_PERSPECTIVE=observable/EVENT_PERSPECTIVE_CACHE without a second
+// EVENT_PERSPECTIVE=observable without a second
 // constructor — mirrors startPostgresBridge's extraEnv parameter.
 func startBridge(ctx context.Context, t *testing.T, bin string, mongoURI, natsURL, eventSubject, cpSubject string, extraEnv map[string]string) *bridgeProc {
 	t.Helper()

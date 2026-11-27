@@ -22,7 +22,7 @@ import (
 //   - non-element parts differ      → one trailing SmUpdated
 //
 // Elements are keyed by their top-level idShort (the same granularity as the
-// bridge router's cache-based expansion). Within each category events
+// bridge router's snapshot-based expansion). Within each category events
 // are ordered by idShort so the expansion is deterministic; deletions come
 // first, then creations, then updates, so a rename (delete+create) never
 // leaves a consumer observing two elements under the old and new idShort in
@@ -33,7 +33,15 @@ import (
 // to a whole-entity SmUpdated. A nil slice with nil error means the write was
 // a true no-op (pre == post at the SDK-visible level); the caller emits
 // nothing — see tryDiff in mapping.go.
-func diffEvents(pre, post aastypes.ISubmodel, ts time.Time) ([]event.Event, error) {
+//
+// With attachPostImage set, every element event also carries post, the
+// submodel as this commit left it: the bridge's observable perspective
+// extracts an observed ancestor (usually the whole submodel) from it, so the
+// observable's state is that of exactly this commit. The delete carries it
+// too, since the container still exists after one of its children is gone.
+// The payload of an element event is built from Element alone, so the change
+// perspective's wire output does not depend on the flag.
+func diffEvents(pre, post aastypes.ISubmodel, ts time.Time, attachPostImage bool) ([]event.Event, error) {
 	preElems, err := elementSnapshot(pre)
 	if err != nil {
 		return nil, fmt.Errorf("pre-image: %w", err)
@@ -64,6 +72,13 @@ func diffEvents(pre, post aastypes.ISubmodel, ts time.Time) ([]event.Event, erro
 	sort.Strings(created)
 	sort.Strings(updated)
 
+	// postImage is what every element event carries as Submodel: nil unless
+	// the observable perspective asked for it.
+	var postImage aastypes.ISubmodel
+	if attachPostImage {
+		postImage = post
+	}
+
 	var events []event.Event
 	for _, id := range deleted {
 		events = append(events, &event.SubmodelEvent{
@@ -73,6 +88,7 @@ func diffEvents(pre, post aastypes.ISubmodel, ts time.Time) ([]event.Event, erro
 			// The pre-image types the deleted element's reference key and
 			// supplies its semanticId; it never becomes payload.
 			PriorElement: findElement(pre, id),
+			Submodel:     postImage,
 			Timestamp:    ts,
 		})
 	}
@@ -82,6 +98,7 @@ func diffEvents(pre, post aastypes.ISubmodel, ts time.Time) ([]event.Event, erro
 			SubmodelID:         submodelID,
 			ElementIDShortPath: id,
 			Element:            findElement(post, id),
+			Submodel:           postImage,
 			Timestamp:          ts,
 		})
 	}
@@ -91,6 +108,7 @@ func diffEvents(pre, post aastypes.ISubmodel, ts time.Time) ([]event.Event, erro
 			SubmodelID:         submodelID,
 			ElementIDShortPath: id,
 			Element:            findElement(post, id),
+			Submodel:           postImage,
 			Timestamp:          ts,
 		})
 	}

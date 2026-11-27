@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 	"golang.org/x/sync/errgroup"
 
 	checkpointfile "github.com/soofi-project/aas-stream-adapter/internal/checkpoint/file"
@@ -22,10 +21,8 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 	mongocdc "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/cdc"
 	mongoscanner "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/scanner"
-	mongoSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/mongo/submodel"
 	pgcdc "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 	pgscanner "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/scanner"
-	pgSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
 	"github.com/soofi-project/aas-stream-adapter/internal/wiring"
 )
 
@@ -155,6 +152,17 @@ func validateBridgeConfig(cfg *config.Config) error {
 	return nil
 }
 
+// bridgeSourceConfig is the source configuration the bridge builds its
+// sources from. The observable perspective extracts an observed container
+// from the submodel's post-image on each element event, so its payload is the
+// state of that commit; the change perspective does not need the post-image
+// and keeps its events as small as cmd/adapter's.
+func bridgeSourceConfig(cfg *config.Config) config.SourceConfig {
+	src := cfg.Source
+	src.AttachSubmodelPostImage = cfg.Perspective == config.PerspectiveObservable
+	return src
+}
+
 // run is the composition root of the bridge: it builds the route index
 // maintainer (scanner + dedicated submodel change stream + file checkpoint)
 // and the routing pipelines — a submodel source, a second, concurrent AAS
@@ -189,25 +197,26 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	// change streams.
 	var source, aasSource, cdSource, maintSource mirror.SourceAdapter
 	var err error
-	switch cfg.Source.Type {
+	srcCfg := bridgeSourceConfig(cfg)
+	switch srcCfg.Type {
 	case config.SourcePostgreSQL:
-		pg, err := wiring.NewPostgresBridgeSources(ctx, cfg.Source, logger, spans)
+		pg, err := wiring.NewPostgresBridgeSources(ctx, srcCfg, logger, spans)
 		if err != nil {
 			return fmt.Errorf("build postgres sources: %w", err)
 		}
 		defer pg.Close()
 		source, aasSource, cdSource, maintSource = pg.Submodel, pg.AAS, pg.ConceptDescription, pg.Maintainer
 	default:
-		if source, err = wiring.NewSource(ctx, cfg.Source, logger, spans); err != nil {
+		if source, err = wiring.NewSource(ctx, srcCfg, logger, spans); err != nil {
 			return fmt.Errorf("build source: %w", err)
 		}
-		if aasSource, err = buildAasSource(ctx, cfg.Source, logger, spans); err != nil {
+		if aasSource, err = buildAasSource(ctx, srcCfg, logger, spans); err != nil {
 			return err
 		}
-		if cdSource, err = buildConceptDescriptionSource(ctx, cfg.Source, logger, spans); err != nil {
+		if cdSource, err = buildConceptDescriptionSource(ctx, srcCfg, logger, spans); err != nil {
 			return err
 		}
-		if maintSource, err = wiring.NewWholeEntitySubmodelSource(ctx, cfg.Source, logger, nil); err != nil {
+		if maintSource, err = wiring.NewWholeEntitySubmodelSource(ctx, srcCfg, logger, nil); err != nil {
 			return fmt.Errorf("build maintainer source: %w", err)
 		}
 		for _, s := range []mirror.SourceAdapter{source, aasSource, cdSource, maintSource} {
@@ -276,59 +285,12 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	barrierTimeout := loadBarrierTimeout(logger)
 	deleteBarrierTimeout := loadDeleteBarrierTimeout(logger)
 
-	// Cross-submodel cache seed reader: a dedicated connection, one more
-	// instance of the "each purpose gets its own connection" pattern already
-	// used above for maintSource/beeScanner/aasSource. Fetches a target
-	// submodel's current document on demand when a newly (re-)registered
-	// BasicEventElement observes a target the observed-subtree Cache has no
-	// entry for yet.
-	//
-	// Both the cache and its seed-reader connection are opt-in
-	// (EVENT_PERSPECTIVE_CACHE), and only meaningful under the observable
-	// perspective in the first place: route.Maintainer and
-	// route.BasicEventElementRouter are nil-safe on Cache/SeedReader, so
-	// leaving them nil here skips the memory footprint and barrier-wait
-	// latency the cache trades in for, without touching internal/route.
-	var observedCache *route.ObservedCache
-	var seedReaderFn func(ctx context.Context, submodelID string) (aastypes.ISubmodel, error)
-	if cfg.Perspective == config.PerspectiveObservable && cfg.ObservedCache == config.ObservedCacheOn {
-		observedCache = route.NewObservedCache()
-
-		var seedReader interface {
-			Read(ctx context.Context, submodelID string) (aastypes.ISubmodel, error)
-			io.Closer
-		}
-		switch cfg.Source.Type {
-		case config.SourceMongoDB:
-			seedReader, err = mongoSubmodel.NewSeedReader(ctx, mongoSubmodel.Config{
-				URI:            cfg.Source.URI,
-				DatabaseName:   cfg.Source.Database,
-				CollectionName: cfg.Source.CollectionFor(config.EntitySubmodel),
-				Logger:         logger,
-			})
-		case config.SourcePostgreSQL:
-			// From the replica, not the primary: every replica commit is one
-			// primary commit, so a read there sees the state of a commit, and
-			// the one the maintainer stream is closest to.
-			seedReader, err = pgSubmodel.NewSeedReader(ctx, cfg.Source.ReplicaURI)
-		default:
-			err = fmt.Errorf("bridge: unsupported SOURCE_TYPE %q for cross-submodel seed reads", cfg.Source.Type)
-		}
-		if err != nil {
-			return fmt.Errorf("build seed reader: %w", err)
-		}
-		defer seedReader.Close()
-		seedReaderFn = seedReader.Read
-	}
-
 	index := route.NewIndex()
 	maintainer, err := route.NewMaintainer(route.MaintainerConfig{
 		Scanner:              beeScanner,
 		Source:               maintSource,
 		Store:                indexStore,
 		Index:                index,
-		Cache:                observedCache,
-		SeedReader:           seedReaderFn,
 		Applied:              applied,
 		PipelineRouted:       routed,
 		DeleteBarrierTimeout: deleteBarrierTimeout,
@@ -390,13 +352,11 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		"sink_type", string(cfg.Sink.Type),
 		"encoding", string(cfg.Encoding),
 		"perspective", string(cfg.Perspective),
-		"observed_cache", string(cfg.ObservedCache),
 		"index_checkpoint_path", indexCheckpointPath,
 	)
 
 	router := &route.BasicEventElementRouter{
 		Index:          index,
-		Cache:          observedCache,
 		Log:            logger,
 		Perspective:    route.Perspective(cfg.Perspective),
 		Barrier:        applied,

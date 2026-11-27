@@ -333,11 +333,14 @@ func (e *Engine) processCommit(ctx context.Context, c *pgx.Conn, read pgq.Querie
 			return r, err
 		}
 	}
+	// One memo per commit, around the Derive calls only: it is installed after
+	// the apply, so it never holds a pre-commit read (CommitMemo).
+	dctx := WithCommitMemo(ctx)
 	for i, s := range e.cfg.Streams {
 		if derivations[i] == nil {
 			continue
 		}
-		evs, err := derivations[i].Derive(ctx, read)
+		evs, err := derivations[i].Derive(dctx, read)
 		if err != nil {
 			return r, fmt.Errorf("replica: derive %s at %s: %w", s.Name, r.commitID, err)
 		}

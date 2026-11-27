@@ -78,14 +78,13 @@ the process refuses to start on an invalid configuration.
 | `CHECKPOINT_TOPIC`  | no       | store default | Subject/topic/stream checkpoints are stored in. Empty: the checkpoint store's default. |
 | `PAYLOAD_ENCODING`  | no       | `json`        | Wire encoding of the event payload: `json` or `json+blob`.                  |
 | `EVENT_PERSPECTIVE` | no       | `change`      | `cmd/bridge` only: what is delivered per matched BasicEventElement — `change` or `observable`. See [Event Perspectives](#event-perspectives-cmdbridge). |
-| `EVENT_PERSPECTIVE_CACHE` | no | `on`         | `cmd/bridge` only: whether the observable perspective's full observed-subtree cache is materialized — `on` or `off`. Ignored under `EVENT_PERSPECTIVE=change`. See [Event Perspectives](#event-perspectives-cmdbridge). |
 | `EVENT_METRICS`     | no       | `off`         | Per-event timing spans: `off` or `log`. `log` emits one structured line per pipeline phase at level `info`; `off` costs nothing on the hot path. |
 | `LOG_LEVEL`         | no       | `info`        | Log verbosity: `debug`, `info`, `warn` or `error`. `EVENT_METRICS=log` needs this at `info` or lower, or the spans are recorded and then dropped by the handler. |
 | `READY_FILE`        | no       | unset         | `cmd/adapter` only: path of a marker file the adapter writes once its source is observing changes (PostgreSQL: replication slot exists and the index is open; MongoDB: change stream open) and removes at start and shutdown. Unset disables it. `adapter healthcheck` exits 0 while the file exists, for a container health check defined by the consumer. The marker means changes are no longer missed: PostgreSQL retains the WAL from slot creation, MongoDB opens the stream at "now" on a first start. A producer that writes before that point may not be observed, because there is no initial snapshot. On a read-only root filesystem point it at a tmpfs or volume. |
 | `SINK_KAFKA_MAX_MESSAGE_BYTES` | no | `10485760` | Kafka sink only: largest message the producer sends, in bytes. Must not exceed the broker's `message.max.bytes`. See [Message size](#message-size). |
 
 Enum values (`*_TYPE`, `SOURCE_ENTITY`, `PAYLOAD_ENCODING`, `EVENT_PERSPECTIVE`,
-`EVENT_PERSPECTIVE_CACHE`, `EVENT_METRICS`, `LOG_LEVEL`) are matched
+`EVENT_METRICS`, `LOG_LEVEL`) are matched
 case-insensitively, and surrounding whitespace is trimmed from every value.
 
 Example:
@@ -148,20 +147,22 @@ partition/broker): if parent and child BasicEventElements declare different
 `messageTopic`s, no broker preserves ordering across topic boundaries — a
 documented limit, not a bug.
 
-**`EVENT_PERSPECTIVE_CACHE` (observable perspective only):** the `observable`
-perspective's below-the-observable case (a change to a descendant of a
-registered observable) can carry the observable's full current state in the
-payload, not just the changed child. Doing so requires materializing a cache
-of every registered observable's observed subtree, seeded on registration and
-kept current from every applied change, plus a freshness barrier that gates
-delivery on the cache having caught up to the change's commit. `on` (default)
-enables this — full-state payloads, at the cost of the cache's memory
-footprint (proportional to the registered ancestor-BasicEventElements'
-observed subtrees) and the barrier-wait latency. `off` skips the cache and its
-dedicated seed-read database connection entirely: a below-the-observable
-change instead carries just the changed child, as it always did before this
-option existed, and delivery is not gated on the barrier. Ignored under
-`EVENT_PERSPECTIVE=change`, which never reads the cache.
+**Payload below the observable (observable perspective only):** when a change
+lands below a registered observable (in practice a BasicEventElement that
+observes a whole submodel, possibly another one), the payload is the
+observable itself as that change's commit left it: the source attaches the
+submodel's post-image to every element event, and the bridge extracts the
+observable from it. The state never comes from a later read of the database,
+so a lagging bridge still publishes each commit's own state. The cost is
+event size in this mode only: on PostgreSQL the outbox rows of element events
+carry the whole submodel (its reconstruction is shared with the index
+maintainer, which needs it anyway). In the `change` perspective the sources do
+not attach the post-image. In the `observable` perspective element events also
+wait at the commit barrier until the index maintainer has applied their
+commit, because a BasicEventElement can be added by an element write; the
+`change` perspective does not wait, so an event right after such a write can
+miss the new registration (known gap, #248). `EVENT_PERSPECTIVE_CACHE`, which
+switched an earlier cache for this case, is ignored with a warning.
 
 ### Importer Configuration
 

@@ -311,7 +311,7 @@ func submodelWithBEE(submodelID, observedPath, topic string) aastypes.ISubmodel 
 // submodelWithCrossBEE builds an ISubmodel identified by containingID with
 // one BasicEventElement whose observed reference points at a *different*
 // submodel (targetID) at observedPath -- a cross-submodel observation, the
-// case a cache seed read must fetch explicitly.
+// case the Index keys on the observed target, not on the BEE's own submodel.
 func submodelWithCrossBEE(containingID, targetID, observedPath, topic string) aastypes.ISubmodel {
 	keys := []aastypes.IKey{aastypes.NewKey(aastypes.KeyTypesSubmodel, targetID)}
 	if observedPath != "" {
@@ -449,7 +449,7 @@ func TestHasSubmodel(t *testing.T) {
 }
 
 // TestIsObservedSubmodel_CrossSubmodelOnly covers the exact case HasSubmodel
-// gets wrong for cache-gating purposes: a BEE declared in one submodel (A)
+// gets wrong for snapshot-subscription purposes: a BEE declared in one submodel (A)
 // observing a different submodel (B) that declares no BEE of its own.
 // HasSubmodel(B) is false (B's own document was never scanned as containing
 // anything), but B is still a real routing target and must count as observed.

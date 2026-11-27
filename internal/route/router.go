@@ -37,11 +37,6 @@ import (
 type BasicEventElementRouter struct {
 	// Index is the routing table of BasicEventElement registrations. Required.
 	Index *Index
-	// Cache is the materialized observed-subtree cache PerspectiveObservable's
-	// relChangeBelow case reads from (perspective.go, observed_cache.go). Fed
-	// by the route index Maintainer from its own whole-document stream. nil
-	// disables it: relChangeBelow falls back to the changed child only.
-	Cache *ObservedCache
 	// Log receives drop/diagnostic messages. Defaults to slog.Default().
 	Log *slog.Logger
 
@@ -112,12 +107,11 @@ type BasicEventElementRouter struct {
 func (r *BasicEventElementRouter) setup() {
 	r.setupOnce.Do(func() {
 		r.log = routerLogger(r.Log)
-		r.disp.cache = r.Cache
 		r.disp.vocab = vocabularyFor(r.ChangeTypes)
 		r.gate.applied = r.Barrier
 		r.gate.timeout = r.BarrierTimeout
 		r.gate.routed = r.Routed
-		r.gate.gateElementEvents = r.Cache != nil && r.Perspective == PerspectiveObservable
+		r.gate.holdElementEvents = r.Perspective == PerspectiveObservable
 		r.gate.log = r.log
 	})
 }
@@ -201,21 +195,18 @@ func submodelIDOf(sme *event.SubmodelEvent) string {
 // direction is closed on the Maintainer side instead, see
 // MaintainerConfig.PipelineRouted.
 //
-// SME-level events (SmeCreated/SmeUpdated/SmeDeleted) are also a no-op for
-// registration lookups: mirror.Run is strictly single-threaded and in-order,
-// so once a submodel's create/update commit has cleared the barrier, every
-// later SME-level event on that submodel is guaranteed to see the
-// already-applied registrations in Index. But when Cache is set and
-// Perspective is PerspectiveObservable, an SME-level event can still be
-// translated via translateObservable's relChangeBelow case, which reads
-// Cache instead of Index — and Cache is fed by the Maintainer from its own,
-// independent whole-document stream (Maintainer.applyCache), on the same
-// commit sequence as Index but not otherwise synchronized with this
-// Pipeline's stream. Without gating those events too, relChangeBelow could
-// read a Cache entry one or more commits behind the event actually being
-// routed and hand out a stale observed-subtree payload with no way to tell
-// it apart from a fresh one. So in that configuration every SME-level event
-// is gated on Barrier as well, not just SmCreated/SmUpdated.
+// SME-level events (SmeCreated/SmeUpdated/SmeDeleted) are held only in the
+// observable perspective. A BasicEventElement written into an existing
+// submodel arrives here as an element event, while the Maintainer learns of
+// it from its own whole-submodel stream; an element event routed before the
+// Maintainer applied that commit (or an earlier one) would miss the new
+// registration and be dropped silently. Holding every element event until the
+// Maintainer applied its commit closes that gap. The change perspective does
+// not hold them: a known, pre-existing gap, accepted because registrations
+// rarely change through element writes and holding would add latency to
+// every element write (#248). The observable's state itself never
+// depends on the Maintainer: it comes from the event's own post-image
+// (translateObservable).
 //
 // For AAS and ConceptDescription events the accepted race (a new
 // AAS/ConceptDescription-observing registration landing concurrently with an

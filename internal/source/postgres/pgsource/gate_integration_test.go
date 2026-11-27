@@ -62,6 +62,12 @@ func gateStreams(log *slog.Logger) []Stream {
 // before any drain starts.
 func runBacklog(ctx context.Context, t *testing.T, live bool) (*Process, itest.BasyxGoStack) {
 	t.Helper()
+	return runBacklogWith(ctx, t, live, gateStreams(gateLogger()))
+}
+
+// runBacklogWith is runBacklog with the given streams.
+func runBacklogWith(ctx context.Context, t *testing.T, live bool, streams []Stream) (*Process, itest.BasyxGoStack) {
+	t.Helper()
 	st := itest.StartBasyxGoStack(ctx, t)
 	api := st.API
 	must(t, api.CreateSubmodel(itest.GoSubmodelWithCollection(gateSM, "Coll", "a1", "b1")))
@@ -70,7 +76,7 @@ func runBacklog(ctx context.Context, t *testing.T, live bool) (*Process, itest.B
 
 	p, err := Open(ctx, Config{
 		PrimaryURI: st.Primary.QueryURI, ReplicaURI: st.ReplicaURI, Slot: gateSlot,
-		Live: live, Streams: gateStreams(gateLogger()), Logger: gateLogger(),
+		Live: live, Streams: streams, Logger: gateLogger(),
 	})
 	must(t, err)
 	t.Cleanup(p.Close)

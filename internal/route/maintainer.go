@@ -5,11 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
 	"sync/atomic"
 	"time"
-
-	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
@@ -31,11 +28,6 @@ var ErrStreamEnded = errors.New("route: source stream ended")
 // to be tuned to.
 const defaultDeleteBarrierTimeout = 5 * time.Second
 
-// defaultSeedReadTimeout bounds one SeedReader call, used when
-// SeedReadTimeout is zero. applyCache runs inline in Run's loop, so an
-// unbounded read would stall every subsequent stream item behind it.
-const defaultSeedReadTimeout = 5 * time.Second
-
 // MaintainerConfig wires the collaborators of a Maintainer. All fields except
 // Logger are required.
 type MaintainerConfig struct {
@@ -50,12 +42,6 @@ type MaintainerConfig struct {
 	Store mirror.CheckpointStore
 	// Index is the routing table to build and maintain.
 	Index *Index
-	// Cache, when set, is kept current alongside Index from the same
-	// whole-document stream events (see Maintainer.applyCache) -- the
-	// materialized observed-subtree cache PerspectiveObservable's
-	// relChangeBelow case reads from. nil disables it: translateObservable
-	// falls back to today's changed-child-only payload.
-	Cache *ObservedCache
 	// Applied, when set, is advanced with a commit's CommitID once every item
 	// of the commit has been applied (on the item with MoreInCommit false, or
 	// on the next commit's first item when a source moved on without marking
@@ -68,22 +54,6 @@ type MaintainerConfig struct {
 	// is nil, so a quiet period of unrelated changes never stalls a waiter on
 	// some other submodel. nil disables the barrier: no behavior change.
 	Applied *Watermark
-	// SeedReader, when set, fetches a submodel's current committed document by
-	// ID for Maintainer.applyCache's cross-submodel seed-read: when a
-	// BasicEventElement newly registered/re-registered in a just-changed
-	// submodel observes a *different* target the Cache has no entry for yet,
-	// this is called once to seed that entry -- neither the startup scan nor a
-	// prior live-stream event can already cover a target that only just
-	// became relevant. Not used for same-submodel observations (already
-	// covered by RefreshSubmodel on the changed submodel's own event) or for
-	// AAS-kind observations (never cached). nil disables seeding: a
-	// cross-submodel target stays cache-missing until (if ever) its own
-	// SmCreated/SmUpdated arrives -- the same "nil disables it" convention as
-	// Applied/PipelineRouted/Cache. Only consulted when Cache is also non-nil.
-	SeedReader func(ctx context.Context, submodelID string) (aastypes.ISubmodel, error)
-	// SeedReadTimeout bounds one SeedReader call. Zero uses
-	// defaultSeedReadTimeout.
-	SeedReadTimeout time.Duration
 	// PipelineRouted, when set, is awaited before Index.Apply removes a
 	// deleted submodel's registrations (SmDeleted): the removal is deferred
 	// to the end of the commit and until PipelineRouted proves the pipeline
@@ -128,20 +98,6 @@ type Maintainer struct {
 	// count is the only case where the original race could still have bitten
 	// (sustained Pipeline backpressure beyond the timeout).
 	deleteBarrierTimeouts int64
-
-	// seedAttempted marks a cross-submodel target whose SeedReader call has
-	// already failed once, so seedCrossSubmodelTargets does not retry it on
-	// every later write to a submodel that still declares a registration for
-	// it -- without this, a permanently-dangling registration (target never
-	// created) would reintroduce a per-write read cost, exactly the
-	// per-registration-event-only contract this exists to hold. Only ever set
-	// on failure, never on success: a
-	// successful seed leaves the target unmarked, so a *new* registration path
-	// added on the same already-seeded target later is still a fresh
-	// Cache.Get miss and still gets its own seed read (see
-	// seedCrossSubmodelTargets). Only touched from applyCache, which only
-	// ever runs on Run's single loop goroutine — no mutex needed.
-	seedAttempted map[string]struct{}
 }
 
 // NewMaintainer validates cfg and returns a Maintainer. Run must be called
@@ -162,7 +118,7 @@ func NewMaintainer(cfg MaintainerConfig) (*Maintainer, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	return &Maintainer{cfg: cfg, ready: make(chan struct{}), seedAttempted: make(map[string]struct{})}, nil
+	return &Maintainer{cfg: cfg, ready: make(chan struct{})}, nil
 }
 
 // Ready is closed once the index is built from the scan and the change
@@ -268,9 +224,6 @@ func (m *Maintainer) Run(ctx context.Context) error {
 		default:
 			pending.supersede(item.Event)
 			m.cfg.Index.Apply(item.Event)
-			if m.cfg.Cache != nil {
-				m.applyCache(ctx, item.Event)
-			}
 		}
 		if !item.MoreInCommit {
 			if err := m.flushCommit(ctx, item.CommitID, &pending, log); err != nil {
@@ -293,116 +246,6 @@ func (m *Maintainer) Run(ctx context.Context) error {
 		return ctx.Err()
 	}
 	return ErrStreamEnded
-}
-
-// applyCache keeps Cache current alongside Index.Apply, on the identical
-// commit sequence: RefreshSubmodel on SmCreated/SmUpdated (using the
-// already-applied Index.LookupSubmodel so newly-discovered registrations are
-// reflected), RemoveTarget on SmDeleted. Every other event type is a no-op --
-// the cache has nothing to learn from an SME-level event, since the Maintainer
-// only ever sees whole-document events (WholeEntityEvents).
-func (m *Maintainer) applyCache(ctx context.Context, ev event.Event) {
-	sme, ok := ev.(*event.SubmodelEvent)
-	if !ok || sme == nil || sme.Submodel == nil {
-		return
-	}
-	submodelID := sme.Submodel.ID()
-	switch sme.Type {
-	case event.SmCreated, event.SmUpdated:
-		regs := m.cfg.Index.LookupSubmodel(submodelID)
-		m.cfg.Cache.RefreshSubmodel(submodelID, sme.Submodel, regs)
-		// submodelID just proved it is readable, so any earlier failed seed
-		// attempt against it (as someone else's cross-submodel target) is
-		// stale -- clearing it lets a registration path added after this
-		// event still get its own seed read instead of being permanently
-		// suppressed by a failure that predates the target's first
-		// appearance.
-		delete(m.seedAttempted, submodelID)
-		m.seedCrossSubmodelTargets(ctx, submodelID, sme.Submodel)
-	case event.SmDeleted:
-		m.cfg.Cache.RemoveTarget(submodelID)
-	}
-}
-
-// seedCrossSubmodelTargets issues one explicit read per newly-relevant
-// cross-submodel observed target declared in sm (submodelID's own document):
-// a registration whose ObservedTargetID differs from submodelID and whose
-// Cache key is still a miss after the same-submodel RefreshSubmodel call
-// above. Same-submodel observations are already covered by that call;
-// AAS-kind (and any other unroutable-kind) registrations are never cached and
-// are skipped, since a read for them would be doomed and would reintroduce a
-// per-write cost on every change to submodelID. A no-op when SeedReader is
-// unset: a cross-submodel target then simply stays cache-missing, the
-// behavior before this method existed.
-//
-// The reads themselves run concurrently, one goroutine per distinct target:
-// this is the single ingestion goroutine driving Maintainer.Run, and one
-// document can newly reference several targets at once, so serializing the
-// reads would stall Index/Cache freshness for every submodel — not just the
-// ones being seeded — for up to len(targets) × SeedReadTimeout on a single
-// commit. m.seedAttempted and m.cfg.Cache are both only touched after every
-// read has returned (back on this goroutine), so no concurrent access to
-// either is introduced; SeedReader implementations read through a
-// connection pool and are safe for concurrent use.
-func (m *Maintainer) seedCrossSubmodelTargets(ctx context.Context, submodelID string, sm aastypes.ISubmodel) {
-	if m.cfg.SeedReader == nil {
-		return
-	}
-	seeded := make(map[string]bool)
-	var targets []string
-	for _, reg := range DiscoverFromSubmodel(sm) {
-		if unroutableObservedKind(reg.ObservedKind) || reg.ObservedTargetID == "" || reg.ObservedTargetID == submodelID {
-			continue
-		}
-		if seeded[reg.ObservedTargetID] {
-			continue
-		}
-		if _, attempted := m.seedAttempted[reg.ObservedTargetID]; attempted {
-			continue
-		}
-		if _, ok := m.cfg.Cache.Get(reg.ObservedKind, reg.ObservedTargetID, reg.ObservedIDShortPath); ok {
-			continue
-		}
-		seeded[reg.ObservedTargetID] = true
-		targets = append(targets, reg.ObservedTargetID)
-	}
-	if len(targets) == 0 {
-		return
-	}
-
-	timeout := m.cfg.SeedReadTimeout
-	if timeout <= 0 {
-		timeout = defaultSeedReadTimeout
-	}
-
-	type seedResult struct {
-		targetID string
-		sm       aastypes.ISubmodel
-		err      error
-	}
-	results := make([]seedResult, len(targets))
-	var wg sync.WaitGroup
-	for i, targetID := range targets {
-		wg.Add(1)
-		go func(i int, targetID string) {
-			defer wg.Done()
-			readCtx, cancel := context.WithTimeout(ctx, timeout)
-			defer cancel()
-			sm, err := m.cfg.SeedReader(readCtx, targetID)
-			results[i] = seedResult{targetID: targetID, sm: sm, err: err}
-		}(i, targetID)
-	}
-	wg.Wait()
-
-	for _, res := range results {
-		if res.err != nil {
-			m.cfg.Logger.Warn("route: cross-submodel seed read failed",
-				"target_id", res.targetID, "containing_submodel_id", submodelID, "error", res.err)
-			m.seedAttempted[res.targetID] = struct{}{}
-			continue
-		}
-		m.cfg.Cache.RefreshSubmodel(res.targetID, res.sm, m.cfg.Index.LookupSubmodel(res.targetID))
-	}
 }
 
 // commitDeletes collects the SmDeleted events of the commit in progress whose
@@ -484,9 +327,6 @@ func (m *Maintainer) flushCommit(ctx context.Context, commitID string, pending *
 	}
 	for _, ev := range pending.events {
 		m.cfg.Index.Apply(ev)
-		if m.cfg.Cache != nil {
-			m.applyCache(ctx, ev)
-		}
 	}
 	*pending = commitDeletes{}
 	return nil

@@ -295,7 +295,7 @@ func (ix *Index) Apply(ev event.Event) {
 	// Both current sources always synthesize at least an id-only Submodel, so
 	// this is a defensive log for a latent gap rather than an expected path:
 	// silently dropping it here — especially for SmDeleted — would leak the
-	// submodel's registrations and cache entry in the index forever with no
+	// submodel's registrations in the index forever with no
 	// diagnostic.
 	if sme.Submodel == nil {
 		slog.Default().Warn("route: dropping submodel event without a submodel document, cannot index",

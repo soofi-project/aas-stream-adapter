@@ -34,9 +34,9 @@ type translated struct {
 
 // translateT runs translateObservable and fails the test on an error. Nil
 // when the translation yields no event.
-func translateT(t *testing.T, sme *event.SubmodelEvent, submodelID, changePath string, reg scanner.DiscoveredEventElement, cache *ObservedCache) *translated {
+func translateT(t *testing.T, sme *event.SubmodelEvent, submodelID, changePath string, reg scanner.DiscoveredEventElement) *translated {
 	t.Helper()
-	ev, obs, err := translateObservable(sme, submodelID, changePath, reg, cache)
+	ev, obs, err := translateObservable(sme, submodelID, changePath, reg)
 	if err != nil {
 		t.Fatalf("translateObservable: %v", err)
 	}
