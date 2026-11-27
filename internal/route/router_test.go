@@ -51,7 +51,7 @@ func indexWith(elems ...scanner.DiscoveredEventElement) *Index {
 	return ix
 }
 
-func routeDests(t *testing.T, r *BasicEventElementRouter, ev event.Event) []mirror.RoutedEvent {
+func routeDests(t *testing.T, r mirror.Router, ev event.Event) []mirror.RoutedEvent {
 	t.Helper()
 	out, err := r.Route(context.Background(), ev)
 	if err != nil {
@@ -269,16 +269,24 @@ func TestConfirmRouted_NilRoutedIsNoOp(t *testing.T) {
 	r.ConfirmRouted("200")
 }
 
+// The submodel router drops AAS and ConceptDescription events, even ones a
+// registration observes: they belong to AasRouter and
+// ConceptDescriptionRouter.
 func TestRouteDropsNonSubmodelEvents(t *testing.T) {
-	r := &BasicEventElementRouter{Index: indexWith(mkElem("urn:sm:1", "", "t1"))}
-	if out := routeDests(t, r, &event.AasEvent{Timestamp: time.Now()}); len(out) != 0 {
-		t.Errorf("AasEvent routed to %v, want drop", out)
-	}
-	// A CD event with no ConceptDescription set has no id to look up -- this
-	// is the nil-id early-exit case, not "unroutable kind": a CD event whose
-	// id matches a registration IS routable (see router_conceptdescription_test.go).
-	if out := routeDests(t, r, &event.ConceptDescriptionEvent{Timestamp: time.Now()}); len(out) != 0 {
-		t.Errorf("ConceptDescriptionEvent routed to %v, want drop", out)
+	r := &BasicEventElementRouter{Index: indexWith(
+		mkElem("urn:sm:1", "", "t1"),
+		aasBeeElem("urn:sm:A", "urn:aas:1", "Events.Evt", "aas/topic"),
+		cdBeeElem("urn:sm:A", "urn:cd:1", "Events.Evt", "cd/topic"),
+	)}
+	for _, ev := range []event.Event{
+		&event.AasEvent{Timestamp: time.Now()},
+		aasEv("urn:aas:1", event.AasUpdated),
+		&event.ConceptDescriptionEvent{Timestamp: time.Now()},
+		cdEv("urn:cd:1", event.CdUpdated),
+	} {
+		if out := routeDests(t, r, ev); len(out) != 0 {
+			t.Errorf("%T routed to %v, want drop", ev, out)
+		}
 	}
 }
 

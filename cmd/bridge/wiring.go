@@ -403,43 +403,26 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		BarrierTimeout: barrierTimeout,
 		Routed:         routed,
 	}
-	// Second and third routers for the AAS and ConceptDescription pipelines,
-	// sharing the same Index but each with its own commit gate (timed-out
-	// record, counters) and SME-expansion snapshots: the three pipelines run
-	// concurrently and must not steal each other's timed-out record
-	// (Await→Route pairing is per-pipeline, sequential within each mirror.Run
-	// goroutine). Neither of these two routers keeps SME snapshots, but we wire eviction for all three so the Index callback
-	// stays complete. Neither gets the observed-subtree Cache either:
-	// dispatcher.observable filters out every AAS-kind/ConceptDescription-kind (and
-	// malformed) registration via unroutableObservedKind before
-	// translateObservable/Cache.Get is ever reached, so those kinds never
-	// become a cache read. Nor do they get Routed: PipelineRouted/ConfirmRouted
-	// only matters for SmDeleted commits (the Maintainer/Pipeline delete race
-	// documented at the routed watermark above), which only the submodel
-	// pipeline ever emits — leaving Routed nil here is a documented no-op
-	// (BasicEventElementRouter.ConfirmRouted), not a missed wiring.
-	aasRouter := &route.BasicEventElementRouter{
-		Index:          index,
-		Log:            logger,
-		Perspective:    route.Perspective(cfg.Perspective),
-		Barrier:        applied,
-		BarrierTimeout: barrierTimeout,
+	// The AAS and ConceptDescription pipelines get their own routers, sharing
+	// the Index. They have no commit coordination with the Maintainer: their
+	// events are never held for it and nothing waits for them, so there is no
+	// barrier or routed watermark to wire. Under the observable perspective
+	// they drop every event, since there is no AAS or ConceptDescription
+	// lifecycle translation yet.
+	aasRouter := &route.AasRouter{
+		Index:       index,
+		Log:         logger,
+		Perspective: route.Perspective(cfg.Perspective),
 	}
-	cdRouter := &route.BasicEventElementRouter{
-		Index:          index,
-		Log:            logger,
-		Perspective:    route.Perspective(cfg.Perspective),
-		Barrier:        applied,
-		BarrierTimeout: barrierTimeout,
+	cdRouter := &route.ConceptDescriptionRouter{
+		Index:       index,
+		Log:         logger,
+		Perspective: route.Perspective(cfg.Perspective),
 	}
 	// Evict a submodel's SME-expansion snapshot once its last
 	// BasicEventElement registration disappears. Wired before the
 	// maintainer starts mutating the index.
-	index.SetOnSubmodelEmptied(func(id string) {
-		router.EvictSubmodelSnapshot(id)
-		aasRouter.EvictSubmodelSnapshot(id)
-		cdRouter.EvictSubmodelSnapshot(id)
-	})
+	index.SetOnSubmodelEmptied(router.EvictSubmodelSnapshot)
 
 	// Maintainer and pipeline share one errgroup: if either fails, gctx is
 	// cancelled and the other drains, so the process exits as a unit and the

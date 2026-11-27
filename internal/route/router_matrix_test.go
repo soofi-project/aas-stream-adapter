@@ -4,12 +4,13 @@ import (
 	"testing"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 )
 
 // TestRoute_ChangeMode_SpecMatrix is the end-to-end routing matrix for the
 // IDTA observation cases: three BasicEventElement registrations, modelled on
-// the IDTA Discussion Paper's own examples, share one Index/Router and are
-// routed against in sequence -- the scenario a single scan-then-route session
+// the IDTA Discussion Paper's own examples, share one Index (one router per
+// pipeline) and are routed against in sequence -- the scenario a single scan-then-route session
 // actually produces in the running bridge. Each event must fire only for its
 // own observed target; none of the three matching mechanisms (intra-submodel,
 // cross-submodel, AAS-level) may leak into another's event. Change
@@ -39,22 +40,26 @@ func TestRoute_ChangeMode_SpecMatrix(t *testing.T) {
 	bomReg := crossSubmodelBeeElem(subscriptionsSubmodel, bomSubmodel, "", "Events.BOM", "bom/component-replaced")
 	shellReg := aasBeeElem(subscriptionsSubmodel, conveyorAAS, "Events.Shell", "aas/structural-change")
 
-	r := &BasicEventElementRouter{Index: indexWith(prnReg, bomReg, shellReg)}
+	// One Index, one router per pipeline, as cmd/bridge wires them.
+	index := indexWith(prnReg, bomReg, shellReg)
+	submodels := &BasicEventElementRouter{Index: index}
+	shells := &AasRouter{Index: index}
 
 	cases := []struct {
 		name      string
+		r         mirror.Router
 		ev        event.Event
 		wantTopic string
 	}{
-		{"intra-submodel PRN creation fires only the PRN registration", smEvent(prnSubmodel), "procurement/prn"},
-		{"cross-submodel BOM change fires only the BOM registration", smEvent(bomSubmodel), "bom/component-replaced"},
-		{"AAS-level structural change fires only the Shell registration", aasEv(conveyorAAS, event.SmRefAdded), "aas/structural-change"},
-		{"the Subscriptions submodel bookkept in the index but observed by no registration produces ordinary traffic, not a match", smEvent(subscriptionsSubmodel), ""},
+		{"intra-submodel PRN creation fires only the PRN registration", submodels, smEvent(prnSubmodel), "procurement/prn"},
+		{"cross-submodel BOM change fires only the BOM registration", submodels, smEvent(bomSubmodel), "bom/component-replaced"},
+		{"AAS-level structural change fires only the Shell registration", shells, aasEv(conveyorAAS, event.SmRefAdded), "aas/structural-change"},
+		{"the Subscriptions submodel bookkept in the index but observed by no registration produces ordinary traffic, not a match", submodels, smEvent(subscriptionsSubmodel), ""},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			out := routeDests(t, r, tc.ev)
+			out := routeDests(t, tc.r, tc.ev)
 			if tc.wantTopic == "" {
 				if len(out) != 0 {
 					t.Fatalf("Route = %v, want 0 events", out)

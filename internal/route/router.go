@@ -13,16 +13,13 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
 
-// BasicEventElementRouter is the routing policy of the bridge (cmd/bridge):
-// an observed change is published only if a BasicEventElement in the Index
-// subscribes to it, and each match is addressed at the destination the
-// subscribing element declares (messageTopic / messageBroker).
-//
-// Routable events are Submodel events (matched via Index.Lookup /
-// LookupSubmodel), AAS events (matched via Index.LookupAAS, change
-// perspective only — the observable perspective has no AAS-level lifecycle
-// translation yet and drops them), and ConceptDescription events (matched via
-// Index.LookupConceptDescription, same change-perspective-only restriction).
+// BasicEventElementRouter is the routing policy of the bridge's submodel
+// pipeline (cmd/bridge): an observed submodel change is published only if a
+// BasicEventElement in the Index subscribes to it, and each match is
+// addressed at the destination the subscribing element declares
+// (messageTopic / messageBroker). AAS and ConceptDescription events have
+// their own routers (AasRouter, ConceptDescriptionRouter); this one drops
+// them.
 //
 // Matching uses the event's element path when available
 // (element-granular): an SME-level event carrying ElementIDShortPath is matched via
@@ -94,8 +91,9 @@ type BasicEventElementRouter struct {
 	// disp turns matched registrations into outgoing events (dispatch.go).
 	disp dispatcher
 	// gate is the commit coordination with the route index Maintainer
-	// (gate.go). It belongs to this router's pipeline alone: each pipeline
-	// needs its own router instance, sharing only the Index.
+	// (gate.go). It belongs to this router's pipeline alone, so a submodel
+	// router must not be shared between pipelines; routers may share the
+	// Index.
 	gate commitGate
 	// snapshots is the memory behind SME expansion (differ.go), fed from
 	// this pipeline's own stream. Only submodels with a registration are
@@ -113,16 +111,9 @@ type BasicEventElementRouter struct {
 // setup wires the router's parts from its exported configuration, once.
 func (r *BasicEventElementRouter) setup() {
 	r.setupOnce.Do(func() {
-		r.log = r.Log
-		if r.log == nil {
-			r.log = slog.Default()
-		}
-		sem := r.ChangeTypes
-		if sem == (event.ChangeTypeSemantics{}) {
-			sem = event.LoadChangeTypeSemantics()
-		}
+		r.log = routerLogger(r.Log)
 		r.disp.cache = r.Cache
-		r.disp.vocab = newChangeTypeVocabulary(sem)
+		r.disp.vocab = vocabularyFor(r.ChangeTypes)
 		r.gate.applied = r.Barrier
 		r.gate.timeout = r.BarrierTimeout
 		r.gate.routed = r.Routed
@@ -150,24 +141,8 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 
 	// Consume the outcome of the Await call mirror.Run made immediately
 	// before this Route call (see EventBarrier), unconditionally, so it never
-	// leaks into some later, unrelated Route call. The value is only threaded
-	// into the submodel path; Await is a no-op for AAS and ConceptDescription
-	// events, so it is drained here and discarded for them.
+	// leaks into some later, unrelated Route call.
 	barrierTimedOut := r.gate.consumeTimedOut()
-
-	if aasEv, ok := ev.(*event.AasEvent); ok {
-		if aasEv == nil {
-			return nil, nil
-		}
-		return finishRouted(r.routeAasEvent(ctx, aasEv, log)), nil
-	}
-
-	if cdEv, ok := ev.(*event.ConceptDescriptionEvent); ok {
-		if cdEv == nil {
-			return nil, nil
-		}
-		return finishRouted(r.routeConceptDescriptionEvent(ctx, cdEv, log)), nil
-	}
 
 	sme, ok := ev.(*event.SubmodelEvent)
 	if !ok || sme == nil {
