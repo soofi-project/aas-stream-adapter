@@ -40,11 +40,12 @@ import (
 //
 // Any error from Load, Start, Route, Publish or Store is returned to the caller
 // so the process can exit and be restarted (e.g. by Kubernetes), resuming from
-// the last stored checkpoint. Run returns nil when the source channel closes
-// cleanly without ctx being cancelled, and also when ctx is cancelled while an
-// item is mid-flight (a SIGTERM racing Route/Publish/Store must still shut
-// down cleanly rather than surface the resulting context.Canceled as a fatal
-// error).
+// the last stored checkpoint. A source channel that closes without ctx being
+// cancelled means the backend stream dropped, and Run returns
+// ErrSourceTerminated so the process restarts. Run returns nil when ctx is
+// cancelled, also while an item is mid-flight (a SIGTERM racing
+// Route/Publish/Store must still shut down cleanly rather than surface the
+// resulting context.Canceled as a fatal error).
 func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, store CheckpointStore, spans measure.Recorder) error {
 	from, err := store.Load(ctx)
 	if err != nil {
