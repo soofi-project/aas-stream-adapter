@@ -374,42 +374,10 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			handoffStart = time.Now()
 		}
 
-		// A change that maps to zero events gets a checkpoint-only item so the
-		// durable checkpoint advances even when there is nothing to publish
-		// (no-op diff, drop/invalidate, etc.).
-		if len(events) == 0 {
-			item := mirror.StreamItem{
-				Checkpoint:     mirror.Checkpoint(resumeToken),
-				CheckpointOnly: true,
-				CommitID:       commitID,
-			}
-			select {
-			case ch <- item:
-			case <-ctx.Done():
-				return
-			}
-			a.recordHandoff(commitTime, commitID, handoffStart)
-			prevToken = mirror.Checkpoint(resumeToken)
-			continue
-		}
-
-		// The pipeline stores the checkpoint after every published item, so
-		// only the LAST event of a multi-event expansion may carry this
-		// change's resume token — if every item carried it, a crash between
-		// two items would resume past the change and drop the remaining
-		// events. Non-final items carry the previous token instead, so a
-		// crash mid-expansion re-emits the whole change on resume
-		// (at-least-once; same pattern as the postgres adapter).
-		for i, ev := range events {
-			cp := mirror.Checkpoint(resumeToken)
-			if i < len(events)-1 {
-				cp = prevToken
-			}
-			item := mirror.StreamItem{
-				Event:      ev,
-				Checkpoint: cp,
-				CommitID:   commitID,
-			}
+		// Checkpoint-only item for a change without events (no-op diff,
+		// drop/invalidate), resume token on the last item of an expansion,
+		// commit boundary marked: see cdc.ChangeItems.
+		for _, item := range cdc.ChangeItems(events, mirror.Checkpoint(resumeToken), prevToken, commitID) {
 			select {
 			case ch <- item:
 			case <-ctx.Done():

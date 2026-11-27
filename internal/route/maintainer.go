@@ -56,13 +56,17 @@ type MaintainerConfig struct {
 	// relChangeBelow case reads from. nil disables it: translateObservable
 	// falls back to today's changed-child-only payload.
 	Cache *ObservedCache
-	// Applied, when set, is advanced with every consumed stream item's
-	// CommitID (after Index.Apply, before the checkpoint Store call) — the
-	// happens-before signal a BasicEventElementRouter.Barrier waits on,
-	// closing the create/update direction of the Maintainer/Pipeline race. It
-	// is advanced unconditionally, including for items whose Event is nil, so
-	// a quiet period of unrelated changes never stalls a waiter on some other
-	// submodel. nil disables the barrier: no behavior change.
+	// Applied, when set, is advanced with a commit's CommitID once every item
+	// of the commit has been applied (on the item with MoreInCommit false, or
+	// on the next commit's first item when a source moved on without marking
+	// the end; before the checkpoint Store call and before the commit's
+	// deletes are removed) — the happens-before signal a BasicEventElementRouter.Barrier
+	// waits on, closing the create/update direction of the Maintainer/Pipeline
+	// race. Advancing on an earlier item of a multi-item commit would let the
+	// Pipeline route the commit's later creates against registrations not yet
+	// applied. It is advanced unconditionally, including for items whose Event
+	// is nil, so a quiet period of unrelated changes never stalls a waiter on
+	// some other submodel. nil disables the barrier: no behavior change.
 	Applied *Watermark
 	// SeedReader, when set, fetches a submodel's current committed document by
 	// ID for Maintainer.applyCache's cross-submodel seed-read: when a
@@ -82,11 +86,12 @@ type MaintainerConfig struct {
 	SeedReadTimeout time.Duration
 	// PipelineRouted, when set, is awaited before Index.Apply removes a
 	// deleted submodel's registrations (SmDeleted): the removal is deferred
-	// until PipelineRouted proves the pipeline has already routed this same
-	// commit, so a Route call racing the removal always still finds the
-	// registrations — closing the delete direction of the Maintainer/Pipeline
-	// race. Bounded by DeleteBarrierTimeout; on timeout the removal proceeds
-	// anyway (logged, counted) rather than blocking forever — the same
+	// to the end of the commit and until PipelineRouted proves the pipeline
+	// has routed the whole commit, so a Route call for any item of that commit
+	// still finds the registrations — closing the delete direction of the
+	// Maintainer/Pipeline race (see flushCommit). Bounded by
+	// DeleteBarrierTimeout; on timeout the removal proceeds anyway (logged,
+	// counted) rather than blocking forever — the same
 	// proceed-on-timeout policy as the create/update barrier. nil disables
 	// this: today's unsynchronized RemoveSubmodel behavior.
 	PipelineRouted *Watermark
@@ -240,20 +245,37 @@ func (m *Maintainer) Run(ctx context.Context) error {
 	// forever.
 	cc, _ := m.cfg.Source.(mirror.CheckpointConfirmer)
 
+	// One commit can arrive as several items sharing a CommitID. Creates and
+	// updates are applied as they arrive; deletes wait in pending until the
+	// commit's last item (MoreInCommit false), where flushCommit releases
+	// Applied and then removes them. Within one commit, routing therefore sees
+	// the registrations after the commit's creates and updates, and before
+	// its deletes.
+	var pending commitDeletes
 	for item := range items {
-		if item.Event == nil {
-			log.Warn("route: stream item with nil event, skipping")
-		} else {
-			if err := m.awaitPipelineRoutedForDelete(ctx, item.Event, item.CommitID, log); err != nil {
+		// A source that moved on to the next commit without marking the end
+		// of the previous one must not leave that commit's deletes behind.
+		if len(pending.events) > 0 && item.CommitID != pending.commitID {
+			if err := m.flushCommit(ctx, pending.commitID, &pending, log); err != nil {
 				return err
 			}
+		}
+		switch {
+		case item.Event == nil:
+			log.Warn("route: stream item with nil event, skipping")
+		case m.defersDelete(item.Event):
+			pending.add(item.CommitID, item.Event)
+		default:
+			pending.supersede(item.Event)
 			m.cfg.Index.Apply(item.Event)
 			if m.cfg.Cache != nil {
 				m.applyCache(ctx, item.Event)
 			}
 		}
-		if m.cfg.Applied != nil {
-			m.cfg.Applied.Advance(item.CommitID)
+		if !item.MoreInCommit {
+			if err := m.flushCommit(ctx, item.CommitID, &pending, log); err != nil {
+				return err
+			}
 		}
 		// Same contract as mirror.Run for its checkpoint-only items: Store and
 		// ConfirmCheckpoint run unconditionally, including for a nil-Event
@@ -383,27 +405,99 @@ func (m *Maintainer) seedCrossSubmodelTargets(ctx context.Context, submodelID st
 	}
 }
 
-// awaitPipelineRoutedForDelete defers a SmDeleted event's Index.Apply (which
-// would otherwise call Index.RemoveSubmodel immediately) until PipelineRouted
-// proves the pipeline has already routed this same commit — closing the
-// delete direction of the Maintainer/Pipeline race: without this, the
-// Pipeline's Route call for the delete could find zero registrations if it
-// runs after this removal but was scheduled to route the same commit.
-//
-// Every other event type is a no-op, and so is a nil PipelineRouted (today's
-// unsynchronized behavior). On ctx cancellation the error propagates so Run
-// exits; on ErrWatermarkTimeout the removal proceeds anyway after logging a
-// warning and incrementing deleteBarrierTimeouts, mirroring
-// BasicEventElementRouter.Await's own proceed-on-timeout policy.
-func (m *Maintainer) awaitPipelineRoutedForDelete(ctx context.Context, ev event.Event, commitID string, log *slog.Logger) error {
+// commitDeletes collects the SmDeleted events of the commit in progress whose
+// registration removal waits for the commit's end (see flushCommit).
+type commitDeletes struct {
+	commitID string
+	events   []*event.SubmodelEvent
+}
+
+func (p *commitDeletes) add(commitID string, ev event.Event) {
+	p.commitID = commitID
+	p.events = append(p.events, ev.(*event.SubmodelEvent))
+}
+
+// supersede drops a pending delete of the submodel ev creates or updates
+// later in the same commit: the submodel exists after the commit, so its
+// registrations are the ones ev carries, not none.
+func (p *commitDeletes) supersede(ev event.Event) {
+	id := submodelEventID(ev)
+	if id == "" {
+		return
+	}
+	kept := p.events[:0]
+	for _, d := range p.events {
+		if d.Submodel.ID() != id {
+			kept = append(kept, d)
+		}
+	}
+	p.events = kept
+}
+
+// submodelEventID is the submodel a SmCreated/SmUpdated/SmDeleted event is
+// about, or "" for any other event.
+func submodelEventID(ev event.Event) string {
+	sme, ok := ev.(*event.SubmodelEvent)
+	if !ok || sme == nil || sme.Submodel == nil {
+		return ""
+	}
+	switch sme.Type {
+	case event.SmCreated, event.SmUpdated, event.SmDeleted:
+		return sme.Submodel.ID()
+	}
+	return ""
+}
+
+// defersDelete reports whether ev is a SmDeleted whose removal must wait for
+// the Pipeline to route the commit. Without PipelineRouted nothing is
+// deferred (today's unsynchronized behavior), and a SmDeleted without a
+// submodel document goes straight to Index.Apply, which logs and drops it.
+func (m *Maintainer) defersDelete(ev event.Event) bool {
 	if m.cfg.PipelineRouted == nil {
-		return nil
+		return false
 	}
 	sme, ok := ev.(*event.SubmodelEvent)
-	if !ok || sme == nil || sme.Type != event.SmDeleted {
+	return ok && sme != nil && sme.Type == event.SmDeleted && sme.Submodel != nil
+}
+
+// flushCommit closes commit commitID. It advances Applied first, so the
+// Pipeline can route the commit's creates and updates, and only then waits
+// for PipelineRouted before removing the commit's deleted submodels. The
+// reverse order would deadlock on a commit that both creates and deletes: the
+// Maintainer would wait for the Pipeline to route the commit while the
+// Pipeline waits for the Maintainer to apply it.
+//
+// Waiting for PipelineRouted closes the delete direction of the
+// Maintainer/Pipeline race: without it, the Pipeline's Route call for any item
+// of the commit could find the deleted submodel's registrations already gone.
+// The wait happens only when deletes are pending, so the Maintainer does not
+// trail the Pipeline on ordinary commits.
+func (m *Maintainer) flushCommit(ctx context.Context, commitID string, pending *commitDeletes, log *slog.Logger) error {
+	if m.cfg.Applied != nil {
+		m.cfg.Applied.Advance(commitID)
+	}
+	if len(pending.events) == 0 {
 		return nil
 	}
+	if err := m.awaitPipelineRouted(ctx, commitID, log); err != nil {
+		return err
+	}
+	for _, ev := range pending.events {
+		m.cfg.Index.Apply(ev)
+		if m.cfg.Cache != nil {
+			m.applyCache(ctx, ev)
+		}
+	}
+	*pending = commitDeletes{}
+	return nil
+}
 
+// awaitPipelineRouted waits until PipelineRouted has passed commitID. On ctx
+// cancellation the error propagates so Run exits; on ErrWatermarkTimeout the
+// removal proceeds anyway after logging a warning and incrementing
+// deleteBarrierTimeouts, mirroring BasicEventElementRouter.Await's own
+// proceed-on-timeout policy.
+func (m *Maintainer) awaitPipelineRouted(ctx context.Context, commitID string, log *slog.Logger) error {
 	timeout := m.cfg.DeleteBarrierTimeout
 	if timeout <= 0 {
 		timeout = defaultDeleteBarrierTimeout

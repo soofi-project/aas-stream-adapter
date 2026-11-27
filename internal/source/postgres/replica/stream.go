@@ -46,8 +46,11 @@ type StreamSource struct {
 
 	// FallbackPoll bounds how long a row can wait if a wake-up was lost.
 	FallbackPoll time.Duration
-	// BatchSize is how many rows one read fetches.
+	// BatchSize is how many rows one read delivers. The read fetches one row
+	// more to see whether the last delivered row ends its commit.
 	BatchSize int
+	// readRows is a test seam for read; nil uses read.
+	readRows func(ctx context.Context, pos position, limit int) ([]outboxRow, error)
 
 	// confirmed is the highest confirmed position not yet deleted;
 	// toDelete wakes the deleter.
@@ -204,12 +207,24 @@ type outboxRow struct {
 func (s *StreamSource) drain(ctx context.Context, pos position, wake <-chan struct{}, out chan<- mirror.StreamItem) error {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
+	readRows := s.readRows
+	if readRows == nil {
+		readRows = s.read
+	}
 	for {
-		rows, err := s.read(ctx, pos)
+		// One row past the batch tells whether the batch's last row ends its
+		// commit. The extra row is not delivered here: the next read starts
+		// behind the last delivered row and fetches it again.
+		rows, err := readRows(ctx, pos, s.BatchSize+1)
 		if err != nil {
 			return err
 		}
-		for _, r := range rows {
+		full := len(rows) > s.BatchSize
+		batch := rows
+		if full {
+			batch = rows[:s.BatchSize]
+		}
+		for i, r := range batch {
 			ev, err := event.Decode(r.payload)
 			if err != nil {
 				return fmt.Errorf("replica: outbox row (%s, %s, %d): %w", s.stream, r.lsn, r.seq, err)
@@ -219,6 +234,10 @@ func (s *StreamSource) drain(ctx context.Context, pos position, wake <-chan stru
 				Event:      ev,
 				Checkpoint: EncodeCheckpoint(r.lsn, r.seq, s.generation),
 				CommitID:   r.commitID,
+				// The engine writes all outbox rows of a commit in one
+				// transaction, so they become visible together: when the
+				// read holds no further row of this LSN, none will follow.
+				MoreInCommit: i+1 < len(rows) && rows[i+1].lsn == r.lsn,
 			}
 			select {
 			case out <- item:
@@ -227,7 +246,7 @@ func (s *StreamSource) drain(ctx context.Context, pos position, wake <-chan stru
 			}
 			pos = position{lsn: r.lsn, seq: r.seq}
 		}
-		if len(rows) == s.BatchSize {
+		if full {
 			continue
 		}
 		if !timer.Stop() {
@@ -246,11 +265,11 @@ func (s *StreamSource) drain(ctx context.Context, pos position, wake <-chan stru
 	}
 }
 
-func (s *StreamSource) read(ctx context.Context, pos position) ([]outboxRow, error) {
+func (s *StreamSource) read(ctx context.Context, pos position, limit int) ([]outboxRow, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT lsn::text, seq, commit_id, payload FROM `+outboxTable+`
 		WHERE stream = $1 AND (lsn, seq) > ($2::pg_lsn, $3)
-		ORDER BY lsn, seq LIMIT $4`, s.stream, pos.lsn.String(), pos.seq, s.BatchSize)
+		ORDER BY lsn, seq LIMIT $4`, s.stream, pos.lsn.String(), pos.seq, limit)
 	if err != nil {
 		return nil, fmt.Errorf("replica: read outbox %s: %w", s.stream, err)
 	}

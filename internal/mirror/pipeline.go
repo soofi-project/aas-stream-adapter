@@ -27,10 +27,11 @@ import (
 // stay behind the resume point (the PostgreSQL replica deletes delivered outbox
 // rows on it). A failed Store is never confirmed.
 //
-// A router implementing RoutedConfirmer is told the CommitID of every item
-// right after the store succeeds too, so a downstream waiter (the route index
-// Maintainer deferring a delete's registration cleanup) knows exactly when
-// this pipeline has finished with a given commit.
+// A router implementing RoutedConfirmer is told the CommitID of every commit
+// right after the store of the commit's last item (MoreInCommit false)
+// succeeds, so a downstream waiter (the route index Maintainer deferring a
+// delete's registration cleanup) knows exactly when this pipeline has
+// finished with the whole commit.
 //
 // When spans is non-nil it is fed a publish span per outgoing event and a store
 // span per stored checkpoint, both attributed to the item's commit time, so the
@@ -145,7 +146,11 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 		if cc != nil {
 			cc.ConfirmCheckpoint(it.Checkpoint)
 		}
-		if rc != nil {
+		// Only the commit's last item proves the whole commit was routed:
+		// confirming earlier would release a waiter (the Maintainer's
+		// deferred delete removal) while later items of the same commit
+		// still need the registrations it removes.
+		if rc != nil && !it.MoreInCommit {
 			rc.ConfirmRouted(it.CommitID)
 		}
 	}

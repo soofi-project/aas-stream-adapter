@@ -98,6 +98,18 @@ type StreamItem struct {
 	// inbound paths (Kafka/NATS) where there is no database commit behind the
 	// change.
 	CommitID string
+
+	// MoreInCommit is true on every item of a commit except its last: one
+	// database commit can yield several items that share a CommitID (one per
+	// entity or root element in PostgreSQL, a multi-event expansion in
+	// MongoDB). Whoever signals "commit CommitID is done" to another stream
+	// (RoutedConfirmer here, the route index Maintainer's Applied watermark)
+	// does so only on the item where MoreInCommit is false; signalling on an
+	// earlier item would release a waiter while the rest of the commit is
+	// still in flight. The zero value means "the commit ends here", so a
+	// source that does not track commit boundaries keeps one-item-per-commit
+	// semantics and never stalls a waiter.
+	MoreInCommit bool
 }
 
 // SourceAdapter watches an AAS backend database for changes and emits
@@ -256,10 +268,11 @@ type EventBarrier interface {
 }
 
 // RoutedConfirmer is an optional extension of Router that is notified with
-// the CommitID of every stream item once the pipeline has processed it —
-// after Route/publish (if any) and after the checkpoint was durably stored,
-// including checkpoint-only items (a no-op CommitID is a no-op for the
-// receiver). Run resolves this once per Router, like EventBarrier.
+// the CommitID of every commit once the pipeline has processed all of its
+// items — after Route/publish (if any) and after the checkpoint of the
+// commit's last item (MoreInCommit false) was durably stored, including
+// checkpoint-only items (a no-op CommitID is a no-op for the receiver). Run
+// resolves this once per Router, like EventBarrier.
 //
 // This is the mirror image of EventBarrier: instead of the Pipeline waiting
 // on the Maintainer, the route index Maintainer waits on this signal before
@@ -267,10 +280,10 @@ type EventBarrier interface {
 // never race ahead of a still-in-flight Index cleanup for the same commit —
 // closing the delete direction of the Maintainer/Pipeline race.
 type RoutedConfirmer interface {
-	// ConfirmRouted reports that the stream item with this CommitID has been
-	// fully processed (routed, published, and its checkpoint stored). Called
-	// from Run's goroutine, immediately after the checkpoint Store call
-	// succeeds.
+	// ConfirmRouted reports that every stream item of the commit with this
+	// CommitID has been fully processed (routed, published, and its
+	// checkpoint stored). Called from Run's goroutine, immediately after the
+	// Store call for the commit's last item succeeds.
 	ConfirmRouted(commitID string)
 }
 

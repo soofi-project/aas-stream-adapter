@@ -46,6 +46,34 @@ func TestRunConfirmsRoutedForNormalAndCheckpointOnlyItems(t *testing.T) {
 	}
 }
 
+// One commit can yield several items sharing a CommitID. ConfirmRouted means
+// "the whole commit is done", so it fires only on the commit's last item
+// (MoreInCommit false); confirming on an earlier one would release the
+// Maintainer's deferred delete removal while later items of the same commit
+// still have to be routed against the registrations it removes.
+func TestRunConfirmsRoutedOnlyAtCommitEnd(t *testing.T) {
+	src := &scriptedSource{items: []StreamItem{
+		{Event: ev("SM_UPDATED"), Checkpoint: Checkpoint("cp-1"), CommitID: "10_1", MoreInCommit: true},
+		{Event: ev("SM_UPDATED"), Checkpoint: Checkpoint("cp-2"), CommitID: "10_1", MoreInCommit: true},
+		{Event: ev("SM_DELETED"), Checkpoint: Checkpoint("cp-3"), CommitID: "10_1"},
+		{Checkpoint: Checkpoint("cp-4"), CheckpointOnly: true, CommitID: "10_2"},
+	}}
+	router := &confirmingRouter{}
+	store := &memStore{}
+
+	if err := Run(context.Background(), src, router, &recordingPublisher{}, store, nil); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("Run error = %v, want ErrSourceTerminated", err)
+	}
+	if !equalStrings(router.confirmed, []string{"10_1", "10_2"}) {
+		t.Errorf("confirmed = %v, want [10_1 10_2]: one confirmation per commit, on its last item", router.confirmed)
+	}
+	// Every item still stores its own checkpoint: the commit boundary only
+	// gates the cross-stream signal, not durability.
+	if got := cpStrings(store.stored); !equalStrings(got, []string{"cp-1", "cp-2", "cp-3", "cp-4"}) {
+		t.Errorf("stored = %v, want every item's checkpoint", got)
+	}
+}
+
 // ConfirmRouted must not fire before the checkpoint has actually been
 // stored: a failed Store means the commit is not yet durable, and a
 // waiter (the Maintainer's deferred delete removal) must not be released
