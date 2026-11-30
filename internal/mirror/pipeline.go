@@ -33,6 +33,16 @@ import (
 // delete's registration cleanup) knows exactly when this pipeline has
 // finished with the whole commit.
 //
+// A publisher implementing SinkSelector is a set of sinks: each outgoing event
+// is published on the sink Select returns for its BrokerRef (PublishTo on that
+// sink when the event carries a topic and the sink supports it). The item's
+// checkpoint is still stored once, after every event of the item was
+// acknowledged by its sink, so a commit whose events went to several sinks is
+// stored only when all of them confirmed. If one sink fails after another
+// accepted its event, Run returns the error with the checkpoint unchanged and
+// the restarted pipeline publishes the item again: the sink that accepted it
+// sees it twice, as after a crash between publish and store.
+//
 // When spans is non-nil it is fed a publish span per outgoing event and a store
 // span per stored checkpoint, both attributed to the item's commit time, so the
 // pipeline's share of an event's latency is measurable (see package measure).
@@ -62,6 +72,10 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 	// sink's default topic (Run has no logger — routers that produce overrides
 	// warn about unmappable destinations themselves).
 	tp, _ := pub.(TopicPublisher)
+
+	// Likewise resolved once: a plain publisher is the only sink, and the
+	// event's BrokerRef is not consulted.
+	sel, _ := pub.(SinkSelector)
 
 	// Likewise resolved once: the assertion is per-source, not per-item, and a
 	// source that does not care about durability simply gets no callback.
@@ -107,16 +121,21 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 				// from it — carries the same correlation identifier on the
 				// wire.
 				out.Envelope.CommitID = it.CommitID
+				target, targetTopics, sinkName := pub, tp, ""
+				if sel != nil {
+					sinkName, target = sel.Select(out.BrokerRef)
+					targetTopics, _ = target.(TopicPublisher)
+				}
 				pubBegin := time.Now()
 				pubCtx, cancel := context.WithTimeout(ctx, defaultPublishTimeout)
-				if out.Topic != "" && tp != nil {
-					err = tp.PublishTo(pubCtx, out.Topic, out.Event, out.Envelope)
+				if out.Topic != "" && targetTopics != nil {
+					err = targetTopics.PublishTo(pubCtx, out.Topic, out.Event, out.Envelope)
 				} else {
-					err = pub.Publish(pubCtx, out.Event, out.Envelope)
+					err = target.Publish(pubCtx, out.Event, out.Envelope)
 				}
 				cancel()
 				if err != nil {
-					return shutdownOrErr(ctx, describeOversize(err, out.Event, out.Envelope, destination(pub, out.Topic)))
+					return shutdownOrErr(ctx, describePublishError(err, out, target, sinkName))
 				}
 				if spans != nil {
 					spans.RecordSpan(measure.Span{
@@ -126,10 +145,14 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 						CommitID:   it.CommitID,
 						Begin:      pubBegin,
 						End:        time.Now(),
+						Sink:       sinkName,
 					})
 				}
 			}
 		}
+		// Stored only after the loop: the item counts as delivered once every
+		// sink it went to has confirmed its events. A failure on any of them
+		// returned above with the checkpoint unchanged.
 		storeBegin := time.Now()
 		if err := store.Store(ctx, it.Checkpoint); err != nil {
 			return shutdownOrErr(ctx, err)
@@ -175,12 +198,31 @@ func shutdownOrErr(ctx context.Context, err error) error {
 }
 
 // destination names where an event was headed: the routed topic, else the
-// publisher's own default (its Name).
-func destination(pub Publisher, topic string) string {
-	if topic != "" {
-		return topic
+// publisher's own default (its Name), followed by the sink's name when the
+// publisher is a set of sinks.
+func destination(pub Publisher, topic, sinkName string) string {
+	d := topic
+	if d == "" {
+		d = pub.Name()
 	}
-	return pub.Name()
+	if sinkName != "" {
+		d += " on sink " + sinkName
+	}
+	return d
+}
+
+// describePublishError explains a failed publish. An oversize event is
+// described by describeOversize, naming the destination and, with a set of
+// sinks, the sink. Any other error is wrapped with the sink's name when there
+// is one and returned unchanged when the publisher is the only sink.
+func describePublishError(err error, out *RoutedEvent, target Publisher, sinkName string) error {
+	if errors.Is(err, ErrEventTooLarge) {
+		return describeOversize(err, out.Event, out.Envelope, destination(target, out.Topic, sinkName))
+	}
+	if sinkName != "" {
+		return fmt.Errorf("sink %s: %w", sinkName, err)
+	}
+	return err
 }
 
 // describeOversize turns an ErrEventTooLarge into an error that names the

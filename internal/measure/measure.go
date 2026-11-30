@@ -93,6 +93,10 @@ type Span struct {
 	// Begin and End bound the phase on the host clock.
 	Begin time.Time
 	End   time.Time
+	// Sink names the sink of a publish span when cmd/bridge runs a sink map
+	// (SINKS_FILE). Empty with a single sink, and the log line then carries
+	// no sink attribute.
+	Sink string
 }
 
 // Duration returns the span's elapsed time.
@@ -138,14 +142,21 @@ func NewLogRecorder(log *slog.Logger) *LogRecorder {
 }
 
 // RecordSpan implements Recorder.
+//
+// The sink attribute is appended only when Span.Sink is set, so a single-sink
+// run logs exactly the line it logged before sink maps existed.
 func (r *LogRecorder) RecordSpan(s Span) {
-	r.log.Info("event span",
+	args := []any{
 		"span", string(s.Name),
 		"source", s.Source,
 		"commit_time", s.CommitTime.Format(time.RFC3339Nano),
 		"commit_id", s.CommitID,
-		"duration_ms", s.Duration().Seconds()*1000,
-	)
+		"duration_ms", s.Duration().Seconds() * 1000,
+	}
+	if s.Sink != "" {
+		args = append(args, "sink", s.Sink)
+	}
+	r.log.Info("event span", args...)
 }
 
 // DefaultBuffer is the span queue depth AsyncRecorder uses when none is given.

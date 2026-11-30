@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
 	"github.com/soofi-project/aas-stream-adapter/internal/measure"
@@ -273,6 +274,14 @@ func NewPostgresBridgeSources(ctx context.Context, cfg config.SourceConfig, logg
 // No context: none of the underlying sink constructors are context-aware (they
 // connect synchronously without cancellation), unlike NewSource.
 func NewPublisher(cfg config.SinkConfig, enc config.Encoding, logger *slog.Logger) (mirror.Publisher, error) {
+	return NewNamedPublisher("", cfg, enc, logger)
+}
+
+// NewNamedPublisher is NewPublisher for one named sink of a sink map
+// (SINKS_FILE). The name goes into the MQTT client id, so two MQTT sinks of
+// one process never connect with the same id. An empty name builds exactly
+// what NewPublisher builds.
+func NewNamedPublisher(name string, cfg config.SinkConfig, enc config.Encoding, logger *slog.Logger) (mirror.Publisher, error) {
 	switch cfg.Type {
 	case config.SinkKafka:
 		maxBytes, err := kafka.LoadMaxMessageBytes()
@@ -304,6 +313,7 @@ func NewPublisher(cfg config.SinkConfig, enc config.Encoding, logger *slog.Logge
 			QoS:      qos,
 			Encoding: mqttsink.Encoding(enc),
 			Logger:   logger,
+			ClientID: mqttClientID(name, time.Now()),
 		})
 	case config.SinkHTTP:
 		timeout, err := httpsink.LoadTimeout()
@@ -324,6 +334,16 @@ func NewPublisher(cfg config.SinkConfig, enc config.Encoding, logger *slog.Logge
 	default:
 		return nil, fmt.Errorf("unknown sink backend %q", cfg.Type)
 	}
+}
+
+// mqttClientID is the MQTT client id of a named sink: empty without a name,
+// which keeps the MQTT sink's own per-process default, else the name plus the
+// instant, unique per sink and per process.
+func mqttClientID(name string, now time.Time) string {
+	if name == "" {
+		return ""
+	}
+	return fmt.Sprintf("aas-stream-adapter-%s-%d", name, now.UnixNano())
 }
 
 // NewCheckpointStore constructs the CheckpointStore selected by the
