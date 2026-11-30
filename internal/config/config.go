@@ -5,6 +5,10 @@
 // the process environment, with no config files. Load reads the environment
 // once at startup, applies defaults, validates enum values and required fields,
 // and returns a Config ready to drive the composition root.
+//
+// The one exception is the bridge's sink map (SINKS_FILE, see SinksConfig):
+// named sinks with lists of messageBroker references do not fit flat
+// variables. Without the file the single sink comes from SINK_* as before.
 package config
 
 import (
@@ -110,8 +114,13 @@ const (
 // Config is the fully resolved adapter configuration. It is produced by Load
 // and consumed by the composition root.
 type Config struct {
-	Source     SourceConfig
-	Sink       SinkConfig
+	Source SourceConfig
+	// Sink is the single sink, or with a sink map the default sink. The
+	// checkpoint store connects through it either way.
+	Sink SinkConfig
+	// Sinks is the bridge's sink map from SINKS_FILE, nil without the file.
+	// Only cmd/bridge accepts it.
+	Sinks      *SinksConfig
 	Checkpoint CheckpointConfig
 	Encoding   Encoding
 	LogLevel   slog.Level
@@ -281,6 +290,27 @@ func Load() (*Config, error) {
 	if trimmed("EVENT_PERSPECTIVE_CACHE") != "" {
 		cfg.Warnings = append(cfg.Warnings,
 			"EVENT_PERSPECTIVE_CACHE is no longer used and is ignored: the observable perspective reads the observable from each event's post-image; remove it")
+	}
+
+	// A sink map replaces SINK_TYPE, SINK_URL and SINK_TOPIC: its default
+	// sink becomes cfg.Sink, so the checkpoint defaulting and every sink rule
+	// below apply to it unchanged. Setting both would leave one of them
+	// silently ignored, so it is an error. Tuning variables such as
+	// SINK_MQTT_QOS stay global and may be set next to the file. A blank
+	// value (compose's `${X:-}`) counts as unset.
+	if path := trimmed("SINKS_FILE"); path != "" {
+		for _, k := range []string{"SINK_TYPE", "SINK_URL", "SINK_TOPIC"} {
+			if trimmed(k) != "" {
+				return nil, fmt.Errorf("config: %s must not be set together with SINKS_FILE: the sink map's default sink replaces it", k)
+			}
+		}
+		sinks, err := LoadSinksFile(path)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Sinks = sinks
+		cfg.Sink = sinks.DefaultEntry().Sink
+		cfg.Warnings = append(cfg.Warnings, sinks.Warnings...)
 	}
 
 	// The HTTP sink is a fire-and-forget eventing transport with no checkpoint

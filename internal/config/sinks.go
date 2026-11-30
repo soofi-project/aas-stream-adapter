@@ -1,0 +1,263 @@
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+
+	"github.com/FriedJannik/aas-go-sdk/verification"
+	"gopkg.in/yaml.v3"
+
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
+)
+
+// SinksFileVersion is the only sinks-file schema version Load accepts.
+const SinksFileVersion = 1
+
+// sinkNamePattern restricts sink names to what is safe in logs, metric
+// labels and client ids.
+var sinkNamePattern = regexp.MustCompile(`^[a-z0-9._-]+$`)
+
+// SinksConfig is the sink map of cmd/bridge, loaded from the YAML file named
+// by SINKS_FILE: named sinks, each selected by the messageBroker references
+// listed for it, and a default sink for every event whose BasicEventElement
+// names no broker or one no sink lists.
+//
+// A reference is matched by value, by the canonical key of
+// aasref.ReferenceKey: the reference type and every key's type and value in
+// order. The read paths compute a BasicEventElement's messageBroker key with
+// the same function, so a reference copied from the model matches.
+type SinksConfig struct {
+	// Path is the file the map was loaded from, for messages.
+	Path string
+	// Default names the sink that takes every event no reference selects.
+	Default string
+	// Sinks lists the sinks in file order.
+	Sinks []SinkEntry
+	// Warnings lists accepted but suspicious settings, for the binary to log.
+	Warnings []string
+
+	byKey map[string]int
+}
+
+// SinkEntry is one named sink of the map.
+type SinkEntry struct {
+	// Name identifies the sink in logs and in the default setting.
+	Name string
+	// Sink is the connection, configured as SINK_TYPE, SINK_URL and
+	// SINK_TOPIC configure the single sink.
+	Sink SinkConfig
+	// References are the canonical keys (aasref.ReferenceKey) of the
+	// messageBroker references that select this sink.
+	References []string
+}
+
+// DefaultEntry returns the default sink.
+func (c *SinksConfig) DefaultEntry() SinkEntry {
+	for _, e := range c.Sinks {
+		if e.Name == c.Default {
+			return e
+		}
+	}
+	return SinkEntry{}
+}
+
+// Lookup returns the sink a messageBroker reference key selects. False for
+// the empty key and for a key no sink lists: the caller then uses the
+// default.
+func (c *SinksConfig) Lookup(brokerKey string) (SinkEntry, bool) {
+	if brokerKey == "" {
+		return SinkEntry{}, false
+	}
+	i, ok := c.byKey[brokerKey]
+	if !ok {
+		return SinkEntry{}, false
+	}
+	return c.Sinks[i], true
+}
+
+// sinksFile is the YAML schema. Every level is a struct, so the decoder's
+// KnownFields rejects a misspelt field anywhere, references included.
+type sinksFile struct {
+	Version int             `yaml:"version"`
+	Default string          `yaml:"default"`
+	Sinks   []sinkFileEntry `yaml:"sinks"`
+}
+
+type sinkFileEntry struct {
+	Name       string              `yaml:"name"`
+	Type       string              `yaml:"type"`
+	URL        string              `yaml:"url"`
+	Topic      string              `yaml:"topic"`
+	References []referenceFileForm `yaml:"references"`
+}
+
+// referenceFileForm is a Reference in its AAS JSON shape, written as YAML.
+type referenceFileForm struct {
+	Type string        `yaml:"type"`
+	Keys []keyFileForm `yaml:"keys"`
+}
+
+type keyFileForm struct {
+	Type  string `yaml:"type"`
+	Value string `yaml:"value"`
+}
+
+// LoadSinksFile reads and validates the sink map at path. Every error names
+// the file and, where it applies, the sink, so a deployment learns at
+// startup what to fix.
+func LoadSinksFile(path string) (*SinksConfig, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("config: SINKS_FILE: %w", err)
+	}
+	fail := func(format string, args ...any) error {
+		return fmt.Errorf("config: SINKS_FILE %s: "+format, append([]any{path}, args...)...)
+	}
+
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	var f sinksFile
+	if err := dec.Decode(&f); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, fail("the file is empty")
+		}
+		if strings.Contains(err.Error(), "field encoding not found") {
+			return nil, fail("encoding is not set per sink: PAYLOAD_ENCODING applies to every sink")
+		}
+		return nil, fail("%v", err)
+	}
+	if f.Version != SinksFileVersion {
+		return nil, fail("version %d is not supported (want %d)", f.Version, SinksFileVersion)
+	}
+	if len(f.Sinks) == 0 {
+		return nil, fail("no sinks")
+	}
+
+	c := &SinksConfig{Path: path, Default: f.Default, byKey: map[string]int{}}
+	names := map[string]bool{}
+	type endpoint struct {
+		typ        SinkType
+		url, topic string
+	}
+	endpoints := map[endpoint]string{}
+	natsURLs := map[string]string{}
+	for i, s := range f.Sinks {
+		if s.Name == "" {
+			return nil, fail("sink %d has no name", i+1)
+		}
+		if !sinkNamePattern.MatchString(s.Name) {
+			return nil, fail("sink name %q is invalid (want lower-case letters, digits, '.', '_' or '-')", s.Name)
+		}
+		if names[s.Name] {
+			return nil, fail("sink name %q is used twice", s.Name)
+		}
+		names[s.Name] = true
+
+		typ := SinkType(strings.ToLower(strings.TrimSpace(s.Type)))
+		switch typ {
+		case SinkNATS, SinkMQTT, SinkKafka:
+		case SinkHTTP:
+			return nil, fail("sink %q: type http is not supported in a sink map: the bridge resumes from a checkpoint, which the http sink cannot store", s.Name)
+		case "":
+			return nil, fail("sink %q has no type (want nats, mqtt or kafka)", s.Name)
+		default:
+			return nil, fail("sink %q: invalid type %q (want nats, mqtt or kafka)", s.Name, s.Type)
+		}
+		url := strings.TrimSpace(s.URL)
+		if url == "" {
+			return nil, fail("sink %q has no url", s.Name)
+		}
+		topic := strings.TrimSpace(s.Topic)
+		ep := endpoint{typ, url, topic}
+		if other, dup := endpoints[ep]; dup {
+			return nil, fail("sinks %q and %q name the same %s endpoint and topic", other, s.Name, typ)
+		}
+		endpoints[ep] = s.Name
+		if typ == SinkNATS {
+			if other, dup := natsURLs[url]; dup {
+				c.Warnings = append(c.Warnings, fmt.Sprintf(
+					"sinks file: sinks %q and %q share one NATS server: their JetStream streams must not overlap in subjects", other, s.Name))
+			} else {
+				natsURLs[url] = s.Name
+			}
+		}
+
+		entry := SinkEntry{Name: s.Name, Sink: SinkConfig{Type: typ, URL: url, Topic: topic}}
+		for j, r := range s.References {
+			key, err := referenceKeyFromFile(r)
+			if err != nil {
+				return nil, fail("sink %q: reference %d: %v", s.Name, j+1, err)
+			}
+			if prev, dup := c.byKey[key]; dup {
+				if f.Sinks[prev].Name == s.Name {
+					return nil, fail("sink %q lists reference %s twice", s.Name, aasref.DescribeReferenceKey(key))
+				}
+				return nil, fail("reference %s is listed under sinks %q and %q", aasref.DescribeReferenceKey(key), f.Sinks[prev].Name, s.Name)
+			}
+			c.byKey[key] = i
+			entry.References = append(entry.References, key)
+		}
+		c.Sinks = append(c.Sinks, entry)
+	}
+
+	if c.Default == "" {
+		return nil, fail("default is required: it names the sink for events whose messageBroker no sink lists")
+	}
+	if !names[c.Default] {
+		return nil, fail("default %q names no sink", c.Default)
+	}
+	for _, e := range c.Sinks {
+		if e.Name != c.Default && len(e.References) == 0 {
+			c.Warnings = append(c.Warnings, fmt.Sprintf(
+				"sinks file: sink %q lists no references and is not the default: no event can reach it", e.Name))
+		}
+	}
+	return c, nil
+}
+
+// referenceKeyFromFile validates a reference from the file strictly and
+// returns its canonical key. aasref.ReferenceKey repairs what Part 1 does
+// not allow (it skips an empty key, infers a missing type), which suits
+// references read from a backend but would let a configuration typo match a
+// different reference, so the file is held to Part 1 before the key is built.
+func referenceKeyFromFile(r referenceFileForm) (string, error) {
+	if r.Type == "" {
+		return "", errors.New("type is required (ModelReference or ExternalReference)")
+	}
+	if len(r.Keys) == 0 {
+		return "", errors.New("keys must contain at least one key")
+	}
+	keys := make([]any, len(r.Keys))
+	for i, k := range r.Keys {
+		if k.Type == "" || k.Value == "" {
+			return "", fmt.Errorf("key %d needs a type and a value", i+1)
+		}
+		keys[i] = map[string]any{"type": k.Type, "value": k.Value}
+	}
+	ref, err := aasref.TypedReference(map[string]any{"type": r.Type, "keys": keys})
+	if err != nil {
+		return "", err
+	}
+	var problems []string
+	verification.Verify(ref, func(e *verification.VerificationError) bool {
+		problems = append(problems, strings.TrimSpace(e.PathString()+" "+e.Message))
+		return false
+	})
+	if len(problems) > 0 {
+		return "", fmt.Errorf("not a valid Reference: %s", strings.Join(problems, "; "))
+	}
+	key := aasref.ReferenceKeyFromSDK(ref)
+	var form struct {
+		Keys [][2]string `json:"keys"`
+	}
+	if key == "" || json.Unmarshal([]byte(key), &form) != nil || len(form.Keys) != len(r.Keys) {
+		return "", errors.New("the reference does not survive canonicalisation unchanged")
+	}
+	return key, nil
+}

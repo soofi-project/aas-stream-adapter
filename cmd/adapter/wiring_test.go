@@ -31,6 +31,24 @@ func TestRunReturnsBuildSourceError(t *testing.T) {
 	}
 }
 
+// A sink map is a bridge setting: the adapter refuses it before building
+// anything, ready marker included.
+func TestRunRejectsSinkMap(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ready")
+	cfg := &config.Config{
+		Source:     config.SourceConfig{Type: config.SourcePostgreSQL, Entity: config.EntityAAS, URI: "x"},
+		Sink:       config.SinkConfig{Type: config.SinkKafka, URL: "x"},
+		Sinks:      &config.SinksConfig{Path: "sinks.yaml"},
+		Checkpoint: config.CheckpointConfig{Type: config.SinkKafka},
+		Encoding:   config.EncodingJSON,
+		ReadyFile:  marker,
+	}
+	err := run(context.Background(), cfg, slog.Default())
+	if err == nil || !strings.Contains(err.Error(), "SINKS_FILE") {
+		t.Fatalf("run = %v, want a SINKS_FILE error", err)
+	}
+}
+
 // fakeSource is a minimal source that can signal readiness.
 type fakeSource struct{ ready.Notifier }
 

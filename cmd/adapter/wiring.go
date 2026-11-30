@@ -21,6 +21,12 @@ import (
 // It returns the first construction or pipeline error so main can exit non-zero
 // and let the orchestrator restart the process from the last stored checkpoint.
 func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
+	// The adapter publishes every event to its one sink; a sink map selects
+	// sinks by a BasicEventElement's messageBroker, which only the bridge
+	// reads.
+	if cfg.Sinks != nil {
+		return fmt.Errorf("SINKS_FILE is only supported by cmd/bridge: the adapter publishes to the one sink SINK_TYPE, SINK_URL and SINK_TOPIC configure")
+	}
 	// The readiness marker is removed before anything is built, so a stale file
 	// from a previous run never reports ready, and again on the way out.
 	if cfg.ReadyFile != "" {
