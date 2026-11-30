@@ -165,25 +165,22 @@ func TestRoute_ObservableMode_SmDeletedFansOutToEveryObservable(t *testing.T) {
 	}
 }
 
-func TestRoute_ObservableMode_DedupesPerObservableAndDestination(t *testing.T) {
+func TestRoute_ObservableMode_OneEventPerBEEAndDestination(t *testing.T) {
 	// Two distinct BEEs observing the SAME observable towards the same
-	// destination collapse into one event; the first in sort order supplies
-	// `source`.
+	// destination each emit their own event, with themselves as `source`,
+	// as in the change perspective. A duplicate registration of one BEE
+	// collapses.
 	r := &BasicEventElementRouter{
 		Index: indexWith(
 			beeElem("urn:sm:1", "Prop_A", "Evt_1", "same/topic"),
 			beeElem("urn:sm:1", "Prop_A", "Evt_2", "same/topic"),
+			beeElem("urn:sm:1", "Prop_A", "Evt_2", "same/topic"),
 		),
 		Perspective: PerspectiveObservable,
 	}
-	out := routeDests(t, r, smeEventWithPath("urn:sm:1", "Prop_A"))
-	if len(out) != 1 {
-		t.Fatalf("Route = %v, want 1 event per (observable, destination)", out)
-	}
-	got := srcOf(t, out[0])
-	want := event.ModelReference("Submodel", "urn:sm:1", "BasicEventElement", "Evt_1")
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("SourceReference = %v, want first registration in sort order (%v)", got, want)
+	got := routedBEEs(routeDests(t, r, smeEventWithPath("urn:sm:1", "Prop_A")))
+	if want := []string{"urn:sm:1/Evt_1", "urn:sm:1/Evt_2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("routed to %v, want %v", got, want)
 	}
 }
 
@@ -306,8 +303,8 @@ func TestRoute_ObservableMode_ChangeTypeIRIRestrictsTranslatedLifecycle(t *testi
 }
 
 // An unrestricted BEE next to restricted ones on the same observable and
-// destination still receives every kind of change: a restricted BEE that does
-// not admit the event never claims the shared dedup key.
+// destination receives every kind of change, beside the restricted BEE that
+// admits it; the restricted BEEs that do not admit it emit nothing.
 func TestRoute_ObservableMode_UnrestrictedBEEBesideRestrictedOnes(t *testing.T) {
 	regs := append(dpBEEs("SMC_1"), beeElem("urn:sm:1", "SMC_1", "OnAny", "t"))
 	r := &BasicEventElementRouter{Index: indexWith(regs...), Perspective: PerspectiveObservable}
@@ -316,8 +313,8 @@ func TestRoute_ObservableMode_UnrestrictedBEEBesideRestrictedOnes(t *testing.T) 
 		Element: buildSMC("SMC_1", buildProp("P")), Timestamp: time.Now(),
 	}
 	got := routedBEEs(routeDests(t, r, created))
-	if len(got) != 1 || (got[0] != "urn:sm:1/OnCreate" && got[0] != "urn:sm:1/OnAny") {
-		t.Errorf("create routed to %v, want exactly one event, from OnCreate or OnAny", got)
+	if want := []string{"urn:sm:1/OnAny", "urn:sm:1/OnCreate"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("create routed to %v, want %v", got, want)
 	}
 }
 

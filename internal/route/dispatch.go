@@ -2,6 +2,7 @@ package route
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"sort"
 	"sync"
@@ -17,12 +18,13 @@ import (
 //
 //   - only registrations whose BasicEventElement admits the change's kind
 //     take part (changeTypeVocabulary);
-//   - registrations that would deliver the same event to the same
-//     destination collapse into one;
+//   - every BasicEventElement yields its own event per destination, in both
+//     perspectives; only duplicate registrations of the same BEE collapse;
 //   - each outgoing event carries its registration's Envelope (source,
 //     sourceSemanticId, and for the observable perspective the observable);
-//   - invalid registrations and unmapped broker references are reported once,
-//     not on every change.
+//   - invalid registrations and unmapped broker references are reported once
+//     (an invalid registration again when its references change), not on
+//     every change.
 //
 // What differs per entity — how a change is looked up, which change kind it
 // carries, and which perspective applies — stays with the caller.
@@ -36,16 +38,38 @@ type dispatcher struct {
 	// distinct reference, so a hot submodel does not flood the log.
 	warnedBrokers sync.Map
 	// checkedRegistrations gates warnInvalidRegistration to once per
-	// registration, for the same reason.
+	// registration and content, for the same reason: it maps a
+	// registration's identity (registrationIdentity) to the fingerprint of
+	// the references last checked, so it holds one entry per registration
+	// however often the BEE is edited.
 	checkedRegistrations sync.Map
 }
 
-// change delivers ev at its native granularity once per (BasicEventElement
-// identity, destination), where a BEE's identity is (containing SubmodelID,
-// idShort path) — the path alone is not unique across submodels sharing a
-// template — and duplicate registrations of the same BEE collapse.
-// Registrations whose BEE path is unknown share the empty identity and
-// collapse per destination. Only registrations that admit wire take part. kind
+// beeIdentity identifies a BasicEventElement: its containing submodel and its
+// idShort path. The path alone is not unique across submodels sharing a
+// template. Registrations whose BEE path is unknown share the empty path and
+// so one identity per submodel.
+type beeIdentity struct{ submodelID, path string }
+
+func beeIdentityOf(reg scanner.DiscoveredEventElement) beeIdentity {
+	return beeIdentity{submodelID: reg.SubmodelID, path: reg.EventElementIDShortPath}
+}
+
+// destinationKey is the dedup key of both perspectives: one event per
+// (BasicEventElement, destination). Each BEE is its own subscription and
+// names itself as the event's source, so two BEEs never share an event.
+type destinationKey struct {
+	topic, broker string
+	bee           beeIdentity
+}
+
+func destinationKeyOf(reg scanner.DiscoveredEventElement) destinationKey {
+	return destinationKey{topic: reg.MessageTopic, broker: reg.MessageBroker, bee: beeIdentityOf(reg)}
+}
+
+// change delivers ev at its native granularity once per (BasicEventElement,
+// destination) (destinationKey); duplicate registrations of the same BEE
+// collapse. Only registrations that admit wire take part. kind
 // orders the event among the fan-out (ordering.go), wire is the change kind it
 // carries on the wire; they differ for an AAS submodel-reference removal.
 // Every outgoing event shares ev unmodified; what differs per registration
@@ -61,8 +85,7 @@ func (d *dispatcher) change(
 	elementIDShortPath string,
 ) []routedEvent {
 	sortRegistrations(regs)
-	type changeKey struct{ topic, broker, beeSubmodelID, beePath string }
-	seen := make(map[changeKey]struct{}, len(regs))
+	seen := make(map[destinationKey]struct{}, len(regs))
 	out := make([]routedEvent, 0, len(regs))
 	for _, reg := range regs {
 		// Filter before dedup, so a BEE restricted to another kind can never
@@ -70,7 +93,7 @@ func (d *dispatcher) change(
 		if !d.vocab.admits(reg, wire) {
 			continue
 		}
-		k := changeKey{topic: reg.MessageTopic, broker: reg.MessageBroker, beeSubmodelID: reg.SubmodelID, beePath: reg.EventElementIDShortPath}
+		k := destinationKeyOf(reg)
 		if _, dup := seen[k]; dup {
 			continue
 		}
@@ -86,27 +109,23 @@ func (d *dispatcher) change(
 }
 
 // observable translates the submodel change into the registered observable's
-// lifecycle (perspective.go), once per (observable, destination). When
-// several BEEs observe the same observable towards the same destination, the
-// first in sort order wins for `source`. Translations yielding no event
-// (matrix cases 8 and 12) are skipped, as is any registration whose
-// ObservedKind is "", "AssetAdministrationShell", or "ConceptDescription"
+// lifecycle (perspective.go), once per (BasicEventElement, destination)
+// (destinationKey), as change does: several BEEs observing the same
+// observable towards the same destination each emit their own event, with
+// themselves as `source`. Translations yielding no event (matrix cases 8 and
+// 12) are skipped, as is any registration whose ObservedKind is "",
+// "AssetAdministrationShell", or "ConceptDescription"
 // (unroutableObservedKind, perspective.go): the observable perspective has
-// no lifecycle translation for those kinds, and they must not be allowed to
-// occupy the whole-submodel dedup key and shadow a genuine ObservedKind ==
-// "Submodel" registration on the same (topic, broker).
+// no lifecycle translation for those kinds.
 func (d *dispatcher) observable(ctx context.Context, sme *event.SubmodelEvent, submodelID, changePath string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
 	sortRegistrations(regs)
-	// Every registration matched the same submodel, so (observed path,
-	// destination) identifies the observable; no submodel ID needed in the key.
-	type observableKey struct{ topic, broker, observedPath string }
-	seen := make(map[observableKey]struct{}, len(regs))
+	seen := make(map[destinationKey]struct{}, len(regs))
 	out := make([]routedEvent, 0, len(regs))
 	for _, reg := range regs {
 		if unroutableObservedKind(reg.ObservedKind) {
 			continue
 		}
-		k := observableKey{topic: reg.MessageTopic, broker: reg.MessageBroker, observedPath: reg.ObservedIDShortPath}
+		k := destinationKeyOf(reg)
 		if _, dup := seen[k]; dup {
 			continue
 		}
@@ -125,9 +144,7 @@ func (d *dispatcher) observable(ctx context.Context, sme *event.SubmodelEvent, s
 		}
 		// Filter on the observable's translated lifecycle, not the raw change
 		// (a child's delete is an update of the observed container), and
-		// before claiming the dedup key: BEEs modelled per change type
-		// (create/update/delete) on one observable and destination share that
-		// key, and the one that matches must not lose it to one that does not.
+		// before claiming the dedup key, as change does.
 		if !d.vocab.admits(reg, changeKindOf(translated.Type)) {
 			continue
 		}
@@ -143,8 +160,10 @@ func (d *dispatcher) observable(ctx context.Context, sme *event.SubmodelEvent, s
 }
 
 // sortRegistrations orders registrations deterministically by destination and
-// registration identity, so deduplication picks a stable winner across runs
-// (final emission order is applied later by sortRoutedEvents).
+// registration identity, including the containing submodel, so that
+// registrations of submodels sharing a template keep their order whatever
+// order the index returns them in. sortRoutedEvents applies the final
+// emission order later and is stable, so this order breaks its ties.
 func sortRegistrations(regs []scanner.DiscoveredEventElement) {
 	sort.Slice(regs, func(i, j int) bool {
 		a, b := regs[i], regs[j]
@@ -156,6 +175,9 @@ func sortRegistrations(regs []scanner.DiscoveredEventElement) {
 		}
 		if a.EventElementIDShortPath != b.EventElementIDShortPath {
 			return a.EventElementIDShortPath < b.EventElementIDShortPath
+		}
+		if a.SubmodelID != b.SubmodelID {
+			return a.SubmodelID < b.SubmodelID
 		}
 		return a.ObservedIDShortPath < b.ObservedIDShortPath
 	})
@@ -198,13 +220,15 @@ func (d *dispatcher) envelope(ctx context.Context, reg scanner.DiscoveredEventEl
 	return event.Envelope{Source: src, SourceSemanticID: sem}
 }
 
-// warnInvalidRegistration reports, once per registration rather than on
-// every matching event, which of its references are not valid Part 1
-// References and what the router does instead. A registration is identified
-// by its BasicEventElement (containing submodel and idShort path).
+// warnInvalidRegistration reports which of a registration's references are
+// not valid Part 1 References and what the router does instead: once per
+// registration and content rather than on every matching event. A
+// registration is identified by its BasicEventElement and its observed
+// target (registrationIdentity); when the checked references of that
+// identity change, as after an edit of the BEE, it is checked again.
 func (d *dispatcher) warnInvalidRegistration(ctx context.Context, reg scanner.DiscoveredEventElement, log *slog.Logger) {
-	key := reg.SubmodelID + "\x00" + reg.EventElementIDShortPath + "\x00" + reg.ObservedTargetID + "\x00" + reg.ObservedIDShortPath
-	if _, done := d.checkedRegistrations.LoadOrStore(key, struct{}{}); done {
+	id, fp := registrationIdentity(reg), referenceFingerprint(reg)
+	if prev, ok := d.checkedRegistrations.Swap(id, fp); ok && prev.(string) == fp {
 		return
 	}
 	attrs := []any{"submodel_id", reg.SubmodelID, "bee_path", reg.EventElementIDShortPath}
@@ -228,4 +252,24 @@ func (d *dispatcher) warnInvalidRegistration(ctx context.Context, reg scanner.Di
 		log.WarnContext(ctx, "route: the observed referredSemanticId is not a valid Reference, omitting it as observableSemanticId",
 			append(attrs, "error", err)...)
 	}
+}
+
+// registrationIdentityKey is what warnInvalidRegistration remembers a
+// registration by: its BasicEventElement and the target it observes.
+type registrationIdentityKey struct {
+	bee                            beeIdentity
+	observedTargetID, observedPath string
+}
+
+func registrationIdentity(reg scanner.DiscoveredEventElement) registrationIdentityKey {
+	return registrationIdentityKey{bee: beeIdentityOf(reg), observedTargetID: reg.ObservedTargetID, observedPath: reg.ObservedIDShortPath}
+}
+
+// referenceFingerprint is the content of the four references
+// warnInvalidRegistration checks. json.Marshal sorts map keys, so equal
+// content gives an equal fingerprint. A value json cannot encode does not
+// occur in a Reference map; it would only cost a repeated check.
+func referenceFingerprint(reg scanner.DiscoveredEventElement) string {
+	b, _ := json.Marshal([]any{reg.EventElementKeys, reg.SemanticID, reg.ObservedKeys, reg.ObservedSemanticID})
+	return string(b)
 }

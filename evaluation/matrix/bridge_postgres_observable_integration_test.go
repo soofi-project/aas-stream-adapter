@@ -70,8 +70,8 @@ func TestBridgePostgresObservable(t *testing.T) {
 		})
 	}
 
-	t.Run("DedupPerObservableAndDestination", func(t *testing.T) {
-		assertObservableDedup(t, api, p, natsURL, cell)
+	t.Run("OneEventPerBEEAndDestination", func(t *testing.T) {
+		assertObservableOneEventPerBEE(t, api, p, natsURL, cell)
 	})
 }
 
@@ -375,12 +375,12 @@ func payloadElementAt(elems any, path []string) map[string]any {
 	return nil
 }
 
-// assertObservableDedup pins the observable perspective's deduplication rule:
-// per (observable, destination), not merely per destination. Two distinct
-// BasicEventElements observing the SAME path and publishing to the SAME
-// subject must together produce ONE event, not two — in the change perspective
-// they would produce two, distinguished by their `source`.
-func assertObservableDedup(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL string, cell bridgeCell) {
+// assertObservableOneEventPerBEE pins the observable perspective's
+// deduplication rule: per (BasicEventElement, destination), as in the change
+// perspective. Two distinct BasicEventElements observing the SAME path and
+// publishing to the SAME subject produce two events for one change, each with
+// its own BEE as `source`.
+func assertObservableOneEventPerBEE(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL string, cell bridgeCell) {
 	t.Helper()
 
 	smID := fmt.Sprintf("https://example.com/sm/matrix-%s-dedup-%d", cell.name, time.Now().UnixNano())
@@ -402,17 +402,17 @@ func assertObservableDedup(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL s
 	}
 	waitForRoutedTrigger(t, api, natsURL, smID, "Trigger", triggerSubject, "dedup: seed", p)
 
-	before, err := countNATSMessages(natsURL, subject)
+	before, err := drainNATSSubject(natsURL, subject)
 	if err != nil {
-		t.Fatalf("dedup: pre-mutate count: %v", err)
+		t.Fatalf("dedup: pre-mutate drain: %v", err)
 	}
 
 	if err := api.PatchElementValue(smID, "after", "Container", "Prop1"); err != nil {
 		t.Fatalf("dedup: mutate: %v", err)
 	}
 
-	// Wait for the event, then settle so a second (wrongly undeduplicated)
-	// event would have arrived before the count is taken.
+	// Wait for the first event, then settle so that both events, and a
+	// wrongly duplicated third, would have arrived before the count is taken.
 	if _, err := findNATSMessageMatching(natsURL, subject,
 		func(raw []byte) bool { return strings.Contains(string(raw), `"after"`) },
 		45*time.Second); err != nil {
@@ -420,13 +420,23 @@ func assertObservableDedup(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL s
 	}
 	time.Sleep(5 * time.Second)
 
-	after, err := countNATSMessages(natsURL, subject)
+	after, err := drainNATSSubject(natsURL, subject)
 	if err != nil {
-		t.Fatalf("dedup: post-mutate count: %v", err)
+		t.Fatalf("dedup: post-mutate drain: %v", err)
 	}
-	if got := after - before; got != 1 {
-		t.Errorf("dedup: %d events on %q for one change, want exactly 1 "+
-			"(two BEEs observe the same observable towards the same destination)", got, subject)
+	fresh := after[len(before):]
+	sources := map[string]int{}
+	for _, raw := range fresh {
+		keys := observableKeys(decodePayloadBytes(t, raw).Source)
+		if len(keys) == 0 {
+			t.Fatalf("dedup: event without source: %s", raw)
+		}
+		sources[keys[len(keys)-1].Value]++
+	}
+	if len(fresh) != 2 || sources["BEE_DedupA"] != 1 || sources["BEE_DedupB"] != 1 {
+		t.Errorf("dedup: %d events on %q for one change with sources %v, want one from "+
+			"each of BEE_DedupA and BEE_DedupB (two BEEs observe the same observable "+
+			"towards the same destination)\n%s", len(fresh), subject, sources, dumpNATSMessages(natsURL, subject))
 	}
 }
 

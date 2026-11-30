@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -231,9 +233,75 @@ func TestDispatcher_WarnsInvalidRegistrationOnce(t *testing.T) {
 	}
 }
 
+// A BEE that was valid when first checked and is edited to an invalid
+// semanticId later is reported, and each distinct invalid content once.
+func TestDispatcher_WarnsAgainWhenRegistrationChanges(t *testing.T) {
+	d := newTestDispatcher()
+	log, buf := bufLogger()
+	route := func(reg scanner.DiscoveredEventElement) {
+		d.change(context.Background(), updatedEvent, "urn:sm:1", []scanner.DiscoveredEventElement{reg}, log, kindUpdated, kindUpdated, "Prop_A")
+	}
+	valid := bee("urn:sm:1", "Evt", "Prop_A", "t")
+	route(valid)
+	route(valid)
+
+	edited := valid
+	edited.SemanticID = map[string]any{"type": "NoSuchType"}
+	route(edited)
+	route(edited)
+	if n := strings.Count(buf.String(), "semanticId is not a valid Reference"); n != 1 {
+		t.Fatalf("after the edit: warned %d times, want once:\n%s", n, buf.String())
+	}
+
+	editedAgain := valid
+	editedAgain.SemanticID = map[string]any{"type": "OtherNoSuchType"}
+	route(editedAgain)
+	route(editedAgain)
+	if n := strings.Count(buf.String(), "semanticId is not a valid Reference"); n != 2 {
+		t.Errorf("after the second edit: warned %d times, want twice:\n%s", n, buf.String())
+	}
+}
+
+// Submodels sharing a template (the same BEE path) that observe one foreign
+// element towards one topic each get their own event, in a fixed order
+// whatever order the index returns them in: `source` never swaps between
+// them. Both perspectives.
+func TestDispatcher_TemplateSharingBEEsKeepTheirOwnEventInFixedOrder(t *testing.T) {
+	inSubmodel := func(container string) scanner.DiscoveredEventElement {
+		reg := regObserving("P")
+		reg.SubmodelID = container
+		reg.ObservedTargetID = "urn:sm:obs"
+		return reg
+	}
+	a, c := inSubmodel("urn:sm:A"), inSubmodel("urn:sm:C")
+	sme := smeChange(event.SmeUpdated, "P", buildProp("P"))
+	sme.SubmodelID = "urn:sm:obs"
+	sourcesOf := func(evs []routedEvent) []string {
+		var got []string
+		for _, e := range finishRouted(evs) {
+			got = append(got, aasref.ReferenceKeys(refMap(e.Envelope.Source))[0].Value)
+		}
+		return got
+	}
+	want := []string{"urn:sm:A", "urn:sm:C"}
+	for _, order := range [][]scanner.DiscoveredEventElement{{a, c}, {c, a}} {
+		log, _ := bufLogger()
+		d := newTestDispatcher()
+		obs := d.observable(context.Background(), sme, "urn:sm:obs", "P", slices.Clone(order), log)
+		if got := sourcesOf(obs); !reflect.DeepEqual(got, want) {
+			t.Errorf("observable, input %s first: sources = %v, want %v", order[0].SubmodelID, got, want)
+		}
+		chg := d.change(context.Background(), sme, "urn:sm:obs", slices.Clone(order), log, kindUpdated, kindUpdated, "P")
+		if got := sourcesOf(chg); !reflect.DeepEqual(got, want) {
+			t.Errorf("change, input %s first: sources = %v, want %v", order[0].SubmodelID, got, want)
+		}
+	}
+}
+
 // The observable perspective skips registrations it cannot translate and
-// collapses BEEs observing the same observable towards one destination.
-func TestDispatcher_ObservableSkipsUnroutableAndDedups(t *testing.T) {
+// emits one event per BEE and destination, collapsing only duplicates of one
+// BEE.
+func TestDispatcher_ObservableSkipsUnroutableAndDedupsPerBEE(t *testing.T) {
 	d := newTestDispatcher()
 	log, _ := bufLogger()
 	a := regObserving("P")
@@ -243,19 +311,22 @@ func TestDispatcher_ObservableSkipsUnroutableAndDedups(t *testing.T) {
 	aasKind.ObservedKind = "AssetAdministrationShell"
 	aasKind.MessageTopic = "aas"
 
-	// Unsorted input: the dispatcher sorts itself, so the BEE first in sort
-	// order ("Evt" < "Evt_other") wins `source`.
+	// Two BEEs on the same observable and topic: each emits its own event,
+	// with itself as `source`. A duplicate registration of one BEE collapses.
+	// The AAS-kind registration is skipped.
 	sme := smeChange(event.SmeUpdated, "P", buildProp("P"))
 	out := d.observable(context.Background(), sme, "urn:sm:1", "P",
-		[]scanner.DiscoveredEventElement{b, aasKind, a}, log)
-	if len(out) != 1 || out[0].Topic != "t" {
-		t.Fatalf("got %v, want one event on t", dispatchedTopics(out))
+		[]scanner.DiscoveredEventElement{b, aasKind, a, a}, log)
+	if len(out) != 2 || out[0].Topic != "t" || out[1].Topic != "t" {
+		t.Fatalf("got %v, want two events on t", dispatchedTopics(out))
 	}
-	if out[0].Envelope.Observable == nil {
-		t.Error("observable envelope missing")
+	for _, e := range out {
+		if e.Envelope.Observable == nil {
+			t.Error("observable envelope missing")
+		}
 	}
-	if got := survivors(t, out); !got["urn:sm:1|Evt|t"] {
-		t.Errorf("source = %v, want the BEE first in sort order (Evt)", got)
+	if got := survivors(t, out); !got["urn:sm:1|Evt|t"] || !got["urn:sm:1|Evt_other|t"] {
+		t.Errorf("sources = %v, want Evt and Evt_other", got)
 	}
 }
 
