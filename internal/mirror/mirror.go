@@ -212,6 +212,22 @@ type TopicPublisher interface {
 	PublishTo(ctx context.Context, topic string, ev event.Event, env event.Envelope) error
 }
 
+// SinkSelector is an optional extension of Publisher for a set of sinks
+// (cmd/bridge with SINKS_FILE): Run asks it, per outgoing event, which sink
+// takes the event, by the event's BrokerRef, and publishes on that sink. Run
+// never calls the selector's own Publish or PublishTo.
+//
+// Select must be safe for concurrent use: cmd/bridge shares one selector
+// between its pipelines.
+type SinkSelector interface {
+	Publisher
+
+	// Select returns the sink for a messageBroker reference key: the sink
+	// the key is mapped to, else (empty or unmapped key) the default sink.
+	// name identifies the sink in spans and errors.
+	Select(brokerRef string) (name string, pub Publisher)
+}
+
 // RoutedEvent is one outgoing event produced by a Router, together with its
 // resolved destination.
 type RoutedEvent struct {
@@ -233,9 +249,10 @@ type RoutedEvent struct {
 
 	// BrokerRef is the canonical key (aasref.ReferenceKey) of the subscribing
 	// BasicEventElement's messageBroker reference; "" means "the default
-	// sink". Informational until a multi-sink registry exists: today there is
-	// exactly one configured sink, and an unmapped reference is published to
-	// it (with a router-side warning) rather than dropped.
+	// sink". It selects the sink when the Publisher is a SinkSelector: "" or
+	// an unmapped key goes to the default sink (the router warns once per
+	// unmapped key) rather than being dropped. A plain Publisher is the only
+	// sink, and BrokerRef is not consulted.
 	BrokerRef string
 }
 

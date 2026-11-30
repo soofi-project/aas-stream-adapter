@@ -64,8 +64,8 @@ func TestValidateBridgeConfigRejectsHTTPSink(t *testing.T) {
 	}
 }
 
-// A sink map with more than its default sink is refused until the pipeline
-// selects a sink per event; a single-sink map is accepted.
+// The pipeline selects a sink per event, so a sink map with several sinks is
+// accepted, as is a single-sink map.
 func TestValidateBridgeConfigSinkMap(t *testing.T) {
 	entry := func(name string) config.SinkEntry {
 		return config.SinkEntry{Name: name, Sink: config.SinkConfig{Type: config.SinkKafka, URL: "localhost:9092", Topic: name}}
@@ -76,8 +76,8 @@ func TestValidateBridgeConfigSinkMap(t *testing.T) {
 		t.Fatalf("single-sink map: validateBridgeConfig = %v, want nil", err)
 	}
 	cfg.Sinks.Sinks = append(cfg.Sinks.Sinks, entry("b"))
-	if err := validateBridgeConfig(cfg); err == nil || !strings.Contains(err.Error(), "SINKS_FILE") {
-		t.Fatalf("two-sink map: validateBridgeConfig = %v, want a SINKS_FILE error", err)
+	if err := validateBridgeConfig(cfg); err != nil {
+		t.Fatalf("two-sink map: validateBridgeConfig = %v, want nil", err)
 	}
 }
 

@@ -149,13 +149,6 @@ func validateBridgeConfig(cfg *config.Config) error {
 	if cfg.Sink.Type == config.SinkHTTP {
 		return fmt.Errorf("bridge: SINK_TYPE http is not supported (the bridge needs a broker sink with checkpoints and topic addressing)")
 	}
-	// Until the pipeline selects a sink per event (#255), a sink map with
-	// more than its default would publish everything to the default and
-	// silently ignore the rest, so it is refused. A single-sink map is the
-	// SINK_* configuration in another form.
-	if cfg.Sinks != nil && len(cfg.Sinks.Sinks) > 1 {
-		return fmt.Errorf("bridge: SINKS_FILE %s lists %d sinks, but routing by messageBroker is not wired yet: list only the default sink", cfg.Sinks.Path, len(cfg.Sinks.Sinks))
-	}
 	return nil
 }
 
@@ -307,16 +300,12 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		return fmt.Errorf("build maintainer: %w", err)
 	}
 
-	publisher, err := wiring.NewPublisher(cfg.Sink, cfg.Encoding, logger)
+	pubs, err := buildPublishers(cfg, logger)
 	if err != nil {
-		return fmt.Errorf("build publisher: %w", err)
+		return err
 	}
-	defer publisher.Close()
-
-	// Routed destinations (BasicEventElement messageTopics) are dynamic, so
-	// per-destination provisioning happens lazily on first publish rather than
-	// at startup (see provisioningPublisher).
-	pipelinePublisher := wrapPublisher(publisher, logger)
+	defer pubs.close()
+	pipelinePublisher, knownBroker := pubs.pipeline, pubs.knownBroker
 
 	// Checkpoint store keys are the bare source name (e.g. "postgresql-
 	// submodel-repo"), which a separately-deployed cmd/adapter instance for
@@ -326,6 +315,10 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	// bridgeCheckpointName gives the bridge's own namespace, parallel to the
 	// "_bridge" slot suffix, so the bridge and a same-entity adapter never
 	// share a checkpoint record.
+	//
+	// With a sink map the checkpoint stores live in the default sink's broker
+	// (cfg.Sink is the default entry). A failing other sink halts the
+	// pipelines through its publish error before any checkpoint advances.
 	store, err := wiring.NewCheckpointStore(cfg.Checkpoint, cfg.Sink, bridgeCheckpointName(source.Name()), logger)
 	if err != nil {
 		return fmt.Errorf("build checkpoint store: %w", err)
@@ -344,16 +337,17 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	}
 	defer cdStore.Close()
 
-	// The publisher is shared by all three pipelines, so it is provisioned once
-	// here; each checkpoint store gets its own provisioning call.
-	wiring.ProvisionPublisher(ctx, publisher, logger)
+	// The publishers are shared by all three pipelines, so they are
+	// provisioned once here; each checkpoint store gets its own provisioning
+	// call.
+	pubs.provision(ctx)
 	wiring.ProvisionCheckpoint(ctx, store, logger)
 	wiring.ProvisionCheckpoint(ctx, aasStore, logger)
 	wiring.ProvisionCheckpoint(ctx, cdStore, logger)
 
 	logger.Info("bridge starting",
 		"source", source.Name(),
-		"sink", publisher.Name(),
+		"sink", pipelinePublisher.Name(),
 		"source_type", string(cfg.Source.Type),
 		"source_entity", string(cfg.Source.Entity),
 		"sink_type", string(cfg.Sink.Type),
@@ -369,6 +363,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		Barrier:        applied,
 		BarrierTimeout: barrierTimeout,
 		Routed:         routed,
+		KnownBroker:    knownBroker,
 	}
 	// The AAS and ConceptDescription pipelines get their own routers, sharing
 	// the Index. They have no commit coordination with the Maintainer: their
@@ -380,11 +375,13 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		Index:       index,
 		Log:         logger,
 		Perspective: route.Perspective(cfg.Perspective),
+		KnownBroker: knownBroker,
 	}
 	cdRouter := &route.ConceptDescriptionRouter{
 		Index:       index,
 		Log:         logger,
 		Perspective: route.Perspective(cfg.Perspective),
+		KnownBroker: knownBroker,
 	}
 	// Evict a submodel's SME-expansion snapshot once its last
 	// BasicEventElement registration disappears. Wired before the

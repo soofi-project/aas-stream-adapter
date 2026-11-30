@@ -222,3 +222,41 @@ func (c *countingRecorder) count() int {
 	defer c.mu.Unlock()
 	return c.n
 }
+
+// spanLine renders s through a LogRecorder on a JSON handler without the
+// time attribute, so the line is comparable byte for byte.
+func spanLine(t *testing.T, s Span) string {
+	t.Helper()
+	var buf bytes.Buffer
+	h := slog.NewJSONHandler(&buf, &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+		if len(groups) == 0 && a.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return a
+	}})
+	NewLogRecorder(slog.New(h)).RecordSpan(s)
+	return strings.TrimSpace(buf.String())
+}
+
+// Without a sink the line is the one the ordering harness has always parsed,
+// byte for byte; with a sink map the sink is appended as the last attribute.
+func TestLogRecorderSinkAttributeOnlyWhenSet(t *testing.T) {
+	commit := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
+	s := Span{
+		Name:       SpanPublish,
+		Source:     "mongodb-submodel-repo",
+		CommitTime: commit,
+		CommitID:   "7",
+		Begin:      commit.Add(10 * time.Millisecond),
+		End:        commit.Add(25 * time.Millisecond),
+	}
+	const pinned = `{"level":"INFO","msg":"event span","span":"publish","source":"mongodb-submodel-repo","commit_time":"2026-08-14T12:00:00Z","commit_id":"7","duration_ms":15}`
+	if got := spanLine(t, s); got != pinned {
+		t.Errorf("single-sink line changed:\n got %s\nwant %s", got, pinned)
+	}
+	s.Sink = "plant-kafka"
+	want := strings.TrimSuffix(pinned, "}") + `,"sink":"plant-kafka"}`
+	if got := spanLine(t, s); got != want {
+		t.Errorf("sink-map line:\n got %s\nwant %s", got, want)
+	}
+}
