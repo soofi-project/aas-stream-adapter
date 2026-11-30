@@ -33,8 +33,12 @@ type bridgePublishers struct {
 // (BasicEventElement messageTopics) are dynamic, so per-destination
 // provisioning happens lazily on first publish rather than at startup. The
 // startup provisioning runs on the undecorated sinks, whose optional
-// provisioning interfaces the decorator hides.
+// provisioning interfaces the decorator hides. A nil logger falls back to
+// slog.Default().
 func buildPublishers(cfg *config.Config, logger *slog.Logger) (*bridgePublishers, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	wrap := func(p mirror.Publisher) mirror.Publisher { return wrapPublisher(p, logger) }
 	if cfg.Sinks == nil {
 		raw, err := wiring.NewPublisher(cfg.Sink, cfg.Encoding, logger)
@@ -117,8 +121,9 @@ func wrapPublisher(pub mirror.Publisher, logger *slog.Logger) mirror.Publisher {
 // warning — the publish itself decides whether the destination is usable, and
 // its error is the one that stops the pipeline.
 func (p *provisioningPublisher) PublishTo(ctx context.Context, topic string, ev event.Event, env event.Envelope) error {
-	// Check-then-act is fine here: mirror.Run publishes from a single
-	// goroutine, and EnsureSubjectStream is idempotent anyway.
+	// Check-then-act races between the bridge's three pipelines, which
+	// share this decorator; the race is harmless because sync.Map keeps the
+	// memo consistent and EnsureSubjectStream is idempotent.
 	if _, done := p.provisioned.Load(topic); !done {
 		if err := p.prov.EnsureSubjectStream(ctx, topic); err != nil {
 			p.log.Warn("could not provision routed destination; publish may fail", "topic", topic, "error", err)

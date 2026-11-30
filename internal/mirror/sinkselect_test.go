@@ -237,3 +237,76 @@ func TestRunPartialSinkFailureRedeliversItem(t *testing.T) {
 		t.Errorf("checkpoint = %q, want cp-1", string(store.current))
 	}
 }
+
+// confirmingBrokerRouter is a brokerRouter that records ConfirmRouted calls.
+type confirmingBrokerRouter struct {
+	brokerRouter
+	confirmed []string
+}
+
+func (r *confirmingBrokerRouter) ConfirmRouted(commitID string) {
+	r.confirmed = append(r.confirmed, commitID)
+}
+
+// checkpointConfirmingSource is a resumableSource that records ConfirmCheckpoint calls.
+type checkpointConfirmingSource struct {
+	resumableSource
+	confirmed []Checkpoint
+}
+
+func (s *checkpointConfirmingSource) ConfirmCheckpoint(cp Checkpoint) { s.confirmed = append(s.confirmed, cp) }
+
+// A partial sink failure confirms nothing: neither the routed commit nor the
+// checkpoint, so no waiter is released for an item that will be redelivered.
+func TestRunPartialSinkFailureConfirmsNothing(t *testing.T) {
+	a, b := &recordingPublisher{}, &recordingPublisher{failAt: 1}
+	sel := &fakeSelector{t: t,
+		sinks: map[string]Publisher{"a": a, "b": b},
+		byKey: map[string]string{"key-a": "a", "key-b": "b"},
+		def:   "a",
+	}
+	log := makeLog("EV1")
+	log[0].CommitID = "7"
+	router := &confirmingBrokerRouter{brokerRouter: brokerRouter{outs: []RoutedEvent{{BrokerRef: "key-a"}, {BrokerRef: "key-b"}}}}
+	src := &checkpointConfirmingSource{resumableSource: resumableSource{log: log}}
+
+	if err := Run(context.Background(), src, router, sel, &crashStore{}, nil); !errors.Is(err, errPublish) {
+		t.Fatalf("Run = %v, want errPublish", err)
+	}
+	if len(router.confirmed) != 0 || len(src.confirmed) != 0 {
+		t.Errorf("confirmed routed %v, checkpoints %v after B failed, want none", router.confirmed, cpStrings(src.confirmed))
+	}
+}
+
+// cancellingPublisher cancels the pipeline's context and fails, as a publish
+// interrupted by SIGTERM does.
+type cancellingPublisher struct {
+	recordingPublisher
+	cancel context.CancelFunc
+}
+
+func (p *cancellingPublisher) Publish(ctx context.Context, ev event.Event, env event.Envelope) error {
+	p.cancel()
+	return context.Canceled
+}
+
+// A shutdown during a publish on a selected sink is a clean stop, not an
+// error, as with a single publisher.
+func TestRunSelectedSinkShutdownIsClean(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sel := &fakeSelector{t: t,
+		sinks: map[string]Publisher{"a": &cancellingPublisher{cancel: cancel}},
+		def:   "a",
+	}
+	router := brokerRouter{outs: []RoutedEvent{{}}}
+	src := &scriptedSource{items: []StreamItem{{Event: ev("SM_UPDATED"), Checkpoint: Checkpoint("cp-1")}}}
+	store := &memStore{}
+
+	if err := Run(ctx, src, router, sel, store, nil); err != nil {
+		t.Errorf("Run = %v after shutdown, want nil", err)
+	}
+	if len(store.stored) != 0 {
+		t.Errorf("stored = %v, want nothing", cpStrings(store.stored))
+	}
+}

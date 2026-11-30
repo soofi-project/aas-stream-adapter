@@ -196,3 +196,20 @@ func TestMQTTClientID(t *testing.T) {
 		t.Errorf("mqttClientID = %q, want %q", got, want)
 	}
 }
+
+// A default that names no sink fails before any sink is built.
+func TestSinkSetMissingDefaultBuildsNothing(t *testing.T) {
+	sc := loadSinkSetFile(t)
+	sc.Default = "absent"
+	calls := 0
+	build := func(config.SinkEntry) (mirror.Publisher, error) {
+		calls++
+		return &fakeSink{}, nil
+	}
+	if _, err := newSinkSet(sc, build, nil); err == nil || !strings.Contains(err.Error(), "absent") {
+		t.Fatalf("newSinkSet = %v, want an error naming the default", err)
+	}
+	if calls != 0 {
+		t.Errorf("built %d sinks before rejecting the default, want 0", calls)
+	}
+}

@@ -47,6 +47,11 @@ func NewSinkSet(sc *config.SinksConfig, enc config.Encoding, logger *slog.Logger
 // newSinkSet is NewSinkSet with the publisher construction injected.
 func newSinkSet(sc *config.SinksConfig, build func(config.SinkEntry) (mirror.Publisher, error), wrap func(mirror.Publisher) mirror.Publisher) (*SinkSet, error) {
 	s := &SinkSet{cfg: sc, sinks: make(map[string]sinkPair, len(sc.Sinks)), def: sc.Default}
+	// Checked before anything connects; LoadSinksFile already guarantees it,
+	// a hand-built SinksConfig might not.
+	if sc.DefaultEntry().Name == "" {
+		return nil, fmt.Errorf("default sink %q is not in the sink map", sc.Default)
+	}
 	for _, e := range sc.Sinks {
 		raw, err := build(e)
 		if err != nil {
@@ -59,10 +64,6 @@ func newSinkSet(sc *config.SinksConfig, build func(config.SinkEntry) (mirror.Pub
 		}
 		s.sinks[e.Name] = sinkPair{raw: raw, pub: pub}
 		s.order = append(s.order, e.Name)
-	}
-	if _, ok := s.sinks[s.def]; !ok {
-		closeErr := s.Close()
-		return nil, errors.Join(fmt.Errorf("default sink %q is not in the sink map", s.def), closeErr)
 	}
 	return s, nil
 }
