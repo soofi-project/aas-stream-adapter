@@ -254,7 +254,9 @@ type checkpointConfirmingSource struct {
 	confirmed []Checkpoint
 }
 
-func (s *checkpointConfirmingSource) ConfirmCheckpoint(cp Checkpoint) { s.confirmed = append(s.confirmed, cp) }
+func (s *checkpointConfirmingSource) ConfirmCheckpoint(cp Checkpoint) {
+	s.confirmed = append(s.confirmed, cp)
+}
 
 // A partial sink failure confirms nothing: neither the routed commit nor the
 // checkpoint, so no waiter is released for an item that will be redelivered.
