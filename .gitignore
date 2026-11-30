@@ -42,3 +42,6 @@ local-tools.sh
 
 # Local git worktrees created for isolated feature work
 /.worktrees/
+
+# Local review notes
+/.walkthrough/
