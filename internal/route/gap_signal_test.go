@@ -90,3 +90,41 @@ func TestRoute_MissedSelfObservingBEEBesideForeignOneIsAGap(t *testing.T) {
 		t.Errorf("DroppedAfterBarrierCount = %d, want 1 for the missed self-observing BEE", got)
 	}
 }
+
+// A BEE whose observed reference the index cannot file (here: it starts with
+// a SubmodelElement key, which no ModelReference may) is a misconfiguration
+// nothing else reports. It stays visible as a gap at the submodel holding it.
+func TestRoute_UnfileableObservedReferenceStaysVisible(t *testing.T) {
+	smA := submodelWith("urn:sm:A", activeBEE("Evt", aastypes.NewKey(aastypes.KeyTypesProperty, "Prop")))
+	regs := DiscoverFromSubmodel(smA)
+	if len(regs) != 1 || regs[0].ObservedKind != "" {
+		t.Fatalf("fixture: registrations = %+v, want one with ObservedKind \"\"", regs)
+	}
+	r := &BasicEventElementRouter{Index: indexWith(regs...)}
+	routeDests(t, r, &event.SubmodelEvent{Type: event.SmUpdated, SubmodelID: "urn:sm:A", Submodel: smA})
+	if got := r.DroppedAfterBarrierCount(); got != 1 {
+		t.Errorf("DroppedAfterBarrierCount = %d, want 1 for the unfileable observed reference", got)
+	}
+}
+
+// A missed registration observing an element of the submodel itself (a
+// reference with a path) counts like one observing the whole submodel.
+func TestRoute_MissedSelfObservingElementBEEIsAGap(t *testing.T) {
+	bee := aastypes.NewBasicEventElement(modelRef(
+		aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:A"),
+		aastypes.NewKey(aastypes.KeyTypesProperty, "Prop"),
+	), aastypes.DirectionOutput, aastypes.StateOfEventOn)
+	bee.SetIDShort(strptr("Evt"))
+	prop := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+	prop.SetIDShort(strptr("Prop"))
+	smA := submodelWith("urn:sm:A", prop, bee)
+	regs := DiscoverFromSubmodel(smA)
+	if len(regs) != 1 || regs[0].ObservedTargetID != "urn:sm:A" || regs[0].ObservedIDShortPath != "Prop" {
+		t.Fatalf("fixture: registrations = %+v, want one observing urn:sm:A/Prop", regs)
+	}
+	r := &BasicEventElementRouter{Index: NewIndex()} // the registration was missed
+	routeDests(t, r, &event.SubmodelEvent{Type: event.SmUpdated, SubmodelID: "urn:sm:A", Submodel: smA})
+	if got := r.DroppedAfterBarrierCount(); got != 1 {
+		t.Errorf("DroppedAfterBarrierCount = %d, want 1", got)
+	}
+}

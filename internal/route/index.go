@@ -348,9 +348,11 @@ func (ix *Index) Apply(ev event.Event) {
 // filedUnderObservedSubmodel reports whether the index files e under the
 // submodel it observes (entries/byTargetID[e.ObservedTargetID]), so that
 // Lookup and LookupSubmodel return it for that submodel's events: e is active
-// and observes a Submodel or SubmodelElement. add and remove follow this
-// rule. The router's registration-gap check (routeToDestinations) uses it
-// too, so it expects exactly the registrations the index would hold.
+// and its ObservedKind is routable (not "", AssetAdministrationShell or
+// ConceptDescription; the extractors produce Submodel or SubmodelElement
+// otherwise). add and remove follow this rule. The router's
+// registration-gap check (declaresMissedRegistration) uses it too, so it
+// expects exactly the registrations the index would hold.
 func filedUnderObservedSubmodel(e scanner.DiscoveredEventElement) bool {
 	return e.Active() && !unroutableObservedKind(e.ObservedKind)
 }
