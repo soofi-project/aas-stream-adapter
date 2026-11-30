@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS ` + outboxTable + ` (
 	payload    bytea  NOT NULL,
 	PRIMARY KEY (stream, lsn, seq)
 );
+ALTER TABLE ` + outboxTable + ` ADD COLUMN IF NOT EXISTS changes_registrations boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS ` + stateTable + ` (
 	id         int    PRIMARY KEY CHECK (id = 1),
 	lsn        pg_lsn NOT NULL,

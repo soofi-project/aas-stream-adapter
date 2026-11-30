@@ -27,7 +27,7 @@ func assertNotHeld(t *testing.T, g *commitGate, ev event.Event) {
 	t.Helper()
 	before := g.timeoutCount()
 	start := time.Now()
-	if err := g.await(context.Background(), ev, "7"); err != nil {
+	if err := g.await(context.Background(), ev, "7", false); err != nil {
 		t.Fatalf("await(%T) = %v, want nil", ev, err)
 	}
 	if waited := time.Since(start); waited > time.Second {
@@ -41,7 +41,7 @@ func assertNotHeld(t *testing.T, g *commitGate, ev event.Event) {
 // awaitAsync runs g.await in the background and returns its result channel.
 func awaitAsync(g *commitGate, ctx context.Context, ev event.Event, commitID string) <-chan error {
 	done := make(chan error, 1)
-	go func() { done <- g.await(ctx, ev, commitID) }()
+	go func() { done <- g.await(ctx, ev, commitID, false) }()
 	return done
 }
 
@@ -131,7 +131,7 @@ func TestCommitGate_IgnoresOtherEventsAndMissingWatermark(t *testing.T) {
 // record is consumed exactly once.
 func TestCommitGate_TimeoutProceedsAndIsConsumedOnce(t *testing.T) {
 	g := &commitGate{applied: NewWatermark(numericCompare), timeout: gateWindow}
-	if err := g.await(context.Background(), gateEvent(event.SmUpdated), "7"); err != nil {
+	if err := g.await(context.Background(), gateEvent(event.SmUpdated), "7", false); err != nil {
 		t.Fatalf("await = %v, want nil after a timeout", err)
 	}
 	if got := g.timeoutCount(); got != 1 {

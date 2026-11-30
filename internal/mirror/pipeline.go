@@ -105,7 +105,7 @@ func Run(ctx context.Context, src SourceAdapter, router Router, pub Publisher, s
 			commitTime = it.Event.OccurredAt()
 
 			if eb != nil {
-				if err := eb.Await(ctx, it.Event, it.CommitID); err != nil {
+				if err := eb.Await(ctx, it); err != nil {
 					return shutdownOrErr(ctx, err)
 				}
 			}

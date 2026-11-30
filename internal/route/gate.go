@@ -52,33 +52,40 @@ type commitGate struct {
 // as an element event, while the Maintainer learns of it from its own
 // whole-submodel stream. Routing a later element event before the Maintainer
 // applied that commit would miss the new registration and drop the event.
-// With holdElementEvents (the observable perspective) element events wait for
-// their own commit, which closes that gap within a commit and across commits.
-// The change perspective does not hold them, a known gap (#248);
-// holding them there would add latency to every element write for a case
-// that is rare. Deletes are never held: their direction is closed on the
-// Maintainer side (MaintainerConfig.PipelineRouted).
-func (g *commitGate) gates(sme *event.SubmodelEvent) bool {
+// With holdElementEvents (the observable perspective) every element event
+// waits for its own commit. The change perspective holds element events only
+// of a commit the source marked as changing registrations
+// (mirror.StreamItem.ChangesRegistrations), so ordinary element writes never
+// wait. Holding the marked commit is enough across commits as well: the
+// pipeline routes in order, so the next commit is routed after the Maintainer
+// applied the marked one. An element delete of a marked commit is held too,
+// so it routes against the registrations after the commit, as in the
+// observable perspective: a commit that removes a BasicEventElement together
+// with the element it observes emits no delete for it. Submodel deletes are
+// never held: their direction is closed on the Maintainer side
+// (MaintainerConfig.PipelineRouted).
+func (g *commitGate) gates(sme *event.SubmodelEvent, changesRegistrations bool) bool {
 	switch sme.Type {
 	case event.SmCreated, event.SmUpdated:
 		return true
 	case event.SmeCreated, event.SmeUpdated, event.SmeDeleted:
-		return g.holdElementEvents
+		return g.holdElementEvents || changesRegistrations
 	}
 	return false
 }
 
 // await blocks until it is safe to route ev of commitID. Only submodel events
-// can be held, see gates. Without an applied watermark it never blocks. A
-// timeout is not an error: the wait is counted, logged and recorded for the
+// can be held, see gates; changesRegistrations is the commit's source
+// marker. Without an applied watermark it never blocks. A timeout is not an
+// error: the wait is counted, logged and recorded for the
 // next consumeTimedOut, and routing proceeds. Cancellation of ctx is returned
 // so mirror.Run shuts down.
-func (g *commitGate) await(ctx context.Context, ev event.Event, commitID string) error {
+func (g *commitGate) await(ctx context.Context, ev event.Event, commitID string, changesRegistrations bool) error {
 	if g.applied == nil {
 		return nil
 	}
 	sme, ok := ev.(*event.SubmodelEvent)
-	if !ok || sme == nil || !g.gates(sme) {
+	if !ok || sme == nil || !g.gates(sme, changesRegistrations) {
 		return nil
 	}
 	timeout := g.timeout

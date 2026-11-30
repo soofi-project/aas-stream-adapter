@@ -42,7 +42,8 @@ func mapChangeEvents(raw bson.Raw, log *slog.Logger, opts mapOptions) ([]event.E
 	if err != nil {
 		return nil, err
 	}
-	return mapDecodedChangeEvents(ce, log, opts)
+	events, _, err := mapDecodedChangeEvents(ce, log, opts)
+	return events, err
 }
 
 // mapOptions selects how a change is mapped to events.
@@ -59,20 +60,25 @@ type mapOptions struct {
 // pump decodes once and calls this, so the change is not decoded twice when it
 // also needs the commit time and cluster time for a timing span — measurement
 // that decodes a second time would report its own cost as pipeline time.
-func mapDecodedChangeEvents(ce cdc.ChangeEvent, log *slog.Logger, opts mapOptions) ([]event.Event, error) {
+//
+// changesRegistrations reports whether a differential expansion adds, removes
+// or changes a BasicEventElement (registrationsChanged), for
+// mirror.StreamItem.ChangesRegistrations. It is false for every other
+// mapping: whole-submodel events are held by the route barrier anyway.
+func mapDecodedChangeEvents(ce cdc.ChangeEvent, log *slog.Logger, opts mapOptions) (events []event.Event, changesRegistrations bool, err error) {
 	ts := ce.Timestamp()
 
 	switch ce.OperationType {
 	case "insert":
 		sm, err := decodeSubmodel(ce.FullDocument)
 		if err != nil {
-			return nil, fmt.Errorf("decode fullDocument for insert: %w", err)
+			return nil, false, fmt.Errorf("decode fullDocument for insert: %w", err)
 		}
 		return []event.Event{&event.SubmodelEvent{
 			Type:      event.SmCreated,
 			Submodel:  sm,
 			Timestamp: ts,
-		}}, nil
+		}}, false, nil
 
 	case "delete":
 		// Deletes carry no fullDocument, but with pre-images enabled the
@@ -93,31 +99,31 @@ func mapDecodedChangeEvents(ce cdc.ChangeEvent, log *slog.Logger, opts mapOption
 			Type:      event.SmDeleted,
 			Submodel:  sm,
 			Timestamp: ts,
-		}}, nil
+		}}, false, nil
 
 	case "update", "replace":
 		sm, err := decodeSubmodel(ce.FullDocument)
 		if err != nil {
-			return nil, fmt.Errorf("decode fullDocument for %s: %w", ce.OperationType, err)
+			return nil, false, fmt.Errorf("decode fullDocument for %s: %w", ce.OperationType, err)
 		}
 		if !opts.wholeEntity {
-			if events := tryDiff(ce, sm, ts, log, opts.attachPostImage); events != nil {
+			if events, changed := tryDiff(ce, sm, ts, log, opts.attachPostImage); events != nil {
 				// A non-nil slice — including an empty one — is the
 				// authoritative diff result. An empty slice means a true
 				// no-op (pre == post at the SDK-visible level): emit nothing
 				// rather than a false-positive SmUpdated.
-				return events, nil
+				return events, changed, nil
 			}
 		}
 		return []event.Event{&event.SubmodelEvent{
 			Type:      event.SmUpdated,
 			Submodel:  sm,
 			Timestamp: ts,
-		}}, nil
+		}}, false, nil
 
 	default:
 		// drop, dropDatabase, invalidate, rename → not Submodel lifecycle events.
-		return nil, nil
+		return nil, false, nil
 	}
 }
 
@@ -133,9 +139,12 @@ func mapDecodedChangeEvents(ce cdc.ChangeEvent, log *slog.Logger, opts mapOption
 // intentionally emitting no event rather than a false-positive SmUpdated.
 // The trailing SmUpdated that diffEvents appends for a non-element
 // change (idShort/description/administration) is still emitted.
-func tryDiff(ce cdc.ChangeEvent, post aastypes.ISubmodel, ts time.Time, log *slog.Logger, attachPostImage bool) []event.Event {
+//
+// changesRegistrations reports whether the expansion adds, removes or changes
+// a BasicEventElement (registrationsChanged); false whenever events is nil.
+func tryDiff(ce cdc.ChangeEvent, post aastypes.ISubmodel, ts time.Time, log *slog.Logger, attachPostImage bool) (events []event.Event, changesRegistrations bool) {
 	if len(ce.FullDocumentBeforeChange) == 0 {
-		return nil
+		return nil, false
 	}
 	if log == nil {
 		log = slog.Default()
@@ -146,13 +155,13 @@ func tryDiff(ce cdc.ChangeEvent, post aastypes.ISubmodel, ts time.Time, log *slo
 		// disables all differential events and should be discoverable.
 		log.Warn("mongo/submodel: pre-image undecodable, falling back to SM_UPDATED",
 			"submodel_id", post.ID(), "error", err)
-		return nil
+		return nil, false
 	}
-	events, err := diffEvents(pre, post, ts, attachPostImage)
+	events, err = diffEvents(pre, post, ts, attachPostImage)
 	if err != nil {
 		log.Debug("mongo/submodel: differential expansion not possible, falling back to SM_UPDATED",
 			"submodel_id", post.ID(), "error", err)
-		return nil
+		return nil, false
 	}
 	// Non-nil slice signals "diff succeeded". When len == 0 the pre and post
 	// documents are byte-identical at the SDK-visible level (no element diff
@@ -160,9 +169,9 @@ func tryDiff(ce cdc.ChangeEvent, post aastypes.ISubmodel, ts time.Time, log *slo
 	// (rather than nil) tells the caller to emit nothing — see the comment
 	// on mapChangeEvents for why this is the paper-correct behaviour.
 	if events == nil {
-		return []event.Event{}
+		return []event.Event{}, false
 	}
-	return events
+	return events, registrationsChanged(pre, post, events)
 }
 
 // decodeSubmodel converts the fullDocument of a change event (BSON) into an

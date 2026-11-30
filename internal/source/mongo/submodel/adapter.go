@@ -364,7 +364,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 			a.recordSpan(measure.SpanReceive, commitTime, commitID, receivedAt, reconstructStart)
 		}
 
-		events, err := mapDecodedChangeEvents(ce, a.log, mapOptions{wholeEntity: a.wholeEntity, attachPostImage: a.attachPostImage})
+		events, changesRegistrations, err := mapDecodedChangeEvents(ce, a.log, mapOptions{wholeEntity: a.wholeEntity, attachPostImage: a.attachPostImage})
 		if err != nil {
 			a.log.Error("mongo/submodel: failed to map change-stream event, dropping it", "error", err)
 			continue
@@ -388,7 +388,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 		// Checkpoint-only item for a change without events (no-op diff,
 		// drop/invalidate), resume token on the last item of an expansion,
 		// commit boundary marked: see cdc.ChangeItems.
-		for _, item := range cdc.ChangeItems(events, mirror.Checkpoint(resumeToken), prevToken, commitID) {
+		for _, item := range cdc.ChangeItems(events, mirror.Checkpoint(resumeToken), prevToken, commitID, changesRegistrations) {
 			select {
 			case ch <- item:
 			case <-ctx.Done():

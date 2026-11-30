@@ -36,6 +36,16 @@ type Derivation interface {
 	Derive(ctx context.Context, q pgq.Querier) ([]event.Event, error)
 }
 
+// RegistrationChanger is an optional extension of Derivation for a commit
+// that may change the route index's registrations (it writes a
+// BasicEventElement). The engine stores the answer with every outbox row of
+// the commit, and the drain hands it on as
+// mirror.StreamItem.ChangesRegistrations. A Derivation without it never
+// changes registrations.
+type RegistrationChanger interface {
+	ChangesRegistrations() bool
+}
+
 // Stream names one outbox stream and the deriver that fills it.
 type Stream struct {
 	Name    string
@@ -344,13 +354,17 @@ func (e *Engine) processCommit(ctx context.Context, c *pgx.Conn, read pgq.Querie
 		if err != nil {
 			return r, fmt.Errorf("replica: derive %s at %s: %w", s.Name, r.commitID, err)
 		}
+		changesRegistrations := false
+		if rc, ok := derivations[i].(RegistrationChanger); ok {
+			changesRegistrations = rc.ChangesRegistrations()
+		}
 		for seq, ev := range evs {
 			payload, err := event.Encode(ev)
 			if err != nil {
 				return r, fmt.Errorf("replica: encode %s event %d at %s: %w", s.Name, seq, r.commitID, err)
 			}
-			out.Queue(`INSERT INTO `+outboxTable+` (stream, lsn, seq, commit_id, payload)
-				VALUES ($1, $2::pg_lsn, $3, $4, $5)`, s.Name, tg.CommitLSN.String(), seq, r.commitID, payload)
+			out.Queue(`INSERT INTO `+outboxTable+` (stream, lsn, seq, commit_id, payload, changes_registrations)
+				VALUES ($1, $2::pg_lsn, $3, $4, $5, $6)`, s.Name, tg.CommitLSN.String(), seq, r.commitID, payload, changesRegistrations)
 		}
 		r.written[s.Name] = len(evs)
 	}

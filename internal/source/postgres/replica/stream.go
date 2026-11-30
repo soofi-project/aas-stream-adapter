@@ -202,6 +202,8 @@ type outboxRow struct {
 	seq      int32
 	commitID string
 	payload  []byte
+	// changesRegistrations is the commit's RegistrationChanger answer.
+	changesRegistrations bool
 }
 
 func (s *StreamSource) drain(ctx context.Context, pos position, wake <-chan struct{}, out chan<- mirror.StreamItem) error {
@@ -237,7 +239,8 @@ func (s *StreamSource) drain(ctx context.Context, pos position, wake <-chan stru
 				// The engine writes all outbox rows of a commit in one
 				// transaction, so they become visible together: when the
 				// read holds no further row of this LSN, none will follow.
-				MoreInCommit: i+1 < len(rows) && rows[i+1].lsn == r.lsn,
+				MoreInCommit:         i+1 < len(rows) && rows[i+1].lsn == r.lsn,
+				ChangesRegistrations: r.changesRegistrations,
 			}
 			select {
 			case out <- item:
@@ -267,7 +270,7 @@ func (s *StreamSource) drain(ctx context.Context, pos position, wake <-chan stru
 
 func (s *StreamSource) read(ctx context.Context, pos position, limit int) ([]outboxRow, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT lsn::text, seq, commit_id, payload FROM `+outboxTable+`
+		SELECT lsn::text, seq, commit_id, payload, changes_registrations FROM `+outboxTable+`
 		WHERE stream = $1 AND (lsn, seq) > ($2::pg_lsn, $3)
 		ORDER BY lsn, seq LIMIT $4`, s.stream, pos.lsn.String(), pos.seq, limit)
 	if err != nil {
@@ -278,7 +281,7 @@ func (s *StreamSource) read(ctx context.Context, pos position, limit int) ([]out
 	for rows.Next() {
 		var r outboxRow
 		var lsn string
-		if err := rows.Scan(&lsn, &r.seq, &r.commitID, &r.payload); err != nil {
+		if err := rows.Scan(&lsn, &r.seq, &r.commitID, &r.payload, &r.changesRegistrations); err != nil {
 			return nil, fmt.Errorf("replica: scan outbox %s: %w", s.stream, err)
 		}
 		if r.lsn, err = pglogrepl.ParseLSN(lsn); err != nil {

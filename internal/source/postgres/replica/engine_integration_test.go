@@ -26,7 +26,15 @@ import (
 // Resolve really sees C-1 and Derive really sees C.
 type valueDeriver struct{}
 
-type valueDerivation struct{ ids, old []string }
+type valueDerivation struct {
+	ids, old []string
+	// marked is set by Derive when a value becomes "two", to carry a
+	// RegistrationChanger answer through the outbox.
+	marked bool
+}
+
+// ChangesRegistrations implements RegistrationChanger.
+func (d *valueDerivation) ChangesRegistrations() bool { return d.marked }
 
 func (valueDeriver) Resolve(ctx context.Context, q pgq.Querier, tg cdc.TxGroup) (Derivation, error) {
 	d := &valueDerivation{}
@@ -51,6 +59,9 @@ func (d *valueDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.Ev
 		var cur *string
 		if err := q.QueryRow(ctx, `SELECT value_text FROM property_element WHERE id = $1`, id).Scan(&cur); err != nil {
 			return nil, err
+		}
+		if deref(cur) == "two" {
+			d.marked = true
 		}
 		out = append(out, &event.SubmodelEvent{Type: event.SmeUpdated, SubmodelID: d.old[i] + "->" + deref(cur)})
 	}
@@ -163,6 +174,10 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 	}
 	if got[0].CommitID == "" || got[0].CommitID == got[1].CommitID {
 		t.Fatalf("commit ids %q %q", got[0].CommitID, got[1].CommitID)
+	}
+	// The derivation's RegistrationChanger answer survives the outbox (#248).
+	if got[0].ChangesRegistrations || !got[1].ChangesRegistrations {
+		t.Fatalf("ChangesRegistrations %v, %v; want false, true", got[0].ChangesRegistrations, got[1].ChangesRegistrations)
 	}
 	src.ConfirmCheckpoint(got[0].Checkpoint)
 	// The delete runs behind the confirm.

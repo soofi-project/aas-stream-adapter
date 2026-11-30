@@ -159,9 +159,10 @@ carry the whole submodel (its reconstruction is shared with the index
 maintainer, which needs it anyway). In the `change` perspective the sources do
 not attach the post-image. In the `observable` perspective element events also
 wait at the commit barrier until the index maintainer has applied their
-commit, because a BasicEventElement can be added by an element write; the
-`change` perspective does not wait, so an event right after such a write can
-miss the new registration (known gap, #248). `EVENT_PERSPECTIVE_CACHE`, which
+commit, because a BasicEventElement can be added by an element write. The
+`change` perspective holds only the element events of a commit that adds,
+removes or changes a BasicEventElement (the source marks such a commit), so
+ordinary element writes never wait (#248). `EVENT_PERSPECTIVE_CACHE`, which
 switched an earlier cache for this case, is ignored with a warning.
 
 ### Importer Configuration

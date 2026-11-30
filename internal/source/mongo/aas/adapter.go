@@ -290,7 +290,7 @@ func (a *Adapter) pump(ctx context.Context, stream *mongo.ChangeStream, ch chan<
 		// Checkpoint-only item for a change without events (drop/invalidate,
 		// rename), resume token on the last item of an expansion, commit
 		// boundary marked: see cdc.ChangeItems.
-		for _, item := range cdc.ChangeItems(events, mirror.Checkpoint(resumeToken), prevToken, commitID) {
+		for _, item := range cdc.ChangeItems(events, mirror.Checkpoint(resumeToken), prevToken, commitID, false) {
 			select {
 			case ch <- item:
 			case <-ctx.Done():

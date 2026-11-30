@@ -18,7 +18,7 @@ func smeUpdated(path string) event.Event {
 // token.
 func TestChangeItemsMarksExpansionAsOneCommit(t *testing.T) {
 	events := []event.Event{smeUpdated("A"), smeUpdated("B"), smeUpdated("C")}
-	items := ChangeItems(events, mirror.Checkpoint("tok-2"), mirror.Checkpoint("tok-1"), "7_1")
+	items := ChangeItems(events, mirror.Checkpoint("tok-2"), mirror.Checkpoint("tok-1"), "7_1", false)
 
 	if len(items) != 3 {
 		t.Fatalf("got %d items, want 3", len(items))
@@ -43,7 +43,7 @@ func TestChangeItemsMarksExpansionAsOneCommit(t *testing.T) {
 
 // A single event ends its commit.
 func TestChangeItemsSingleEventEndsCommit(t *testing.T) {
-	items := ChangeItems([]event.Event{smeUpdated("A")}, mirror.Checkpoint("tok-2"), mirror.Checkpoint("tok-1"), "7_1")
+	items := ChangeItems([]event.Event{smeUpdated("A")}, mirror.Checkpoint("tok-2"), mirror.Checkpoint("tok-1"), "7_1", false)
 	if len(items) != 1 || items[0].MoreInCommit || string(items[0].Checkpoint) != "tok-2" {
 		t.Fatalf("items = %+v, want one item ending the commit at tok-2", items)
 	}
@@ -52,7 +52,7 @@ func TestChangeItemsSingleEventEndsCommit(t *testing.T) {
 // A change without events still advances the checkpoint and ends its commit,
 // so a waiter on the commit is released.
 func TestChangeItemsWithoutEventsIsCheckpointOnly(t *testing.T) {
-	items := ChangeItems(nil, mirror.Checkpoint("tok-2"), mirror.Checkpoint("tok-1"), "7_1")
+	items := ChangeItems(nil, mirror.Checkpoint("tok-2"), mirror.Checkpoint("tok-1"), "7_1", false)
 	if len(items) != 1 {
 		t.Fatalf("got %d items, want 1", len(items))
 	}

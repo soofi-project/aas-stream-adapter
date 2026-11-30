@@ -265,7 +265,8 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	//
 	// applied closes the create/update direction: the Maintainer advances it
 	// with every commit it applies to the Index, and the Pipeline's router
-	// (Barrier) blocks a SmCreated/SmUpdated event on it having passed that
+	// (Barrier) blocks a SmCreated/SmUpdated event, and the element events
+	// of a commit that changes registrations, on it having passed that
 	// event's commit before routing, instead of racing an unsynchronized
 	// Index lookup for registrations that might not exist yet.
 	//
