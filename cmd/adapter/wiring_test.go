@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -28,6 +29,30 @@ func TestRunReturnsBuildSourceError(t *testing.T) {
 	err := run(context.Background(), cfg, slog.Default())
 	if err == nil || !strings.Contains(err.Error(), "build source") {
 		t.Fatalf("expected build source error, got %v", err)
+	}
+}
+
+// A sink map is a bridge setting: the adapter refuses it before touching
+// anything, so even a marker file already present stays as it is.
+func TestRunRejectsSinkMap(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ready")
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		Source:     config.SourceConfig{Type: config.SourcePostgreSQL, Entity: config.EntityAAS, URI: "x"},
+		Sink:       config.SinkConfig{Type: config.SinkKafka, URL: "x"},
+		Sinks:      &config.SinksConfig{Path: "sinks.yaml"},
+		Checkpoint: config.CheckpointConfig{Type: config.SinkKafka},
+		Encoding:   config.EncodingJSON,
+		ReadyFile:  marker,
+	}
+	err := run(context.Background(), cfg, slog.Default())
+	if err == nil || !strings.Contains(err.Error(), "SINKS_FILE") {
+		t.Fatalf("run = %v, want a SINKS_FILE error", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Errorf("marker after the refused start: %v, want it untouched", err)
 	}
 }
 

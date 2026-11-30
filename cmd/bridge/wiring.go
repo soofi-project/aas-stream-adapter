@@ -149,6 +149,13 @@ func validateBridgeConfig(cfg *config.Config) error {
 	if cfg.Sink.Type == config.SinkHTTP {
 		return fmt.Errorf("bridge: SINK_TYPE http is not supported (the bridge needs a broker sink with checkpoints and topic addressing)")
 	}
+	// Until the pipeline selects a sink per event (#255), a sink map with
+	// more than its default would publish everything to the default and
+	// silently ignore the rest, so it is refused. A single-sink map is the
+	// SINK_* configuration in another form.
+	if cfg.Sinks != nil && len(cfg.Sinks.Sinks) > 1 {
+		return fmt.Errorf("bridge: SINKS_FILE %s lists %d sinks, but routing by messageBroker is not wired yet: list only the default sink", cfg.Sinks.Path, len(cfg.Sinks.Sinks))
+	}
 	return nil
 }
 
