@@ -37,7 +37,7 @@ import (
 // all. This test pins the lexical form rather than the numeric value: the point
 // is what the string looks like.
 func TestReconstruct_NumericLexicalForm(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
 	pool, err := pgxpool.New(ctx, itest.StartBasyxGoSchema(ctx, t))

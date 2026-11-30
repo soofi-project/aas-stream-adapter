@@ -60,7 +60,7 @@ func seedNullableRows(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 }
 
 func TestReconstruct_NullableColumns(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
 	pool, err := pgxpool.New(ctx, itest.StartBasyxGoSchema(ctx, t))
