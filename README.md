@@ -113,7 +113,8 @@ matches a `BasicEventElement` registration (design:
   observable's** lifecycle — `observableReference` always points at the element
   the BEE observes, the event type reflects what happened *to the observable*
   (a change below it becomes an update of it; the parent's deletion becomes its
-  deletion), and events are deduplicated per (observable, destination). This
+  deletion), and, as in the change perspective, every BEE gets its own event
+  per destination, with itself as `source`. This
   perspective is a documented deviation from the Discussion Paper with two
   consequences consumers must accept:
   - **Spurious deletes:** when a parent update no longer contains the observed

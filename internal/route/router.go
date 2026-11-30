@@ -125,9 +125,10 @@ func (r *BasicEventElementRouter) setup() {
 	})
 }
 
-// Route implements mirror.Router. Registrations with an identical destination
-// (messageTopic, messageBroker) are deduplicated into a single outgoing event,
-// and the fan-out of one DB event is emitted in hierarchical lifecycle order
+// Route implements mirror.Router. Every matched BasicEventElement yields one
+// outgoing event per destination (messageTopic, messageBroker); duplicate
+// registrations of the same BEE collapse (dispatch.go). The fan-out of one DB
+// event is emitted in hierarchical lifecycle order
 // (see ordering.go). A non-empty messageBroker reference that KnownBroker
 // does not know is surfaced as a warning and the event is published to the
 // default sink rather than dropped.
