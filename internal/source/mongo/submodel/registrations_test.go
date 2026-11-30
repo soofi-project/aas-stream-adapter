@@ -150,3 +150,66 @@ func TestRegistrationsChanged_WholeSubmodelEventsNotMarked(t *testing.T) {
 		t.Errorf("SmCreated marked")
 	}
 }
+
+// smlJSON is a list of BasicEventElements (list children have no idShort,
+// AASd-120).
+func smlJSON(idShort string, elements ...string) string {
+	value := ""
+	for i, e := range elements {
+		if i > 0 {
+			value += ","
+		}
+		value += e
+	}
+	return `{"modelType": "SubmodelElementList", "idShort": "` + idShort + `", "typeValueListElement": "BasicEventElement", "value": [` + value + `]}`
+}
+
+// listBEE is a BasicEventElement as a list child, without idShort.
+func listBEE(observed, topic string) string {
+	return `{"modelType": "BasicEventElement",
+		"observed": {"type": "ModelReference", "keys": [
+			{"type": "Submodel", "value": "https://example.com/sm/submodel-1"},
+			{"type": "Property", "value": "` + observed + `"}]},
+		"direction": "output", "state": "on", "messageTopic": "` + topic + `"}`
+}
+
+// BasicEventElements in a list are told apart by position: changing the
+// first of two, or inserting one before another, is marked. A list is also a
+// collection structurally, so the walk must take it as a list.
+func TestRegistrationsChanged_ListOfBEEs(t *testing.T) {
+	cases := map[string][2]string{
+		"first of two changed": {
+			submodelWithElements(smlJSON("Events", listBEE("A", "t1"), listBEE("B", "t2"))),
+			submodelWithElements(smlJSON("Events", listBEE("A", "t9"), listBEE("B", "t2"))),
+		},
+		"one inserted before": {
+			submodelWithElements(smlJSON("Events", listBEE("B", "t2"))),
+			submodelWithElements(smlJSON("Events", listBEE("A", "t1"), listBEE("B", "t2"))),
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			evs, changed, _ := mapMarked(t, c[0], c[1])
+			if len(evs) == 0 {
+				t.Fatal("no events: the fixture did not decode")
+			}
+			if !changed {
+				t.Errorf("not marked")
+			}
+		})
+	}
+}
+
+// A container that changes type under the same idShort (collection to
+// entity) changes the registration's element keys, so it is marked.
+func TestRegistrationsChanged_ContainerTypeChanged(t *testing.T) {
+	pre := submodelWithElements(smcJSON("Events", beeJSON("Evt", "Temp", "t")))
+	post := submodelWithElements(`{"modelType": "Entity", "idShort": "Events", "entityType": "CoManagedEntity", "statements": [` + beeJSON("Evt", "Temp", "t") + `]}`)
+	evs, changed, _ := mapMarked(t, pre, post)
+	if len(evs) == 0 {
+		t.Fatal("no events: the fixture did not decode")
+	}
+	if !changed {
+		t.Errorf("not marked")
+	}
+}

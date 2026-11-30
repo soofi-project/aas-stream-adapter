@@ -24,8 +24,18 @@ type fakeState struct {
 	paths  map[string]string    // sme id -> idshort_path
 	elems  map[string]aastypes.ISubmodelElement
 	sms    map[string]aastypes.ISubmodel
+	types  map[string]aastypes.ModelType // sme id -> model type
 	err    error
 	reads  []string
+}
+
+func (f *fakeState) modelType(_ context.Context, smeID string) (aastypes.ModelType, bool, error) {
+	f.reads = append(f.reads, "type:"+smeID)
+	if f.err != nil {
+		return 0, false, f.err
+	}
+	mt, ok := f.types[smeID]
+	return mt, ok, nil
 }
 
 func (f *fakeState) smeOwner(_ context.Context, smeID string) (string, string, bool, error) {

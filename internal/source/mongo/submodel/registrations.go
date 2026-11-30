@@ -43,7 +43,14 @@ func registrationsChanged(pre, post aastypes.ISubmodel, events []event.Event) bo
 }
 
 // basicEventElements returns the BasicEventElements at or below el, keyed by
-// their path relative to el, as JSON. nil el yields none.
+// their path relative to el, as JSON. nil el yields none. Every path segment
+// carries the element's model type next to its idShort or list index, so a
+// container changing type under the same idShort (which changes the
+// registration's element keys) also changes the key.
+//
+// ISubmodelElementList is checked before ISubmodelElementCollection, as in
+// route.DiscoverFromSubmodel: a list satisfies the collection interface
+// structurally, and its children have no idShort, only a position.
 func basicEventElements(el aastypes.ISubmodelElement) (map[string][]byte, error) {
 	out := map[string][]byte{}
 	var walk func(el aastypes.ISubmodelElement, path string) error
@@ -61,40 +68,49 @@ func basicEventElements(el aastypes.ISubmodelElement) (map[string][]byte, error)
 				return fmt.Errorf("marshal BasicEventElement %s: %w", path, err)
 			}
 			out[path] = data
-		case aastypes.ISubmodelElementCollection:
-			for _, child := range v.Value() {
-				if err := walk(child, childPath(path, child)); err != nil {
+		case aastypes.ISubmodelElementList:
+			for i, child := range v.Value() {
+				if err := walk(child, segment(path, child, "["+strconv.Itoa(i)+"]")); err != nil {
 					return err
 				}
 			}
-		case aastypes.ISubmodelElementList:
-			for i, child := range v.Value() {
-				if err := walk(child, path+"["+strconv.Itoa(i)+"]"); err != nil {
+		case aastypes.ISubmodelElementCollection:
+			for _, child := range v.Value() {
+				if err := walk(child, segment(path, child, idShortOf(child))); err != nil {
 					return err
 				}
 			}
 		case aastypes.IEntity:
 			for _, child := range v.Statements() {
-				if err := walk(child, childPath(path, child)); err != nil {
+				if err := walk(child, segment(path, child, idShortOf(child))); err != nil {
 					return err
 				}
 			}
 		}
 		return nil
 	}
-	return out, walk(el, "")
+	if el == nil {
+		return out, nil
+	}
+	return out, walk(el, segment("", el, ""))
 }
 
-// childPath appends child's idShort to path.
-func childPath(path string, child aastypes.ISubmodelElement) string {
-	id := ""
+// segment appends child's step to path: its model type and name (an idShort
+// or a list index).
+func segment(path string, child aastypes.ISubmodelElement, name string) string {
+	typ := ""
+	if child != nil {
+		typ = strconv.Itoa(int(child.ModelType()))
+	}
+	return path + "/" + typ + ":" + name
+}
+
+// idShortOf is child's idShort, "" without one.
+func idShortOf(child aastypes.ISubmodelElement) string {
 	if child != nil && child.IDShort() != nil {
-		id = *child.IDShort()
+		return *child.IDShort()
 	}
-	if path == "" {
-		return id
-	}
-	return path + "." + id
+	return ""
 }
 
 // sameElements reports whether a and b hold the same paths with the same

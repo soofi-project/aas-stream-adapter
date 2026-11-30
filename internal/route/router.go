@@ -208,8 +208,9 @@ func submodelIDOf(sme *event.SubmodelEvent) string {
 	return ""
 }
 
-// Await implements mirror.EventBarrier: it blocks SmCreated/SmUpdated events
-// on Barrier having applied the same commit, closing the create/update
+// Await implements mirror.EventBarrier: it blocks SmCreated/SmUpdated events,
+// and element events as described below, on Barrier having applied the same
+// commit, closing the create/update
 // direction of the Maintainer/Pipeline race. SmDeleted is a no-op — that
 // direction is closed on the Maintainer side instead, see
 // MaintainerConfig.PipelineRouted.

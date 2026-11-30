@@ -101,6 +101,9 @@ type stateReader interface {
 	elementPath(ctx context.Context, smeID string) (string, bool, error)
 	readElement(ctx context.Context, rootID string) (aastypes.ISubmodelElement, error)
 	readSubmodel(ctx context.Context, smID string) (aastypes.ISubmodel, error)
+	// modelType is the submodel_element row's model_type (the SDK's
+	// ModelType), found false without the row.
+	modelType(ctx context.Context, smeID string) (aastypes.ModelType, bool, error)
 }
 
 type dbReader struct{ q pgq.Querier }
@@ -137,6 +140,22 @@ func (r dbReader) elementPath(ctx context.Context, smeID string) (string, bool, 
 		return "", false, err
 	}
 	return deref(path), true, nil
+}
+
+func (r dbReader) modelType(ctx context.Context, smeID string) (aastypes.ModelType, bool, error) {
+	id, err := strconv.ParseInt(smeID, 10, 64)
+	if err != nil {
+		return 0, false, fmt.Errorf("parse submodel_element id %q: %w", smeID, err)
+	}
+	var mt int
+	err = r.q.QueryRow(ctx, `SELECT model_type FROM submodel_element WHERE id = $1`, id).Scan(&mt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return aastypes.ModelType(mt), true, nil
 }
 
 func (r dbReader) readElement(ctx context.Context, rootID string) (aastypes.ISubmodelElement, error) {
@@ -195,7 +214,11 @@ func (d *Deriver) Resolve(ctx context.Context, q pgq.Querier, tg cdc.TxGroup) (r
 	if err != nil {
 		return nil, err
 	}
-	return &elementDerivation{d: d, roots: roots, deferred: deferred, tg: tg}, nil
+	marked, err := changesBasicEventElement(ctx, pre, tg.Changes)
+	if err != nil {
+		return nil, err
+	}
+	return &elementDerivation{d: d, roots: roots, deferred: deferred, tg: tg, marked: marked}, nil
 }
 
 // classifySubmodels classifies the commit's submodel rows by business
@@ -423,17 +446,62 @@ type elementDerivation struct {
 	roots    []resolvedElement
 	deferred []cdc.Change
 	tg       cdc.TxGroup
+	// marked is the commit's changesBasicEventElement answer.
+	marked bool
 }
 
-// ChangesRegistrations implements replica.RegistrationChanger: the commit
-// writes a BasicEventElement row, which holds every field routing depends on
-// (observed, messageBroker, messageTopic, state, direction), or inserts,
-// updates or deletes a submodel_element row of model type
-// BasicEventElement (its idShort; a delete carries the type through REPLICA
-// IDENTITY FULL, also when a whole container goes). A commit that only
-// writes other elements never changes registrations.
-func (e *elementDerivation) ChangesRegistrations() bool {
-	return writesBasicEventElement(e.tg.Changes)
+// ChangesRegistrations implements replica.RegistrationChanger.
+func (e *elementDerivation) ChangesRegistrations() bool { return e.marked }
+
+// semanticIDTables hold an element's semanticId, keyed by the element's id.
+var semanticIDTables = map[string]bool{
+	"submodel_element_semantic_id_reference":     true,
+	"submodel_element_semantic_id_reference_key": true,
+}
+
+// changesBasicEventElement reports whether a commit adds, removes or changes
+// a BasicEventElement, which may change the route index's registrations:
+//
+//   - it writes a basic_event_element row, which holds every field routing
+//     depends on (observed, messageBroker, messageTopic, state, direction);
+//   - it writes a submodel_element row of model type BasicEventElement (its
+//     idShort; a delete carries the type through REPLICA IDENTITY FULL, also
+//     when a whole container goes);
+//   - it writes the semanticId of an element that is a BasicEventElement
+//     before the commit (the semanticId restricts the change types a
+//     registration reports). Only these rows need a read, and only for an
+//     element the commit does not write a submodel_element row for.
+//
+// A commit that only writes other elements is not marked.
+func changesBasicEventElement(ctx context.Context, pre stateReader, changes []cdc.Change) (bool, error) {
+	if writesBasicEventElement(changes) {
+		return true, nil
+	}
+	typed := map[string]bool{}
+	for _, c := range changes {
+		if c.Table == "submodel_element" {
+			typed[string(c.Columns["id"])] = true
+		}
+	}
+	checked := map[string]bool{}
+	for _, c := range changes {
+		if !semanticIDTables[c.Table] {
+			continue
+		}
+		smeID := string(c.Columns[smeIDColumn[c.Table]])
+		if smeID == "" || typed[smeID] || checked[smeID] {
+			continue
+		}
+		checked[smeID] = true
+		mt, found, err := pre.modelType(ctx, smeID)
+		if err != nil {
+			return false, fmt.Errorf("read model type of element %s: %w", smeID, err)
+		}
+		if found && mt == aastypes.ModelTypeBasicEventElement {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // writesBasicEventElement reports whether changes touch a BasicEventElement.

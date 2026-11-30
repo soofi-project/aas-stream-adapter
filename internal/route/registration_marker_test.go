@@ -72,7 +72,11 @@ func TestRoute_ChangeMode_WriteAfterMarkedCommitReachesNewRegistration(t *testin
 	beeAdded := routeAfterAwait(t, r, mirror.StreamItem{
 		Event: smeEventOfType(event.SmeUpdated, "urn:sm:1", "Events"), CommitID: "2", ChangesRegistrations: true,
 	})
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case out := <-beeAdded:
+		t.Fatalf("marked commit routed (%v) before the Maintainer applied it", out)
+	case <-time.After(50 * time.Millisecond):
+	}
 	r.Index.SetSubmodel("urn:sm:1", []scanner.DiscoveredEventElement{beeElem("urn:sm:1", "Temp", "Evt", "t")})
 	applied.Advance("2")
 	select {
