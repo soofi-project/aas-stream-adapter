@@ -24,6 +24,29 @@ func TestNew_RequiresURI(t *testing.T) {
 	}
 }
 
+// The JSONB messageBroker column of a ModelReference broker with URL-valued
+// keys becomes the same canonical key the live stream derives, and the two
+// "/"-splits of one string stay distinct brokers.
+func TestRowToDiscovered_ModelReferenceBroker(t *testing.T) {
+	brokerJSON := func(sm, coll string) *string {
+		s := `{"type":"ModelReference","keys":[{"type":"Submodel","value":"` + sm +
+			`"},{"type":"SubmodelElementCollection","value":"` + coll + `"}]}`
+		return &s
+	}
+	a := rowToDiscovered(scanRow{SubmodelID: "sm", MessageBroker: brokerJSON("https://x/sm/infra", "Kafka")})
+	b := rowToDiscovered(scanRow{SubmodelID: "sm", MessageBroker: brokerJSON("https://x/sm", "infra/Kafka")})
+	want := aasref.ReferenceKey(aasref.ModelReference([]aasref.Key{
+		{Type: "Submodel", Value: "https://x/sm/infra"},
+		{Type: "SubmodelElementCollection", Value: "Kafka"},
+	}))
+	if want == "" || a.MessageBroker != want {
+		t.Errorf("MessageBroker = %q, want %q", a.MessageBroker, want)
+	}
+	if a.MessageBroker == b.MessageBroker {
+		t.Errorf("both splits give broker key %q, want distinct keys", a.MessageBroker)
+	}
+}
+
 func TestRowToDiscovered(t *testing.T) {
 	brokerJSON := `{"keys":[{"type":"GlobalReference","value":"http://broker.example.com"}]}`
 	observedJSON := `{"keys":[{"type":"Submodel","value":"http://example.com/sm/1"},{"type":"Property","value":"P"}]}`
@@ -47,7 +70,7 @@ func TestRowToDiscovered(t *testing.T) {
 			want: scanners.DiscoveredEventElement{
 				SubmodelID:              "http://example.com/sm/1",
 				MessageTopic:            "aas/events",
-				MessageBroker:           "http://broker.example.com",
+				MessageBroker:           aasref.ReferenceKey("http://broker.example.com"),
 				ObservedIDShortPath:     "P",
 				ObservedKind:            "SubmodelElement",
 				ObservedTargetID:        "http://example.com/sm/1",
@@ -66,7 +89,7 @@ func TestRowToDiscovered(t *testing.T) {
 			want: scanners.DiscoveredEventElement{
 				SubmodelID:              "http://example.com/sm/2",
 				MessageTopic:            "aas/events",
-				MessageBroker:           "http://broker.example.com",
+				MessageBroker:           aasref.ReferenceKey("http://broker.example.com"),
 				ObservedIDShortPath:     "P",
 				ObservedKind:            "SubmodelElement",
 				ObservedTargetID:        "http://example.com/sm/1",
@@ -95,7 +118,7 @@ func TestRowToDiscovered(t *testing.T) {
 			want: scanners.DiscoveredEventElement{
 				SubmodelID:              "sm4",
 				MessageTopic:            "topic",
-				MessageBroker:           "http://broker.example.com",
+				MessageBroker:           aasref.ReferenceKey("http://broker.example.com"),
 				ObservedIDShortPath:     "P",
 				ObservedKind:            "SubmodelElement",
 				ObservedTargetID:        "http://example.com/sm/1",
@@ -114,7 +137,7 @@ func TestRowToDiscovered(t *testing.T) {
 			want: scanners.DiscoveredEventElement{
 				SubmodelID:              "http://example.com/sm/5",
 				MessageTopic:            "aas/events",
-				MessageBroker:           "http://broker.example.com",
+				MessageBroker:           aasref.ReferenceKey("http://broker.example.com"),
 				ObservedIDShortPath:     "P",
 				ObservedKind:            "SubmodelElement",
 				ObservedTargetID:        "http://example.com/sm/1",

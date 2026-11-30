@@ -28,6 +28,9 @@ import (
 // carries, and which perspective applies — stays with the caller.
 type dispatcher struct {
 	vocab changeTypeVocabulary
+	// knownBroker reports whether a configured sink is mapped to a
+	// messageBroker reference key; nil maps none (single-sink mode).
+	knownBroker func(brokerKey string) bool
 
 	// warnedBrokers gates the unmapped-messageBroker warning to once per
 	// distinct reference, so a hot submodel does not flood the log.
@@ -158,17 +161,21 @@ func sortRegistrations(regs []scanner.DiscoveredEventElement) {
 	})
 }
 
-// warnUnmappedBroker surfaces a non-empty messageBroker reference once per
-// distinct reference: it cannot be mapped to a sink yet (there is exactly one
-// configured sink), so the event goes to the default sink rather than being
-// dropped.
+// warnUnmappedBroker surfaces a non-empty messageBroker reference that no
+// configured sink is mapped to, once per distinct reference: the event goes
+// to the default sink rather than being dropped. broker is the canonical
+// reference key (aasref.ReferenceKey). Without knownBroker no reference is
+// mapped, so every non-empty one is reported.
 func (d *dispatcher) warnUnmappedBroker(ctx context.Context, broker, containingID string, log *slog.Logger) {
 	if broker == "" {
 		return
 	}
+	if d.knownBroker != nil && d.knownBroker(broker) {
+		return
+	}
 	if _, warned := d.warnedBrokers.LoadOrStore(broker, struct{}{}); !warned {
 		log.WarnContext(ctx, "route: messageBroker reference not mapped to a sink, publishing to default sink",
-			"message_broker", broker, "submodel_id", containingID)
+			"message_broker", aasref.DescribeReferenceKey(broker), "submodel_id", containingID)
 	}
 }
 

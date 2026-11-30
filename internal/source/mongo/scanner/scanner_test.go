@@ -64,8 +64,10 @@ func TestElementToDiscovered(t *testing.T) {
 	if d.MessageTopic != "aas/events" {
 		t.Errorf("MessageTopic = %q, want %q", d.MessageTopic, "aas/events")
 	}
-	if d.MessageBroker != "http://broker.example.com" {
-		t.Errorf("MessageBroker = %q, want %q", d.MessageBroker, "http://broker.example.com")
+	// The stored reference has no type; it is completed as an
+	// ExternalReference, so it gets the key of the bare GlobalReference.
+	if want := aasref.ReferenceKey("http://broker.example.com"); d.MessageBroker != want {
+		t.Errorf("MessageBroker = %q, want %q", d.MessageBroker, want)
 	}
 	if d.ObservedIDShortPath != "P" {
 		t.Errorf("ObservedIDShortPath = %q, want %q", d.ObservedIDShortPath, "P")
@@ -220,8 +222,30 @@ func TestElementToDiscovered_MessageBrokerString(t *testing.T) {
 		"messageBroker": "http://broker.example.com",
 	}
 	d := elementToDiscovered("sm1", elem)
-	if d.MessageBroker != "http://broker.example.com" {
-		t.Errorf("MessageBroker = %q, want %q", d.MessageBroker, "http://broker.example.com")
+	if want := aasref.ReferenceKey("http://broker.example.com"); d.MessageBroker != want {
+		t.Errorf("MessageBroker = %q, want %q", d.MessageBroker, want)
+	}
+}
+
+// A ModelReference broker with URL-valued keys keeps its key boundaries, so
+// the two "/"-splits of the same string stay distinct brokers.
+func TestElementToDiscovered_ModelReferenceBroker(t *testing.T) {
+	broker := func(sm, coll string) map[string]any {
+		return map[string]any{
+			"type": "ModelReference",
+			"keys": []any{
+				map[string]any{"type": "Submodel", "value": sm},
+				map[string]any{"type": "SubmodelElementCollection", "value": coll},
+			},
+		}
+	}
+	a := elementToDiscovered("sm1", map[string]any{"messageBroker": broker("https://x/sm/infra", "Kafka")})
+	b := elementToDiscovered("sm1", map[string]any{"messageBroker": broker("https://x/sm", "infra/Kafka")})
+	if want := aasref.ReferenceKey(broker("https://x/sm/infra", "Kafka")); a.MessageBroker != want {
+		t.Errorf("MessageBroker = %q, want %q", a.MessageBroker, want)
+	}
+	if a.MessageBroker == "" || a.MessageBroker == b.MessageBroker {
+		t.Errorf("brokers %q and %q, want distinct non-empty keys", a.MessageBroker, b.MessageBroker)
 	}
 }
 

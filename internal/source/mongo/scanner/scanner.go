@@ -362,11 +362,9 @@ func elementToDiscovered(submodelID string, elem map[string]any) scanner.Discove
 	if v, ok := elem["messageTopic"].(string); ok {
 		d.MessageTopic = v
 	}
-	if v, ok := elem["messageBroker"].(string); ok {
-		d.MessageBroker = v
-	} else if ref, ok := elem["messageBroker"].(map[string]any); ok {
-		d.MessageBroker = aasref.ExtractReferenceID(ref)
-	}
+	// A bare string (older documents) and a Reference map both become the
+	// canonical reference key the sink map matches against.
+	d.MessageBroker = aasref.ReferenceKey(elem["messageBroker"])
 
 	d.SemanticID = aasref.CanonicalReference(elem["semanticId"])
 	// cdc.DecodeDocument has already mapped BaSyx Java's constant names

@@ -119,7 +119,7 @@ func discoveredFromBEE(submodelID string, bee aastypes.IBasicEventElement) scann
 	if topic := bee.MessageTopic(); topic != nil {
 		d.MessageTopic = *topic
 	}
-	d.MessageBroker = referenceID(bee.MessageBroker())
+	d.MessageBroker = aasref.ReferenceKeyFromSDK(bee.MessageBroker())
 	d.SemanticID = aasref.ReferenceJSON(bee.SemanticID())
 	if dir, ok := stringification.DirectionToString(bee.Direction()); ok {
 		d.Direction = scanner.DirectionLiteral(dir)
@@ -204,25 +204,4 @@ func observedTarget(ref aastypes.IReference) aasref.ObservedTarget {
 	default:
 		return aasref.ObservedTarget{}
 	}
-}
-
-// referenceID serialises a reference to a single-string identifier: the first
-// GlobalReference key's value if present, otherwise all key values joined
-// with "/". Empty for a nil reference. Counterpart of
-// aasref.ExtractReferenceID.
-func referenceID(ref aastypes.IReference) string {
-	if ref == nil {
-		return ""
-	}
-	keys := ref.Keys()
-	for _, key := range keys {
-		if key.Type() == aastypes.KeyTypesGlobalReference {
-			return key.Value()
-		}
-	}
-	vals := make([]string, 0, len(keys))
-	for _, key := range keys {
-		vals = append(vals, key.Value())
-	}
-	return strings.Join(vals, "/")
 }

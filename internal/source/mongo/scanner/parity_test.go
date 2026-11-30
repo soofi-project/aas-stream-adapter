@@ -39,7 +39,15 @@ func TestScanAndStreamDiscoveryAgree(t *testing.T) {
 		return bee
 	}
 	top := newBEE(str("OnTop"))
+	// A ModelReference broker with URL-valued keys (the "/"-join of its values
+	// would be ambiguous) and an ExternalReference broker, so parity covers
+	// the canonical broker key on both paths.
+	top.SetMessageBroker(aastypes.NewReference(aastypes.ReferenceTypesModelReference, []aastypes.IKey{
+		aastypes.NewKey(aastypes.KeyTypesSubmodel, "https://x/sm/infra"),
+		aastypes.NewKey(aastypes.KeyTypesSubmodelElementCollection, "Kafka"),
+	}))
 	listItem := newBEE(nil) // list items carry no idShort (AASd-120)
+	listItem.SetMessageBroker(gref("urn:broker:global"))
 	hooks := aastypes.NewSubmodelElementList(aastypes.AASSubmodelElementsBasicEventElement)
 	hooks.SetIDShort(str("Hooks"))
 	hooks.SetSemanticIDListElement(gref("urn:sem:alarm")) // AASd-107: the item carries this semanticId
@@ -93,5 +101,16 @@ func TestScanAndStreamDiscoveryAgree(t *testing.T) {
 		if !reflect.DeepEqual(scan[i], stream[i]) {
 			t.Errorf("BEE %d differs:\n scan   = %+v\n stream = %+v", i, scan[i], stream[i])
 		}
+	}
+	// Agreement on an empty broker would pass the comparison above.
+	wantTop := aasref.ReferenceKey(aasref.ModelReference([]aasref.Key{
+		{Type: "Submodel", Value: "https://x/sm/infra"},
+		{Type: "SubmodelElementCollection", Value: "Kafka"},
+	}))
+	if got := scan[0].MessageBroker; wantTop == "" || got != wantTop {
+		t.Errorf("OnTop broker %q, want %q", got, wantTop)
+	}
+	if got, want := scan[1].MessageBroker, aasref.ReferenceKey("urn:broker:global"); got != want {
+		t.Errorf("Hooks[0] broker %q, want %q", got, want)
 	}
 }

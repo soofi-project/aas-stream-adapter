@@ -201,11 +201,14 @@ func rowToDiscovered(r scanRow) scanner.DiscoveredEventElement {
 		d.MessageTopic = *r.MessageTopic
 	}
 	if r.MessageBroker != nil && *r.MessageBroker != "" {
-		var ref map[string]any
+		// The JSONB column holds a Reference; anything that does not decode
+		// is kept as a bare identifier. Both become the canonical reference
+		// key the sink map matches against.
+		var ref any
 		if err := json.Unmarshal([]byte(*r.MessageBroker), &ref); err == nil {
-			d.MessageBroker = aasref.ExtractReferenceID(ref)
+			d.MessageBroker = aasref.ReferenceKey(ref)
 		} else {
-			d.MessageBroker = *r.MessageBroker
+			d.MessageBroker = aasref.ReferenceKey(*r.MessageBroker)
 		}
 	}
 	if r.IDShortPath != nil {

@@ -31,6 +31,9 @@ type ConceptDescriptionRouter struct {
 	// ChangeTypes is the adapter's change-type vocabulary; zero loads it from
 	// the environment (see BasicEventElementRouter.ChangeTypes).
 	ChangeTypes event.ChangeTypeSemantics
+	// KnownBroker reports whether a configured sink is mapped to a
+	// messageBroker reference key (see BasicEventElementRouter.KnownBroker).
+	KnownBroker func(brokerKey string) bool
 
 	base entityRouterBase
 }
@@ -38,7 +41,7 @@ type ConceptDescriptionRouter struct {
 // Route implements mirror.Router. Events other than ConceptDescription events
 // are dropped.
 func (r *ConceptDescriptionRouter) Route(ctx context.Context, ev event.Event) ([]mirror.RoutedEvent, error) {
-	r.base.setup(r.Log, r.ChangeTypes)
+	r.base.setup(r.Log, r.ChangeTypes, r.KnownBroker)
 	cdEv, ok := ev.(*event.ConceptDescriptionEvent)
 	if !ok {
 		r.base.log.DebugContext(ctx, "route: dropping event the ConceptDescription router does not route",
