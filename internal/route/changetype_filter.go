@@ -59,15 +59,15 @@ func (v changeTypeVocabulary) admits(reg scanner.DiscoveredEventElement, kind ch
 
 // aasWireKindOf is the change kind an AAS event carries on the wire
 // (aasChangeSemantic), which can differ from the kind it sorts by
-// (aasChangeKindOf): a removed submodel reference sorts as a delete but goes
-// out as an update of the shell.
+// (aasChangeKindOf): an added or removed submodel reference sorts as a
+// create or delete but goes out as an update of the shell.
 func aasWireKindOf(t event.AasEventType) changeKind {
 	switch t {
-	case event.AasCreated, event.SmRefAdded:
+	case event.AasCreated:
 		return kindCreated
 	case event.AasDeleted:
 		return kindDeleted
 	default:
-		return kindUpdated // AasUpdated, AssetInformationSet, SmRefDeleted
+		return kindUpdated // AasUpdated, AssetInformationSet, SmRefAdded, SmRefDeleted
 	}
 }

@@ -228,6 +228,26 @@ func TestAasChangeKindOf(t *testing.T) {
 	}
 }
 
+// An added submodel reference sorts as a create (TestAasChangeKindOf) but is
+// an update of the existing shell on the wire (aasChangeSemantic): a BEE
+// restricted to updates receives it and one restricted to creates does not,
+// so sourceSemanticId and changeType agree.
+func TestRoute_AasEvent_SubmodelRefAddedIsAnUpdate(t *testing.T) {
+	onUpdate := aasBeeElem("urn:sm:A", "urn:aas:1", "OnUpdate", "aas/topic")
+	onUpdate.SemanticID = semRefMap(DiscussionPaperEventUpdate)
+	onCreate := aasBeeElem("urn:sm:A", "urn:aas:1", "OnCreate", "aas/topic")
+	onCreate.SemanticID = semRefMap(DiscussionPaperEventCreate)
+	r := &AasRouter{Index: indexWith(onUpdate, onCreate)}
+
+	out := routeDests(t, r, aasEv("urn:aas:1", event.SmRefAdded))
+	if len(out) != 1 {
+		t.Fatalf("Route = %v, want exactly the update-restricted BEE", out)
+	}
+	if got := event.ObservableReferenceID(srcOf(t, out[0])); got != "urn:sm:A/OnUpdate" {
+		t.Errorf("routed to %s, want urn:sm:A/OnUpdate", got)
+	}
+}
+
 // An AAS event is filtered by the kind it carries on the wire, not the kind it
 // sorts by: a removed submodel reference sorts as a delete but is an update of
 // the shell, so a BEE restricted to updates receives it and one restricted to

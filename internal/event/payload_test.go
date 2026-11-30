@@ -89,7 +89,7 @@ func TestToIDTAPayload_AasDifferentialEventsCarryTheShell(t *testing.T) {
 		wantSemC string
 	}{
 		{"shell updated", AasUpdated, "U"},
-		{"submodel reference added", SmRefAdded, "C"},
+		{"submodel reference added", SmRefAdded, "U"},
 		{"submodel reference deleted", SmRefDeleted, "U"},
 		{"asset information set", AssetInformationSet, "U"},
 	}

@@ -110,16 +110,20 @@ func aasObservableRef(e *AasEvent) map[string]any {
 	return ModelReference("AssetAdministrationShell", e.AAS.ID())
 }
 
-// aasChangeSemantic maps an AAS event type to its wire change type. Only
-// AasDeleted maps to Deleted: a removed submodel reference leaves the shell
-// alive, and Deleted events are payload-less by wire convention, so a
-// reference removal sent as Deleted would be indistinguishable from a shell
-// delete. It goes out as Updated with the shell as it is after the removal.
+// aasChangeSemantic maps an AAS event type to its wire change type. The
+// change type describes the entity observableReference names, the shell, so
+// only the shell's own lifecycle maps to Created and Deleted. An added or
+// removed submodel reference leaves the shell alive and goes out as Updated
+// with the shell as it is after the change: sent as Created it would announce
+// a shell that already exists, sent as Deleted (payload-less by wire
+// convention) it would be indistinguishable from a shell delete. The
+// PostgreSQL source reports the same writes as AasUpdated, so both backends
+// agree on the wire.
 func aasChangeSemantic(t AasEventType, sem ChangeTypeSemantics) (string, error) {
 	switch t {
-	case AasCreated, SmRefAdded:
+	case AasCreated:
 		return sem.Created, nil
-	case AasUpdated, AssetInformationSet, SmRefDeleted:
+	case AasUpdated, AssetInformationSet, SmRefAdded, SmRefDeleted:
 		return sem.Updated, nil
 	case AasDeleted:
 		return sem.Deleted, nil
