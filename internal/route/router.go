@@ -275,8 +275,8 @@ func (r *BasicEventElementRouter) EvictSubmodelSnapshot(submodelID string) {
 // event's path within the submodel ("" for submodel-level events).
 // barrierTimedOut is the outcome of the Await call mirror.Run made for this
 // commit before Route (always false for the per-element calls trySMEExpansion
-// makes, since only the original SmCreated/SmUpdated event is ever gated on
-// the barrier). The returned events carry their ordering keys and are still
+// makes: the events it derives are not stream items of their own, so they
+// never pass through Await). The returned events carry their ordering keys and are still
 // unordered — the caller sorts the complete fan-out of one DB event via
 // finishRouted.
 func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *event.SubmodelEvent, submodelID, changePath string, barrierTimedOut bool, log *slog.Logger) []routedEvent {
@@ -287,29 +287,31 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 		regs = r.Index.Lookup(submodelID, changePath)
 	}
 	if len(regs) == 0 {
-		// A create/update with zero matches is only the bug signature this
-		// fix targets when the submodel document itself declares at least
-		// one BasicEventElement — i.e. the Maintainer's scan/Apply SHOULD
-		// have produced a registration for it. Most submodels in a real
-		// deployment carry no BasicEventElement at all, so an SmUpdated with
-		// no BEE in the document is ordinary unsubscribed traffic, not a
-		// gap: without this check every unsubscribed submodel's updates
-		// would Warn on every change, exactly the flood this split exists
-		// to avoid.
-		// Short-circuit on type first: DiscoverFromSubmodel walks the whole
-		// element tree, so it must not run for every zero-match event on this
-		// high-frequency path — only a create/update can be this fix's bug
-		// signature to begin with (an SME-level or SmDeleted event never is),
-		// and most zero-match events are ordinary unsubscribed SME/submodel
-		// traffic. declaresBEE deliberately re-derives from the document
-		// itself rather than consulting the Index: the whole point of this
-		// check is to catch the Index having *missed* a registration the
-		// document declares, so it must not use the Index as its own oracle.
-		// Only an active BEE counts: an input-only or switched-off BEE is
-		// never matchable, so its submodel's traffic is not a gap.
+		// A create/update with zero matches is a registration gap when the
+		// submodel document itself declares a BasicEventElement the index
+		// should hold for this very submodel: active, and observing this
+		// submodel or one of its elements (filedUnderObservedSubmodel). The
+		// Maintainer's scan/Apply SHOULD have produced that registration.
+		// Most submodels carry no such BEE, so their updates are ordinary
+		// unsubscribed traffic: without this check every unsubscribed
+		// submodel's updates would Warn on every change. A BEE that observes
+		// another submodel, an AAS or a ConceptDescription is filed under
+		// that target, so it never matches here and is no gap either.
+		//
+		// The check re-derives from the event's own document rather than
+		// consulting the Index, since it is meant to catch the Index having
+		// *missed* a registration. That limits what it can see: only a
+		// missed self-observing registration of a create/update that
+		// carries the submodel. A missed registration observing this
+		// submodel from another one, or a held element event that finds no
+		// registration, is not counted. Short-circuit on type first:
+		// DiscoverFromSubmodel walks the whole element tree, so it must not
+		// run for every zero-match event on this high-frequency path.
 		isCreateOrUpdate := (sme.Type == event.SmCreated || sme.Type == event.SmUpdated) &&
 			sme.Submodel != nil &&
-			slices.ContainsFunc(DiscoverFromSubmodel(sme.Submodel), scanner.DiscoveredEventElement.Active)
+			slices.ContainsFunc(DiscoverFromSubmodel(sme.Submodel), func(d scanner.DiscoveredEventElement) bool {
+				return filedUnderObservedSubmodel(d) && d.ObservedTargetID == submodelID
+			})
 		switch {
 		case isCreateOrUpdate && barrierTimedOut:
 			// Already warned about in Await (reason=barrier_timeout); do not

@@ -345,6 +345,16 @@ func (ix *Index) Apply(ev event.Event) {
 	}
 }
 
+// filedUnderObservedSubmodel reports whether the index files e under the
+// submodel it observes (entries/byTargetID[e.ObservedTargetID]), so that
+// Lookup and LookupSubmodel return it for that submodel's events: e is active
+// and observes a Submodel or SubmodelElement. add and remove follow this
+// rule. The router's registration-gap check (routeToDestinations) uses it
+// too, so it expects exactly the registrations the index would hold.
+func filedUnderObservedSubmodel(e scanner.DiscoveredEventElement) bool {
+	return e.Active() && !unroutableObservedKind(e.ObservedKind)
+}
+
 // add records e as discovered from containingSubmodelID (the submodel the
 // BEE itself lives in). It always tracks e for document-level bookkeeping;
 // it only makes e matchable when its ObservedKind is routable: AAS-kind
@@ -365,9 +375,7 @@ func (ix *Index) add(containingSubmodelID string, e scanner.DiscoveredEventEleme
 		ix.aasEntries[e.ObservedTargetID] = append(ix.aasEntries[e.ObservedTargetID], e)
 	case e.ObservedKind == "ConceptDescription":
 		ix.cdEntries[e.ObservedTargetID] = append(ix.cdEntries[e.ObservedTargetID], e)
-	case unroutableObservedKind(e.ObservedKind):
-		return
-	default:
+	case filedUnderObservedSubmodel(e):
 		key := Key(e.ObservedTargetID, e.ObservedIDShortPath)
 		ix.entries[key] = append(ix.entries[key], e)
 		keys, ok := ix.byTargetID[e.ObservedTargetID]
@@ -414,9 +422,7 @@ func (ix *Index) remove(containingSubmodelID string) {
 			} else {
 				ix.cdEntries[e.ObservedTargetID] = filtered
 			}
-		case unroutableObservedKind(e.ObservedKind):
-			continue
-		default:
+		case filedUnderObservedSubmodel(e):
 			key := Key(e.ObservedTargetID, e.ObservedIDShortPath)
 			filtered := ix.entries[key][:0]
 			for _, existing := range ix.entries[key] {
