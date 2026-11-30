@@ -174,6 +174,46 @@ func TestDispatcher_WarnsUnmappedBrokerOnce(t *testing.T) {
 	}
 }
 
+// A broker a configured sink is mapped to is not reported; the event still
+// carries the broker key, which selects the sink downstream.
+func TestDispatcher_KnownBrokerIsNotReported(t *testing.T) {
+	d := newTestDispatcher()
+	key := aasref.ReferenceKey("urn:broker:kafka")
+	d.knownBroker = func(b string) bool { return b == key }
+	log, buf := bufLogger()
+	reg := bee("urn:sm:1", "Evt", "Prop_A", "t")
+	reg.MessageBroker = key
+	out := d.change(context.Background(), updatedEvent, "urn:sm:1", []scanner.DiscoveredEventElement{reg}, log, kindUpdated, kindUpdated, "Prop_A")
+	if len(out) != 1 || out[0].BrokerRef != key {
+		t.Fatalf("got %+v, want one event with broker key %q", out, key)
+	}
+	if strings.Contains(buf.String(), "messageBroker reference not mapped") {
+		t.Errorf("known broker reported as unmapped:\n%s", buf.String())
+	}
+}
+
+// An unknown broker is reported once with a readable reference, not the raw
+// key, even when other brokers are known.
+func TestDispatcher_UnknownBrokerReportedReadably(t *testing.T) {
+	d := newTestDispatcher()
+	d.knownBroker = func(b string) bool { return b == aasref.ReferenceKey("urn:broker:kafka") }
+	log, buf := bufLogger()
+	reg := bee("urn:sm:1", "Evt", "Prop_A", "t")
+	reg.MessageBroker = aasref.ReferenceKey(aasref.ModelReference([]aasref.Key{
+		{Type: "Submodel", Value: "https://x/sm/infra"},
+		{Type: "SubmodelElementCollection", Value: "Nats"},
+	}))
+	for i := 0; i < 2; i++ {
+		d.change(context.Background(), updatedEvent, "urn:sm:1", []scanner.DiscoveredEventElement{reg}, log, kindUpdated, kindUpdated, "Prop_A")
+	}
+	if n := strings.Count(buf.String(), "messageBroker reference not mapped"); n != 1 {
+		t.Errorf("warned %d times, want once:\n%s", n, buf.String())
+	}
+	if !strings.Contains(buf.String(), "ModelReference(Submodel=https://x/sm/infra, SubmodelElementCollection=Nats)") {
+		t.Errorf("warning lacks the readable reference:\n%s", buf.String())
+	}
+}
+
 // An invalid semanticId is reported once per registration and omitted.
 func TestDispatcher_WarnsInvalidRegistrationOnce(t *testing.T) {
 	d := newTestDispatcher()

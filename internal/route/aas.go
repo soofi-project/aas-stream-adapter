@@ -32,13 +32,16 @@ type AasRouter struct {
 	// ChangeTypes is the adapter's change-type vocabulary; zero loads it from
 	// the environment (see BasicEventElementRouter.ChangeTypes).
 	ChangeTypes event.ChangeTypeSemantics
+	// KnownBroker reports whether a configured sink is mapped to a
+	// messageBroker reference key (see BasicEventElementRouter.KnownBroker).
+	KnownBroker func(brokerKey string) bool
 
 	base entityRouterBase
 }
 
 // Route implements mirror.Router. Events other than AAS events are dropped.
 func (r *AasRouter) Route(ctx context.Context, ev event.Event) ([]mirror.RoutedEvent, error) {
-	r.base.setup(r.Log, r.ChangeTypes)
+	r.base.setup(r.Log, r.ChangeTypes, r.KnownBroker)
 	aasEv, ok := ev.(*event.AasEvent)
 	if !ok {
 		r.base.log.DebugContext(ctx, "route: dropping event the AAS router does not route",

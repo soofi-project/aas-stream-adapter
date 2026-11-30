@@ -8,6 +8,7 @@ import (
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
@@ -368,6 +369,49 @@ func (h countingHandler) Handle(ctx context.Context, rec slog.Record) error {
 		*h.warns++
 	}
 	return nil
+}
+
+// All three routers hand KnownBroker to their dispatcher: a broker it knows
+// draws no warning, on submodel, AAS and ConceptDescription routing alike.
+func TestRoutersPassKnownBrokerToDispatcher(t *testing.T) {
+	key := aasref.ReferenceKey("urn:broker:kafka")
+	known := func(b string) bool { return b == key }
+	smReg := scanner.DiscoveredEventElement{
+		SubmodelID: "urn:sm:1", ObservedTargetID: "urn:sm:1", ObservedKind: "Submodel", MessageBroker: key,
+	}
+	aasReg := aasBeeElem("urn:sm:A", "urn:aas:1", "Events.Evt", "aas/topic")
+	aasReg.MessageBroker = key
+	cdReg := cdBeeElem("urn:sm:A", "urn:cd:1", "Events.Evt", "cd/topic")
+	cdReg.MessageBroker = key
+
+	cases := []struct {
+		name string
+		mk   func(log *slog.Logger) mirror.Router
+		ev   event.Event
+	}{
+		{"submodel", func(log *slog.Logger) mirror.Router {
+			return &BasicEventElementRouter{Index: indexWith(smReg), Log: log, KnownBroker: known}
+		}, smEvent("urn:sm:1")},
+		{"aas", func(log *slog.Logger) mirror.Router {
+			return &AasRouter{Index: indexWith(aasReg), Log: log, KnownBroker: known}
+		}, aasEv("urn:aas:1", event.AasUpdated)},
+		{"conceptdescription", func(log *slog.Logger) mirror.Router {
+			return &ConceptDescriptionRouter{Index: indexWith(cdReg), Log: log, KnownBroker: known}
+		}, cdEv("urn:cd:1", event.CdUpdated)},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			warns := 0
+			r := c.mk(slog.New(countingHandler{Handler: slog.Default().Handler(), warns: &warns}))
+			out := routeDests(t, r, c.ev)
+			if len(out) != 1 || out[0].BrokerRef != key {
+				t.Fatalf("Route = %v, want 1 event with the broker key", out)
+			}
+			if warns != 0 {
+				t.Errorf("emitted %d warnings for a known broker, want 0", warns)
+			}
+		})
+	}
 }
 
 func TestRouteWarnsOncePerUnmappedBrokerAndPublishesToDefault(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/itest"
 	"github.com/soofi-project/aas-stream-adapter/internal/route"
@@ -71,7 +72,9 @@ func paritySubmodel(smID string) map[string]any {
 		ref["referredSemanticId"] = akExt(iri)
 		return ref
 	}
-	modelBroker := akModelRef(akKey("Submodel", "urn:parity:infra"), akKey("SubmodelElementCollection", "Kafka"))
+	// URL-valued keys: joining them with "/" would be ambiguous, the canonical
+	// broker key is not.
+	modelBroker := akModelRef(akKey("Submodel", "https://parity.example/sm/infra"), akKey("SubmodelElementCollection", "Kafka"))
 	globalBroker := akExt("urn:parity:broker:global")
 	list := func(idShort, typeValue string, items ...any) map[string]any {
 		l := map[string]any{
@@ -242,8 +245,9 @@ func TestScanAndStreamDiscoveryAgreePostgres(t *testing.T) {
 	if top.SemanticID == nil || top.ObservedSemanticID == nil || len(top.EventElementKeys) != 1 {
 		t.Errorf("TopBEE semanticId %v, observed semanticId %v, keys %v", top.SemanticID, top.ObservedSemanticID, top.EventElementKeys)
 	}
-	if top.MessageBroker != "urn:parity:infra/Kafka" || top.MessageTopic != "t-top" {
-		t.Errorf("TopBEE broker %q topic %q", top.MessageBroker, top.MessageTopic)
+	wantBroker := aasref.ReferenceKey(akModelRef(akKey("Submodel", "https://parity.example/sm/infra"), akKey("SubmodelElementCollection", "Kafka")))
+	if wantBroker == "" || top.MessageBroker != wantBroker || top.MessageTopic != "t-top" {
+		t.Errorf("TopBEE broker %q topic %q, want broker %q", top.MessageBroker, top.MessageTopic, wantBroker)
 	}
 	if got := gotScan["Events[1]"]; got.Direction != "input" || got.State != "off" || got.Active() {
 		t.Errorf("Events[1] = %q/%q active=%v, want input/off inactive", got.Direction, got.State, got.Active())
@@ -256,8 +260,8 @@ func TestScanAndStreamDiscoveryAgreePostgres(t *testing.T) {
 			t.Errorf("%s semanticId %v, want the ModelReference", path, sem)
 		}
 	}
-	if got := gotScan["Coll.CollBEE"].MessageBroker; got != "urn:parity:broker:global" {
-		t.Errorf("CollBEE broker %q, want the GlobalReference value", got)
+	if got, want := gotScan["Coll.CollBEE"].MessageBroker, aasref.ReferenceKey("urn:parity:broker:global"); got != want {
+		t.Errorf("CollBEE broker %q, want the GlobalReference key %q", got, want)
 	}
 	if got := gotScan["IndexBEE"].ObservedIDShortPath; got != "Values[1]" {
 		t.Errorf("IndexBEE observed path %q, want Values[1]", got)

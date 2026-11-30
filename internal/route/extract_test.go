@@ -90,8 +90,8 @@ func TestDiscoverFromSubmodel_TopLevelBEE_AllFields(t *testing.T) {
 	if d.MessageTopic != "events/temperature" {
 		t.Errorf("MessageTopic = %q, want %q", d.MessageTopic, "events/temperature")
 	}
-	if d.MessageBroker != "urn:broker:mqtt" {
-		t.Errorf("MessageBroker = %q, want %q", d.MessageBroker, "urn:broker:mqtt")
+	if want := aasref.ReferenceKey("urn:broker:mqtt"); d.MessageBroker != want {
+		t.Errorf("MessageBroker = %q, want %q", d.MessageBroker, want)
 	}
 	if got := aasref.ExtractReferenceID(d.SemanticID); got != "urn:sem:observable" {
 		t.Errorf("SemanticID = %v, want %q", d.SemanticID, "urn:sem:observable")
@@ -350,11 +350,14 @@ func TestDiscoverFromSubmodel_EventElementPath_EntityStatements(t *testing.T) {
 	}
 }
 
-func TestDiscoverFromSubmodel_BrokerWithoutGlobalReferenceKey(t *testing.T) {
+// A ModelReference broker (Part 1: it refers to the Submodel, SML, SMC or
+// Entity describing the broker) is carried as its canonical reference key,
+// the key the scanners derive from the stored JSON.
+func TestDiscoverFromSubmodel_ModelReferenceBroker(t *testing.T) {
 	observed := modelRef(aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:1"))
 	bee := newBEE(observed)
 	bee.SetMessageBroker(modelRef(
-		aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:broker"),
+		aastypes.NewKey(aastypes.KeyTypesSubmodel, "https://x/sm/broker"),
 		aastypes.NewKey(aastypes.KeyTypesSubmodelElementCollection, "MqttConfig"),
 	))
 
@@ -365,10 +368,12 @@ func TestDiscoverFromSubmodel_BrokerWithoutGlobalReferenceKey(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("DiscoverFromSubmodel found %d elements, want 1", len(got))
 	}
-	// No GlobalReference key: all key values joined with "/", matching
-	// aasref.ExtractReferenceID.
-	if got[0].MessageBroker != "urn:sm:broker/MqttConfig" {
-		t.Errorf("MessageBroker = %q, want %q", got[0].MessageBroker, "urn:sm:broker/MqttConfig")
+	want := aasref.ReferenceKey(aasref.ModelReference([]aasref.Key{
+		{Type: "Submodel", Value: "https://x/sm/broker"},
+		{Type: "SubmodelElementCollection", Value: "MqttConfig"},
+	}))
+	if want == "" || got[0].MessageBroker != want {
+		t.Errorf("MessageBroker = %q, want %q", got[0].MessageBroker, want)
 	}
 }
 
@@ -691,19 +696,26 @@ func TestObservedTarget_Unresolvable(t *testing.T) {
 	}
 }
 
-func TestReferenceID(t *testing.T) {
-	if got := referenceID(nil); got != "" {
-		t.Errorf("referenceID(nil) = %q, want empty", got)
-	}
-	if got := referenceID(modelRef()); got != "" {
-		t.Errorf("referenceID(no keys) = %q, want empty", got)
-	}
-	// A GlobalReference key wins over the others, wherever it sits.
-	mixed := modelRef(
+// A reference mixing key kinds keeps every key in its broker key: the former
+// identity took a GlobalReference key's value alone and dropped the rest.
+func TestDiscoverFromSubmodel_BrokerKeyKeepsEveryKey(t *testing.T) {
+	bee := newBEE(modelRef(aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:1")))
+	bee.SetMessageBroker(modelRef(
 		aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:x"),
 		aastypes.NewKey(aastypes.KeyTypesGlobalReference, "urn:broker:g"),
-	)
-	if got := referenceID(mixed); got != "urn:broker:g" {
-		t.Errorf("referenceID(mixed) = %q, want the GlobalReference value", got)
+	))
+	sm := aastypes.NewSubmodel("urn:sm:1")
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{bee})
+
+	got := DiscoverFromSubmodel(sm)
+	if len(got) != 1 {
+		t.Fatalf("DiscoverFromSubmodel found %d elements, want 1", len(got))
+	}
+	want := aasref.ReferenceKey(aasref.ModelReference([]aasref.Key{
+		{Type: "Submodel", Value: "urn:sm:x"},
+		{Type: "GlobalReference", Value: "urn:broker:g"},
+	}))
+	if b := got[0].MessageBroker; want == "" || b != want || b == aasref.ReferenceKey("urn:broker:g") {
+		t.Errorf("MessageBroker = %q, want the key of the whole reference %q", b, want)
 	}
 }

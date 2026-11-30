@@ -77,6 +77,13 @@ type BasicEventElementRouter struct {
 	// (event.LoadChangeTypeSemantics), as the publishers do.
 	ChangeTypes event.ChangeTypeSemantics
 
+	// KnownBroker reports whether a configured sink is mapped to a
+	// messageBroker reference key (aasref.ReferenceKey). A registration whose
+	// non-empty broker is not known is reported once and published to the
+	// default sink. nil knows no broker: the single-sink mode, which reports
+	// every non-empty broker.
+	KnownBroker func(brokerKey string) bool
+
 	// setupOnce builds the parts below from the exported configuration on
 	// the first Route, Await or ConfirmRouted. The exported fields (and, when
 	// Log is nil, slog.Default and the change-type environment) are read only
@@ -109,6 +116,7 @@ func (r *BasicEventElementRouter) setup() {
 	r.setupOnce.Do(func() {
 		r.log = routerLogger(r.Log)
 		r.disp.vocab = vocabularyFor(r.ChangeTypes)
+		r.disp.knownBroker = r.KnownBroker
 		r.gate.applied = r.Barrier
 		r.gate.timeout = r.BarrierTimeout
 		r.gate.routed = r.Routed
@@ -120,10 +128,9 @@ func (r *BasicEventElementRouter) setup() {
 // Route implements mirror.Router. Registrations with an identical destination
 // (messageTopic, messageBroker) are deduplicated into a single outgoing event,
 // and the fan-out of one DB event is emitted in hierarchical lifecycle order
-// (see ordering.go). A non-empty messageBroker
-// reference cannot be mapped to a sink yet (there is exactly one configured
-// sink); it is surfaced as a warning and the event is published to the default
-// sink rather than dropped.
+// (see ordering.go). A non-empty messageBroker reference that KnownBroker
+// does not know is surfaced as a warning and the event is published to the
+// default sink rather than dropped.
 //
 // For SmUpdated events carrying a full submodel, Route tries SME expansion:
 // it compares the current submodel elements with the last-known snapshot and

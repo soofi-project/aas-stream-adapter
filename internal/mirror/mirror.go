@@ -231,11 +231,11 @@ type RoutedEvent struct {
 	// by model-driven routers; always "" for the passthrough mirror.
 	Topic string
 
-	// BrokerRef is the resolved messageBroker reference of the subscribing
-	// BasicEventElement; "" means "the default sink". Informational until a
-	// multi-sink registry exists: today there is exactly one configured sink,
-	// and an unmapped reference is published to it (with a router-side
-	// warning) rather than dropped.
+	// BrokerRef is the canonical key (aasref.ReferenceKey) of the subscribing
+	// BasicEventElement's messageBroker reference; "" means "the default
+	// sink". Informational until a multi-sink registry exists: today there is
+	// exactly one configured sink, and an unmapped reference is published to
+	// it (with a router-side warning) rather than dropped.
 	BrokerRef string
 }
 

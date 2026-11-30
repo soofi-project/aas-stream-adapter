@@ -98,9 +98,11 @@ type DiscoveredEventElement struct {
 	// element should be published.
 	MessageTopic string
 
-	// MessageBroker is the value of the BasicEventElement's "messageBroker"
-	// attribute, a Reference to the external message broker definition. The
-	// format is backend-specific.
+	// MessageBroker identifies the BasicEventElement's "messageBroker"
+	// Reference by its canonical key (aasref.ReferenceKey): reference type
+	// plus every key's type and value, identical on all discovery paths and
+	// backends. A sink entry configured with the same Reference has the same
+	// key. "" when the BEE names no broker.
 	MessageBroker string
 
 	// SemanticID is the BasicEventElement's own semanticId, as a canonical
