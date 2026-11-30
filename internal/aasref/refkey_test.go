@@ -28,6 +28,17 @@ func TestReferenceKey_URLSplitsDoNotCollide(t *testing.T) {
 	}
 }
 
+// Pins the key format, so a regression that returns "" or drops a part fails
+// even where tests compare against ReferenceKey itself.
+func TestReferenceKey_Format(t *testing.T) {
+	got := ReferenceKey(refMap("ModelReference",
+		Key{"Submodel", "https://x/sm/infra"}, Key{"SubmodelElementCollection", "Kafka"}))
+	want := `{"type":"ModelReference","keys":[["Submodel","https://x/sm/infra"],["SubmodelElementCollection","Kafka"]]}`
+	if got != want {
+		t.Errorf("ReferenceKey = %s, want %s", got, want)
+	}
+}
+
 func TestReferenceKey_TypeAndOrderArePartOfTheKey(t *testing.T) {
 	base := ReferenceKey(refMap("ModelReference",
 		Key{"Submodel", "urn:sm"}, Key{"SubmodelElementCollection", "Kafka"}))

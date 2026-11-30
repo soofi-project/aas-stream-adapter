@@ -47,6 +47,18 @@ func TestRowToDiscovered_ModelReferenceBroker(t *testing.T) {
 	}
 }
 
+// A JSONB column holding a JSON string (not a Reference object) is read as
+// that bare identifier, i.e. one GlobalReference, like the MongoDB string
+// spelling.
+func TestRowToDiscovered_JSONStringBroker(t *testing.T) {
+	col := `"urn:broker:x"`
+	d := rowToDiscovered(scanRow{SubmodelID: "sm", MessageBroker: &col})
+	want := `{"type":"ExternalReference","keys":[["GlobalReference","urn:broker:x"]]}`
+	if d.MessageBroker != want {
+		t.Errorf("MessageBroker = %s, want %s", d.MessageBroker, want)
+	}
+}
+
 func TestRowToDiscovered(t *testing.T) {
 	brokerJSON := `{"keys":[{"type":"GlobalReference","value":"http://broker.example.com"}]}`
 	observedJSON := `{"keys":[{"type":"Submodel","value":"http://example.com/sm/1"},{"type":"Property","value":"P"}]}`

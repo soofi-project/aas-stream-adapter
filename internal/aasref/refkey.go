@@ -31,6 +31,10 @@ type referenceKeyForm struct {
 // "https://x/sm", SubmodelElementCollection "infra/Kafka"] stay distinct,
 // although AAS identifiers are usually URLs. "" when raw is nil, empty or has
 // no usable keys.
+//
+// Inputs Part 1 does not allow are normalised as CanonicalReference does,
+// not rejected: a key with an empty type or value is skipped, and a missing
+// or unknown reference type is inferred from the first key.
 func ReferenceKey(raw any) string {
 	if s, ok := raw.(string); ok {
 		if s == "" {

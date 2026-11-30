@@ -711,7 +711,11 @@ func TestDiscoverFromSubmodel_BrokerKeyKeepsEveryKey(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("DiscoverFromSubmodel found %d elements, want 1", len(got))
 	}
-	if b := got[0].MessageBroker; b == "" || b == aasref.ReferenceKey("urn:broker:g") {
-		t.Errorf("MessageBroker = %q, want the key of the whole reference", b)
+	want := aasref.ReferenceKey(aasref.ModelReference([]aasref.Key{
+		{Type: "Submodel", Value: "urn:sm:x"},
+		{Type: "GlobalReference", Value: "urn:broker:g"},
+	}))
+	if b := got[0].MessageBroker; want == "" || b != want || b == aasref.ReferenceKey("urn:broker:g") {
+		t.Errorf("MessageBroker = %q, want the key of the whole reference %q", b, want)
 	}
 }
