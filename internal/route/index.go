@@ -2,6 +2,7 @@ package route
 
 import (
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 
@@ -238,6 +239,7 @@ func (ix *Index) ReplaceAll(elems []scanner.DiscoveredEventElement) {
 			unobserved = append(unobserved, targetID)
 		}
 	}
+	sort.Strings(unobserved)
 	ix.mu.Unlock()
 
 	ix.notifyUnobserved(unobserved...)
@@ -271,9 +273,9 @@ func (ix *Index) RemoveSubmodel(submodelID string) {
 	ix.notifyUnobserved(unobserved...)
 }
 
-// observedBy returns the submodels that registrations of containingSubmodelID
-// observe at submodel granularity, each once: the candidates an update of
-// that document can leave unobserved. Caller must hold mu.
+// observedBy returns the targets of containingSubmodelID's registrations that
+// are currently observed (in byTargetID), each once: the candidates an update
+// of that document can leave unobserved. Caller must hold mu.
 func (ix *Index) observedBy(containingSubmodelID string) map[string]struct{} {
 	targets := map[string]struct{}{}
 	for _, e := range ix.byContaining[containingSubmodelID] {
@@ -293,6 +295,7 @@ func (ix *Index) stillUnobserved(candidates map[string]struct{}) []string {
 			out = append(out, targetID)
 		}
 	}
+	sort.Strings(out)
 	return out
 }
 

@@ -141,3 +141,42 @@ func TestRoute_UnobservedSnapshotDroppedOnExpansion(t *testing.T) {
 		t.Errorf("snapshot of the unobserved submodel B was kept")
 	}
 }
+
+// A document moving its registration from B to D reports B only.
+func TestOnTargetUnobserved_MovedTarget(t *testing.T) {
+	ix := indexWith(crossElem("urn:sm:A", "urn:sm:B", "", "a-observes-b"))
+	got := recordUnobserved(ix)
+	ix.SetSubmodel("urn:sm:A", []scanner.DiscoveredEventElement{crossElem("urn:sm:A", "urn:sm:D", "", "a-observes-d")})
+	if len(*got) != 1 || (*got)[0] != "urn:sm:B" {
+		t.Fatalf("unobserved = %v, want [urn:sm:B]", *got)
+	}
+}
+
+// A target the updated document observes only through an inactive
+// registration, while another document observes it actively, stays observed.
+func TestOnTargetUnobserved_InactiveRegistrationOfObservedTarget(t *testing.T) {
+	inactive := crossElem("urn:sm:A", "urn:sm:B", "", "a-observes-b-off")
+	inactive.State = scanner.StateOff
+	ix := indexWith(inactive, crossElem("urn:sm:C", "urn:sm:B", "", "c-observes-b"))
+	got := recordUnobserved(ix)
+	ix.RemoveSubmodel("urn:sm:A")
+	if len(*got) != 0 {
+		t.Fatalf("unobserved = %v, want none (C still observes B)", *got)
+	}
+	if !ix.IsObservedSubmodel("urn:sm:B") {
+		t.Errorf("B must still be observed by C")
+	}
+}
+
+// Two registrations of one document on the same target report it once.
+func TestOnTargetUnobserved_TwoRegistrationsSameTarget(t *testing.T) {
+	ix := indexWith(
+		crossElem("urn:sm:A", "urn:sm:B", "P1", "a-observes-b-p1"),
+		crossElem("urn:sm:A", "urn:sm:B", "P2", "a-observes-b-p2"),
+	)
+	got := recordUnobserved(ix)
+	ix.RemoveSubmodel("urn:sm:A")
+	if len(*got) != 1 || (*got)[0] != "urn:sm:B" {
+		t.Fatalf("unobserved = %v, want exactly [urn:sm:B]", *got)
+	}
+}

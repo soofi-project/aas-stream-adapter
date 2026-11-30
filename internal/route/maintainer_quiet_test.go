@@ -70,6 +70,15 @@ func TestRun_CheckpointOnlyItemDoesNotWarn(t *testing.T) {
 	if strings.Contains(logs.String(), "nil event") {
 		t.Errorf("checkpoint-only item logged a warning:\n%s", logs.String())
 	}
+	// ConfirmCheckpoint runs just after Store: wait for it rather than race.
+	deadline := time.After(5 * time.Second)
+	for len(src.confirmedCheckpoints()) < 1 {
+		select {
+		case <-deadline:
+			t.Fatal("checkpoint-only item was not confirmed")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 	if got := src.confirmedCheckpoints(); len(got) != 1 || got[0] != "cp-quiet" {
 		t.Errorf("confirmed = %v, want [cp-quiet]", got)
 	}

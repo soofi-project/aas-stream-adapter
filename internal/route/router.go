@@ -172,7 +172,11 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 			// saves observe a second full JSON-marshal of every element.
 			// Like observe, it is kept only while the submodel is observed:
 			// a snapshot left behind by a missed eviction is dropped here
-			// rather than renewed with every update.
+			// rather than renewed with every update. The check races the
+			// Maintainer as observe's does (differ.go): a snapshot stored
+			// just after an unregistration is dropped on the next event, and
+			// one evicted just before a registration only costs the next
+			// update its expansion (submodel-level routing instead).
 			if r.Index.IsObservedSubmodel(submodelID) {
 				r.snapshots.store(submodelID, curr)
 			} else {
