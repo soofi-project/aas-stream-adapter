@@ -138,6 +138,25 @@ func StartBasyxGoStack(ctx context.Context, t *testing.T) BasyxGoStack {
 	}
 }
 
+// StartBasyxGoSchema boots one PostgreSQL 16 on its own network and migrates
+// it with the configuration service of BasyxGoVersion, then returns the host
+// query DSN of the migrated database. The database carries BaSyx' real schema
+// (tables, triggers, foreign keys, nullability) and empty entity tables.
+//
+// Unlike StartBasyxGoStack there is no replica and no AAS environment, so no
+// REST API: it is for tests that write rows directly and read them back
+// through the adapter. Such a fixture cannot drift from the schema BaSyx
+// deploys, since BaSyx itself created it.
+//
+// Everything is torn down via t.Cleanup.
+func StartBasyxGoSchema(ctx context.Context, t *testing.T) (queryURI string) {
+	t.Helper()
+	nw := StartNetwork(ctx, t)
+	uri := startBasyxGoPostgres(ctx, t, nw, basyxGoPrimaryAlias, false)
+	runBasyxGoConfigService(ctx, t, nw, basyxGoPrimaryAlias, devRSAKeyPEM(t))
+	return uri
+}
+
 // startBasyxGoPostgres boots one PostgreSQL 16 instance on nw under alias and
 // returns its host query DSN for BasyxGoDatabase. logical enables
 // wal_level=logical with the shipped stack's replication settings; the

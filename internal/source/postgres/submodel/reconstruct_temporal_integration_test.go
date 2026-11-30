@@ -29,24 +29,13 @@ func TestReconstruct_TemporalLexicalForm(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	conns := itest.StartPostgres(ctx, t)
-	pool, err := pgxpool.New(ctx, conns.QueryURI)
+	pool, err := pgxpool.New(ctx, itest.StartBasyxGoSchema(ctx, t))
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
 	defer pool.Close()
-	setupNullableSchema(ctx, t, pool)
-	if _, err := pool.Exec(ctx, `CREATE TABLE range_element (
-		id           BIGINT PRIMARY KEY REFERENCES submodel_element(id) ON DELETE CASCADE,
-		value_type   int NOT NULL,
-		min_text     TEXT,        max_text     TEXT,
-		min_num      NUMERIC,     max_num      NUMERIC,
-		min_time     TIME,        max_time     TIME,
-		min_date     DATE,        max_date     DATE,
-		min_datetime TIMESTAMPTZ, max_datetime TIMESTAMPTZ
-	)`); err != nil {
-		t.Fatalf("create range_element: %v", err)
-	}
+	// range_element comes from BaSyx' migration, like the other tables.
+	seedNullableRows(ctx, t, pool)
 
 	xsTime, xsDate, xsDateTime := int(aastypes.DataTypeDefXSDTime), int(aastypes.DataTypeDefXSDDate), int(aastypes.DataTypeDefXSDDateTime)
 	insertElement := func(id int64, name string, modelType int) {
