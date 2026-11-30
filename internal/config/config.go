@@ -460,6 +460,9 @@ func (c *Config) validate() error {
 		// A CHECKPOINT_TYPE naming a different broker would make it dial
 		// SINK_URL with the wrong client, a confusing connection failure
 		// instead of this clear config-time error.
+		if c.Sinks != nil {
+			return fmt.Errorf("config: CHECKPOINT_TYPE %q must match the type %q of the default sink %q in SINKS_FILE (the checkpoint store connects through it)", c.Checkpoint.Type, c.Sink.Type, c.Sinks.Default)
+		}
 		return fmt.Errorf("config: CHECKPOINT_TYPE %q must match SINK_TYPE %q (the checkpoint store connects via SINK_URL)", c.Checkpoint.Type, c.Sink.Type)
 	}
 

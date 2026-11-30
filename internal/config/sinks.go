@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/FriedJannik/aas-go-sdk/verification"
@@ -98,9 +99,13 @@ type sinkFileEntry struct {
 }
 
 // referenceFileForm is a Reference in its AAS JSON shape, written as YAML.
+// referredSemanticId is accepted so a reference copied from the model loads,
+// and ignored, as aasref.ReferenceKey ignores it: it describes the target,
+// it does not identify it.
 type referenceFileForm struct {
-	Type string        `yaml:"type"`
-	Keys []keyFileForm `yaml:"keys"`
+	Type               string        `yaml:"type"`
+	Keys               []keyFileForm `yaml:"keys"`
+	ReferredSemanticID yaml.Node     `yaml:"referredSemanticId"`
 }
 
 type keyFileForm struct {
@@ -127,10 +132,12 @@ func LoadSinksFile(path string) (*SinksConfig, error) {
 		if errors.Is(err, io.EOF) {
 			return nil, fail("the file is empty")
 		}
-		if strings.Contains(err.Error(), "field encoding not found") {
-			return nil, fail("encoding is not set per sink: PAYLOAD_ENCODING applies to every sink")
-		}
-		return nil, fail("%v", err)
+		return nil, fail("%s", explainDecodeError(err))
+	}
+	// A second YAML document would otherwise be dropped without a word.
+	var extra yaml.Node
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, fail("the file must hold exactly one YAML document")
 	}
 	if f.Version != SinksFileVersion {
 		return nil, fail("version %d is not supported (want %d)", f.Version, SinksFileVersion)
@@ -141,12 +148,20 @@ func LoadSinksFile(path string) (*SinksConfig, error) {
 
 	c := &SinksConfig{Path: path, Default: f.Default, byKey: map[string]int{}}
 	names := map[string]bool{}
+	// The bridge publishes to the topic a BasicEventElement names, so two
+	// sinks on one broker reach the same destinations: with the same default
+	// topic they are one sink twice (an error), with different default
+	// topics they differ only for elements without messageTopic (a warning).
+	type server struct {
+		typ SinkType
+		url string
+	}
 	type endpoint struct {
-		typ        SinkType
-		url, topic string
+		server
+		topic string
 	}
 	endpoints := map[endpoint]string{}
-	natsURLs := map[string]string{}
+	servers := map[server]string{}
 	for i, s := range f.Sinks {
 		if s.Name == "" {
 			return nil, fail("sink %d has no name", i+1)
@@ -174,18 +189,17 @@ func LoadSinksFile(path string) (*SinksConfig, error) {
 			return nil, fail("sink %q has no url", s.Name)
 		}
 		topic := strings.TrimSpace(s.Topic)
-		ep := endpoint{typ, url, topic}
+		srv := server{typ, normaliseSinkURL(typ, url)}
+		ep := endpoint{srv, topic}
 		if other, dup := endpoints[ep]; dup {
-			return nil, fail("sinks %q and %q name the same %s endpoint and topic", other, s.Name, typ)
+			return nil, fail("sinks %q and %q name the same %s server and topic", other, s.Name, typ)
 		}
 		endpoints[ep] = s.Name
-		if typ == SinkNATS {
-			if other, dup := natsURLs[url]; dup {
-				c.Warnings = append(c.Warnings, fmt.Sprintf(
-					"sinks file: sinks %q and %q share one NATS server: their JetStream streams must not overlap in subjects", other, s.Name))
-			} else {
-				natsURLs[url] = s.Name
-			}
+		if other, dup := servers[srv]; dup {
+			c.Warnings = append(c.Warnings, fmt.Sprintf(
+				"sinks file: sinks %q and %q use the same %s server and reach the same messageTopic destinations; they differ only in the default topic", other, s.Name, typ))
+		} else {
+			servers[srv] = s.Name
 		}
 
 		entry := SinkEntry{Name: s.Name, Sink: SinkConfig{Type: typ, URL: url, Topic: topic}}
@@ -235,8 +249,12 @@ func referenceKeyFromFile(r referenceFileForm) (string, error) {
 	}
 	keys := make([]any, len(r.Keys))
 	for i, k := range r.Keys {
-		if k.Type == "" || k.Value == "" {
+		if k.Type == "" || strings.TrimSpace(k.Value) == "" {
 			return "", fmt.Errorf("key %d needs a type and a value", i+1)
+		}
+		// The read paths do not trim, so a padded value could never match.
+		if k.Value != strings.TrimSpace(k.Value) {
+			return "", fmt.Errorf("key %d: value %q has leading or trailing whitespace", i+1, k.Value)
 		}
 		keys[i] = map[string]any{"type": k.Type, "value": k.Value}
 	}
@@ -260,4 +278,38 @@ func referenceKeyFromFile(r referenceFileForm) (string, error) {
 		return "", errors.New("the reference does not survive canonicalisation unchanged")
 	}
 	return key, nil
+}
+
+// explainDecodeError rewrites the one unknown field a deployment is likely to
+// try, a per-sink encoding, and keeps every other message of the decoder,
+// line numbers included.
+func explainDecodeError(err error) string {
+	var te *yaml.TypeError
+	if !errors.As(err, &te) {
+		return err.Error()
+	}
+	msgs := make([]string, len(te.Errors))
+	for i, m := range te.Errors {
+		if strings.HasSuffix(m, "field encoding not found in type config.sinkFileEntry") {
+			m = strings.TrimSuffix(m, "field encoding not found in type config.sinkFileEntry") +
+				"encoding is not set per sink: PAYLOAD_ENCODING applies to every sink"
+		}
+		msgs[i] = m
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// normaliseSinkURL is the form two sink URLs are compared in: case-folded,
+// without a trailing slash, and for Kafka with the broker list sorted.
+func normaliseSinkURL(typ SinkType, url string) string {
+	u := strings.TrimRight(strings.ToLower(url), "/")
+	if typ == SinkKafka {
+		parts := strings.Split(u, ",")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		sort.Strings(parts)
+		u = strings.Join(parts, ",")
+	}
+	return u
 }

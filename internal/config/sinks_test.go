@@ -183,7 +183,7 @@ func TestLoadSinksFile_Errors(t *testing.T) {
 		{"misspelt reference field", head + sinkA + "    references:\n      - type: ModelReference\n        keys:\n          - {type: Submodel, vlaue: x}\n", "vlaue"},
 		{"no sinks", "version: 1\ndefault: a\nsinks: []\n", "no sinks"},
 		{"missing name", head + "  - type: nats\n    url: nats://a:4222\n", "no name"},
-		{"invalid name", "version: 1\ndefault: A\nsinks:\n  - name: A\n    type: nats\n    url: nats://a:4222\n", "invalid"},
+		{"invalid name", "version: 1\ndefault: A\nsinks:\n  - name: A\n    type: nats\n    url: nats://a:4222\n", "sink name \"A\" is invalid"},
 		{"duplicate name", head + sinkA + "  - name: a\n    type: kafka\n    url: k:9092\n", "used twice"},
 		{"http type", head + "  - name: a\n    type: http\n    url: http://x\n", "checkpoint"},
 		{"missing type", head + "  - name: a\n    url: nats://a:4222\n", "no type"},
@@ -191,15 +191,21 @@ func TestLoadSinksFile_Errors(t *testing.T) {
 		{"missing url", head + "  - name: a\n    type: nats\n", "no url"},
 		{"missing default", "version: 1\nsinks:\n" + sinkA, "default is required"},
 		{"unknown default", "version: 1\ndefault: b\nsinks:\n" + sinkA, "names no sink"},
-		{"same endpoint twice", head + sinkA + "  - name: b\n    type: nats\n    url: nats://a:4222\n" + "    references:\n" + smRef, "same nats endpoint"},
+		{"same endpoint twice", head + sinkA + "  - name: b\n    type: nats\n    url: nats://a:4222\n" + "    references:\n" + smRef, "same nats server and topic"},
 		{"reference without type", head + sinkA + "    references:\n      - keys:\n          - {type: Submodel, value: x}\n", "type is required"},
-		{"unknown reference type", head + sinkA + "    references:\n" + ref("LocalReference", "Submodel", "x"), "reference 1"},
+		{"unknown reference type", head + sinkA + "    references:\n" + ref("LocalReference", "Submodel", "x"), "ReferenceTypes"},
 		{"reference without keys", head + sinkA + "    references:\n      - type: ModelReference\n", "at least one key"},
-		{"unknown key type", head + sinkA + "    references:\n" + ref("ModelReference", "Submodle", "x"), "reference 1"},
+		{"unknown key type", head + sinkA + "    references:\n" + ref("ModelReference", "Submodle", "x"), "KeyTypes"},
 		{"key with empty value", head + sinkA + "    references:\n" + ref("ModelReference", "Submodel", "urn:sm:1", "SubmodelElementCollection", ""), "key 2"},
 		{"reference Part 1 forbids", head + sinkA + "    references:\n" + ref("ModelReference", "Property", "x"), "not a valid Reference"},
 		{"reference under two sinks", head + sinkA + "    references:\n" + smRef + "  - name: b\n    type: kafka\n    url: k:9092\n    references:\n" + smRef, "listed under sinks"},
-		{"reference twice under one sink", head + sinkA + "    references:\n" + smRef + smRef, "twice"},
+		{"reference twice under one sink", head + sinkA + "    references:\n" + smRef + smRef, "lists reference"},
+		{"second YAML document", head + sinkA + "---\nbogus: 1\n", "exactly one YAML document"},
+		{"whitespace-only value", head + sinkA + "    references:\n" + ref("ModelReference", "Submodel", "   "), "key 1 needs a type and a value"},
+		{"padded value", head + sinkA + "    references:\n" + ref("ExternalReference", "GlobalReference", " nats://x "), "whitespace"},
+		{"encoding at top level", head + sinkA + "encoding: json\n", "field encoding not found in type config.sinksFile"},
+		{"same server and topic in other spelling", head + sinkA + "  - name: b\n    type: nats\n    url: NATS://A:4222/\n", "same nats server and topic"},
+		{"same kafka brokers in other order", "version: 1\ndefault: a\nsinks:\n  - name: a\n    type: kafka\n    url: k1:9092,k2:9092\n  - name: b\n    type: kafka\n    url: k2:9092, k1:9092\n", "same kafka server and topic"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -222,8 +228,49 @@ func TestLoadSinksFile_MissingFile(t *testing.T) {
 	}
 }
 
+// A per-sink encoding gets its own message, which keeps the line number and
+// any other unknown field the decoder reported with it.
+func TestLoadSinksFile_EncodingPerSinkKeepsOtherErrors(t *testing.T) {
+	_, err := config.LoadSinksFile(writeSinks(t, "version: 1\ndefault: a\nsinks:\n  - name: a\n    type: nats\n    url: nats://a:4222\n    encoding: json\n    qos: 1\n"))
+	if err == nil {
+		t.Fatal("LoadSinksFile accepted a per-sink encoding")
+	}
+	for _, want := range []string{"line 7: encoding is not set per sink", "PAYLOAD_ENCODING", "field qos not found"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %v, want it to contain %q", err, want)
+		}
+	}
+}
+
+// A reference copied from the model may carry referredSemanticId. It loads,
+// and is ignored like on the read paths: the key is the same as without it.
+func TestLoadSinksFile_AcceptsReferredSemanticID(t *testing.T) {
+	c, err := config.LoadSinksFile(writeSinks(t, `version: 1
+default: a
+sinks:
+  - name: a
+    type: nats
+    url: nats://a:4222
+    references:
+      - type: ModelReference
+        keys:
+          - {type: Submodel, value: "https://x/sm/infra"}
+          - {type: SubmodelElementCollection, value: "Kafka"}
+        referredSemanticId:
+          type: ExternalReference
+          keys:
+            - {type: GlobalReference, value: "https://example.com/Broker"}
+`))
+	if err != nil {
+		t.Fatalf("LoadSinksFile = %v", err)
+	}
+	if got, ok := c.Lookup(infraKafkaKey()); !ok || got.Name != "a" {
+		t.Errorf("Lookup = %q, %v; want a", got.Name, ok)
+	}
+}
+
 // Accepted but suspicious: a non-default sink no reference selects, and two
-// NATS sinks on one server, whose JetStream streams must not overlap.
+// sinks on one server, which reach the same messageTopic destinations.
 func TestLoadSinksFile_Warnings(t *testing.T) {
 	c, err := config.LoadSinksFile(writeSinks(t, `version: 1
 default: a
@@ -238,7 +285,7 @@ sinks:
           - {type: Submodel, value: "urn:default-explicitly"}
   - name: b
     type: nats
-    url: nats://n:4222
+    url: NATS://n:4222/
     topic: two
   - name: c
     type: kafka
@@ -252,7 +299,7 @@ sinks:
 		t.Fatalf("LoadSinksFile = %v", err)
 	}
 	joined := strings.Join(c.Warnings, "\n")
-	if len(c.Warnings) != 2 || !strings.Contains(joined, `"b" lists no references`) || !strings.Contains(joined, "share one NATS server") {
+	if len(c.Warnings) != 2 || !strings.Contains(joined, `"b" lists no references`) || !strings.Contains(joined, "use the same nats server") {
 		t.Errorf("Warnings = %q, want the unreachable sink b and the shared NATS server", c.Warnings)
 	}
 	// References on the default sink are legal: they map a reference to the
@@ -294,6 +341,18 @@ func TestLoad_SinksFile(t *testing.T) {
 	}
 	if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], `"spare"`) {
 		t.Errorf("Warnings = %q, want the unreachable spare sink", cfg.Warnings)
+	}
+}
+
+// A CHECKPOINT_TYPE that does not match the default sink names that sink,
+// not SINK_TYPE, which the file replaces.
+func TestLoad_SinksFileCheckpointMismatchNamesDefaultSink(t *testing.T) {
+	setSource(t)
+	t.Setenv("SINKS_FILE", writeSinks(t, validSinks))
+	t.Setenv("CHECKPOINT_TYPE", "kafka")
+	_, err := config.Load()
+	if err == nil || !strings.Contains(err.Error(), `default sink "plant-nats"`) || strings.Contains(err.Error(), "SINK_TYPE") {
+		t.Fatalf("Load = %v, want a mismatch naming the default sink plant-nats", err)
 	}
 }
 
