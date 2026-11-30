@@ -281,10 +281,10 @@ func TestRoute_ChangeMode_ChangeTypeIRIRestrictsBEE(t *testing.T) {
 }
 
 // In the observable perspective the restriction applies to the translated
-// lifecycle, and it is checked before the per-(observable, destination)
-// dedup: the three DP-style BEEs share that dedup key, so a dedup-first
-// router would let OnCreate (first in sort order) claim it and then drop the
-// event. A child change below the observed container is an update of it.
+// lifecycle, not the raw change: a child's delete below the observed
+// container is an update of it, so of the three DP-style BEEs on that
+// container only OnUpdate emits, and only OnDelete when the container itself
+// is deleted.
 func TestRoute_ObservableMode_ChangeTypeIRIRestrictsTranslatedLifecycle(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(dpBEEs("SMC_1")...), Perspective: PerspectiveObservable}
 	child := &event.SubmodelEvent{

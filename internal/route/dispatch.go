@@ -3,6 +3,7 @@ package route
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"sort"
 	"sync"
@@ -19,7 +20,8 @@ import (
 //   - only registrations whose BasicEventElement admits the change's kind
 //     take part (changeTypeVocabulary);
 //   - every BasicEventElement yields its own event per destination, in both
-//     perspectives; only duplicate registrations of the same BEE collapse;
+//     perspectives; only duplicate registrations of the same BEE collapse
+//     (BEEs whose path is unknown share one identity, see beeIdentity);
 //   - each outgoing event carries its registration's Envelope (source,
 //     sourceSemanticId, and for the observable perspective the observable);
 //   - invalid registrations and unmapped broker references are reported once
@@ -58,9 +60,14 @@ func beeIdentityOf(reg scanner.DiscoveredEventElement) beeIdentity {
 // destinationKey is the dedup key of both perspectives: one event per
 // (BasicEventElement, destination). Each BEE is its own subscription and
 // names itself as the event's source, so two BEEs never share an event.
+// observedPath is set by the observable perspective only: a BEE has one
+// observed path, so it changes nothing for a BEE whose path is known, but it
+// keeps BEEs of unknown path that observe different elements apart, since
+// each of them translates the change into its own observable's lifecycle.
 type destinationKey struct {
 	topic, broker string
 	bee           beeIdentity
+	observedPath  string
 }
 
 func destinationKeyOf(reg scanner.DiscoveredEventElement) destinationKey {
@@ -126,6 +133,7 @@ func (d *dispatcher) observable(ctx context.Context, sme *event.SubmodelEvent, s
 			continue
 		}
 		k := destinationKeyOf(reg)
+		k.observedPath = reg.ObservedIDShortPath
 		if _, dup := seen[k]; dup {
 			continue
 		}
@@ -267,9 +275,19 @@ func registrationIdentity(reg scanner.DiscoveredEventElement) registrationIdenti
 
 // referenceFingerprint is the content of the four references
 // warnInvalidRegistration checks. json.Marshal sorts map keys, so equal
-// content gives an equal fingerprint. A value json cannot encode does not
-// occur in a Reference map; it would only cost a repeated check.
+// content gives an equal fingerprint. The values come from decoded JSON or
+// BSON and always encode; should one not, fmt's rendering (which also sorts
+// map keys) stands in, so a later edit is still noticed.
+//
+// Registrations whose BEE path is unknown share one identity per observed
+// target (beeIdentity). If several of them carry different references, each
+// event swaps the fingerprint and warns again. Unknown paths occur only for a
+// NULL idshort_path, which BaSyx Go's schema does not allow.
 func referenceFingerprint(reg scanner.DiscoveredEventElement) string {
-	b, _ := json.Marshal([]any{reg.EventElementKeys, reg.SemanticID, reg.ObservedKeys, reg.ObservedSemanticID})
+	refs := []any{reg.EventElementKeys, reg.SemanticID, reg.ObservedKeys, reg.ObservedSemanticID}
+	b, err := json.Marshal(refs)
+	if err != nil {
+		return fmt.Sprintf("%#v", refs)
+	}
 	return string(b)
 }

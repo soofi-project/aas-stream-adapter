@@ -197,8 +197,9 @@ func runBridgeObservableScenario(t *testing.T, api *BasyxAPI, p *bridgeProc, nat
 				dumpNATSMessages(natsURL, subject), p.stderrForDiagnostics())
 			continue
 		}
-		// Exactly one event per (observable, destination) per change, so the
-		// first message past the baseline is the mutation's.
+		// The fixture puts exactly one BEE on each subject, and each BEE gets
+		// one event per change, so the first message past the baseline is the
+		// mutation's.
 		assertObservablePayload(t, decodePayloadBytes(t, fresh[0]), ids.SubmodelID, e,
 			fmt.Sprintf("%s/%s", sc.ID, level))
 	}

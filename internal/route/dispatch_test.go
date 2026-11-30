@@ -234,7 +234,8 @@ func TestDispatcher_WarnsInvalidRegistrationOnce(t *testing.T) {
 }
 
 // A BEE that was valid when first checked and is edited to an invalid
-// semanticId later is reported, and each distinct invalid content once.
+// semanticId later is reported. Repeated events with unchanged content warn
+// once; every change of content is checked again.
 func TestDispatcher_WarnsAgainWhenRegistrationChanges(t *testing.T) {
 	d := newTestDispatcher()
 	log, buf := bufLogger()
@@ -259,6 +260,28 @@ func TestDispatcher_WarnsAgainWhenRegistrationChanges(t *testing.T) {
 	route(editedAgain)
 	if n := strings.Count(buf.String(), "semanticId is not a valid Reference"); n != 2 {
 		t.Errorf("after the second edit: warned %d times, want twice:\n%s", n, buf.String())
+	}
+}
+
+// Two BEEs of unknown path share one identity. In the observable perspective
+// each still translates the change into its own observable's lifecycle, so
+// BEEs observing different elements are not collapsed: a child change gives
+// the container's observer an update and the child's observer its own event.
+func TestDispatcher_ObservableKeepsUnknownPathBEEsOnDifferentObservables(t *testing.T) {
+	d := newTestDispatcher()
+	log, _ := bufLogger()
+	onContainer, onChild := regObserving("SMC"), regObserving("SMC.P")
+	onContainer.EventElementIDShortPath, onChild.EventElementIDShortPath = "", ""
+	sme := smeChange(event.SmeUpdated, "SMC.P", buildProp("P"))
+	out := d.observable(context.Background(), sme, "urn:sm:1", "SMC.P",
+		[]scanner.DiscoveredEventElement{onContainer, onChild}, log)
+	var observed []string
+	for _, e := range finishRouted(out) {
+		keys := aasref.ReferenceKeys(refMap(e.Envelope.Observable))
+		observed = append(observed, keys[len(keys)-1].Value)
+	}
+	if want := []string{"SMC", "P"}; !reflect.DeepEqual(observed, want) {
+		t.Errorf("observables = %v, want %v", observed, want)
 	}
 }
 
