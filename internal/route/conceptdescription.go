@@ -64,8 +64,14 @@ var _ mirror.Router = (*ConceptDescriptionRouter)(nil)
 // there.
 func (r *ConceptDescriptionRouter) routeConceptDescriptionEvent(ctx context.Context, cdEv *event.ConceptDescriptionEvent, log *slog.Logger) []routedEvent {
 	if r.Perspective == PerspectiveObservable {
+		// The id makes the drop traceable per ConceptDescription; nil-safe,
+		// since the missing-ConceptDescription check comes after.
+		var cdID string
+		if cdEv.ConceptDescription != nil {
+			cdID = cdEv.ConceptDescription.ID()
+		}
 		log.DebugContext(ctx, "route: dropping ConceptDescription event under observable perspective (not yet supported)",
-			"change_type", cdEv.ChangeType())
+			"cd_id", cdID, "change_type", cdEv.ChangeType())
 		return nil
 	}
 	if cdEv.ConceptDescription == nil {

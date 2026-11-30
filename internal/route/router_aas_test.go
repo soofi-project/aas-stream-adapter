@@ -1,7 +1,10 @@
 package route
 
 import (
+	"bytes"
+	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -122,6 +125,31 @@ func TestRoute_PerspectiveObservable_DropsAasEvent(t *testing.T) {
 	out := routeDests(t, r, aasEv("urn:aas:1", event.AasUpdated))
 	if len(out) != 0 {
 		t.Errorf("Route = %v, want drop under observable perspective (no AAS lifecycle translation yet)", out)
+	}
+}
+
+// The observable-perspective drop names the shell, so a drop is traceable per
+// AAS (the bridge integration test waits on it), and an event without a shell
+// still drops without a panic.
+func TestRoute_PerspectiveObservable_DropLogNamesAAS(t *testing.T) {
+	var buf bytes.Buffer
+	r := &AasRouter{
+		Index:       indexWith(aasBeeElem("urn:sm:A", "urn:aas:1", "Events.Evt", "aas/topic")),
+		Perspective: PerspectiveObservable,
+		Log:         slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	}
+	if out := routeDests(t, r, aasEv("urn:aas:1", event.AasDeleted)); len(out) != 0 {
+		t.Fatalf("Route = %v, want drop under observable perspective", out)
+	}
+	if out := routeDests(t, r, &event.AasEvent{Type: event.AasUpdated, Timestamp: time.Now()}); len(out) != 0 {
+		t.Fatalf("Route = %v, want drop for an event without a shell", out)
+	}
+	logs := buf.String()
+	if !strings.Contains(logs, "under observable perspective") || !strings.Contains(logs, "aas_id=urn:aas:1") {
+		t.Errorf("drop log = %q, want the observable drop with aas_id=urn:aas:1", logs)
+	}
+	if !strings.Contains(logs, `aas_id=""`) {
+		t.Errorf("drop log = %q, want an empty aas_id for the event without a shell", logs)
 	}
 }
 
