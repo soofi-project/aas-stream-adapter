@@ -159,9 +159,15 @@ func tryCollectNATSMessages(url, subject string, want int, perFetchTimeout time.
 // startBridge runs the bridge against cfg until the test ends.
 func startBridge(ctx context.Context, t *testing.T, cfg *config.Config) (stop func(), errCh <-chan error) {
 	t.Helper()
+	return startBridgeLogged(ctx, t, cfg, slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})))
+}
+
+// startBridgeLogged is startBridge with the caller's logger, for tests that
+// wait on what the bridge logs.
+func startBridgeLogged(ctx context.Context, t *testing.T, cfg *config.Config, logger *slog.Logger) (stop func(), errCh <-chan error) {
+	t.Helper()
 	runCtx, cancel := context.WithCancel(ctx)
 	ch := make(chan error, 1)
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	go watchRun(t, runCtx, cfg, logger, ch)
 	t.Cleanup(func() {
 		cancel()

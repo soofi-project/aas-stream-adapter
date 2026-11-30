@@ -63,8 +63,14 @@ var _ mirror.Router = (*AasRouter)(nil)
 // has no translation for AAS lifecycle yet, so they are dropped there.
 func (r *AasRouter) routeAasEvent(ctx context.Context, aasEv *event.AasEvent, log *slog.Logger) []routedEvent {
 	if r.Perspective == PerspectiveObservable {
+		// The id makes the drop traceable per shell; nil-safe, since the
+		// missing-AAS check comes after.
+		var aasID string
+		if aasEv.AAS != nil {
+			aasID = aasEv.AAS.ID()
+		}
 		log.DebugContext(ctx, "route: dropping AAS event under observable perspective (not yet supported)",
-			"change_type", aasEv.ChangeType())
+			"aas_id", aasID, "change_type", aasEv.ChangeType())
 		return nil
 	}
 	if aasEv.AAS == nil {

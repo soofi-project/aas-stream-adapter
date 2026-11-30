@@ -1,7 +1,10 @@
 package route
 
 import (
+	"bytes"
+	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,6 +128,30 @@ func TestRoute_PerspectiveObservable_DropsCdEvent(t *testing.T) {
 	out := routeDests(t, r, cdEv("urn:cd:1", event.CdUpdated))
 	if len(out) != 0 {
 		t.Errorf("Route = %v, want drop under observable perspective (no CD lifecycle translation yet)", out)
+	}
+}
+
+// The observable-perspective drop names the ConceptDescription, like the AAS
+// router's, and an event without one still drops without a panic.
+func TestRoute_PerspectiveObservable_DropLogNamesCD(t *testing.T) {
+	var buf bytes.Buffer
+	r := &ConceptDescriptionRouter{
+		Index:       indexWith(cdBeeElem("urn:sm:A", "urn:cd:1", "Events.Evt", "cd/topic")),
+		Perspective: PerspectiveObservable,
+		Log:         slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	}
+	if out := routeDests(t, r, cdEv("urn:cd:1", event.CdDeleted)); len(out) != 0 {
+		t.Fatalf("Route = %v, want drop under observable perspective", out)
+	}
+	if out := routeDests(t, r, &event.ConceptDescriptionEvent{Type: event.CdUpdated, Timestamp: time.Now()}); len(out) != 0 {
+		t.Fatalf("Route = %v, want drop for an event without a ConceptDescription", out)
+	}
+	logs := buf.String()
+	if !strings.Contains(logs, "under observable perspective") || !strings.Contains(logs, "cd_id=urn:cd:1") {
+		t.Errorf("drop log = %q, want the observable drop with cd_id=urn:cd:1", logs)
+	}
+	if !strings.Contains(logs, `cd_id=""`) {
+		t.Errorf("drop log = %q, want an empty cd_id for the event without a ConceptDescription", logs)
 	}
 }
 
