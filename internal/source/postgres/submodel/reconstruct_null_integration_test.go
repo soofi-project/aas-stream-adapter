@@ -23,61 +23,18 @@ import (
 // That was invisible until the PostgreSQL adapter was first deployed against a
 // real BaSyx Go database for the write-path evaluation.
 //
-// The schema below is the subset of base.sql these queries touch, kept
-// nullable exactly as upstream declares it — the point of the test is the
-// nullability, so relaxing it here would test nothing.
-func setupNullableSchema(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
+// The schema is BaSyx' own: itest.StartBasyxGoSchema migrates the database
+// with the configuration service of the deployed BaSyx Go version, so the
+// nullability under test comes from the original, not from a copy that could
+// drift. The rows below are a minimal hand-written subset, written directly
+// into those tables: no payload or semanticId rows, which the reconstruction
+// reads as absent.
+func seedNullableRows(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 
 	for _, stmt := range []string{
-		`DROP TABLE IF EXISTS blob_element, property_element, submodel_element, submodel_payload, submodel CASCADE`,
-		`CREATE TABLE submodel (
-			id                  BIGSERIAL PRIMARY KEY,
-			submodel_identifier varchar(2048) UNIQUE NOT NULL,
-			id_short            varchar(128),
-			category            varchar(128),
-			kind                int
-		)`,
-		// LEFT JOINed by queryCoreSubmodel; every payload column is nullable.
-		`CREATE TABLE submodel_payload (
-			submodel_id                         BIGINT PRIMARY KEY REFERENCES submodel(id) ON DELETE CASCADE,
-			description_payload                 JSONB,
-			displayname_payload                 JSONB,
-			administrative_information_payload  JSONB,
-			embedded_data_specification_payload JSONB,
-			extensions_payload                  JSONB,
-			qualifiers_payload                  JSONB,
-			supplemental_semantic_ids_payload   JSONB
-		)`,
-		`CREATE TABLE submodel_element (
-			id            BIGSERIAL PRIMARY KEY,
-			submodel_id   BIGINT NOT NULL REFERENCES submodel(id) ON DELETE CASCADE,
-			root_sme_id   BIGINT REFERENCES submodel_element(id) ON DELETE CASCADE,
-			parent_sme_id BIGINT REFERENCES submodel_element(id) ON DELETE CASCADE,
-			position      INTEGER,
-			id_short      varchar(128),
-			category      varchar(128),
-			model_type    int NOT NULL,
-			idshort_path  TEXT NOT NULL,
-			depth         BIGINT
-		)`,
-		`CREATE TABLE property_element (
-			id             BIGINT PRIMARY KEY REFERENCES submodel_element(id) ON DELETE CASCADE,
-			value_type     int NOT NULL,
-			value_text     TEXT,
-			value_num      NUMERIC,
-			value_bool     BOOLEAN,
-			value_time     TIME,
-			value_date     DATE,
-			value_datetime TIMESTAMPTZ
-		)`,
-		`CREATE TABLE blob_element (
-			id           BIGINT PRIMARY KEY REFERENCES submodel_element(id) ON DELETE CASCADE,
-			content_type TEXT,
-			value        BYTEA
-		)`,
 		// One submodel, one top-level Property (model_type 11) with NULL
-		// id_short, category and position — the shape BaSyx Go actually writes.
+		// category and position.
 		`INSERT INTO submodel (id, submodel_identifier, id_short, category, kind)
 		 VALUES (1, 'urn:sm:nulltest', 'NullTest', NULL, 0)`,
 		`INSERT INTO submodel_element
@@ -97,22 +54,21 @@ func setupNullableSchema(ctx context.Context, t *testing.T, pool *pgxpool.Pool) 
 		`INSERT INTO blob_element (id, content_type, value) VALUES (7, NULL, NULL)`,
 	} {
 		if _, err := pool.Exec(ctx, stmt); err != nil {
-			t.Fatalf("setup: %v\nstatement: %s", err, stmt)
+			t.Fatalf("seed: %v\nstatement: %s", err, stmt)
 		}
 	}
 }
 
 func TestReconstruct_NullableColumns(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	conns := itest.StartPostgres(ctx, t)
-	pool, err := pgxpool.New(ctx, conns.QueryURI)
+	pool, err := pgxpool.New(ctx, itest.StartBasyxGoSchema(ctx, t))
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
 	defer pool.Close()
-	setupNullableSchema(ctx, t, pool)
+	seedNullableRows(ctx, t, pool)
 
 	// The submodel table's id_short, category and kind are nullable too. A
 	// NULL scanned into a non-pointer fails readFullSubmodel, and the replica

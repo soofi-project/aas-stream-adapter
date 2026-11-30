@@ -37,16 +37,15 @@ import (
 // all. This test pins the lexical form rather than the numeric value: the point
 // is what the string looks like.
 func TestReconstruct_NumericLexicalForm(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	conns := itest.StartPostgres(ctx, t)
-	pool, err := pgxpool.New(ctx, conns.QueryURI)
+	pool, err := pgxpool.New(ctx, itest.StartBasyxGoSchema(ctx, t))
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
 	defer pool.Close()
-	setupNullableSchema(ctx, t, pool)
+	seedNullableRows(ctx, t, pool)
 
 	// value_type 7 is what the nullable-schema fixture already uses for its
 	// Properties; the lexical defect is independent of which numeric type it is.

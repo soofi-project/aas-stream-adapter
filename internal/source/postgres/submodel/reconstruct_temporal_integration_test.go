@@ -21,32 +21,27 @@ import (
 //
 // The reconstruction reads them with BaSyx Go's own read expression, so the
 // event carries the lexical value BaSyx' REST API returns for the element. The
-// expected strings below are what BaSyx Go 1.0.0-rc.6 returned for the same
-// writes (2026-11-24): BaSyx itself drops time zone offsets of xs:time and
+// expected strings below were recorded against BaSyx Go 1.0.0-rc.6 for the
+// same writes (2026-11-24): BaSyx itself drops time zone offsets of xs:time and
 // converts xs:dateTime to the session zone, so the REST value, not the written
-// one, is the reference. The session runs in UTC, as the replica pool pins it.
+// one, is the reference. The test pool pins the session to UTC, as
+// replica.OpenPool does in production, so a PGTZ in the environment cannot
+// shift the offsets.
 func TestReconstruct_TemporalLexicalForm(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	conns := itest.StartPostgres(ctx, t)
-	pool, err := pgxpool.New(ctx, conns.QueryURI)
+	cfg, err := pgxpool.ParseConfig(itest.StartBasyxGoSchema(ctx, t))
+	if err != nil {
+		t.Fatalf("parse DSN: %v", err)
+	}
+	cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
 	defer pool.Close()
-	setupNullableSchema(ctx, t, pool)
-	if _, err := pool.Exec(ctx, `CREATE TABLE range_element (
-		id           BIGINT PRIMARY KEY REFERENCES submodel_element(id) ON DELETE CASCADE,
-		value_type   int NOT NULL,
-		min_text     TEXT,        max_text     TEXT,
-		min_num      NUMERIC,     max_num      NUMERIC,
-		min_time     TIME,        max_time     TIME,
-		min_date     DATE,        max_date     DATE,
-		min_datetime TIMESTAMPTZ, max_datetime TIMESTAMPTZ
-	)`); err != nil {
-		t.Fatalf("create range_element: %v", err)
-	}
+	seedNullableRows(ctx, t, pool)
 
 	xsTime, xsDate, xsDateTime := int(aastypes.DataTypeDefXSDTime), int(aastypes.DataTypeDefXSDDate), int(aastypes.DataTypeDefXSDDateTime)
 	insertElement := func(id int64, name string, modelType int) {
