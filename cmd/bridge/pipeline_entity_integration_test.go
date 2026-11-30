@@ -33,11 +33,13 @@ const (
 	entityAASProbe  = "urn:aas:bridge-entity-probe"
 	entityAASFree   = "urn:aas:bridge-entity-unobserved"
 	entityAASMarker = "urn:aas:bridge-entity-marker"
+	entityAASObs    = "urn:aas:bridge-entity-obs"
 	entityCD        = "urn:cd:bridge-entity-1"
 	entityCDOther   = "urn:cd:bridge-entity-other"
 	entityCDProbe   = "urn:cd:bridge-entity-probe"
 	entityCDFree    = "urn:cd:bridge-entity-unobserved"
 	entityCDMarker  = "urn:cd:bridge-entity-marker"
+	entityCDObs     = "urn:cd:bridge-entity-obs"
 	entityTopicAAS  = "bee.itest.entity.aas"
 	entityTopicCD   = "bee.itest.entity.cd"
 )
@@ -57,7 +59,9 @@ func entityBEE(idShort, keyType, id, topic string) map[string]any {
 }
 
 // entitySubmodel holds every registration of the scenario. The probes exist
-// for the warm-up only, the "Other" BEEs are the negative case.
+// for the warm-up only, the "Other" BEEs are the negative case, and the "Obs"
+// BEEs observe the entities only the observable phase writes, so a leak
+// there would reach a topic.
 func entitySubmodel() map[string]any {
 	const shell, cd = "AssetAdministrationShell", "ConceptDescription"
 	return map[string]any{
@@ -66,9 +70,11 @@ func entitySubmodel() map[string]any {
 			entityBEE("EventAas", shell, entityAAS, entityTopicAAS),
 			entityBEE("EventAasOther", shell, entityAASOther, entityTopicAAS),
 			entityBEE("EventAasProbe", shell, entityAASProbe, entityTopicAAS),
+			entityBEE("EventAasObs", shell, entityAASObs, entityTopicAAS),
 			entityBEE("EventCd", cd, entityCD, entityTopicCD),
 			entityBEE("EventCdOther", cd, entityCDOther, entityTopicCD),
 			entityBEE("EventCdProbe", cd, entityCDProbe, entityTopicCD),
+			entityBEE("EventCdObs", cd, entityCDObs, entityTopicCD),
 		},
 	}
 }
@@ -157,10 +163,9 @@ func TestBridgeMongoRoutesEntityEvents(t *testing.T) {
 	runEntityScenario(ctx, t, api, natsURL, cfg, func() {},
 		entityWant{
 			// The MongoDB source diffs the shell and reports the added
-			// reference as SmRefAdded, which goes on the wire as Created
-			// although observableReference names the existing shell. Pinned
-			// as observed: it differs from the PostgreSQL source.
-			aas: []string{"created:s0", "updated:s1", "created:s1+ref", "deleted"},
+			// reference as SmRefAdded, which goes on the wire as an update
+			// of the shell, as on PostgreSQL.
+			aas: []string{"created:s0", "updated:s1", "updated:s1+ref", "deleted"},
 			cd:  []string{"created:c0", "updated:c1", "deleted"},
 		})
 }
@@ -228,21 +233,27 @@ func runEntityScenario(ctx context.Context, t *testing.T, api *itest.BasyxGoAPI,
 	cdMsgs := awaitEntityMsgs(t, natsURL, entityTopicCD, deletedFrom(src("EventCd"), sem), 120*time.Second)
 
 	checkEntityMsgs(t, "AAS", aasMsgs, src("EventAas"), src("EventAasOther"), src("EventAasProbe"),
-		"AssetAdministrationShell", entityAAS, want.aas, sem)
+		"AssetAdministrationShell", entityAAS, entityAASProbe, want.aas, sem)
 	checkEntityMsgs(t, "ConceptDescription", cdMsgs, src("EventCd"), src("EventCdOther"), src("EventCdProbe"),
-		"ConceptDescription", entityCD, want.cd, sem)
+		"ConceptDescription", entityCD, entityCDProbe, want.cd, sem)
 
 	// The unobserved entities fall through to no destination, not to the
-	// bridge's default subject.
-	if n, err := streamMessageCount(natsURL, cfg.Sink.Topic); err == nil && n != 0 {
-		t.Errorf("default subject carries %d messages, want 0", n)
+	// bridge's default subject. Its stream exists from startup, so an error
+	// is a failure.
+	nDefault, err := streamMessageCount(natsURL, cfg.Sink.Topic)
+	must(err)
+	if nDefault != 0 {
+		t.Errorf("default subject carries %d messages, want 0", nDefault)
 	}
 	awaitBridgeStop(t, stop, errCh)
 
 	// Phase 2: observable perspective, resumed from phase 1's checkpoints.
 	// AAS and ConceptDescription events are dropped. The drop of a marker
 	// entity, written last, proves each pipeline has processed everything
-	// before it, so the topics' message counts must not have moved.
+	// before it, so no topic's message count, the default subject's
+	// included, may have moved. The written entities are observed (EventAasObs,
+	// EventCdObs) but untouched in phase 1, so a replay of phase 1 stays out
+	// of their drop counts.
 	nAAS, err := streamMessageCount(natsURL, entityTopicAAS)
 	must(err)
 	nCD, err := streamMessageCount(natsURL, entityTopicCD)
@@ -251,36 +262,43 @@ func runEntityScenario(ctx context.Context, t *testing.T, api *itest.BasyxGoAPI,
 	obsCfg.Perspective = config.PerspectiveObservable
 	stop, errCh = startBridgeLogged(ctx, t, &obsCfg, logger)
 
-	must(api.CreateShell(entityShell(entityAAS, "o0")))
-	must(api.PutShell(entityAAS, entityShell(entityAAS, "o1")))
-	must(api.DeleteShell(entityAAS))
+	must(api.CreateShell(entityShell(entityAASObs, "o0")))
+	must(api.PutShell(entityAASObs, entityShell(entityAASObs, "o1")))
+	must(api.DeleteShell(entityAASObs))
 	must(api.CreateShell(entityShell(entityAASMarker, "marker")))
-	must(api.CreateConceptDescription(entityConceptDescription(entityCD, "o0")))
-	must(api.PutConceptDescription(entityCD, entityConceptDescription(entityCD, "o1")))
-	must(api.DeleteConceptDescription(entityCD))
+	must(api.CreateConceptDescription(entityConceptDescription(entityCDObs, "o0")))
+	must(api.PutConceptDescription(entityCDObs, entityConceptDescription(entityCDObs, "o1")))
+	must(api.DeleteConceptDescription(entityCDObs))
 	must(api.CreateConceptDescription(entityConceptDescription(entityCDMarker, "marker")))
 
-	logs.await(t, "dropping AAS event under observable perspective", "aas_id", entityAASMarker, 120*time.Second)
-	logs.await(t, "dropping ConceptDescription event under observable perspective", "cd_id", entityCDMarker, 120*time.Second)
-	if logs.count("dropping AAS event under observable perspective", "aas_id", entityAAS) < 3 {
-		t.Errorf("observable phase dropped fewer than the 3 events of %s", entityAAS)
+	const aasDrop, cdDrop = "dropping AAS event under observable perspective", "dropping ConceptDescription event under observable perspective"
+	logs.await(t, aasDrop, "aas_id", entityAASMarker, 120*time.Second)
+	logs.await(t, cdDrop, "cd_id", entityCDMarker, 120*time.Second)
+	if n := logs.count(aasDrop, "aas_id", entityAASObs); n != 3 {
+		t.Errorf("observable phase dropped %d events of %s, want its 3", n, entityAASObs)
 	}
-	if logs.count("dropping ConceptDescription event under observable perspective", "cd_id", entityCD) < 3 {
-		t.Errorf("observable phase dropped fewer than the 3 events of %s", entityCD)
+	if n := logs.count(cdDrop, "cd_id", entityCDObs); n != 3 {
+		t.Errorf("observable phase dropped %d events of %s, want its 3", n, entityCDObs)
 	}
-	if n, err := streamMessageCount(natsURL, entityTopicAAS); err != nil || n != nAAS {
-		t.Errorf("AAS topic: %d messages (err %v), want %d as after the change phase", n, err, nAAS)
-	}
-	if n, err := streamMessageCount(natsURL, entityTopicCD); err != nil || n != nCD {
-		t.Errorf("ConceptDescription topic: %d messages (err %v), want %d as after the change phase", n, err, nCD)
+	for _, c := range []struct {
+		name, subject string
+		want          uint64
+	}{
+		{"AAS topic", entityTopicAAS, nAAS},
+		{"ConceptDescription topic", entityTopicCD, nCD},
+		{"default subject", cfg.Sink.Topic, nDefault},
+	} {
+		if n, err := streamMessageCount(natsURL, c.subject); err != nil || n != c.want {
+			t.Errorf("%s: %d messages (err %v), want %d as after the change phase", c.name, n, err, c.want)
+		}
 	}
 	awaitBridgeStop(t, stop, errCh)
 }
 
 // checkEntityMsgs checks one topic after the change phase: the observing
 // BEE's events in source order, with typed references; nothing from the BEE
-// observing another entity; nothing unexpected from the probe.
-func checkEntityMsgs(t *testing.T, kind string, msgs []entityMsg, bee, other, probe, keyType, id string,
+// observing another entity; probe events name the probe entity.
+func checkEntityMsgs(t *testing.T, kind string, msgs []entityMsg, bee, other, probe, keyType, id, probeID string,
 	want []string, sem event.ChangeTypeSemantics) {
 	t.Helper()
 	var got []string
@@ -297,6 +315,9 @@ func checkEntityMsgs(t *testing.T, kind string, msgs []entityMsg, bee, other, pr
 		case other:
 			t.Errorf("%s: the BEE observing another entity received %s", kind, m.label(sem))
 		case probe:
+			if !m.observes(keyType, probeID) || !m.sourceIsBEE() {
+				t.Errorf("%s probe event %s: observableReference = %v, source = %v, want the probe entity %s", kind, m.label(sem), m.observable, m.source, probeID)
+			}
 		default:
 			t.Errorf("%s: event from unexpected source %q", kind, m.sourceID)
 		}
