@@ -383,10 +383,10 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		Perspective: route.Perspective(cfg.Perspective),
 		KnownBroker: knownBroker,
 	}
-	// Evict a submodel's SME-expansion snapshot once its last
-	// BasicEventElement registration disappears. Wired before the
-	// maintainer starts mutating the index.
-	index.SetOnSubmodelEmptied(router.EvictSubmodelSnapshot)
+	// Evict a submodel's SME-expansion snapshot once no BasicEventElement
+	// observes it any more. Wired before the maintainer starts mutating the
+	// index.
+	index.SetOnTargetUnobserved(router.EvictSubmodelSnapshot)
 
 	// Maintainer and pipeline share one errgroup: if either fails, gctx is
 	// cancelled and the other drains, so the process exits as a unit and the

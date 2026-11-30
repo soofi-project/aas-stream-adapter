@@ -2,6 +2,7 @@ package route
 
 import (
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 
@@ -50,13 +51,13 @@ type Index struct {
 	cdEntries map[string][]scanner.DiscoveredEventElement
 	// byContaining groups the raw discovered elements (routable AND
 	// unroutable kinds) by SubmodelID -- the submodel a registration's BEE
-	// actually lives in. Used by add/remove bookkeeping, HasSubmodel, and the
-	// emptied-callback; this is "did I scan this document", unrelated to
-	// matching.
+	// actually lives in. Used by add/remove bookkeeping, HasSubmodel and
+	// Size; this is "did I scan this document", unrelated to matching.
 	byContaining map[string][]scanner.DiscoveredEventElement
-	// onSubmodelEmptied, when set, is called (outside the lock) for every
-	// submodel whose last registration disappeared. See SetOnSubmodelEmptied.
-	onSubmodelEmptied func(submodelID string)
+	// onTargetUnobserved, when set, is called (outside the lock) for every
+	// submodel that lost its last observing registration. See
+	// SetOnTargetUnobserved.
+	onTargetUnobserved func(targetID string)
 }
 
 // NewIndex returns an empty Index.
@@ -122,8 +123,9 @@ func (ix *Index) Lookup(targetID, observedPath string) []scanner.DiscoveredEvent
 }
 
 // LookupSubmodel returns every registration observing targetID, for changes
-// reported at submodel granularity (the only granularity the sources emit
-// today). The result is a shallow copy of the slice: see Lookup's doc comment
+// reported at submodel granularity (whole-submodel create, update and
+// delete; element changes are reported per top-level element, see Lookup).
+// The result is a shallow copy of the slice: see Lookup's doc comment
 // for what that does and does not let a caller safely mutate.
 func (ix *Index) LookupSubmodel(targetID string) []scanner.DiscoveredEventElement {
 	ix.mu.RLock()
@@ -164,7 +166,9 @@ func (ix *Index) LookupConceptDescription(cdID string) []scanner.DiscoveredEvent
 }
 
 // HasSubmodel reports whether at least one registration was discovered in
-// submodelID's own document (regardless of what it observes).
+// submodelID's own document (regardless of what it observes). Only tests use
+// it, to check the document bookkeeping: routing and snapshot caching ask
+// IsObservedSubmodel instead.
 func (ix *Index) HasSubmodel(submodelID string) bool {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
@@ -190,13 +194,17 @@ func (ix *Index) IsObservedSubmodel(targetID string) bool {
 	return ok
 }
 
-// SetOnSubmodelEmptied registers fn to be called whenever a submodel that had
-// registrations ends up with none (empty SetSubmodel, RemoveSubmodel, or a
-// ReplaceAll no longer containing it). The router uses it to evict the
-// submodel's cached snapshot. Set once during wiring, before
-// concurrent use; fn is invoked without holding the index lock.
-func (ix *Index) SetOnSubmodelEmptied(fn func(submodelID string)) {
-	ix.onSubmodelEmptied = fn
+// SetOnTargetUnobserved registers fn to be called whenever a submodel that
+// was observed at submodel granularity (IsObservedSubmodel) is observed by no
+// registration any more, through SetSubmodel, RemoveSubmodel or ReplaceAll.
+// The observed submodel is meant, not the one the BasicEventElement lives in:
+// with cross-submodel observation they differ, and the router's SME-expansion
+// snapshots are kept per observed submodel. A target that an update removes
+// and adds back is not reported. The router uses it to evict the submodel's
+// cached snapshot. Set once during wiring, before concurrent use; fn is
+// invoked without holding the index lock.
+func (ix *Index) SetOnTargetUnobserved(fn func(targetID string)) {
+	ix.onTargetUnobserved = fn
 }
 
 // Size returns the total number of discovered registrations (routable and
@@ -216,7 +224,7 @@ func (ix *Index) Size() int {
 // typically the result of a startup scan.
 func (ix *Index) ReplaceAll(elems []scanner.DiscoveredEventElement) {
 	ix.mu.Lock()
-	previous := ix.byContaining
+	previous := ix.byTargetID
 	ix.entries = make(map[string][]scanner.DiscoveredEventElement)
 	ix.byTargetID = make(map[string]map[string]struct{})
 	ix.aasEntries = make(map[string][]scanner.DiscoveredEventElement)
@@ -225,15 +233,16 @@ func (ix *Index) ReplaceAll(elems []scanner.DiscoveredEventElement) {
 	for _, e := range elems {
 		ix.add(e.SubmodelID, e)
 	}
-	var emptied []string
-	for submodelID := range previous {
-		if _, ok := ix.byContaining[submodelID]; !ok {
-			emptied = append(emptied, submodelID)
+	var unobserved []string
+	for targetID := range previous {
+		if _, ok := ix.byTargetID[targetID]; !ok {
+			unobserved = append(unobserved, targetID)
 		}
 	}
+	sort.Strings(unobserved)
 	ix.mu.Unlock()
 
-	ix.notifyEmptied(emptied...)
+	ix.notifyUnobserved(unobserved...)
 }
 
 // SetSubmodel replaces all registrations belonging to submodelID with elems —
@@ -242,40 +251,63 @@ func (ix *Index) ReplaceAll(elems []scanner.DiscoveredEventElement) {
 // registration of the submodel (it no longer contains BasicEventElements).
 func (ix *Index) SetSubmodel(submodelID string, elems []scanner.DiscoveredEventElement) {
 	ix.mu.Lock()
-	_, had := ix.byContaining[submodelID]
+	observed := ix.observedBy(submodelID)
 	ix.remove(submodelID)
 	for _, e := range elems {
 		ix.add(submodelID, e)
 	}
-	_, has := ix.byContaining[submodelID]
+	unobserved := ix.stillUnobserved(observed)
 	ix.mu.Unlock()
 
-	if had && !has {
-		ix.notifyEmptied(submodelID)
-	}
+	ix.notifyUnobserved(unobserved...)
 }
 
 // RemoveSubmodel drops every registration belonging to submodelID.
 func (ix *Index) RemoveSubmodel(submodelID string) {
 	ix.mu.Lock()
-	_, had := ix.byContaining[submodelID]
+	observed := ix.observedBy(submodelID)
 	ix.remove(submodelID)
+	unobserved := ix.stillUnobserved(observed)
 	ix.mu.Unlock()
 
-	if had {
-		ix.notifyEmptied(submodelID)
-	}
+	ix.notifyUnobserved(unobserved...)
 }
 
-// notifyEmptied invokes the onSubmodelEmptied callback for each id. Callers
-// must not hold ix.mu: the callback reaches into the router's cache lock, and
-// invoking it lock-free keeps the two locks independent.
-func (ix *Index) notifyEmptied(submodelIDs ...string) {
-	if ix.onSubmodelEmptied == nil {
+// observedBy returns the targets of containingSubmodelID's registrations that
+// are currently observed (in byTargetID), each once: the candidates an update
+// of that document can leave unobserved. Caller must hold mu.
+func (ix *Index) observedBy(containingSubmodelID string) map[string]struct{} {
+	targets := map[string]struct{}{}
+	for _, e := range ix.byContaining[containingSubmodelID] {
+		if _, ok := ix.byTargetID[e.ObservedTargetID]; ok {
+			targets[e.ObservedTargetID] = struct{}{}
+		}
+	}
+	return targets
+}
+
+// stillUnobserved returns the candidates no registration observes any more.
+// Caller must hold mu.
+func (ix *Index) stillUnobserved(candidates map[string]struct{}) []string {
+	var out []string
+	for targetID := range candidates {
+		if _, ok := ix.byTargetID[targetID]; !ok {
+			out = append(out, targetID)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// notifyUnobserved invokes the onTargetUnobserved callback for each id.
+// Callers must not hold ix.mu: the callback reaches into the router's cache
+// lock, and invoking it lock-free keeps the two locks independent.
+func (ix *Index) notifyUnobserved(targetIDs ...string) {
+	if ix.onTargetUnobserved == nil {
 		return
 	}
-	for _, id := range submodelIDs {
-		ix.onSubmodelEmptied(id)
+	for _, id := range targetIDs {
+		ix.onTargetUnobserved(id)
 	}
 }
 

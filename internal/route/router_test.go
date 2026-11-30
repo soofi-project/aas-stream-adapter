@@ -902,7 +902,7 @@ func TestRoute_Cache_UnsubscribedNotPopulated(t *testing.T) {
 
 // TestRoute_Cache_LastRegistrationRemovedEvicts proves that removing the last
 // registration of a submodel evicts its cached snapshot via the
-// OnSubmodelEmptied hook, for both SetSubmodel-with-empty-elems and
+// OnTargetUnobserved hook, for both SetSubmodel-with-empty-elems and
 // RemoveSubmodel.
 func TestRoute_Cache_LastRegistrationRemovedEvicts(t *testing.T) {
 	unregister := map[string]func(ix *Index){
@@ -914,7 +914,7 @@ func TestRoute_Cache_LastRegistrationRemovedEvicts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ix := indexWith(mkElem("urn:sm:1", "", "submodel-observer"))
 			r := &BasicEventElementRouter{Index: ix}
-			ix.SetOnSubmodelEmptied(r.EvictSubmodelSnapshot)
+			ix.SetOnTargetUnobserved(r.EvictSubmodelSnapshot)
 
 			// Seed the cache while subscribed.
 			_, _ = r.Route(context.Background(), &event.SubmodelEvent{
