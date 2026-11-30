@@ -249,9 +249,11 @@ func (r *BasicEventElementRouter) ConfirmRouted(commitID string) {
 }
 
 // DroppedAfterBarrierCount returns the number of zero-match SmCreated/
-// SmUpdated events observed after the barrier was satisfied (or no barrier
-// was configured) — the signature of a registration gap. For tests and ops
-// polling only.
+// SmUpdated events, observed after the barrier was satisfied (or no barrier
+// was configured), whose own document declares an active BasicEventElement
+// the index should hold for that submodel or cannot file at all (see
+// declaresMissedRegistration) — the signature of a registration gap or a
+// misconfigured BEE. For tests and ops polling only.
 func (r *BasicEventElementRouter) DroppedAfterBarrierCount() int64 {
 	return atomic.LoadInt64(&r.droppedAfterBarrier)
 }
@@ -275,10 +277,10 @@ func (r *BasicEventElementRouter) EvictSubmodelSnapshot(submodelID string) {
 // event's path within the submodel ("" for submodel-level events).
 // barrierTimedOut is the outcome of the Await call mirror.Run made for this
 // commit before Route (always false for the per-element calls trySMEExpansion
-// makes, since only the original SmCreated/SmUpdated event is ever gated on
-// the barrier). The returned events carry their ordering keys and are still
-// unordered — the caller sorts the complete fan-out of one DB event via
-// finishRouted.
+// makes: the events it derives are not stream items of their own, so they
+// never pass through Await). The returned events carry their ordering keys
+// and are still unordered — the caller sorts the complete fan-out of one DB
+// event via finishRouted.
 func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *event.SubmodelEvent, submodelID, changePath string, barrierTimedOut bool, log *slog.Logger) []routedEvent {
 	var regs []scanner.DiscoveredEventElement
 	if changePath == "" {
@@ -287,29 +289,29 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 		regs = r.Index.Lookup(submodelID, changePath)
 	}
 	if len(regs) == 0 {
-		// A create/update with zero matches is only the bug signature this
-		// fix targets when the submodel document itself declares at least
-		// one BasicEventElement — i.e. the Maintainer's scan/Apply SHOULD
-		// have produced a registration for it. Most submodels in a real
-		// deployment carry no BasicEventElement at all, so an SmUpdated with
-		// no BEE in the document is ordinary unsubscribed traffic, not a
-		// gap: without this check every unsubscribed submodel's updates
-		// would Warn on every change, exactly the flood this split exists
-		// to avoid.
-		// Short-circuit on type first: DiscoverFromSubmodel walks the whole
-		// element tree, so it must not run for every zero-match event on this
-		// high-frequency path — only a create/update can be this fix's bug
-		// signature to begin with (an SME-level or SmDeleted event never is),
-		// and most zero-match events are ordinary unsubscribed SME/submodel
-		// traffic. declaresBEE deliberately re-derives from the document
-		// itself rather than consulting the Index: the whole point of this
-		// check is to catch the Index having *missed* a registration the
-		// document declares, so it must not use the Index as its own oracle.
-		// Only an active BEE counts: an input-only or switched-off BEE is
-		// never matchable, so its submodel's traffic is not a gap.
+		// A create/update with zero matches is a registration gap when its
+		// own document declares a BasicEventElement the index should hold
+		// for this very submodel, and a misconfiguration when the document
+		// declares one the index cannot file at all (declaresMissedRegistration).
+		// Most submodels carry no such BEE, so their updates are ordinary
+		// unsubscribed traffic: without this check every unsubscribed
+		// submodel's updates would Warn on every change. A BEE that observes
+		// another submodel, an AAS or a ConceptDescription is filed under
+		// that target, so it never matches here and is no gap either.
+		//
+		// The check re-derives from the event's own document rather than
+		// consulting the Index, since it is meant to catch the Index having
+		// *missed* a registration. That limits what it can see: only a
+		// create/update that carries the submodel. A missed registration
+		// observing this submodel from another one, or a held element event
+		// that finds no registration, is not counted. Short-circuit on type
+		// first: DiscoverFromSubmodel walks the whole element tree, so it must
+		// not run for every zero-match event on this high-frequency path.
 		isCreateOrUpdate := (sme.Type == event.SmCreated || sme.Type == event.SmUpdated) &&
 			sme.Submodel != nil &&
-			slices.ContainsFunc(DiscoverFromSubmodel(sme.Submodel), scanner.DiscoveredEventElement.Active)
+			slices.ContainsFunc(DiscoverFromSubmodel(sme.Submodel), func(d scanner.DiscoveredEventElement) bool {
+				return declaresMissedRegistration(d, submodelID)
+			})
 		switch {
 		case isCreateOrUpdate && barrierTimedOut:
 			// Already warned about in Await (reason=barrier_timeout); do not
@@ -318,10 +320,10 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 				"submodel_id", submodelID, "change_type", sme.ChangeType(), "observed_path", changePath, "reason", "barrier_timeout")
 		case isCreateOrUpdate:
 			// The barrier was satisfied (or no barrier configured), the
-			// submodel document declares a BasicEventElement, and the index
-			// still has no registration for it — the bug signature this fix
-			// targets: a real gap, a misconfiguration, or (if no Barrier is
-			// configured) the race this fix closes.
+			// submodel document declares a BasicEventElement for itself, and
+			// the index still has no registration for it: a real gap, a BEE
+			// whose observed reference the index cannot file, or (if no
+			// Barrier is configured) the race the barrier closes.
 			atomic.AddInt64(&r.droppedAfterBarrier, 1)
 			log.WarnContext(ctx, "route: no subscription found for create/update after barrier, possible registration gap",
 				"submodel_id", submodelID, "change_type", sme.ChangeType(), "observed_path", changePath, "reason", "registration_missing_after_barrier")
@@ -342,6 +344,25 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 	}
 	kind := changeKindOf(sme.Type)
 	return r.disp.change(ctx, sme, submodelID, regs, log, kind, kind, sme.ElementIDShortPath)
+}
+
+// declaresMissedRegistration reports whether d, a BasicEventElement declared
+// in the document of submodelID, should have produced a registration for
+// that submodel's events: it is active and either filed under submodelID
+// itself, or its observed reference has no kind the index can file
+// (malformed, or not starting with a Submodel, AAS or ConceptDescription
+// key). The second case is a misconfiguration nothing else reports, so it
+// is surfaced here, at the submodel that holds the BEE. An active BEE
+// observing another submodel, an AAS or a ConceptDescription is filed under
+// its target and never belongs to this submodel's events.
+func declaresMissedRegistration(d scanner.DiscoveredEventElement, submodelID string) bool {
+	if !d.Active() {
+		return false
+	}
+	if d.ObservedKind == "" {
+		return true
+	}
+	return filedUnderObservedSubmodel(d) && d.ObservedTargetID == submodelID
 }
 
 // trySMEExpansion routes the per-element events the snapshot differ derives

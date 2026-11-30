@@ -63,22 +63,19 @@ type DiscoveredEventElement struct {
 	ObservedIDShortPath string
 
 	// ObservedKind names the kind of entity ObservedTargetID identifies:
-	// "AssetAdministrationShell", "Submodel", or "SubmodelElement". Empty when
+	// "AssetAdministrationShell", "Submodel", "SubmodelElement" or
+	// "ConceptDescription". Empty when
 	// the observed reference is malformed or of an unsupported shape.
 	ObservedKind string
 
 	// ObservedTargetID is the identifier of the entity the observed reference
-	// actually names (the AAS's own id, or the Submodel's own id) -- read from
-	// the reference itself, independent of SubmodelID (which is always where
-	// the BasicEventElement lives, not where it observes). The router
-	// currently only matches -- and, under the observable perspective, only
-	// translates -- registrations with ObservedKind "Submodel" or
-	// "SubmodelElement", for which ObservedTargetID equals SubmodelID
-	// (intra-submodel observation). ObservedKind "" (malformed/unsupported)
-	// and "AssetAdministrationShell" are resolved into ObservedTargetID but
-	// are not yet routable: ObservedTargetID then differs from SubmodelID (or
-	// names an AAS, not a Submodel, at all). Cross-submodel/AAS-level matching
-	// is not yet implemented.
+	// actually names (the AAS's, Submodel's or ConceptDescription's own id) --
+	// read from the reference itself, independent of SubmodelID (which is
+	// always where the BasicEventElement lives, not where it observes). The
+	// route index keys registrations by it, so a BEE may observe another
+	// submodel than its own: events of the observed submodel match it, events
+	// of the containing one do not. ObservedKind "" (malformed/unsupported) is
+	// never matched.
 	ObservedTargetID string
 
 	// ObservedKeys are the keys of the BasicEventElement's "observed"
