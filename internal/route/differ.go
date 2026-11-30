@@ -65,7 +65,7 @@ func (d *snapshotDiffer) store(submodelID string, snap *submodelSnapshot) {
 // registration observing submodelID): unsubscribed submodels never route
 // anything, so keeping them would only grow the memory with the whole active
 // stream. A snapshot found for a meanwhile-unsubscribed submodel is evicted
-// (safety net alongside the Index's OnSubmodelEmptied hook).
+// (safety net alongside the Index's OnTargetUnobserved hook).
 func (d *snapshotDiffer) observe(sme *event.SubmodelEvent, submodelID string, subscribed bool) {
 	if !subscribed {
 		// Read-lock existence check first: the whole unmatched stream passes

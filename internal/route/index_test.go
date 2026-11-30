@@ -403,7 +403,7 @@ func TestIndex_ConcurrentAccess(t *testing.T) {
 	ix := NewIndex()
 	// Exercise the outside-the-lock notification path under concurrency: the
 	// callback reads the index like the router's eviction target would.
-	ix.SetOnSubmodelEmptied(func(id string) { ix.HasSubmodel(id) })
+	ix.SetOnTargetUnobserved(func(id string) { ix.HasSubmodel(id) })
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(2)
@@ -469,10 +469,10 @@ func TestIsObservedSubmodel_CrossSubmodelOnly(t *testing.T) {
 	}
 }
 
-func TestOnSubmodelEmptied_SetSubmodelEmpty(t *testing.T) {
+func TestOnTargetUnobserved_SetSubmodelEmpty(t *testing.T) {
 	ix := indexWith(mkElem("urn:sm:1", "Prop_A", "t1"))
 	var emptied []string
-	ix.SetOnSubmodelEmptied(func(id string) { emptied = append(emptied, id) })
+	ix.SetOnTargetUnobserved(func(id string) { emptied = append(emptied, id) })
 
 	// Registrations remain -> no callback.
 	ix.SetSubmodel("urn:sm:1", []scanner.DiscoveredEventElement{mkElem("urn:sm:1", "Prop_B", "t2")})
@@ -493,10 +493,10 @@ func TestOnSubmodelEmptied_SetSubmodelEmpty(t *testing.T) {
 	}
 }
 
-func TestOnSubmodelEmptied_RemoveSubmodel(t *testing.T) {
+func TestOnTargetUnobserved_RemoveSubmodel(t *testing.T) {
 	ix := indexWith(mkElem("urn:sm:1", "Prop_A", "t1"))
 	var emptied []string
-	ix.SetOnSubmodelEmptied(func(id string) { emptied = append(emptied, id) })
+	ix.SetOnTargetUnobserved(func(id string) { emptied = append(emptied, id) })
 
 	ix.RemoveSubmodel("urn:sm:missing")
 	if len(emptied) != 0 {
@@ -509,13 +509,13 @@ func TestOnSubmodelEmptied_RemoveSubmodel(t *testing.T) {
 	}
 }
 
-func TestOnSubmodelEmptied_ReplaceAll(t *testing.T) {
+func TestOnTargetUnobserved_ReplaceAll(t *testing.T) {
 	ix := indexWith(
 		mkElem("urn:sm:1", "Prop_A", "t1"),
 		mkElem("urn:sm:2", "Prop_B", "t2"),
 	)
 	var emptied []string
-	ix.SetOnSubmodelEmptied(func(id string) { emptied = append(emptied, id) })
+	ix.SetOnTargetUnobserved(func(id string) { emptied = append(emptied, id) })
 
 	// urn:sm:1 stays, urn:sm:2 disappears, urn:sm:3 is new.
 	ix.ReplaceAll([]scanner.DiscoveredEventElement{

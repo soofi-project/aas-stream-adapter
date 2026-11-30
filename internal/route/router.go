@@ -99,9 +99,9 @@ type BasicEventElementRouter struct {
 	// Index.
 	gate commitGate
 	// snapshots is the memory behind SME expansion (differ.go), fed from
-	// this pipeline's own stream. Only submodels with a registration are
-	// kept; wire Index.SetOnSubmodelEmptied to EvictSubmodelSnapshot so a
-	// submodel losing its last registration is evicted.
+	// this pipeline's own stream. Only observed submodels are kept; wire
+	// Index.SetOnTargetUnobserved to EvictSubmodelSnapshot so a submodel no
+	// registration observes any more is evicted.
 	snapshots snapshotDiffer
 
 	// droppedAfterBarrier counts zero-match SmCreated/SmUpdated events of a
@@ -170,7 +170,14 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 			// would hand an SmUpdated to observers of elements that did not
 			// change. curr is the snapshot expand diffed with; storing it
 			// saves observe a second full JSON-marshal of every element.
-			r.snapshots.store(submodelID, curr)
+			// Like observe, it is kept only while the submodel is observed:
+			// a snapshot left behind by a missed eviction is dropped here
+			// rather than renewed with every update.
+			if r.Index.IsObservedSubmodel(submodelID) {
+				r.snapshots.store(submodelID, curr)
+			} else {
+				r.snapshots.evict(submodelID)
+			}
 			return finishRouted(expanded), nil
 		}
 	}
@@ -252,9 +259,9 @@ func (r *BasicEventElementRouter) BarrierTimeoutCount() int64 {
 }
 
 // EvictSubmodelSnapshot drops the SME-expansion snapshot of submodelID, if
-// any. It is the target of Index.SetOnSubmodelEmptied: once a submodel's
-// last BasicEventElement registration disappears, its snapshot must not
-// linger. Safe to call from the Maintainer's goroutine.
+// any. It is the target of Index.SetOnTargetUnobserved: once no
+// BasicEventElement registration observes the submodel any more, its
+// snapshot must not linger. Safe to call from the Maintainer's goroutine.
 func (r *BasicEventElementRouter) EvictSubmodelSnapshot(submodelID string) {
 	r.snapshots.evict(submodelID)
 }

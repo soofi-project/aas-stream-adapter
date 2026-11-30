@@ -43,10 +43,14 @@ type MaintainerConfig struct {
 	// Index is the routing table to build and maintain.
 	Index *Index
 	// Applied, when set, is advanced with a commit's CommitID once every item
-	// of the commit has been applied (on the item with MoreInCommit false, or
-	// on the next commit's first item when a source moved on without marking
-	// the end; before the checkpoint Store call and before the commit's
-	// deletes are removed) — the happens-before signal a BasicEventElementRouter.Barrier
+	// of the commit has been applied: on the item with MoreInCommit false,
+	// before the checkpoint Store call and before the commit's deletes are
+	// removed. A source that moves on to the next commit without marking the
+	// end is covered too, later: with deletes pending, Applied advances on
+	// the next commit's first item (the deletes must not wait behind it),
+	// otherwise at the next commit's end, whose CommitID orders after the
+	// unmarked one. No source omits the marker today. This is the
+	// happens-before signal a BasicEventElementRouter.Barrier
 	// waits on, closing the create/update direction of the Maintainer/Pipeline
 	// race. Advancing on an earlier item of a multi-item commit would let the
 	// Pipeline route the commit's later creates against registrations not yet
@@ -217,6 +221,8 @@ func (m *Maintainer) Run(ctx context.Context) error {
 			}
 		}
 		switch {
+		case item.Event == nil && item.CheckpointOnly:
+			// Expected in quiet periods: the position moves, nothing to apply.
 		case item.Event == nil:
 			log.Warn("route: stream item with nil event, skipping")
 		case m.defersDelete(item.Event):
