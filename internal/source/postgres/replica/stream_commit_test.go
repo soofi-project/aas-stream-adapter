@@ -236,3 +236,17 @@ func TestDrainWakeDeliversBeforeFallbackPoll(t *testing.T) {
 		t.Fatalf("single-row commit has MoreInCommit")
 	}
 }
+
+// #248: the drain hands each row's ChangesRegistrations mark on as the item's.
+func TestDrainCarriesRegistrationMark(t *testing.T) {
+	rows := outboxRows(t, 2, 1)
+	rows[0].changesRegistrations, rows[1].changesRegistrations = true, true
+	ob := &fakeOutbox{rows: rows}
+	s := &StreamSource{stream: "s", log: slog.Default(), BatchSize: 256, FallbackPoll: time.Hour, readRows: ob.read}
+	items := drainAll(t, s, 3)
+	for i, want := range []bool{true, true, false} {
+		if items[i].ChangesRegistrations != want {
+			t.Errorf("item %d: ChangesRegistrations = %v, want %v", i, items[i].ChangesRegistrations, want)
+		}
+	}
+}

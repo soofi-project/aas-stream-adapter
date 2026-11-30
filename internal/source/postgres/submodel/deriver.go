@@ -425,6 +425,32 @@ type elementDerivation struct {
 	tg       cdc.TxGroup
 }
 
+// ChangesRegistrations implements replica.RegistrationChanger: the commit
+// writes a BasicEventElement row, which holds every field routing depends on
+// (observed, messageBroker, messageTopic, state, direction), or inserts,
+// updates or deletes a submodel_element row of model type
+// BasicEventElement (its idShort; a delete carries the type through REPLICA
+// IDENTITY FULL, also when a whole container goes). A commit that only
+// writes other elements never changes registrations.
+func (e *elementDerivation) ChangesRegistrations() bool {
+	return writesBasicEventElement(e.tg.Changes)
+}
+
+// writesBasicEventElement reports whether changes touch a BasicEventElement.
+func writesBasicEventElement(changes []cdc.Change) bool {
+	for _, c := range changes {
+		switch c.Table {
+		case "basic_event_element":
+			return true
+		case "submodel_element":
+			if keyTypeOfSMETuple(c.Columns["model_type"]) == basicEventElementKeyType {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Derive implements replica.Derivation.
 func (e *elementDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.Event, error) {
 	post := e.d.reader(q)

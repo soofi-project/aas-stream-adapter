@@ -130,9 +130,10 @@ func TestRouteBEEInSubmodelButIndexEmpty_CountsAsBarrierGap(t *testing.T) {
 	}
 }
 
-// In the change perspective an SME-level event is not held: Await returns at
-// once although the watermark never reaches the commit (a known gap for
-// registrations added by element writes, see gate.go).
+// In the change perspective an SME-level event of an unmarked commit is not
+// held: Await returns at once although the watermark never reaches the
+// commit. Only a commit marked as changing registrations is held (see
+// gate.go and registration_marker_test.go).
 func TestAwait_SmeEvent_NotHeld_ChangePerspective(t *testing.T) {
 	for _, typ := range []event.SubmodelEventType{event.SmeCreated, event.SmeUpdated, event.SmeDeleted} {
 		t.Run(typ.String(), func(t *testing.T) {
@@ -142,7 +143,9 @@ func TestAwait_SmeEvent_NotHeld_ChangePerspective(t *testing.T) {
 				BarrierTimeout: time.Second,
 			}
 			done := make(chan error, 1)
-			go func() { done <- r.Await(context.Background(), smeEventOfType(typ, "urn:sm:1", "Prop_A"), "99") }()
+			go func() {
+				done <- r.Await(context.Background(), mirror.StreamItem{Event: smeEventOfType(typ, "urn:sm:1", "Prop_A"), CommitID: "99"})
+			}()
 			select {
 			case err := <-done:
 				if err != nil {
@@ -166,7 +169,9 @@ func TestAwait_SmeEvent_Held_ObservablePerspective(t *testing.T) {
 			watermark := NewWatermark(numericCompare)
 			r := &BasicEventElementRouter{Index: NewIndex(), Perspective: PerspectiveObservable, Barrier: watermark}
 			done := make(chan error, 1)
-			go func() { done <- r.Await(context.Background(), smeEventOfType(typ, "urn:sm:1", "Prop_A"), "99") }()
+			go func() {
+				done <- r.Await(context.Background(), mirror.StreamItem{Event: smeEventOfType(typ, "urn:sm:1", "Prop_A"), CommitID: "99"})
+			}()
 			select {
 			case err := <-done:
 				t.Fatalf("Await returned early (%v) before the watermark advanced", err)
@@ -188,7 +193,7 @@ func TestAwait_SmeEvent_Held_ObservablePerspective(t *testing.T) {
 		Index: NewIndex(), Perspective: PerspectiveObservable,
 		Barrier: NewWatermark(numericCompare), BarrierTimeout: 20 * time.Millisecond,
 	}
-	if err := r.Await(context.Background(), smeEventOfType(event.SmeUpdated, "urn:sm:1", "Prop_A"), "99"); err != nil {
+	if err := r.Await(context.Background(), mirror.StreamItem{Event: smeEventOfType(event.SmeUpdated, "urn:sm:1", "Prop_A"), CommitID: "99"}); err != nil {
 		t.Fatalf("Await = %v, want nil (proceed on timeout)", err)
 	}
 	if got := r.BarrierTimeoutCount(); got != 1 {
@@ -211,7 +216,7 @@ func TestRoute_ObservableMode_ElementEventWaitsForRegistrationFromElementWrite(t
 
 	routed := make(chan []mirror.RoutedEvent, 1)
 	go func() {
-		if err := r.Await(context.Background(), ev, "2"); err != nil {
+		if err := r.Await(context.Background(), mirror.StreamItem{Event: ev, CommitID: "2"}); err != nil {
 			t.Errorf("Await: %v", err)
 		}
 		out, err := r.Route(context.Background(), ev)

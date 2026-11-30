@@ -25,7 +25,7 @@ type barrierRouter struct {
 	confirmed []string
 }
 
-func (r *barrierRouter) Await(ctx context.Context, _ event.Event, _ string) error {
+func (r *barrierRouter) Await(ctx context.Context, _ StreamItem) error {
 	return r.await(ctx)
 }
 
@@ -160,5 +160,32 @@ func TestRunOversizeNamesRoutedTopic(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "to bee/topic ") {
 		t.Errorf("error %q does not name the routed topic", err)
+	}
+}
+
+// itemRecordingBarrier records the items Run hands to Await.
+type itemRecordingBarrier struct {
+	PassthroughRouter
+	items []StreamItem
+}
+
+func (b *itemRecordingBarrier) Await(_ context.Context, it StreamItem) error {
+	b.items = append(b.items, it)
+	return nil
+}
+
+// Run hands Await the whole item, so the barrier sees the commit's
+// ChangesRegistrations mark (#248) next to its CommitID.
+func TestRunPassesItemToBarrier(t *testing.T) {
+	src := &scriptedSource{items: []StreamItem{
+		{Event: ev("SME_UPDATED"), Checkpoint: Checkpoint("cp-1"), CommitID: "7", ChangesRegistrations: true},
+		{Event: ev("SME_UPDATED"), Checkpoint: Checkpoint("cp-2"), CommitID: "8"},
+	}}
+	b := &itemRecordingBarrier{}
+	if err := Run(context.Background(), src, b, &recordingPublisher{}, &memStore{}, nil); !errors.Is(err, ErrSourceTerminated) {
+		t.Fatalf("Run = %v", err)
+	}
+	if len(b.items) != 2 || !b.items[0].ChangesRegistrations || b.items[0].CommitID != "7" || b.items[1].ChangesRegistrations {
+		t.Errorf("Await saw %+v, want the marked commit 7 then the unmarked 8", b.items)
 	}
 }

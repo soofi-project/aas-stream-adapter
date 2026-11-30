@@ -214,17 +214,16 @@ func submodelIDOf(sme *event.SubmodelEvent) string {
 // direction is closed on the Maintainer side instead, see
 // MaintainerConfig.PipelineRouted.
 //
-// SME-level events (SmeCreated/SmeUpdated/SmeDeleted) are held only in the
-// observable perspective. A BasicEventElement written into an existing
-// submodel arrives here as an element event, while the Maintainer learns of
-// it from its own whole-submodel stream; an element event routed before the
-// Maintainer applied that commit (or an earlier one) would miss the new
-// registration and be dropped silently. Holding every element event until the
-// Maintainer applied its commit closes that gap. The change perspective does
-// not hold them: a known, pre-existing gap, accepted because registrations
-// rarely change through element writes and holding would add latency to
-// every element write (#248). The observable's state itself never
-// depends on the Maintainer: it comes from the event's own post-image
+// SME-level events (SmeCreated/SmeUpdated/SmeDeleted) are held in the
+// observable perspective always, in the change perspective when the item's
+// commit changes registrations (it.ChangesRegistrations). A BasicEventElement
+// written into an existing submodel arrives here as an element event, while
+// the Maintainer learns of it from its own whole-submodel stream; an element
+// event routed before the Maintainer applied that commit (or an earlier one)
+// would miss the new registration and be dropped silently. Holding the marked
+// commit's element events closes that gap, and ordinary element writes never
+// wait (see commitGate.gates). The observable's state itself never depends
+// on the Maintainer: it comes from the event's own post-image
 // (translateObservable).
 //
 // For AAS and ConceptDescription events the accepted race (a new
@@ -234,9 +233,9 @@ func submodelIDOf(sme *event.SubmodelEvent) string {
 //
 // A nil Barrier is also a no-op — the router behaves exactly as it did
 // before this field existed.
-func (r *BasicEventElementRouter) Await(ctx context.Context, ev event.Event, commitID string) error {
+func (r *BasicEventElementRouter) Await(ctx context.Context, it mirror.StreamItem) error {
 	r.setup()
-	return r.gate.await(ctx, ev, commitID)
+	return r.gate.await(ctx, it.Event, it.CommitID, it.ChangesRegistrations)
 }
 
 // ConfirmRouted implements mirror.RoutedConfirmer: it forwards commitID to

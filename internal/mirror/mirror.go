@@ -112,6 +112,17 @@ type StreamItem struct {
 	// source that does not track commit boundaries keeps one-item-per-commit
 	// semantics and never stalls a waiter.
 	MoreInCommit bool
+
+	// ChangesRegistrations is true on every item of a commit that adds,
+	// removes or changes a BasicEventElement, so the commit may change the
+	// route index's registrations. The source sets it from the commit itself
+	// (MongoDB: the BasicEventElements before and after the change differ;
+	// PostgreSQL: the commit writes a BasicEventElement row). An EventBarrier
+	// holds the element events of such a commit until the index has applied
+	// it; Run processes items in order, so later commits then route against
+	// the new registrations too. False for every other commit, whose events
+	// are never held for it.
+	ChangesRegistrations bool
 }
 
 // SourceAdapter watches an AAS backend database for changes and emits
@@ -282,12 +293,13 @@ type Router interface {
 // CheckpointConfirmer, and calls Await immediately before Route for every
 // non-CheckpointOnly item.
 type EventBarrier interface {
-	// Await blocks until it is safe to route ev (whose commit is commitID),
-	// or ctx is cancelled. A non-nil error aborts Run, exactly like an error
-	// from Route; an implementation that only wants to bound its own wait
-	// must swallow its own timeout internally and return nil so the pipeline
-	// proceeds rather than stalling forever.
-	Await(ctx context.Context, ev event.Event, commitID string) error
+	// Await blocks until it is safe to route it.Event, or ctx is cancelled.
+	// The item carries the commit (CommitID) and whether the commit changes
+	// registrations (ChangesRegistrations). A non-nil error aborts Run,
+	// exactly like an error from Route; an implementation that only wants to
+	// bound its own wait must swallow its own timeout internally and return
+	// nil so the pipeline proceeds rather than stalling forever.
+	Await(ctx context.Context, it StreamItem) error
 }
 
 // RoutedConfirmer is an optional extension of Router that is notified with

@@ -23,7 +23,12 @@ import (
 // item but the last has MoreInCommit set. Events of one transaction share a
 // clusterTime but arrive as separate changes, and their commit boundary is
 // not tracked: each change is treated as its own commit.
-func ChangeItems(events []event.Event, resumeToken, prevToken mirror.Checkpoint, commitID string) []mirror.StreamItem {
+//
+// changesRegistrations is stamped on every item of the change
+// (mirror.StreamItem.ChangesRegistrations), so the route barrier holds all of
+// the commit's element events, not only the one carrying the
+// BasicEventElement.
+func ChangeItems(events []event.Event, resumeToken, prevToken mirror.Checkpoint, commitID string, changesRegistrations bool) []mirror.StreamItem {
 	if len(events) == 0 {
 		return []mirror.StreamItem{{Checkpoint: resumeToken, CheckpointOnly: true, CommitID: commitID}}
 	}
@@ -34,7 +39,7 @@ func ChangeItems(events []event.Event, resumeToken, prevToken mirror.Checkpoint,
 		if last {
 			cp = resumeToken
 		}
-		items[i] = mirror.StreamItem{Event: ev, Checkpoint: cp, CommitID: commitID, MoreInCommit: !last}
+		items[i] = mirror.StreamItem{Event: ev, Checkpoint: cp, CommitID: commitID, MoreInCommit: !last, ChangesRegistrations: changesRegistrations}
 	}
 	return items
 }
