@@ -10,7 +10,6 @@ import (
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
-	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/pgq"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/replica"
 )
 
@@ -143,21 +142,14 @@ func TestDerivePriorImageMissingInReplica(t *testing.T) {
 	}
 }
 
-// Any other failure to read the prior state fails the commit, so it is
-// retried instead of going out without its prior state.
+// Any other failure to read the prior state does not halt the replica: the
+// prior state only enriches the event, so the update goes out without it.
 func TestDerivePriorImageReadFailure(t *testing.T) {
 	pre, post, changes := putStates()
-	pre.err = errors.New("connection lost")
-	d := priorDeriver()
-	d.reader = func(q pgq.Querier) stateReader {
-		if q.(stateQuerier).name == "pre" {
-			return pre
-		}
-		return post
-	}
 	// The identifiers come from the tuples, so only the prior read fails.
-	tg := cdc.TxGroup{Changes: changes, Tables: map[string]bool{"submodel": true}}
-	if _, err := d.Resolve(context.Background(), preQ, tg); err == nil {
-		t.Fatal("Resolve succeeded although the prior state could not be read")
+	pre.err = errors.New("pre-commit state not reconstructable")
+	ev := one(t, deriveWith(t, context.Background(), priorDeriver(), pre, post, changes...))
+	if ev.Type != event.SmUpdated || ev.PriorSubmodel != nil || ev.Submodel != post.sms["urn:sm"] {
+		t.Fatalf("event = %+v, want SmUpdated with the post state and no prior", ev)
 	}
 }

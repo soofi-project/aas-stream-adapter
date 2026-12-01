@@ -200,3 +200,37 @@ func TestSnapshotDiffer_PatchEvictsMismatchedElement(t *testing.T) {
 		t.Fatal("snapshot patched with an element under another idShort, want evicted")
 	}
 }
+
+// The trailing SmUpdated of a mixed update is a stream item's own event, so
+// it carries the item's barrier outcome into the registration-gap check: a
+// drop the barrier timeout already reported is not counted a second time,
+// while the same drop without a timeout is. Reached via a snapshot left
+// behind for a submodel the index no longer holds, whose document declares a
+// BasicEventElement observing itself.
+func TestSMEExpansion_TrailingSmUpdatedCarriesBarrierOutcome(t *testing.T) {
+	self := aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:A")
+	before := withDescription(submodelWith("urn:sm:A", activeBEE("Evt", self), propertyNamed("Prop", "old")), "before")
+	after := withDescription(submodelWith("urn:sm:A", activeBEE("Evt", self), propertyNamed("Prop", "new")), "after")
+	for _, tc := range []struct {
+		name     string
+		timedOut bool
+		want     int64
+	}{
+		{"barrier timed out", true, 0},
+		{"barrier satisfied", false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &BasicEventElementRouter{Index: indexWith()}
+			snap := &snapshotDiffer{}
+			snap.observe(smCreatedOf(before), "urn:sm:A", true)
+			r.snapshots.store("urn:sm:A", snap.snaps["urn:sm:A"])
+			r.gate.timedOut.Store(tc.timedOut)
+			if out := routeDests(t, r, smUpdatedOf(after)); len(out) != 0 {
+				t.Fatalf("delivered %v, want nothing", delivered(out))
+			}
+			if got := r.DroppedAfterBarrierCount(); got != tc.want {
+				t.Errorf("DroppedAfterBarrierCount = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

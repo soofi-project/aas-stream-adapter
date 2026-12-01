@@ -278,8 +278,11 @@ func classifySubmodels(ctx context.Context, pre stateReader, changes []cdc.Chang
 // the replica before the apply. It reads past the commit memo on purpose:
 // the memo holds post-commit states only (readPostSubmodel), and the engine
 // installs it after the apply, so a prior state can never be mistaken for a
-// post state there. A submodel the replica does not hold before the commit
-// gets no prior state: the bridge then diffs against its own snapshot.
+// post state there. The prior state only enriches the event, so a submodel
+// it cannot be read for (missing in the replica before the commit, or not
+// reconstructable) gets none and the commit goes on: the bridge then diffs
+// against its own snapshot. A broken connection still fails the commit, at
+// the apply that follows on the same transaction.
 func (d *Deriver) priorSubmodels(ctx context.Context, pre stateReader, roots []cdc.RootChange) (map[string]aastypes.ISubmodel, error) {
 	if !d.AttachPriorImage || d.WholeEntity {
 		return nil, nil
@@ -290,13 +293,14 @@ func (d *Deriver) priorSubmodels(ctx context.Context, pre stateReader, roots []c
 			continue
 		}
 		sm, err := pre.readSubmodel(ctx, r.ID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			d.log.WarnContext(ctx, "postgres: submodel update without a prior state in the replica; the bridge diffs it against its own snapshot",
-				"submodel_id", r.ID)
-			continue
-		}
 		if err != nil {
-			return nil, fmt.Errorf("read submodel %q before the commit: %w", r.ID, err)
+			reason := "unreadable"
+			if errors.Is(err, pgx.ErrNoRows) {
+				reason = "missing in the replica"
+			}
+			d.log.WarnContext(ctx, "postgres: submodel update without a prior state; the bridge diffs it against its own snapshot",
+				"submodel_id", r.ID, "reason", reason, "error", err)
+			continue
 		}
 		if priors == nil {
 			priors = make(map[string]aastypes.ISubmodel)
