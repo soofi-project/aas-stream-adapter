@@ -2,15 +2,11 @@ package cdc
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/jackc/pglogrepl"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -21,10 +17,8 @@ import (
 type WalStreamer struct {
 	replConn    *pgconn.PgConn
 	queryPool   *pgxpool.Pool
-	sysID       pglogrepl.IdentifySystemResult
 	slotName    string
 	publication string
-	tables      []string
 	processor   *MessageProcessor
 	log         *slog.Logger
 
@@ -126,7 +120,6 @@ type WalStreamerConfig struct {
 	QueryURI    string
 	SlotName    string
 	Publication string
-	Tables      []string
 	Logger      *slog.Logger
 }
 
@@ -141,8 +134,9 @@ func NewWalStreamer(ctx context.Context, cfg WalStreamerConfig) (*WalStreamer, e
 		return nil, fmt.Errorf("cdc: replication connect: %w", err)
 	}
 
-	sysID, err := pglogrepl.IdentifySystem(ctx, replConn)
-	if err != nil {
+	// IDENTIFY_SYSTEM fails fast when the DSN did not open a replication
+	// connection (see ReplicationURI), before anything depends on it.
+	if _, err := pglogrepl.IdentifySystem(ctx, replConn); err != nil {
 		_ = replConn.Close(ctx)
 		return nil, fmt.Errorf("cdc: identify system: %w", err)
 	}
@@ -156,186 +150,12 @@ func NewWalStreamer(ctx context.Context, cfg WalStreamerConfig) (*WalStreamer, e
 	return &WalStreamer{
 		replConn:    replConn,
 		queryPool:   queryPool,
-		sysID:       sysID,
 		slotName:    cfg.SlotName,
 		publication: cfg.Publication,
-		tables:      cfg.Tables,
 		processor:   NewMessageProcessor(logger),
 		log:         logger,
 		closeCh:     make(chan struct{}),
 	}, nil
-}
-
-func (s *WalStreamer) QueryPool() *pgxpool.Pool {
-	return s.queryPool
-}
-
-func (s *WalStreamer) CreateSlot(ctx context.Context) error {
-	// A persistent slot is meant to outlive process restarts. After an unclean
-	// shutdown the slot still exists, so creation must be idempotent — otherwise
-	// startup fails with "slot already exists" and the process crash-loops.
-	exists, walStatus, err := s.slotStatus(ctx)
-	if err != nil {
-		return fmt.Errorf("cdc: check slot %q: %w", s.slotName, err)
-	}
-	if exists {
-		// An invalidated slot still appears in pg_replication_slots, so
-		// "it exists" is not enough to decide it can be resumed from: the WAL
-		// it needed is gone, and with it every change committed since the last
-		// confirmed position.
-		//
-		// This is not the difference between silent loss and detection —
-		// StartReplication would refuse a lost slot too ("can no longer get
-		// changes from replication slot"). It is the difference between failing
-		// at the seam that can explain the failure and failing several steps
-		// later with a message about replication internals. Checking here also
-		// keeps the recovery decision with an operator: dropping and
-		// re-creating the slot is the one move that *would* skip the gap in
-		// silence, because replication then resumes from the new slot's
-		// restart_lsn while the checkpoint still claims continuity.
-		if walStatus == walStatusLost {
-			return fmt.Errorf(
-				"cdc: replication slot %q was invalidated by the server (wal_status=%s): "+
-					"the WAL it required has been recycled, so changes committed since the last "+
-					"confirmed position cannot be recovered from the log. Resuming would report a "+
-					"gap as an uninterrupted stream. Re-seed consumers from the current repository "+
-					"state, then drop and re-create the slot",
-				s.slotName, walStatus)
-		}
-		// Past max_slot_wal_keep_size the segments are no longer reserved and
-		// the next checkpoint may remove them. Still readable, but one
-		// checkpoint away from the case above.
-		if walStatus == walStatusUnreserved {
-			s.log.Warn("cdc: replication slot is no longer reserved and may be invalidated by the next checkpoint",
-				"slot", s.slotName, "wal_status", walStatus)
-		}
-		s.log.Info("cdc: reusing existing replication slot", "slot", s.slotName, "wal_status", walStatus)
-		return nil
-	}
-
-	_, err = pglogrepl.CreateReplicationSlot(ctx, s.replConn, s.slotName, "pgoutput",
-		pglogrepl.CreateReplicationSlotOptions{
-			Temporary: false,
-			Mode:      pglogrepl.LogicalReplication,
-		},
-	)
-	if err != nil {
-		return fmt.Errorf("cdc: create slot %q: %w", s.slotName, err)
-	}
-	return nil
-}
-
-// wal_status values of pg_replication_slots that the adapter reacts to.
-// "reserved" and "extended" are healthy; the two below are not.
-const (
-	// walStatusUnreserved: the slot's WAL exceeds max_slot_wal_keep_size and is
-	// no longer reserved — still present, but removable at the next checkpoint.
-	walStatusUnreserved = "unreserved"
-	// walStatusLost: the WAL is gone and the slot is invalidated.
-	walStatusLost = "lost"
-)
-
-// slotStatus reports whether the slot exists and, if it does, the server's
-// view of its WAL retention. wal_status is NULL for a slot that has not
-// reserved any WAL yet (no restart_lsn and not invalidated); that scans into
-// the empty string and is treated as "nothing to complain about".
-func (s *WalStreamer) slotStatus(ctx context.Context) (bool, string, error) {
-	var walStatus *string
-	err := s.queryPool.QueryRow(ctx,
-		`SELECT wal_status FROM pg_replication_slots WHERE slot_name = $1`,
-		s.slotName,
-	).Scan(&walStatus)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, "", nil
-	}
-	if err != nil {
-		return false, "", err
-	}
-	if walStatus == nil {
-		return true, "", nil
-	}
-	return true, *walStatus, nil
-}
-
-func (s *WalStreamer) DropSlot(ctx context.Context) error {
-	return pglogrepl.DropReplicationSlot(ctx, s.replConn, s.slotName,
-		pglogrepl.DropReplicationSlotOptions{Wait: true},
-	)
-}
-
-func (s *WalStreamer) CreatePublication(ctx context.Context) error {
-	// Like the slot, a publication left behind by a previous run must be reused
-	// rather than re-created (CREATE PUBLICATION has no IF NOT EXISTS), so that
-	// restart after an unclean shutdown does not fail with "already exists".
-	exists, err := s.publicationExists(ctx)
-	if err != nil {
-		return fmt.Errorf("cdc: check publication %q: %w", s.publication, err)
-	}
-	if exists {
-		s.log.Info("cdc: reusing existing publication", "publication", s.publication)
-		return s.reconcilePublicationTables(ctx)
-	}
-
-	sql := fmt.Sprintf("CREATE PUBLICATION %s FOR TABLE %s", s.publication, strings.Join(s.tables, ", "))
-	if _, err := s.replConn.Exec(ctx, sql).ReadAll(); err != nil {
-		return fmt.Errorf("cdc: create publication %q: %w", s.publication, err)
-	}
-	return nil
-}
-
-// reconcilePublicationTables aligns a reused publication's table set with the
-// configured one. A publication created by an older adapter version can cover
-// fewer tables; silently reusing it would mean changes on the newly monitored
-// tables never reach the slot — the adapter would run cleanly but drop them.
-func (s *WalStreamer) reconcilePublicationTables(ctx context.Context) error {
-	rows, err := s.queryPool.Query(ctx,
-		`SELECT tablename FROM pg_publication_tables WHERE pubname = $1`,
-		s.publication,
-	)
-	if err != nil {
-		return fmt.Errorf("cdc: read publication %q tables: %w", s.publication, err)
-	}
-	defer rows.Close()
-
-	var existing []string
-	for rows.Next() {
-		var t string
-		if err := rows.Scan(&t); err != nil {
-			return fmt.Errorf("cdc: scan publication table: %w", err)
-		}
-		existing = append(existing, t)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("cdc: iterate publication tables: %w", err)
-	}
-
-	if sameTableSet(existing, s.tables) {
-		return nil
-	}
-
-	sql := fmt.Sprintf("ALTER PUBLICATION %s SET TABLE %s", s.publication, strings.Join(s.tables, ", "))
-	if _, err := s.replConn.Exec(ctx, sql).ReadAll(); err != nil {
-		return fmt.Errorf("cdc: alter publication %q: %w", s.publication, err)
-	}
-	s.log.Info("cdc: publication table set reconciled",
-		"publication", s.publication, "was", len(existing), "now", len(s.tables))
-	return nil
-}
-
-// sameTableSet reports whether both slices contain the same table names,
-// ignoring order.
-func sameTableSet(a, b []string) bool {
-	set := make(map[string]bool, len(a))
-	for _, t := range a {
-		set[t] = true
-	}
-	for _, t := range b {
-		if !set[t] {
-			return false
-		}
-		delete(set, t)
-	}
-	return len(set) == 0
 }
 
 // EnsureReplicaIdentityFull sets REPLICA IDENTITY FULL on the given tables if
@@ -364,20 +184,6 @@ func (s *WalStreamer) EnsureReplicaIdentityFull(ctx context.Context, tables ...s
 		s.log.Info("cdc: replica identity set to FULL", "table", table)
 	}
 	return nil
-}
-
-func (s *WalStreamer) publicationExists(ctx context.Context) (bool, error) {
-	var exists bool
-	err := s.queryPool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = $1)`,
-		s.publication,
-	).Scan(&exists)
-	return exists, err
-}
-
-func (s *WalStreamer) DropPublication(ctx context.Context) error {
-	_, err := s.replConn.Exec(ctx, fmt.Sprintf("DROP PUBLICATION IF EXISTS %s", s.publication)).ReadAll()
-	return err
 }
 
 func (s *WalStreamer) Stream(ctx context.Context, startLSN pglogrepl.LSN, handler func(TxGroup) error) error {

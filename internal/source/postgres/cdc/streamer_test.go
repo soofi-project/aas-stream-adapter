@@ -25,31 +25,6 @@ func TestConfirmLSNAdvancesFlushLSN(t *testing.T) {
 	}
 }
 
-// A reused publication from an older adapter version can cover fewer tables;
-// the table-set comparison decides whether ALTER PUBLICATION ... SET TABLE
-// must run. It must be order-insensitive and catch both missing and extra
-// tables.
-func TestSameTableSet(t *testing.T) {
-	cases := []struct {
-		name string
-		a, b []string
-		want bool
-	}{
-		{"identical", []string{"x", "y"}, []string{"x", "y"}, true},
-		{"reordered", []string{"y", "x"}, []string{"x", "y"}, true},
-		{"missing in a", []string{"x"}, []string{"x", "y"}, false},
-		{"extra in a", []string{"x", "y", "z"}, []string{"x", "y"}, false},
-		{"disjoint", []string{"x"}, []string{"y"}, false},
-		{"both empty", nil, nil, true},
-		{"one empty", []string{"x"}, nil, false},
-	}
-	for _, c := range cases {
-		if got := sameTableSet(c.a, c.b); got != c.want {
-			t.Errorf("%s: sameTableSet(%v, %v) = %v, want %v", c.name, c.a, c.b, got, c.want)
-		}
-	}
-}
-
 // Confirmations must be monotonic: a lower LSN can never move the flush
 // position backwards (that would re-release already-retained WAL or, worse,
 // under-report and stall).

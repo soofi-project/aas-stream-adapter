@@ -6,7 +6,6 @@ import (
 	"context"
 	"log/slog"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -40,268 +39,55 @@ func dropTestTable(ctx context.Context, pool *pgxpool.Pool) {
 	_, _ = pool.Exec(ctx, `DROP TABLE IF EXISTS test_wal`)
 }
 
-// newTestStreamer creates a WalStreamer with the given URIs and test defaults,
-// then creates the publication and slot. Caller must defer Close().
+// ensureTestSlot creates the publication and the logical slot the streamer
+// reads, unless a previous call already did. In production both come from
+// replica.Prepare; the streamer only reads them.
+func ensureTestSlot(ctx context.Context, t *testing.T, queryURI, slot, publication string) {
+	t.Helper()
+	pool, err := pgxpool.New(ctx, queryURI)
+	if err != nil {
+		t.Fatalf("connect query pool: %v", err)
+	}
+	defer pool.Close()
+	var exists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = $1)`,
+		publication).Scan(&exists); err != nil {
+		t.Fatalf("check publication: %v", err)
+	}
+	if !exists {
+		if _, err := pool.Exec(ctx, `CREATE PUBLICATION `+publication+` FOR TABLE test_wal`); err != nil {
+			t.Fatalf("create publication: %v", err)
+		}
+	}
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = $1)`,
+		slot).Scan(&exists); err != nil {
+		t.Fatalf("check slot: %v", err)
+	}
+	if !exists {
+		if _, err := pool.Exec(ctx, `SELECT pg_create_logical_replication_slot($1, 'pgoutput')`, slot); err != nil {
+			t.Fatalf("create slot: %v", err)
+		}
+	}
+}
+
+// newTestStreamer makes sure the publication and slot exist, then creates a
+// WalStreamer on them. Caller must defer Close().
 func newTestStreamer(ctx context.Context, t *testing.T, conns itest.PostgresConnStrings) *WalStreamer {
 	t.Helper()
 
+	ensureTestSlot(ctx, t, conns.QueryURI, testSlotName, testPubName)
 	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	s, err := NewWalStreamer(ctx, WalStreamerConfig{
 		ReplURI:     conns.ReplURI,
 		QueryURI:    conns.QueryURI,
 		SlotName:    testSlotName,
 		Publication: testPubName,
-		Tables:      []string{"public.test_wal"},
 		Logger:      log,
 	})
 	if err != nil {
 		t.Fatalf("NewWalStreamer: %v", err)
 	}
-
-	if err := s.CreatePublication(ctx); err != nil {
-		s.Close()
-		t.Fatalf("CreatePublication: %v", err)
-	}
-	if err := s.CreateSlot(ctx); err != nil {
-		s.Close()
-		t.Fatalf("CreateSlot: %v", err)
-	}
 	return s
-}
-
-// ---------------------------------------------------------------------------
-// Connect / Lifecycle
-// ---------------------------------------------------------------------------
-
-func TestWalStreamer_ConnectAndIdentify(t *testing.T) {
-	ctx := context.Background()
-	conns := itest.StartPostgres(ctx, t)
-
-	pool, err := pgxpool.New(ctx, conns.QueryURI)
-	if err != nil {
-		t.Fatalf("connect query pool: %v", err)
-	}
-	defer pool.Close()
-
-	setupTestTable(ctx, t, pool)
-	defer dropTestTable(ctx, pool)
-
-	s := newTestStreamer(ctx, t, conns)
-	defer s.Close()
-
-	if s.sysID.SystemID == "" {
-		t.Error("SystemID must not be empty after IdentifySystem")
-	}
-}
-
-func TestWalStreamer_SlotLifecycle(t *testing.T) {
-	ctx := context.Background()
-	conns := itest.StartPostgres(ctx, t)
-
-	pool, err := pgxpool.New(ctx, conns.QueryURI)
-	if err != nil {
-		t.Fatalf("connect query pool: %v", err)
-	}
-	defer pool.Close()
-
-	setupTestTable(ctx, t, pool)
-	defer dropTestTable(ctx, pool)
-
-	s := newTestStreamer(ctx, t, conns)
-	defer s.Close()
-
-	// Verify the slot exists.
-	var exists bool
-	if err := pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = $1)`,
-		testSlotName,
-	).Scan(&exists); err != nil {
-		t.Fatalf("check slot existence: %v", err)
-	}
-	if !exists {
-		t.Fatal("slot should exist after CreateSlot")
-	}
-
-	// Drop the slot and verify it is gone.
-	if err := s.DropSlot(ctx); err != nil {
-		t.Fatalf("DropSlot: %v", err)
-	}
-	if err := pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = $1)`,
-		testSlotName,
-	).Scan(&exists); err != nil {
-		t.Fatalf("check slot after drop: %v", err)
-	}
-	if exists {
-		t.Fatal("slot should not exist after DropSlot")
-	}
-}
-
-func TestWalStreamer_PublicationLifecycle(t *testing.T) {
-	ctx := context.Background()
-	conns := itest.StartPostgres(ctx, t)
-
-	pool, err := pgxpool.New(ctx, conns.QueryURI)
-	if err != nil {
-		t.Fatalf("connect query pool: %v", err)
-	}
-	defer pool.Close()
-
-	setupTestTable(ctx, t, pool)
-	defer dropTestTable(ctx, pool)
-
-	s := newTestStreamer(ctx, t, conns)
-	defer s.Close()
-
-	// Verify the publication exists.
-	var exists bool
-	if err := pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = $1)`,
-		testPubName,
-	).Scan(&exists); err != nil {
-		t.Fatalf("check publication existence: %v", err)
-	}
-	if !exists {
-		t.Fatal("publication should exist after CreatePublication")
-	}
-
-	// Drop and verify.
-	if err := s.DropPublication(ctx); err != nil {
-		t.Fatalf("DropPublication: %v", err)
-	}
-	if err := pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = $1)`,
-		testPubName,
-	).Scan(&exists); err != nil {
-		t.Fatalf("check publication after drop: %v", err)
-	}
-	if exists {
-		t.Fatal("publication should not exist after DropPublication")
-	}
-}
-
-func TestWalStreamer_ReusesExistingSlot(t *testing.T) {
-	ctx := context.Background()
-	conns := itest.StartPostgres(ctx, t)
-
-	pool, err := pgxpool.New(ctx, conns.QueryURI)
-	if err != nil {
-		t.Fatalf("connect query pool: %v", err)
-	}
-	defer pool.Close()
-
-	setupTestTable(ctx, t, pool)
-	defer dropTestTable(ctx, pool)
-
-	s1 := newTestStreamer(ctx, t, conns)
-	s1.CreateSlot(ctx) // idempotent: already created in newTestStreamer
-	s1.Close()
-
-	// Second streamer with the same slot name — should reuse.
-	s2 := newTestStreamer(ctx, t, conns)
-	defer s2.Close()
-
-	// The slot must still exist (wasn't dropped on Close) and be reusable,
-	// though it only becomes active when Stream() is called.
-	var exists bool
-	if err := pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = $1)`,
-		testSlotName,
-	).Scan(&exists); err != nil {
-		t.Fatalf("check slot exists: %v", err)
-	}
-	if !exists {
-		t.Fatal("slot must still exist after s1.Close() + s2 re-create")
-	}
-}
-
-// TestWalStreamer_RefusesInvalidatedSlot covers the case max_slot_wal_keep_size
-// exists to produce: the server dropped the WAL an idle slot still needed and
-// invalidated it. The slot row survives, so an existence check alone reports it
-// as reusable. StartReplication would reject it a few steps later anyway, so
-// what is asserted here is that the refusal happens at the seam that can name
-// the cause — and, more importantly, that CreateSlot never quietly re-creates
-// the slot, which is the one recovery move that would skip the gap in silence.
-func TestWalStreamer_RefusesInvalidatedSlot(t *testing.T) {
-	ctx := context.Background()
-	// Retention of zero, so the first checkpoint after the slot goes idle
-	// invalidates it. This has to be a startup setting: a command-line setting
-	// outranks postgresql.auto.conf, so ALTER SYSTEM + pg_reload_conf would
-	// report success and leave the shipped default in force.
-	conns := itest.StartPostgresWith(ctx, t, map[string]string{
-		"max_slot_wal_keep_size": "0",
-	})
-
-	pool, err := pgxpool.New(ctx, conns.QueryURI)
-	if err != nil {
-		t.Fatalf("connect query pool: %v", err)
-	}
-	defer pool.Close()
-
-	setupTestTable(ctx, t, pool)
-	defer dropTestTable(ctx, pool)
-
-	// Create the slot, then leave it idle — nothing consumes it from here on.
-	newTestStreamer(ctx, t, conns).Close()
-
-	// Produce WAL and checkpoint until the server gives up on the slot.
-	// Invalidation happens at checkpoint time, not at write time.
-	var walStatus string
-	for i := 0; i < 30; i++ {
-		if _, err := pool.Exec(ctx, `INSERT INTO test_wal (id, label, value) VALUES ($1, 'x', $1)`, i); err != nil {
-			t.Fatalf("generate WAL: %v", err)
-		}
-		if _, err := pool.Exec(ctx, `SELECT pg_switch_wal()`); err != nil {
-			t.Fatalf("switch WAL: %v", err)
-		}
-		if _, err := pool.Exec(ctx, `CHECKPOINT`); err != nil {
-			t.Fatalf("checkpoint: %v", err)
-		}
-		if err := pool.QueryRow(ctx,
-			`SELECT coalesce(wal_status, '') FROM pg_replication_slots WHERE slot_name = $1`,
-			testSlotName,
-		).Scan(&walStatus); err != nil {
-			t.Fatalf("read wal_status: %v", err)
-		}
-		if walStatus == walStatusLost {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	// Not a Skip: with max_slot_wal_keep_size=0 and a checkpoint per cycle,
-	// invalidation is deterministic and arrives within the first few. Skipping
-	// instead would let a future breakage of the setup — an image bump where
-	// the reload no longer takes, say — turn a real regression into a green
-	// run, silently and forever.
-	if walStatus != walStatusLost {
-		t.Fatalf("slot was not invalidated after 30 switch/checkpoint cycles "+
-			"(wal_status=%q); the setup no longer produces the state under test", walStatus)
-	}
-
-	// A fresh streamer must not adopt the invalidated slot. newTestStreamer is
-	// not usable here — it fails the test on a CreateSlot error, which is the
-	// outcome under test.
-	s, err := NewWalStreamer(ctx, WalStreamerConfig{
-		ReplURI:     conns.ReplURI,
-		QueryURI:    conns.QueryURI,
-		SlotName:    testSlotName,
-		Publication: testPubName,
-		Tables:      []string{"public.test_wal"},
-		Logger:      slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelWarn})),
-	})
-	if err != nil {
-		t.Fatalf("NewWalStreamer: %v", err)
-	}
-	defer s.Close()
-
-	err = s.CreateSlot(ctx)
-	if err == nil {
-		t.Fatal("CreateSlot adopted an invalidated slot; it must refuse so the " +
-			"gap is not published as an uninterrupted stream")
-	}
-	if !strings.Contains(err.Error(), walStatusLost) {
-		t.Errorf("error must name the slot's wal_status so an operator can act on it, got: %v", err)
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -694,6 +480,12 @@ loop:
 // issuing its first DML.
 func awaitStreamLive(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
+	awaitSlotActive(ctx, t, pool, testSlotName)
+}
+
+// awaitSlotActive is awaitStreamLive for a named slot.
+func awaitSlotActive(ctx context.Context, t *testing.T, pool *pgxpool.Pool, slot string) {
+	t.Helper()
 
 	// A fast way to confirm the slot is active: poll until the slot shows
 	// confirmed_flush_lsn > 0 or a small timeout elapses.
@@ -701,7 +493,7 @@ func awaitStreamLive(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 		var active bool
 		if err := pool.QueryRow(ctx,
 			`SELECT active FROM pg_replication_slots WHERE slot_name = $1`,
-			testSlotName,
+			slot,
 		).Scan(&active); err == nil && active {
 			return
 		}
