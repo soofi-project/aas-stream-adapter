@@ -121,16 +121,20 @@ matches a `BasicEventElement` registration (design:
     element, the bridge cannot distinguish "just deleted" from "never existed"
     (no pre-image) and emits a delete so a real deletion is never lost. Deletes
     must be treated idempotently.
-  - **Payload:** on an exact match the event's own post-image; for a change
-    below the observable the changed element (the observable's full state is
-    not in the event — empty when the child was deleted and left no
-    post-image); for a parent change the observable extracted from the
-    parent's post-image; deletes carry no payload.
+  - **Submodels only:** a BEE observing an AAS or a ConceptDescription gets no
+    events in this perspective (there is no lifecycle translation for them);
+    the bridge drops those events with a debug log only.
+
+  **Payload:** the observable as the event's commit left it, never read back
+  from the database. On an exact match it is the event's own post-image. For a
+  change below the observable it is extracted from the submodel post-image the
+  source attaches to every element event in this perspective (the whole
+  submodel for a submodel-level BEE). For a change above it, it is extracted
+  from the changed parent's post-image. Deletes carry no payload.
 
 In both perspectives the payload's `source` field is a typed IDTA `Reference`
-to the registered BasicEventElement (previously an always-empty string). It is
-omitted when the backend cannot reconstruct the BEE's idShort path (currently
-PostgreSQL discovery).
+to the registered BasicEventElement. It is omitted only when a backend can
+reconstruct neither the BEE's key chain nor its idShort path.
 
 **Emission ordering (both perspectives):** when one database change fans out
 into multiple delivered events (several registrations, or a full-submodel
