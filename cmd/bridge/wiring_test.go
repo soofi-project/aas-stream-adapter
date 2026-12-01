@@ -237,3 +237,19 @@ func TestBridgeSourceConfigAttachesPostImageForObservableOnly(t *testing.T) {
 		}
 	}
 }
+
+// The bridge asks for the PostgreSQL prior image in both perspectives: the
+// SME expansion diffs a submodel update against it (#264). The caller's
+// configuration is left as it was.
+func TestBridgeSourceConfigAttachesPriorImageInBothPerspectives(t *testing.T) {
+	for _, p := range []config.Perspective{"", config.PerspectiveChange, config.PerspectiveObservable} {
+		cfg := postgresBridgeConfig()
+		cfg.Perspective = p
+		if src := bridgeSourceConfig(cfg); !src.AttachSubmodelPriorImage {
+			t.Errorf("perspective %q: AttachSubmodelPriorImage = false, want true", p)
+		}
+		if cfg.Source.AttachSubmodelPriorImage {
+			t.Errorf("perspective %q: the caller's configuration was changed", p)
+		}
+	}
+}

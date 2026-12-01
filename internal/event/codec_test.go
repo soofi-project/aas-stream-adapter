@@ -167,3 +167,60 @@ func TestCodecRefusesOtherVersion(t *testing.T) {
 		t.Fatal("a row from another storage version must be refused")
 	}
 }
+
+// TestCodecRoundTripPriorSubmodel: an SmUpdated keeps its PriorSubmodel
+// through the outbox, so the bridge can diff a PostgreSQL submodel update
+// against it (#264). The field is additive: a row without it decodes with
+// PriorSubmodel nil, so codecVersion stays and the golden is unchanged.
+func TestCodecRoundTripPriorSubmodel(t *testing.T) {
+	sm := fromJSON(t, fullSubmodelJSON, jsonization.SubmodelFromJsonable)
+	priorSM := fromJSON(t, `{"modelType": "Submodel", "id": "urn:codec:sm", "idShort": "before",
+		"submodelElements": [{"modelType": "Property", "idShort": "p", "valueType": "xs:string", "value": "old"}]}`,
+		jsonization.SubmodelFromJsonable)
+	ev := &SubmodelEvent{Type: SmUpdated, Submodel: sm, PriorSubmodel: priorSM, Timestamp: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
+
+	b1, err := Encode(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Decode(b1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back := got.(*SubmodelEvent)
+	if back.PriorSubmodel == nil {
+		t.Fatalf("PriorSubmodel lost in the round trip: %s", b1)
+	}
+	want, _ := jsonization.ToJsonable(priorSM)
+	have, _ := jsonization.ToJsonable(back.PriorSubmodel)
+	wj, _ := json.Marshal(want)
+	hj, _ := json.Marshal(have)
+	if !bytes.Equal(wj, hj) {
+		t.Fatalf("PriorSubmodel changed in the round trip\nwant %s\n got %s", wj, hj)
+	}
+	if b2, _ := Encode(got); !bytes.Equal(b1, b2) {
+		t.Fatalf("round trip changed the encoding\n first %s\nsecond %s", b1, b2)
+	}
+
+	// A row of a build before #264 has no priorSubmodel key.
+	old, err := Encode(&SubmodelEvent{Type: SmUpdated, Submodel: sm, Timestamp: ev.Timestamp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(old, []byte("priorSubmodel")) {
+		t.Fatalf("an event without PriorSubmodel encodes the key: %s", old)
+	}
+	if dec, err := Decode(old); err != nil || dec.(*SubmodelEvent).PriorSubmodel != nil {
+		t.Fatalf("Decode of a row without priorSubmodel = %v, %v; want PriorSubmodel nil", dec, err)
+	}
+
+	// The prior state never reaches the IDTA payload.
+	p1, _ := ToIDTAPayload(ev, Envelope{}, LoadChangeTypeSemantics())
+	ev.PriorSubmodel = nil
+	p2, _ := ToIDTAPayload(ev, Envelope{}, LoadChangeTypeSemantics())
+	j1, _ := json.Marshal(p1)
+	j2, _ := json.Marshal(p2)
+	if !bytes.Equal(j1, j2) {
+		t.Fatalf("PriorSubmodel changes the IDTA payload\nwith    %s\nwithout %s", j1, j2)
+	}
+}

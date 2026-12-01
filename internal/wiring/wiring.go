@@ -161,9 +161,12 @@ const (
 )
 
 // pgStream returns the stream spec of a logical PostgreSQL source.
-// attachPostImage (config.SourceConfig.AttachSubmodelPostImage) applies to
-// the submodel stream only.
-func pgStream(name string, logger *slog.Logger, attachPostImage bool) pgsource.Stream {
+// The post- and prior-image options of cfg (AttachSubmodelPostImage,
+// AttachSubmodelPriorImage) apply to the submodel stream only. The prior
+// image is never attached with SOURCE_CONTENT_READ=live: that mode reads
+// the primary, where the commit is already visible, so the "prior" state
+// would be the post state.
+func pgStream(name string, logger *slog.Logger, cfg config.SourceConfig) pgsource.Stream {
 	switch name {
 	case PGStreamAAS:
 		return pgsource.Stream{Name: name, SourceName: pgAAS.SourceName,
@@ -175,7 +178,8 @@ func pgStream(name string, logger *slog.Logger, attachPostImage bool) pgsource.S
 			Deriver: pgSubmodel.NewDeriver(true, logger), ReplicaIdentityFull: pgSubmodel.ReplicaIdentityFullTables}
 	default:
 		d := pgSubmodel.NewDeriver(false, logger)
-		d.AttachPostImage = attachPostImage
+		d.AttachPostImage = cfg.AttachSubmodelPostImage
+		d.AttachPriorImage = cfg.AttachSubmodelPriorImage && cfg.ContentRead != config.ContentReadLive
 		return pgsource.Stream{Name: name, SourceName: pgSubmodel.SourceName,
 			Deriver: d, ReplicaIdentityFull: pgSubmodel.ReplicaIdentityFullTables}
 	}
@@ -185,7 +189,7 @@ func pgStream(name string, logger *slog.Logger, attachPostImage bool) pgsource.S
 func openPostgres(ctx context.Context, cfg config.SourceConfig, slot string, streams []string, logger *slog.Logger, spans measure.Recorder) (*pgsource.Process, error) {
 	specs := make([]pgsource.Stream, len(streams))
 	for i, s := range streams {
-		specs[i] = pgStream(s, logger, cfg.AttachSubmodelPostImage)
+		specs[i] = pgStream(s, logger, cfg)
 	}
 	return pgsource.Open(ctx, pgsource.Config{
 		PrimaryURI: cfg.URI,

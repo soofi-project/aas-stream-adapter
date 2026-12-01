@@ -156,10 +156,13 @@ func validateBridgeConfig(cfg *config.Config) error {
 // sources from. The observable perspective extracts an observed container
 // from the submodel's post-image on each element event, so its payload is the
 // state of that commit; the change perspective does not need the post-image
-// and keeps its events as small as cmd/adapter's.
+// and keeps its events as small as cmd/adapter's. In both perspectives the
+// SME expansion diffs a PostgreSQL submodel update against its pre-commit
+// state, so the bridge asks for that prior image.
 func bridgeSourceConfig(cfg *config.Config) config.SourceConfig {
 	src := cfg.Source
 	src.AttachSubmodelPostImage = cfg.Perspective == config.PerspectiveObservable
+	src.AttachSubmodelPriorImage = true
 	return src
 }
 

@@ -106,7 +106,7 @@ func TestExpand_NilElementFallsBackToSubmodelLevel(t *testing.T) {
 
 	var d snapshotDiffer
 	d.observe(&event.SubmodelEvent{Type: event.SmCreated, Submodel: old}, "urn:sm:1", true)
-	if x := d.expand(updEvent, "urn:sm:1"); x != nil {
+	if x := d.expand(updEvent, "urn:sm:1", true); x != nil {
 		t.Fatalf("expand = %+v, want nil for an update with a nil element", x)
 	}
 

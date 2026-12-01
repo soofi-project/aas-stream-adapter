@@ -78,7 +78,20 @@ type Deriver struct {
 	// reconstruction is shared with the maintainer stream through the
 	// commit's replica.CommitMemo. Ignored with WholeEntity set.
 	AttachPostImage bool
-	log             *slog.Logger
+	// AttachPriorImage sets the whole submodel as it was before the commit
+	// on the SmUpdated of a commit on the submodel row (BaSyx Go 1.1.5 writes
+	// it when a PUT changes the submodel itself; a PUT that changes elements
+	// alone arrives as element events). The bridge sets it:
+	// its SME expansion diffs the update against the prior state, so even
+	// the first such update after a start breaks down into element events
+	// plus the submodel-level update, as MongoDB's pre-image diff does,
+	// instead of a submodel-level update alone. It costs
+	// one more reconstruction per such commit, read from the replica before
+	// the apply. Leave it unset with SOURCE_CONTENT_READ=live: that mode
+	// reads the primary, where the commit is already visible, so the
+	// "prior" state would be the post state. Ignored with WholeEntity set.
+	AttachPriorImage bool
+	log              *slog.Logger
 	// reader is a test seam; production reads through dbReader.
 	reader func(q pgq.Querier) stateReader
 }
@@ -208,7 +221,11 @@ func (d *Deriver) Resolve(ctx context.Context, q pgq.Querier, tg cdc.TxGroup) (r
 		if err != nil {
 			return nil, err
 		}
-		return &submodelDerivation{d: d, roots: roots, ts: tg.CommitTime}, nil
+		priors, err := d.priorSubmodels(ctx, pre, roots)
+		if err != nil {
+			return nil, err
+		}
+		return &submodelDerivation{d: d, roots: roots, priors: priors, ts: tg.CommitTime}, nil
 	}
 	roots, deferred, err := d.resolveTouchedRoots(ctx, pre, tg)
 	if err != nil {
@@ -256,10 +273,46 @@ func classifySubmodels(ctx context.Context, pre stateReader, changes []cdc.Chang
 	return roots, firstErr
 }
 
+// priorSubmodels reads, with AttachPriorImage set, the state before the
+// commit of every submodel the commit updates, keyed by identifier. pre is
+// the replica before the apply. It reads past the commit memo on purpose:
+// the memo holds post-commit states only (readPostSubmodel), and the engine
+// installs it after the apply, so a prior state can never be mistaken for a
+// post state there. A submodel the replica does not hold before the commit
+// gets no prior state: the bridge then diffs against its own snapshot.
+func (d *Deriver) priorSubmodels(ctx context.Context, pre stateReader, roots []cdc.RootChange) (map[string]aastypes.ISubmodel, error) {
+	if !d.AttachPriorImage || d.WholeEntity {
+		return nil, nil
+	}
+	var priors map[string]aastypes.ISubmodel
+	for _, r := range roots {
+		if r.Outcome != cdc.RootUpdated || r.ID == "" {
+			continue
+		}
+		sm, err := pre.readSubmodel(ctx, r.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			d.log.WarnContext(ctx, "postgres: submodel update without a prior state in the replica; the bridge diffs it against its own snapshot",
+				"submodel_id", r.ID)
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read submodel %q before the commit: %w", r.ID, err)
+		}
+		if priors == nil {
+			priors = make(map[string]aastypes.ISubmodel)
+		}
+		priors[r.ID] = sm
+	}
+	return priors, nil
+}
+
 type submodelDerivation struct {
 	d     *Deriver
 	roots []cdc.RootChange
-	ts    time.Time
+	// priors holds the pre-commit state of updated submodels by identifier
+	// (Deriver.AttachPriorImage).
+	priors map[string]aastypes.ISubmodel
+	ts     time.Time
 }
 
 // Derive implements replica.Derivation.
@@ -287,7 +340,11 @@ func (s *submodelDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event
 			if err != nil {
 				return nil, fmt.Errorf("read submodel %q after the commit: %w", r.ID, err)
 			}
-			events = append(events, &event.SubmodelEvent{Type: typ, Submodel: sm, Timestamp: s.ts})
+			ev := &event.SubmodelEvent{Type: typ, Submodel: sm, Timestamp: s.ts}
+			if typ == event.SmUpdated {
+				ev.PriorSubmodel = s.priors[r.ID]
+			}
+			events = append(events, ev)
 		}
 	}
 	return events, nil

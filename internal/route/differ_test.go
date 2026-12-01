@@ -16,7 +16,7 @@ import (
 // expandOf returns the element events and the current snapshot of
 // d.expand, nil and nil when it declined.
 func expandOf(d *snapshotDiffer, sme *event.SubmodelEvent, submodelID string) ([]*event.SubmodelEvent, *smdiff.Snapshot) {
-	x := d.expand(sme, submodelID)
+	x := d.expand(sme, submodelID, true)
 	if x == nil {
 		return nil, nil
 	}

@@ -18,9 +18,12 @@ import (
 // It is fed from the pipeline's own stream, in that stream's order, because a
 // diff is only correct against the previous event this pipeline saw.
 //
-// The zero value is ready to use. The memory is lost on restart: the first
-// SmUpdated after a restart, or after a new subscription, has nothing to diff
-// against and stays submodel-granular, which at-least-once delivery absorbs.
+// The zero value is ready to use. The memory is lost on restart. An SmUpdated
+// that carries its PriorSubmodel (PostgreSQL, see event.SubmodelEvent) is
+// diffed against that instead, so it breaks down even with no snapshot held.
+// Without one, the first SmUpdated after a restart, or after a new
+// subscription, has nothing to diff against and stays submodel-granular,
+// which at-least-once delivery absorbs.
 type snapshotDiffer struct {
 	mu    sync.RWMutex
 	snaps map[string]*smdiff.Snapshot
@@ -152,19 +155,30 @@ type expansion struct {
 	curr *smdiff.Snapshot
 }
 
-// expand breaks the SmUpdated sme down against the held snapshot:
+// expand breaks the SmUpdated sme down against its PriorSubmodel when
+// usePrior is set and sme carries one, else against the held snapshot:
 // SmeCreated with the current element when the snapshot does not hold it,
 // SmeUpdated with the current element when it changed, or SmeDeleted with
 // the snapshot's copy as PriorElement when the element is gone. It returns
-// nil when there is no snapshot to diff against, the submodel cannot be
+// nil when there is no prior state to diff against, the submodel cannot be
 // snapshotted, or no element changed (a change outside the elements alone
 // is the SmUpdated itself, which the caller routes as it is). expand does
 // not change the held snapshot.
-func (d *snapshotDiffer) expand(sme *event.SubmodelEvent, submodelID string) *expansion {
-	d.mu.RLock()
-	prev, ok := d.snaps[submodelID]
-	d.mu.RUnlock()
-	if !ok {
+func (d *snapshotDiffer) expand(sme *event.SubmodelEvent, submodelID string, usePrior bool) *expansion {
+	var prev *smdiff.Snapshot
+	if usePrior && sme.PriorSubmodel != nil {
+		// The source's pre-commit state is exact; an unkeyable one falls
+		// back to the snapshot.
+		if p, err := smdiff.Take(sme.PriorSubmodel); err == nil {
+			prev = p
+		}
+	}
+	if prev == nil {
+		d.mu.RLock()
+		prev = d.snaps[submodelID]
+		d.mu.RUnlock()
+	}
+	if prev == nil {
 		return nil
 	}
 
@@ -194,8 +208,8 @@ func (d *snapshotDiffer) expand(sme *event.SubmodelEvent, submodelID string) *ex
 	x := &expansion{restChanged: changes.RestChanged, curr: curr}
 	for _, id := range changes.Deleted {
 		e := newEvent(event.SmeDeleted, id)
-		// The cached snapshot is the deleted element's pre-image: it types
-		// the reference key and supplies the semanticId.
+		// The prior state is the deleted element's pre-image: it types the
+		// reference key and supplies the semanticId.
 		e.PriorElement = prev.Element(id)
 		x.elements = append(x.elements, e)
 	}

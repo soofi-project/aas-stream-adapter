@@ -384,7 +384,11 @@ func declaresMissedRegistration(d scanner.DiscoveredEventElement, submodelID str
 // matched a registration). The SmUpdated a change outside the elements
 // still needs is the caller's to route.
 func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *event.SubmodelEvent, submodelID string, log *slog.Logger) (*expansion, []routedEvent) {
-	x := r.snapshots.expand(sme, submodelID)
+	// The prior state is used for observed submodels only: an unobserved
+	// one routes nothing, so diffing it would only cost two full
+	// jsonizations per update, and its SmUpdated must reach the
+	// registration-gap check in routeToDestinations as it is.
+	x := r.snapshots.expand(sme, submodelID, r.Index.IsObservedSubmodel(submodelID))
 	if x == nil {
 		return nil, nil
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
@@ -78,7 +79,8 @@ func (f *fakeState) readSubmodel(_ context.Context, smID string) (aastypes.ISubm
 	}
 	sm, ok := f.sms[smID]
 	if !ok {
-		return nil, fmt.Errorf("%s state has no submodel %s", f.name, smID)
+		// The reconstruction reports a missing submodel row as pgx.ErrNoRows.
+		return nil, fmt.Errorf("%s state has no submodel %s: %w", f.name, smID, pgx.ErrNoRows)
 	}
 	return sm, nil
 }
