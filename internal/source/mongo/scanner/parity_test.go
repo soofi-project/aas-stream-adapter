@@ -48,10 +48,17 @@ func TestScanAndStreamDiscoveryAgree(t *testing.T) {
 	}))
 	listItem := newBEE(nil) // list items carry no idShort (AASd-120)
 	listItem.SetMessageBroker(gref("urn:broker:global"))
+	// AASd-115: an item without a semanticId of its own has the list's.
+	inheriting := newBEE(nil)
+	inheriting.SetSemanticID(nil)
+	// An own semanticId wins, also one that differs from the list's (an
+	// AASd-107 violation, kept to pin the precedence).
+	own := newBEE(nil)
+	own.SetSemanticID(gref("urn:sem:own"))
 	hooks := aastypes.NewSubmodelElementList(aastypes.AASSubmodelElementsBasicEventElement)
 	hooks.SetIDShort(str("Hooks"))
 	hooks.SetSemanticIDListElement(gref("urn:sem:alarm")) // AASd-107: the item carries this semanticId
-	hooks.SetValue([]aastypes.ISubmodelElement{listItem})
+	hooks.SetValue([]aastypes.ISubmodelElement{listItem, inheriting, own})
 	events := aastypes.NewSubmodelElementCollection()
 	events.SetIDShort(str("Events"))
 	events.SetValue([]aastypes.ISubmodelElement{top, hooks})
@@ -68,8 +75,19 @@ func TestScanAndStreamDiscoveryAgree(t *testing.T) {
 	op.SetIDShort(str("Op"))
 	op.SetInputVariables([]aastypes.IOperationVariable{aastypes.NewOperationVariable(newBEE(str("InOp")))})
 
+	// The outer list's semanticIdListElement applies to the inner list, not
+	// to the inner list's items (AASd-115 covers first-level children only).
+	nested := newBEE(nil)
+	nested.SetSemanticID(nil)
+	inner := aastypes.NewSubmodelElementList(aastypes.AASSubmodelElementsBasicEventElement)
+	inner.SetValue([]aastypes.ISubmodelElement{nested})
+	outer := aastypes.NewSubmodelElementList(aastypes.AASSubmodelElementsSubmodelElementList)
+	outer.SetIDShort(str("Outer"))
+	outer.SetSemanticIDListElement(gref("urn:sem:outer"))
+	outer.SetValue([]aastypes.ISubmodelElement{inner})
+
 	sm := aastypes.NewSubmodel("urn:sm:1")
-	sm.SetSubmodelElements([]aastypes.ISubmodelElement{events, ent, op})
+	sm.SetSubmodelElements([]aastypes.ISubmodelElement{events, ent, op, outer})
 
 	stream := route.DiscoverFromSubmodel(sm)
 
@@ -78,8 +96,8 @@ func TestScanAndStreamDiscoveryAgree(t *testing.T) {
 		t.Fatalf("jsonize: %v", err)
 	}
 	var scan []scn.DiscoveredEventElement
-	walkBasicEventElements(doc["submodelElements"], "", nil, func(path string, keys []aasref.Key, elem map[string]any) {
-		d := elementToDiscovered("urn:sm:1", elem)
+	walkBasicEventElements(doc["submodelElements"], "", nil, func(path string, keys []aasref.Key, elem map[string]any, listSemanticID any) {
+		d := elementToDiscovered("urn:sm:1", elem, listSemanticID)
 		d.EventElementIDShortPath = path
 		d.EventElementKeys = keys
 		scan = append(scan, d)
@@ -87,7 +105,7 @@ func TestScanAndStreamDiscoveryAgree(t *testing.T) {
 
 	// Pin the discovered set, so a change applied to both walks alike (e.g.
 	// descending Operation instead of Entity) cannot pass on agreement alone.
-	want := []string{"Events.OnTop", "Events.Hooks[0]", "Ent.InEntity"}
+	want := []string{"Events.OnTop", "Events.Hooks[0]", "Events.Hooks[1]", "Events.Hooks[2]", "Ent.InEntity", "Outer[0][0]"}
 	for name, ds := range map[string][]scn.DiscoveredEventElement{"stream": stream, "scan": scan} {
 		var paths []string
 		for _, d := range ds {
@@ -101,6 +119,16 @@ func TestScanAndStreamDiscoveryAgree(t *testing.T) {
 		if !reflect.DeepEqual(scan[i], stream[i]) {
 			t.Errorf("BEE %d differs:\n scan   = %+v\n stream = %+v", i, scan[i], stream[i])
 		}
+	}
+	// Agreement on a missing semanticId would pass the comparison above.
+	if got, want := scan[2].SemanticID, aasref.ReferenceJSON(gref("urn:sem:alarm")); !reflect.DeepEqual(got, want) {
+		t.Errorf("Hooks[1] semanticId %v, want the list's semanticIdListElement %v", got, want)
+	}
+	if got, want := scan[3].SemanticID, aasref.ReferenceJSON(gref("urn:sem:own")); !reflect.DeepEqual(got, want) {
+		t.Errorf("Hooks[2] semanticId %v, want its own %v", got, want)
+	}
+	if got := scan[5].SemanticID; got != nil {
+		t.Errorf("Outer[0][0] semanticId %v, want none (not a first-level child of Outer)", got)
 	}
 	// Agreement on an empty broker would pass the comparison above.
 	wantTop := aasref.ReferenceKey(aasref.ModelReference([]aasref.Key{

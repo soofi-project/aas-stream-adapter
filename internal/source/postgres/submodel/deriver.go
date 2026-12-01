@@ -531,7 +531,12 @@ var semanticIDTables = map[string]bool{
 //   - it writes the semanticId of an element that is a BasicEventElement
 //     before the commit (the semanticId restricts the change types a
 //     registration reports). Only these rows need a read, and only for an
-//     element the commit does not write a submodel_element row for.
+//     element the commit does not write a submodel_element row for;
+//   - it writes a submodel_element_list row of a list of BasicEventElements:
+//     its semanticIdListElement is the semanticId of every item without one
+//     (AASd-115). AASd-108 makes every item of such a list a
+//     BasicEventElement, so the row's own typeValueListElement decides,
+//     before or after the update, without a read.
 //
 // A commit that only writes other elements is not marked.
 func changesBasicEventElement(ctx context.Context, pre stateReader, changes []cdc.Change) (bool, error) {
@@ -575,9 +580,23 @@ func writesBasicEventElement(changes []cdc.Change) bool {
 			if keyTypeOfSMETuple(c.Columns["model_type"]) == basicEventElementKeyType {
 				return true
 			}
+		case "submodel_element_list":
+			if listsBasicEventElements(c.Columns) || listsBasicEventElements(c.OldColumns) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// basicEventElementListType is typeValueListElement = BasicEventElement as
+// BaSyx Go stores it (the SDK's AASSubmodelElements enum, in text format).
+var basicEventElementListType = strconv.Itoa(int(aastypes.AASSubmodelElementsBasicEventElement))
+
+// listsBasicEventElements reports whether a submodel_element_list tuple is a
+// list of BasicEventElements. A nil tuple (no old tuple sent) is not.
+func listsBasicEventElements(cols map[string][]byte) bool {
+	return cols != nil && string(cols["type_value_list_element"]) == basicEventElementListType
 }
 
 // Derive implements replica.Derivation.

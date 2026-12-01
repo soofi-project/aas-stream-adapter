@@ -296,3 +296,46 @@ func TestKeysFromPathAndTypes(t *testing.T) {
 		})
 	}
 }
+
+// AASd-115 on the scan side: the list's semanticIdListElement fills in only a
+// missing own semanticId, and every form BaSyx Go stores an absent value in
+// (NULL, JSON null, {}, []) leaves the BEE without one, as the stream side's
+// reconstruction drops them.
+func TestSemanticIDOrListElement(t *testing.T) {
+	str := func(s string) *string { return &s }
+	listRef := `{"type":"ExternalReference","keys":[{"type":"GlobalReference","value":"urn:sem:list"}]}`
+	own := aasref.CanonicalReference(map[string]any{
+		"type": "ExternalReference",
+		"keys": []any{map[string]any{"type": "GlobalReference", "value": "urn:sem:own"}},
+	})
+	inherited := aasref.CanonicalReference(map[string]any{
+		"type": "ExternalReference",
+		"keys": []any{map[string]any{"type": "GlobalReference", "value": "urn:sem:list"}},
+	})
+
+	cases := []struct {
+		name string
+		own  map[string]any
+		list *string
+		want map[string]any
+	}{
+		{"own wins", own, str(listRef), own},
+		{"own without list", own, nil, own},
+		{"inherits", nil, str(listRef), inherited},
+		{"no parent list", nil, nil, nil},
+		{"empty column", nil, str(""), nil},
+		{"json null", nil, str("null"), nil},
+		{"empty object", nil, str("{}"), nil},
+		{"empty array", nil, str("[]"), nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := semanticIDOrListElement(c.own, c.list); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+	if inherited == nil {
+		t.Fatal("the inherited reference did not canonicalise; the cases above prove nothing")
+	}
+}

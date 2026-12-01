@@ -61,6 +61,16 @@ func TestChangesBasicEventElement(t *testing.T) {
 		{"semanticId of a property", []cdc.Change{change("submodel_element_semantic_id_reference", cdc.Update, "id", "p1")}, false},
 		{"property value only", []cdc.Change{change("property_element", cdc.Update, "id", "p1")}, false},
 		{"property element row", []cdc.Change{smeTuple(cdc.Update, "p1", "1", "", "Temp")}, false},
+		// AASd-115: the semanticIdListElement of a BEE list is the semanticId
+		// of every item without one.
+		{"BEE list row (semanticIdListElement)", []cdc.Change{change("submodel_element_list", cdc.Update, "id", "l1",
+			"type_value_list_element", fmt.Sprint(int(aastypes.AASSubmodelElementsBasicEventElement)))}, true},
+		{"property list row", []cdc.Change{change("submodel_element_list", cdc.Update, "id", "l2",
+			"type_value_list_element", fmt.Sprint(int(aastypes.AASSubmodelElementsProperty)))}, false},
+		{"list row that was a BEE list (old tuple)", []cdc.Change{{Type: cdc.Update, Table: "submodel_element_list",
+			Columns:    map[string][]byte{"id": []byte("l1"), "type_value_list_element": []byte(fmt.Sprint(int(aastypes.AASSubmodelElementsProperty)))},
+			OldColumns: map[string][]byte{"id": []byte("l1"), "type_value_list_element": []byte(fmt.Sprint(int(aastypes.AASSubmodelElementsBasicEventElement)))},
+		}}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

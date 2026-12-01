@@ -119,6 +119,10 @@ type scanRow struct {
 	IDShortPath   *string
 	Direction     *int // BaSyx Go's Direction enum column
 	State         *int // BaSyx Go's StateOfEvent enum column
+	// ListSemanticID is the semanticIdListElement JSONB of the
+	// SubmodelElementList the BEE is a direct child of; nil when the parent
+	// is no list (or the BEE is top-level).
+	ListSemanticID *string
 }
 
 // Scan implements scanner.BasicEventElementScanner.
@@ -133,7 +137,8 @@ type scanRow struct {
 // bytes) — so route.Maintainer's checkpointFromToken accepts it and the
 // caller can open a WAL stream from exactly that position via
 // cdc.LSNFromCheckpoint. The BEE's own semanticId is resolved by querying the
-// submodel_element_semantic_id_reference tables per element, and its typed
+// submodel_element_semantic_id_reference tables per element (for a list item
+// without one, the list's semanticIdListElement, AASd-115), and its typed
 // key chain by walking parent_sme_id up to the top-level element.
 func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventElement, scanner.ResumeToken, error) {
 	var lsn pglogrepl.LSN
@@ -153,10 +158,12 @@ func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEl
 			bee.observed,
 			sme.idshort_path,
 			bee.direction,
-			bee.state
+			bee.state,
+			sml.semantic_id_list_element
 		FROM %s bee
 		JOIN %s sme ON bee.id = sme.id
 		JOIN %s sm ON sme.submodel_id = sm.id
+		LEFT JOIN submodel_element_list sml ON sml.id = sme.parent_sme_id
 	`, s.cfg.BasicEventElementTable, s.cfg.SubmodelElementTable, s.cfg.SubmodelTable)
 
 	rows, err := s.pool.Query(ctx, query)
@@ -168,12 +175,12 @@ func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEl
 	var discovered []scanner.DiscoveredEventElement
 	for rows.Next() {
 		var r scanRow
-		if err := rows.Scan(&r.SMEID, &r.SubmodelID, &r.MessageTopic, &r.MessageBroker, &r.Observed, &r.IDShortPath, &r.Direction, &r.State); err != nil {
+		if err := rows.Scan(&r.SMEID, &r.SubmodelID, &r.MessageTopic, &r.MessageBroker, &r.Observed, &r.IDShortPath, &r.Direction, &r.State, &r.ListSemanticID); err != nil {
 			s.log.Warn("postgres/scanner: skip row: scan failed", "error", err)
 			continue
 		}
 		d := rowToDiscovered(r)
-		d.SemanticID = s.resolveSemanticID(ctx, r.SMEID)
+		d.SemanticID = semanticIDOrListElement(s.resolveSemanticID(ctx, r.SMEID), r.ListSemanticID)
 		d.EventElementKeys = s.resolveEventElementKeys(ctx, r.SMEID, d.EventElementIDShortPath)
 		discovered = append(discovered, d)
 	}
@@ -277,6 +284,24 @@ func (s *postgresScanner) resolveSemanticID(ctx context.Context, smeID int64) ma
 	}
 
 	return aasref.CanonicalReference(map[string]any{"type": referenceTypeName(refType), "keys": keys})
+}
+
+// semanticIDOrListElement applies AASd-115: a direct child of a
+// SubmodelElementList without a semanticId of its own has the list's
+// semanticIdListElement (listJSONB, the JSONB column as read). An own
+// semanticId wins; AASd-107 makes it equal to the list's anyway. BaSyx Go
+// stores an absent semanticIdListElement as NULL, JSON null, {} or [];
+// CanonicalReference yields nil for all of them, as the stream side's
+// reconstruction drops them (postgres/submodel setJSONBIfSet).
+func semanticIDOrListElement(own map[string]any, listJSONB *string) map[string]any {
+	if own != nil || listJSONB == nil || *listJSONB == "" {
+		return own
+	}
+	var ref any
+	if err := json.Unmarshal([]byte(*listJSONB), &ref); err != nil {
+		return nil
+	}
+	return aasref.CanonicalReference(ref)
 }
 
 // eventElementChainQuery returns the model_type of the element and of all its
