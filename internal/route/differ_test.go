@@ -7,10 +7,21 @@ import (
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/smdiff"
 )
 
 // These tests pin snapshotDiffer on its own: what it remembers, what it
 // forgets, and which per-element events an SmUpdated expands into.
+
+// expandOf returns the element events and the current snapshot of
+// d.expand, nil and nil when it declined.
+func expandOf(d *snapshotDiffer, sme *event.SubmodelEvent, submodelID string) ([]*event.SubmodelEvent, *smdiff.Snapshot) {
+	x := d.expand(sme, submodelID)
+	if x == nil {
+		return nil, nil
+	}
+	return x.elements, x.curr
+}
 
 func smCreatedOf(sm aastypes.ISubmodel) *event.SubmodelEvent {
 	return &event.SubmodelEvent{Type: event.SmCreated, Submodel: sm, Timestamp: time.Now()}
@@ -51,7 +62,7 @@ func TestSnapshotDiffer_ZeroValueHoldsNothing(t *testing.T) {
 		t.Fatal("zero value holds a snapshot")
 	}
 	d.evict("urn:sm:1") // must not panic
-	evs, curr := d.expand(smUpdatedOf(smWithTwoProperties("urn:sm:1", "Prop_A", "x", "Prop_B", "b")), "urn:sm:1")
+	evs, curr := expandOf(&d, smUpdatedOf(smWithTwoProperties("urn:sm:1", "Prop_A", "x", "Prop_B", "b")), "urn:sm:1")
 	if evs != nil || curr != nil {
 		t.Fatalf("expand without snapshot = %v, %v; want nil, nil", evs, curr)
 	}
@@ -87,7 +98,7 @@ func TestSnapshotDiffer_ExpandChangedElement(t *testing.T) {
 	d := seeded(t)
 	upd := smUpdatedOf(smWithTwoProperties("urn:sm:1", "Prop_A", "a", "Prop_B", "changed"))
 
-	evs, curr := d.expand(upd, "urn:sm:1")
+	evs, curr := expandOf(d, upd, "urn:sm:1")
 	if len(evs) != 1 || curr == nil {
 		t.Fatalf("expand = %d events, snapshot %v; want 1 event and the current snapshot", len(evs), curr)
 	}
@@ -96,12 +107,12 @@ func TestSnapshotDiffer_ExpandChangedElement(t *testing.T) {
 		t.Fatalf("event = %+v, want SmeUpdated of Prop_B with its element and the update's timestamp", e)
 	}
 
-	again, _ := d.expand(upd, "urn:sm:1")
+	again, _ := expandOf(d, upd, "urn:sm:1")
 	if len(again) != 1 {
 		t.Fatalf("second expand = %d events, want 1: expand must not store", len(again))
 	}
 	d.store("urn:sm:1", curr)
-	if after, _ := d.expand(upd, "urn:sm:1"); after != nil {
+	if after, _ := expandOf(d, upd, "urn:sm:1"); after != nil {
 		t.Fatalf("expand after storing = %v, want nil (nothing changed)", after)
 	}
 }
@@ -110,7 +121,7 @@ func TestSnapshotDiffer_ExpandChangedElement(t *testing.T) {
 // snapshot's copy, so the delete keeps its type and semanticId.
 func TestSnapshotDiffer_ExpandRemovedElement(t *testing.T) {
 	d := seeded(t)
-	evs, _ := d.expand(smUpdatedOf(submodelOf("urn:sm:1", propertyNamed("Prop_A", "a"))), "urn:sm:1")
+	evs, _ := expandOf(d, smUpdatedOf(submodelOf("urn:sm:1", propertyNamed("Prop_A", "a"))), "urn:sm:1")
 	if len(evs) != 1 {
 		t.Fatalf("expand = %d events, want 1", len(evs))
 	}
@@ -127,7 +138,7 @@ func TestSnapshotDiffer_ExpandRemovedElement(t *testing.T) {
 // Several changes expand into one event each.
 func TestSnapshotDiffer_ExpandSeveralChanges(t *testing.T) {
 	d := seeded(t)
-	evs, _ := d.expand(smUpdatedOf(submodelOf("urn:sm:1", propertyNamed("Prop_A", "x"))), "urn:sm:1")
+	evs, _ := expandOf(d, smUpdatedOf(submodelOf("urn:sm:1", propertyNamed("Prop_A", "x"))), "urn:sm:1")
 	got := map[string]event.SubmodelEventType{}
 	for _, e := range evs {
 		got[e.ElementIDShortPath] = e.Type
@@ -139,21 +150,27 @@ func TestSnapshotDiffer_ExpandSeveralChanges(t *testing.T) {
 
 func TestSnapshotDiffer_ExpandNothingChanged(t *testing.T) {
 	d := seeded(t)
-	evs, curr := d.expand(smUpdatedOf(smWithTwoProperties("urn:sm:1", "Prop_A", "a", "Prop_B", "b")), "urn:sm:1")
+	evs, curr := expandOf(d, smUpdatedOf(smWithTwoProperties("urn:sm:1", "Prop_A", "a", "Prop_B", "b")), "urn:sm:1")
 	if evs != nil || curr != nil {
 		t.Fatalf("expand of an unchanged submodel = %v, %v; want nil, nil", evs, curr)
 	}
 }
 
-// Elements without idShort cannot be keyed and are left out of a snapshot.
-func TestSnapshotDiffer_SnapshotSkipsElementsWithoutIDShort(t *testing.T) {
+// A submodel whose elements cannot be keyed (here: an element without
+// idShort) is not snapshotted: observe evicts the held snapshot rather than
+// keep a stale one, and expand declines, so the update is routed at
+// submodel level instead of silently dropping the unkeyable element's change.
+func TestSnapshotDiffer_UnkeyableSubmodelIsNotSnapshotted(t *testing.T) {
 	anon := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
-	snap, err := snapshotFromSubmodel(submodelOf("urn:sm:1", propertyNamed("Prop_A", "a"), anon))
-	if err != nil {
-		t.Fatalf("snapshotFromSubmodel: %v", err)
+	unkeyable := submodelOf("urn:sm:1", propertyNamed("Prop_A", "a"), anon)
+
+	d := seeded(t)
+	if evs, curr := expandOf(d, smUpdatedOf(unkeyable), "urn:sm:1"); evs != nil || curr != nil {
+		t.Fatalf("expand of an unkeyable submodel = %v, %v; want nil, nil", evs, curr)
 	}
-	if len(snap.elements) != 1 || snap.elements["Prop_A"] == nil {
-		t.Fatalf("snapshot = %v, want only Prop_A", snap.elements)
+	d.observe(smUpdatedOf(unkeyable), "urn:sm:1", true)
+	if d.has("urn:sm:1") {
+		t.Fatal("observe kept a snapshot although the update could not be snapshotted")
 	}
 }
 
@@ -162,7 +179,7 @@ func TestSnapshotDiffer_SnapshotSkipsElementsWithoutIDShort(t *testing.T) {
 func TestSnapshotDiffer_PatchTopLevelUpdate(t *testing.T) {
 	d := seeded(t)
 	d.observe(&event.SubmodelEvent{Type: event.SmeUpdated, SubmodelID: "urn:sm:1", ElementIDShortPath: "Prop_B", Element: propertyNamed("Prop_B", "new")}, "urn:sm:1", true)
-	evs, _ := d.expand(smUpdatedOf(smWithTwoProperties("urn:sm:1", "Prop_A", "a", "Prop_B", "new")), "urn:sm:1")
+	evs, _ := expandOf(d, smUpdatedOf(smWithTwoProperties("urn:sm:1", "Prop_A", "a", "Prop_B", "new")), "urn:sm:1")
 	if evs != nil {
 		t.Fatalf("expand after patch = %v, want nil: the patched change must not be re-reported", evs)
 	}
@@ -171,7 +188,7 @@ func TestSnapshotDiffer_PatchTopLevelUpdate(t *testing.T) {
 func TestSnapshotDiffer_PatchTopLevelDelete(t *testing.T) {
 	d := seeded(t)
 	d.observe(&event.SubmodelEvent{Type: event.SmeDeleted, SubmodelID: "urn:sm:1", ElementIDShortPath: "Prop_B"}, "urn:sm:1", true)
-	evs, _ := d.expand(smUpdatedOf(submodelOf("urn:sm:1", propertyNamed("Prop_A", "a"))), "urn:sm:1")
+	evs, _ := expandOf(d, smUpdatedOf(submodelOf("urn:sm:1", propertyNamed("Prop_A", "a"))), "urn:sm:1")
 	if evs != nil {
 		t.Fatalf("expand after patched delete = %v, want nil", evs)
 	}
@@ -212,7 +229,7 @@ func TestSnapshotDiffer_PatchNeverCreatesAndIgnoresEmptyPath(t *testing.T) {
 	if !d.has("urn:sm:1") {
 		t.Fatal("an element event without path dropped the snapshot")
 	}
-	if evs, _ := d.expand(smUpdatedOf(smWithTwoProperties("urn:sm:1", "Prop_A", "a", "Prop_B", "b")), "urn:sm:1"); evs != nil {
+	if evs, _ := expandOf(d, smUpdatedOf(smWithTwoProperties("urn:sm:1", "Prop_A", "a", "Prop_B", "b")), "urn:sm:1"); evs != nil {
 		t.Fatalf("an element event without path changed the snapshot: %v", evs)
 	}
 }
@@ -225,25 +242,7 @@ func TestSnapshotDiffer_SubmodelEventWithoutContentKeepsSnapshot(t *testing.T) {
 	if !d.has("urn:sm:1") {
 		t.Fatal("SmUpdated without submodel dropped the snapshot")
 	}
-	if evs, _ := d.expand(smUpdatedOf(smWithTwoProperties("urn:sm:1", "Prop_A", "a", "Prop_B", "b")), "urn:sm:1"); evs != nil {
+	if evs, _ := expandOf(d, smUpdatedOf(smWithTwoProperties("urn:sm:1", "Prop_A", "a", "Prop_B", "b")), "urn:sm:1"); evs != nil {
 		t.Fatalf("SmUpdated without submodel changed the snapshot: %v", evs)
-	}
-}
-
-// The cached JSON of an element decodes back; a missing idShort gives nil.
-func TestSubmodelSnapshot_Element(t *testing.T) {
-	snap, err := snapshotFromSubmodel(submodelOf("urn:sm:1", propertyNamed("Prop_A", "a")))
-	if err != nil {
-		t.Fatalf("snapshotFromSubmodel: %v", err)
-	}
-	if el := snap.element("Prop_A"); el == nil {
-		t.Fatal("element(Prop_A) = nil, want the decoded property")
-	}
-	if el := snap.element("Prop_Z"); el != nil {
-		t.Fatalf("element(Prop_Z) = %v, want nil", el)
-	}
-	snap.elements["Broken"] = []byte("{not json")
-	if el := snap.element("Broken"); el != nil {
-		t.Fatalf("element(Broken) = %v, want nil for undecodable JSON", el)
 	}
 }

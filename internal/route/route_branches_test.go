@@ -94,21 +94,26 @@ func TestSortRegistrations_BrokerBeforePath(t *testing.T) {
 	}
 }
 
-// SME expansion skips nil elements in the updated submodel.
-func TestExpand_SkipsNilElements(t *testing.T) {
-	var d snapshotDiffer
+// An update with a nil element cannot be keyed: SME expansion declines
+// instead of panicking in the SDK's jsonization, and the router falls back to
+// routing the SmUpdated at submodel level.
+func TestExpand_NilElementFallsBackToSubmodelLevel(t *testing.T) {
 	old := aastypes.NewSubmodel("urn:sm:1")
 	old.SetSubmodelElements([]aastypes.ISubmodelElement{valuedProp("P", "1")})
-	snap, err := snapshotFromSubmodel(old)
-	if err != nil {
-		t.Fatal(err)
-	}
-	d.store("urn:sm:1", snap)
-
 	upd := aastypes.NewSubmodel("urn:sm:1")
 	upd.SetSubmodelElements([]aastypes.ISubmodelElement{nil, valuedProp("P", "2")})
-	out, _ := d.expand(&event.SubmodelEvent{Type: event.SmUpdated, Submodel: upd, Timestamp: time.Now()}, "urn:sm:1")
-	if len(out) != 1 || out[0].Type != event.SmeUpdated || out[0].Element == nil || out[0].Submodel != upd {
-		t.Fatalf("expand = %+v, want one SmeUpdated for P carrying the update's submodel", out)
+	updEvent := &event.SubmodelEvent{Type: event.SmUpdated, Submodel: upd, Timestamp: time.Now()}
+
+	var d snapshotDiffer
+	d.observe(&event.SubmodelEvent{Type: event.SmCreated, Submodel: old}, "urn:sm:1", true)
+	if x := d.expand(updEvent, "urn:sm:1"); x != nil {
+		t.Fatalf("expand = %+v, want nil for an update with a nil element", x)
+	}
+
+	r := &BasicEventElementRouter{Index: indexWith(mkElem("urn:sm:1", "P", "p-observer"))}
+	routeAll(t, r, &event.SubmodelEvent{Type: event.SmCreated, Submodel: old, Timestamp: time.Now()})
+	out := routeDests(t, r, updEvent)
+	if len(out) != 1 || out[0].Event.ChangeType() != event.SmUpdated.String() {
+		t.Fatalf("delivered %v, want one submodel-level SmUpdated", routedTopics(out))
 	}
 }
