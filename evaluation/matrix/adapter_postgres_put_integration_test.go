@@ -231,7 +231,7 @@ func TestAdapterPostgresPutWhileAdapterIsDown(t *testing.T) {
 		}
 		return nil
 	})
-	if err := api.CreateShell(shell("While down")); err != nil {
+	if err := api.CreateShell(shell("WhileDown")); err != nil {
 		t.Fatalf("PUT shell while down: %v", err)
 	}
 	second := startPostgresAdapter(ctx, t, bin, in, "aas", topic, cpTopic)
