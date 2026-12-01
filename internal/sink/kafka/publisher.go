@@ -23,6 +23,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	kafkago "github.com/segmentio/kafka-go"
 
@@ -214,9 +215,12 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envel
 }
 
 // PublishTo implements mirror.TopicPublisher: like Publish, but to topic
-// instead of the configured default topic. Only the default topic is
-// provisioned via EnsureTopic; routed topics rely on the writer's
-// AllowAutoTopicCreation (broker-side auto-create on first write).
+// instead of the configured default topic. It does not create topic itself:
+// the bridge calls EnsureRoutedTopic once per routed topic before the first
+// PublishTo. The writer's AllowAutoTopicCreation is the fallback when that
+// fails, and it is needed either way: only with it does the writer ask the
+// broker about a topic missing from its cached metadata instead of failing
+// until the next metadata refresh.
 func (p *Publisher) PublishTo(ctx context.Context, topic string, ev event.Event, env event.Envelope) error {
 	return p.publish(ctx, topic, ev, env)
 }
@@ -312,6 +316,86 @@ func (p *Publisher) EnsureTopic(ctx context.Context) error {
 		return fmt.Errorf("kafka: create event topic %q: %w", p.topic, err)
 	}
 	return nil
+}
+
+// routedTopicTimeout bounds EnsureRoutedTopic. PublishTo runs on the
+// pipeline's long-lived context, so a leader that never answers must not
+// stall the pipeline.
+const routedTopicTimeout = 15 * time.Second
+
+// EnsureRoutedTopic creates a routed topic (a BasicEventElement's
+// messageTopic) with the broker's default partition count and replication
+// factor, exactly what broker auto-create would apply, and then waits until
+// its partition leader answers. Without it the first produce to a new topic
+// fails with "Unknown Topic Or Partition", which kafka-go does not retry
+// (#266). A topic
+// that already exists counts as success and is waited on too, so a caller
+// that lost a concurrent create does not publish before the leader is up.
+// Any other create error (for example a missing CreateTopics permission)
+// returns at once, leaving the writer's AllowAutoTopicCreation as fallback.
+func (p *Publisher) EnsureRoutedTopic(ctx context.Context, topic string) error {
+	ctx, cancel := context.WithTimeout(ctx, routedTopicTimeout)
+	defer cancel()
+	if err := p.createRoutedTopic(ctx, topic); err != nil && !errors.Is(err, kafkago.TopicAlreadyExists) {
+		return fmt.Errorf("kafka: create routed topic %q: %w", topic, err)
+	}
+	if err := p.awaitLeader(ctx, topic); err != nil {
+		return fmt.Errorf("kafka: routed topic %q has no leader: %w", topic, err)
+	}
+	return nil
+}
+
+// createRoutedTopic creates topic through the cluster controller. -1 for
+// partitions and replication factor selects the broker defaults
+// (num.partitions, default.replication.factor; CreateTopics v4+, Kafka 2.4+).
+func (p *Publisher) createRoutedTopic(ctx context.Context, topic string) error {
+	client := &kafkago.Client{Addr: kafkago.TCP(splitBrokers(p.url)...)}
+	res, err := client.CreateTopics(ctx, &kafkago.CreateTopicsRequest{
+		Topics: []kafkago.TopicConfig{{
+			Topic:             topic,
+			NumPartitions:     -1,
+			ReplicationFactor: -1,
+		}},
+	})
+	if err != nil {
+		return err
+	}
+	return res.Errors[topic]
+}
+
+// awaitLeader polls until the leader of topic's partition 0 answers an
+// offsets request, backing off up to one second, or until ctx ends.
+func (p *Publisher) awaitLeader(ctx context.Context, topic string) error {
+	brokers := splitBrokers(p.url)
+	backoff := 50 * time.Millisecond
+	for {
+		conn, err := dialAny(brokers, func(addr string) (*kafkago.Conn, error) {
+			return kafkago.DialLeader(ctx, "tcp", addr, topic, 0)
+		})
+		if err == nil {
+			applyDeadline(ctx, conn)
+			_, _, err = conn.ReadOffsets()
+			conn.Close()
+			if err == nil {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w (last error: %v)", ctx.Err(), err)
+		case <-time.After(backoff):
+		}
+		if backoff *= 2; backoff > time.Second {
+			backoff = time.Second
+		}
+	}
+}
+
+// applyDeadline bounds every request on conn by ctx's deadline, if any.
+func applyDeadline(ctx context.Context, conn *kafkago.Conn) {
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
 }
 
 // Close releases the underlying writer.

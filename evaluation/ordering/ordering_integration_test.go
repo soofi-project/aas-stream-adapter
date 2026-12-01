@@ -263,10 +263,9 @@ func startRecorders(t *testing.T, ctx context.Context, cfg Config) []armRecorder
 		ArmBasyx:   {BasyxSchema(cfg.Transport), cfg.BasyxTopic},
 		ArmAdapter: {SchemaIDTA, cfg.AdapterTopic},
 		// The bridge publishes the same IDTAEventPayload wire format as the
-		// adapter — a Kafka sink's provisioningPublisher wrapper (cmd/bridge)
-		// no-ops for Kafka (its destinationProvisioner assertion only
-		// succeeds for the NATS publisher), so no new extraction logic is
-		// needed here.
+		// adapter: its provisioningPublisher wrapper (cmd/bridge) only
+		// creates a routed topic before the first publish and leaves the
+		// payload alone, so no new extraction logic is needed here.
 		ArmBridge: {SchemaIDTA, cfg.BridgeTopic},
 	}
 	type armSpec struct {

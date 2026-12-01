@@ -47,8 +47,10 @@ import (
 //     from the checkpoint; duplicates are allowed, loss is not.
 //
 // Every Kafka topic is created before the run, including those that must
-// stay empty: the readers only read partition 0, and a routed topic left to
-// broker auto-create halts the bridge on its first event (#266).
+// stay empty: the readers only read partition 0, and they dial every topic's
+// leader from phase 1 on, ToKafkaLive's included. The bridge creates a new
+// routed topic itself (#266), which the Kafka sink's integration test
+// TestPublisher_Integration_EnsureRoutedTopic covers.
 const (
 	sinkMapRegSM   = "urn:sinkmap:registrations"
 	sinkMapDataSM  = "urn:sinkmap:data"

@@ -126,8 +126,11 @@ func TestPublisher_Integration_Encodings(t *testing.T) {
 
 // TestPublisher_Integration_PublishTo verifies the per-message topic path
 // against a real broker: PublishTo writes to a topic that was NOT
-// pre-provisioned (routed topics rely on AllowAutoTopicCreation), while the
-// publisher's configured default topic stays untouched.
+// pre-provisioned, while the publisher's configured default topic stays
+// untouched. It tests the bare publisher, which relies on broker auto-create:
+// the first produce fails with "Unknown Topic Or Partition", hence Eventually.
+// The bridge calls EnsureRoutedTopic first, see
+// TestPublisher_Integration_EnsureRoutedTopic (#266).
 func TestPublisher_Integration_PublishTo(t *testing.T) {
 	ctx := context.Background()
 	brokers := itest.StartKafka(ctx, t)
@@ -171,5 +174,49 @@ func TestPublisher_Integration_PublishTo(t *testing.T) {
 	// The default topic must not have received the routed event.
 	if got := itest.DrainKafkaMessages(t, brokers, defaultTopic, 2*time.Second); len(got) != 0 {
 		t.Errorf("default topic received %d messages, want 0", len(got))
+	}
+}
+
+// TestPublisher_Integration_EnsureRoutedTopic is the bridge's path for a new
+// routed topic (#266): after EnsureRoutedTopic the very first PublishTo to a
+// topic that never existed succeeds, without a retry. A second
+// EnsureRoutedTopic on the existing topic succeeds too.
+func TestPublisher_Integration_EnsureRoutedTopic(t *testing.T) {
+	ctx := context.Background()
+	brokers := itest.StartKafka(ctx, t)
+
+	const defaultTopic = "pub-integration-ensure-default"
+	const routedTopic = "pub-integration-ensure-routed" // never created by the test
+	itest.CreateTopic(t, brokers, defaultTopic, 1)
+
+	p, err := New(Config{
+		URL:   brokers,
+		Topic: defaultTopic,
+		Semantics: event.ChangeTypeSemantics{
+			Created: event.IRIChangeTypeCreated,
+			Updated: event.IRIChangeTypeUpdated,
+			Deleted: event.IRIChangeTypeDeleted,
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	if err := p.EnsureRoutedTopic(ctx, routedTopic); err != nil {
+		t.Fatalf("EnsureRoutedTopic: %v", err)
+	}
+	ev := &event.AasEvent{
+		Type:      event.AasCreated,
+		AAS:       aastypes.NewAssetAdministrationShell("urn:aas:ensured:1", aastypes.NewAssetInformation(aastypes.AssetKindInstance)),
+		Timestamp: time.Now().UTC(),
+	}
+	if err := p.PublishTo(ctx, routedTopic, ev, event.Envelope{}); err != nil {
+		t.Fatalf("first PublishTo after EnsureRoutedTopic: %v", err)
+	}
+	itest.FindKafkaMessageByKey(t, brokers, routedTopic, "urn:aas:ensured:1", 15*time.Second)
+
+	if err := p.EnsureRoutedTopic(ctx, routedTopic); err != nil {
+		t.Errorf("second EnsureRoutedTopic on the existing topic: %v", err)
 	}
 }
