@@ -192,6 +192,56 @@ func awaitBridgeStop(t *testing.T, stop func(), errCh <-chan error) {
 	}
 }
 
+// startBridgeFallible is startBridgeLogged for a test that makes the bridge
+// fail on purpose: run's early return is delivered on errCh instead of being
+// reported by watchRun. requireRunning and awaitBridgeFailure read errCh.
+func startBridgeFallible(ctx context.Context, t *testing.T, cfg *config.Config, logger *slog.Logger) (stop func(), errCh <-chan error) {
+	t.Helper()
+	runCtx, cancel := context.WithCancel(ctx)
+	ch := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		ch <- run(runCtx, cfg, logger)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+		}
+	})
+	return cancel, ch
+}
+
+// requireRunning fails the test if a bridge from startBridgeFallible has
+// already returned.
+func requireRunning(t *testing.T, errCh <-chan error) {
+	t.Helper()
+	select {
+	case err := <-errCh:
+		t.Fatalf("bridge run returned while the test was still running: %v", err)
+	default:
+	}
+}
+
+// awaitBridgeFailure waits up to timeout for a bridge from
+// startBridgeFallible to return on its own, and returns its error. A nil
+// error, a context.Canceled one or no return at all fails the test.
+func awaitBridgeFailure(t *testing.T, errCh <-chan error, timeout time.Duration) error {
+	t.Helper()
+	select {
+	case err := <-errCh:
+		if err == nil || errors.Is(err, context.Canceled) {
+			t.Fatalf("run = %v, want a failure", err)
+		}
+		return err
+	case <-time.After(timeout):
+		t.Fatalf("bridge still running %s after the failure was induced", timeout)
+		return nil
+	}
+}
+
 // TestBridgePostgresTwoBEEsSharedTopicProduceDistinctEvents is the
 // regression test for the shared-topic gap in postgres/scanner's
 // EventElementIDShortPath: two distinct BasicEventElements that share one
