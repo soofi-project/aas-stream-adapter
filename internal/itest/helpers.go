@@ -168,6 +168,44 @@ func FindKafkaMessageByKey(t *testing.T, brokers, topic, key string, timeout tim
 	}
 }
 
+// ReadKafkaTopic returns every message on topic's partition 0 up to the
+// high-water mark read at the call. Unlike DrainKafkaMessages it does not
+// take a quiet interval for the end, and every error, a missing topic
+// included, fails the test: an empty result means the partition is empty,
+// so a test may use it to assert absence.
+func ReadKafkaTopic(t *testing.T, brokers, topic string, timeout time.Duration) []kafkago.Message {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	conn, err := kafkago.DialLeader(ctx, "tcp", firstBroker(brokers), topic, 0)
+	if err != nil {
+		t.Fatalf("itest: dial leader of %q: %v", topic, err)
+	}
+	first, last, err := conn.ReadOffsets()
+	_ = conn.Close()
+	if err != nil {
+		t.Fatalf("itest: offsets of %q: %v", topic, err)
+	}
+	if last <= first {
+		return nil
+	}
+
+	r := newReader(brokers, topic)
+	defer r.Close()
+	msgs := make([]kafkago.Message, 0, last-first)
+	for {
+		msg, err := r.ReadMessage(ctx)
+		if err != nil {
+			t.Fatalf("itest: read %q up to offset %d (have %d messages): %v", topic, last, len(msgs), err)
+		}
+		msgs = append(msgs, msg)
+		if msg.Offset >= last-1 {
+			return msgs
+		}
+	}
+}
+
 // DrainKafkaMessages reads every message currently on topic's partition 0,
 // returning once no further message arrives within settle. It is used to count
 // what was delivered (e.g. to prove a restart did not mass-replay the log).

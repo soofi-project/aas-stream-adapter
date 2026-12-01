@@ -304,8 +304,6 @@ func runSinkMapScenario(ctx context.Context, t *testing.T, api *itest.BasyxGoAPI
 	// Phase 2: a BEE added to the registration submodel makes the change
 	// stream re-derive every registration of that submodel, ToKafka's
 	// included.
-	// From here on the warning may repeat (a changed registration is warned
-	// about again), so it is no longer counted.
 	must(api.CreateElement(sinkMapRegSM, "", sinkMapBEE(toKafkaLive.bee, "P_K2", toKafkaLive.topic, sinkMapKafkaRef())))
 	i := 0
 	r.await(errCh, 120*time.Second, "the first ToKafkaLive event on Kafka", func() bool {
@@ -318,6 +316,14 @@ func runSinkMapScenario(ctx context.Context, t *testing.T, api *itest.BasyxGoAPI
 		return r.count(toKafka, "k2") > 0
 	})
 	r.checkIsolation("phase 2")
+	// The router warns once per unlisted broker for its lifetime, so the
+	// re-derived registration of Unmapped does not warn again.
+	set("P_U", "u3")
+	r.sentinel(errCh, "x-phase2", "k-sentinel-phase2")
+	r.requireValues(unmapped, "u3")
+	if n := logs.count(sinkMapWarnMsg, "message_broker", sinkMapUnknownDesc); n != 1 {
+		t.Errorf("warnings for the unlisted broker after re-derivation = %d, want still 1", n)
+	}
 
 	// Phase 3: Kafka fails. b2 goes to both sinks; k3 (Kafka only) and n2
 	// (NATS only) are written right behind it, while the bridge still runs.
@@ -326,7 +332,11 @@ func runSinkMapScenario(ctx context.Context, t *testing.T, api *itest.BasyxGoAPI
 	set("P_Both", "b2")
 	set("P_K", "k3")
 	set("P_N", "n2")
-	err := awaitBridgeFailure(t, errCh, 90*time.Second)
+	// The publish gives up after the pipeline's 30 s timeout. run then waits
+	// in kafka-go's Writer.Close for the batch's own background retries
+	// (10 attempts of up to 10 s each plus backoff), measured at 62 s and
+	// bounded near 110 s. 150 s leaves room above that bound.
+	err := awaitBridgeFailure(t, errCh, 150*time.Second)
 	t.Logf("bridge ended %s after Kafka paused: %v", time.Since(failAt).Round(time.Second), err)
 	if !strings.Contains(err.Error(), "sink "+sinkMapKafka) {
 		t.Errorf("run = %v, want an error naming sink %s", err, sinkMapKafka)
@@ -360,16 +370,17 @@ type sinkMapReader struct {
 	set              func(prop, value string)
 }
 
-// read returns every message on tp's topic, on tp's sink.
+// read returns every message on tp's topic, on tp's sink. Both reads fail
+// the test on any error, so an empty result means the topic is empty.
 func (r *sinkMapReader) read(tp sinkMapTopic) []modeMsg {
 	r.t.Helper()
 	var raws [][]byte
 	if tp.kafka {
-		for _, m := range itest.DrainKafkaMessages(r.t, r.brokers, tp.topic, 500*time.Millisecond) {
+		for _, m := range itest.ReadKafkaTopic(r.t, r.brokers, tp.topic, 30*time.Second) {
 			raws = append(raws, m.Value)
 		}
 	} else {
-		raws, _ = tryCollectNATSMessages(r.natsURL, tp.topic, 1000, time.Second)
+		raws = r.readNATS(tp.topic)
 	}
 	ms := make([]modeMsg, 0, len(raws))
 	for _, raw := range raws {
@@ -435,6 +446,51 @@ func (r *sinkMapReader) sentinel(errCh <-chan error, probeValue, kafkaValue stri
 	r.await(errCh, 120*time.Second, "sentinels "+probeValue+" and "+kafkaValue, func() bool {
 		return r.count(probe, probeValue) > 0 && r.count(toKafka, kafkaValue) > 0
 	})
+}
+
+// readNATS returns every message on subject. A subject without a stream
+// has never been published to and reads as empty. Any other error fails
+// the test, and so does a message count short of what the consumer
+// reported pending when it was created.
+func (r *sinkMapReader) readNATS(subject string) [][]byte {
+	r.t.Helper()
+	nc, err := natsclient.Connect(r.natsURL)
+	if err != nil {
+		r.t.Fatalf("nats connect: %v", err)
+	}
+	defer nc.Drain()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		r.t.Fatalf("jetstream: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	stream, err := js.StreamNameBySubject(ctx, subject)
+	if errors.Is(err, jetstream.ErrStreamNotFound) {
+		return nil
+	}
+	if err != nil {
+		r.t.Fatalf("stream for subject %q: %v", subject, err)
+	}
+	cons, err := js.CreateConsumer(ctx, stream, jetstream.ConsumerConfig{
+		FilterSubject:     subject,
+		DeliverPolicy:     jetstream.DeliverAllPolicy,
+		AckPolicy:         jetstream.AckNonePolicy,
+		InactiveThreshold: time.Minute,
+	})
+	if err != nil {
+		r.t.Fatalf("consumer on %q: %v", subject, err)
+	}
+	pending := int(cons.CachedInfo().NumPending)
+	raws := make([][]byte, 0, pending)
+	for len(raws) < pending {
+		msg, err := cons.Next(jetstream.FetchMaxWait(10 * time.Second))
+		if err != nil {
+			r.t.Fatalf("read %q: %d of %d messages: %v", subject, len(raws), pending, err)
+		}
+		raws = append(raws, msg.Data())
+	}
+	return raws
 }
 
 // natsStreamExists reports whether a NATS stream covers subject. Any error
