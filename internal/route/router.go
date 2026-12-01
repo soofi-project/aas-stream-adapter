@@ -164,12 +164,12 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 	// For SmUpdated: try SME expansion BEFORE updating the snapshot, so the
 	// old snapshot is still available for diffing.
 	if sme.Type == event.SmUpdated && sme.Submodel != nil {
-		if expanded, curr := r.trySMEExpansion(ctx, sme, submodelID, log); curr != nil {
-			// The diff found changed elements: they are the whole change, so
+		if x, routed := r.trySMEExpansion(ctx, sme, submodelID, log); x != nil {
+			// The diff found changed elements: they are the change, so
 			// exactly their events go out, none at all when no registration
 			// observes them. Falling back to submodel-level routing here
 			// would hand an SmUpdated to observers of elements that did not
-			// change. curr is the snapshot expand diffed with; storing it
+			// change. x.curr is the snapshot expand diffed with; storing it
 			// saves observe a second full JSON-marshal of every element.
 			// Like observe, it is kept only while the submodel is observed:
 			// a snapshot left behind by a missed eviction is dropped here
@@ -179,11 +179,22 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 			// one evicted just before a registration only costs the next
 			// update its expansion (submodel-level routing instead).
 			if r.Index.IsObservedSubmodel(submodelID) {
-				r.snapshots.store(submodelID, curr)
+				r.snapshots.store(submodelID, x.curr)
 			} else {
 				r.snapshots.evict(submodelID)
 			}
-			return finishRouted(expanded), nil
+			out := finishRouted(routed)
+			if x.restChanged {
+				// The submodel also changed outside its elements (its
+				// description, semanticId, qualifiers, ...): that part of
+				// the change is the SmUpdated itself. It goes out after the
+				// element events, as a fan-out of its own, which is the
+				// order the MongoDB pre-image diff emits the same change in.
+				// It is a stream item's own event, so it carries the item's
+				// barrier outcome.
+				out = append(out, finishRouted(r.routeToDestinations(ctx, sme, submodelID, "", barrierTimedOut, log))...)
+			}
+			return out, nil
 		}
 	}
 
@@ -367,27 +378,32 @@ func declaresMissedRegistration(d scanner.DiscoveredEventElement, submodelID str
 }
 
 // trySMEExpansion routes the per-element events the snapshot differ derives
-// from the SmUpdated sme (differ.go). It returns the routed fan-out (nil when
-// no derived event matched a registration) and the snapshot the differ
-// compared against, for the caller to store. A nil snapshot means there was
-// nothing to expand: no snapshot to diff against, or no element changed.
-func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *event.SubmodelEvent, submodelID string, log *slog.Logger) ([]routedEvent, *submodelSnapshot) {
-	elementEvents, curr := r.snapshots.expand(sme, submodelID)
-	if len(elementEvents) == 0 {
+// from the SmUpdated sme (differ.go). It returns the expansion (nil when
+// there was nothing to expand: no snapshot to diff against, or no element
+// changed) and the routed fan-out of its element events (nil when none
+// matched a registration). The SmUpdated a change outside the elements
+// still needs is the caller's to route.
+func (r *BasicEventElementRouter) trySMEExpansion(ctx context.Context, sme *event.SubmodelEvent, submodelID string, log *slog.Logger) (*expansion, []routedEvent) {
+	// The prior state is used for observed submodels only: an unobserved
+	// one routes nothing, so diffing it would only cost two full
+	// jsonizations per update, and its SmUpdated must reach the
+	// registration-gap check in routeToDestinations as it is.
+	x := r.snapshots.expand(sme, submodelID, r.Index.IsObservedSubmodel(submodelID))
+	if x == nil {
 		return nil, nil
 	}
-	changed := make([]string, len(elementEvents))
-	for i, e := range elementEvents {
+	changed := make([]string, len(x.elements))
+	for i, e := range x.elements {
 		changed[i] = e.ElementIDShortPath
 	}
 	log.DebugContext(ctx, "route: sme expansion detected changed elements",
-		"submodel_id", submodelID, "changed", changed)
+		"submodel_id", submodelID, "changed", changed, "rest_changed", x.restChanged)
 
 	var out []routedEvent
-	for _, e := range elementEvents {
+	for _, e := range x.elements {
 		out = append(out, r.routeToDestinations(ctx, e, submodelID, e.ElementIDShortPath, false, log)...)
 	}
-	return out, curr
+	return x, out
 }
 
 // Compile-time assertion that BasicEventElementRouter satisfies mirror.Router.

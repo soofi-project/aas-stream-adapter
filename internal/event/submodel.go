@@ -70,6 +70,14 @@ type SubmodelEvent struct {
 	// key type and semanticId to the wire references.
 	PriorElement aastypes.ISubmodelElement
 
+	// PriorSubmodel is the whole submodel as it was before the change. Only
+	// an SmUpdated carries it, and only where the source read the
+	// pre-commit state (the PostgreSQL replica, for the bridge): the
+	// bridge's SME expansion diffs the update against it instead of its own
+	// snapshot, which is empty after a start. It never becomes payload or
+	// reaches the wire.
+	PriorSubmodel aastypes.ISubmodel
+
 	// ElementKeyType is the concrete key type of the changed element when
 	// neither Element nor PriorElement is available but the source knows the
 	// type anyway (PostgreSQL deletes read it from the WAL tuple).

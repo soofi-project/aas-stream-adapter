@@ -34,6 +34,7 @@ type envelope struct {
 	Element            json.RawMessage `json:"element,omitempty"`
 	ElementIDShortPath string          `json:"elementPath,omitempty"`
 	PriorElement       json.RawMessage `json:"priorElement,omitempty"`
+	PriorSubmodel      json.RawMessage `json:"priorSubmodel,omitempty"`
 	ElementKeyType     string          `json:"elementKeyType,omitempty"`
 
 	AAS              json.RawMessage `json:"aas,omitempty"`
@@ -70,6 +71,9 @@ func Encode(e Event) ([]byte, error) {
 			return nil, err
 		}
 		if env.PriorElement, err = encodeClass(ev.PriorElement); err != nil {
+			return nil, err
+		}
+		if env.PriorSubmodel, err = encodeClass(ev.PriorSubmodel); err != nil {
 			return nil, err
 		}
 	case *AasEvent:
@@ -118,6 +122,9 @@ func Decode(b []byte) (Event, error) {
 		}
 		if ev.PriorElement, err = decodeClass(env.PriorElement, jsonization.SubmodelElementFromJsonable); err != nil {
 			return nil, fmt.Errorf("event: decode prior element: %w", err)
+		}
+		if ev.PriorSubmodel, err = decodeClass(env.PriorSubmodel, jsonization.SubmodelFromJsonable); err != nil {
+			return nil, fmt.Errorf("event: decode prior submodel: %w", err)
 		}
 		return ev, nil
 	case kindAAS:

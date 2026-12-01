@@ -84,7 +84,7 @@ func TestSMEExpansion_SubmodelObserverGetsUnobservedElementChange(t *testing.T) 
 func TestSMEExpansion_AddedElementIsCreated(t *testing.T) {
 	d := &snapshotDiffer{}
 	d.observe(smCreatedOf(submodelOf("urn:sm:1", propertyNamed("Prop_A", "a"))), "urn:sm:1", true)
-	evs, _ := d.expand(smUpdatedOf(submodelOf("urn:sm:1", propertyNamed("Prop_A", "a"), propertyNamed("Prop_New", "n"))), "urn:sm:1")
+	evs, _ := expandOf(d, smUpdatedOf(submodelOf("urn:sm:1", propertyNamed("Prop_A", "a"), propertyNamed("Prop_New", "n"))), "urn:sm:1")
 	if len(evs) != 1 {
 		t.Fatalf("expand = %d events, want 1", len(evs))
 	}

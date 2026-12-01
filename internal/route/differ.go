@@ -1,31 +1,32 @@
 package route
 
 import (
-	"encoding/json"
-	"fmt"
 	"strings"
 	"sync"
 
-	"github.com/FriedJannik/aas-go-sdk/jsonization"
-	aastypes "github.com/FriedJannik/aas-go-sdk/types"
-
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/smdiff"
 )
 
 // snapshotDiffer is the memory behind SME expansion: it keeps the last-seen
-// top-level elements of every subscribed submodel, so an SmUpdated carrying
-// the whole submodel can be broken down into one SmeUpdated or SmeDeleted per
-// changed element.
+// state of every subscribed submodel, so an SmUpdated carrying the whole
+// submodel can be broken down into one SmeCreated, SmeUpdated or SmeDeleted
+// per changed top-level element, plus the SmUpdated itself when the submodel
+// also changed outside its elements. The comparison is smdiff's, shared with
+// the MongoDB source's pre-image diff, so both break a change down alike.
 //
 // It is fed from the pipeline's own stream, in that stream's order, because a
 // diff is only correct against the previous event this pipeline saw.
 //
-// The zero value is ready to use. The memory is lost on restart: the first
-// SmUpdated after a restart, or after a new subscription, has nothing to diff
-// against and stays submodel-granular, which at-least-once delivery absorbs.
+// The zero value is ready to use. The memory is lost on restart. An SmUpdated
+// that carries its PriorSubmodel (PostgreSQL, see event.SubmodelEvent) is
+// diffed against that instead, so it breaks down even with no snapshot held.
+// Without one, the first SmUpdated after a restart, or after a new
+// subscription, has nothing to diff against and stays submodel-granular,
+// which at-least-once delivery absorbs.
 type snapshotDiffer struct {
 	mu    sync.RWMutex
-	snaps map[string]*submodelSnapshot
+	snaps map[string]*smdiff.Snapshot
 }
 
 // has reports whether a snapshot of submodelID is held.
@@ -44,17 +45,18 @@ func (d *snapshotDiffer) evict(submodelID string) {
 }
 
 // store installs snap as submodelID's snapshot.
-func (d *snapshotDiffer) store(submodelID string, snap *submodelSnapshot) {
+func (d *snapshotDiffer) store(submodelID string, snap *smdiff.Snapshot) {
 	d.mu.Lock()
 	if d.snaps == nil {
-		d.snaps = make(map[string]*submodelSnapshot)
+		d.snaps = make(map[string]*smdiff.Snapshot)
 	}
 	d.snaps[submodelID] = snap
 	d.mu.Unlock()
 }
 
 // observe keeps the snapshot of submodelID in step with sme:
-//   - SmCreated / SmUpdated with a full submodel → store snapshot
+//   - SmCreated / SmUpdated with a full submodel → store snapshot (evict when
+//     the submodel cannot be snapshotted, so no stale state is diffed later)
 //   - SmDeleted → evict
 //   - SME-level events → patch the cached element (sources may emit them
 //     natively, e.g. the MongoDB pre-image expansion and the PostgreSQL
@@ -88,8 +90,9 @@ func (d *snapshotDiffer) observe(sme *event.SubmodelEvent, submodelID string, su
 		if sme.Submodel == nil {
 			return
 		}
-		snap, err := snapshotFromSubmodel(sme.Submodel)
+		snap, err := smdiff.Take(sme.Submodel)
 		if err != nil {
+			d.evict(submodelID)
 			return
 		}
 		d.store(submodelID, snap)
@@ -124,56 +127,74 @@ func (d *snapshotDiffer) patch(sme *event.SubmodelEvent, submodelID string) {
 		return
 	}
 	if sme.Type == event.SmeDeleted {
-		delete(snap.elements, path)
+		snap.DeleteElement(path)
 		return
 	}
-	if sme.Element == nil {
+	// The element must sit under the path it is reported at; anything else
+	// leaves the snapshot in an unknown state.
+	if sme.Element == nil || sme.Element.IDShort() == nil || *sme.Element.IDShort() != path {
 		delete(d.snaps, submodelID)
 		return
 	}
-	m, err := jsonization.ToJsonable(sme.Element)
-	if err != nil {
+	if err := snap.SetElement(sme.Element); err != nil {
 		delete(d.snaps, submodelID)
-		return
 	}
-	data, err := json.Marshal(m)
-	if err != nil {
-		delete(d.snaps, submodelID)
-		return
-	}
-	snap.elements[path] = data
 }
 
-// expand breaks the SmUpdated sme down into one event per top-level element
-// that differs from the held snapshot: SmeCreated with the current element
-// when the snapshot does not hold it, SmeUpdated with the current element
-// when it changed, or SmeDeleted with the snapshot's copy as PriorElement
-// when the element is gone. It also returns the snapshot of sme's submodel it diffed with, for
-// the caller to store once the expansion was used. Both are nil when there is
-// no snapshot to diff against, the submodel cannot be snapshotted, or nothing
-// changed. expand does not change the held snapshot.
-func (d *snapshotDiffer) expand(sme *event.SubmodelEvent, submodelID string) ([]*event.SubmodelEvent, *submodelSnapshot) {
-	d.mu.RLock()
-	prev, ok := d.snaps[submodelID]
-	d.mu.RUnlock()
-	if !ok {
-		return nil, nil
+// expansion is the breakdown of one SmUpdated.
+type expansion struct {
+	// elements holds one event per changed top-level element, deletions
+	// first, then creations, then updates, each sorted by idShort (the
+	// MongoDB pre-image diff's order).
+	elements []*event.SubmodelEvent
+	// restChanged reports that the submodel also changed outside its
+	// elements: the SmUpdated itself must then go out after elements.
+	restChanged bool
+	// curr is the snapshot of the update, for the caller to store once the
+	// expansion was used.
+	curr *smdiff.Snapshot
+}
+
+// expand breaks the SmUpdated sme down against its PriorSubmodel when
+// usePrior is set and sme carries one, else against the held snapshot:
+// SmeCreated with the current element when the snapshot does not hold it,
+// SmeUpdated with the current element when it changed, or SmeDeleted with
+// the snapshot's copy as PriorElement when the element is gone. It returns
+// nil when there is no prior state to diff against, the submodel cannot be
+// snapshotted, or no element changed (a change outside the elements alone
+// is the SmUpdated itself, which the caller routes as it is). expand does
+// not change the held snapshot.
+func (d *snapshotDiffer) expand(sme *event.SubmodelEvent, submodelID string, usePrior bool) *expansion {
+	var prev *smdiff.Snapshot
+	if usePrior && sme.PriorSubmodel != nil {
+		// The source's pre-commit state is exact; an unkeyable one falls
+		// back to the snapshot.
+		if p, err := smdiff.Take(sme.PriorSubmodel); err == nil {
+			prev = p
+		}
+	}
+	if prev == nil {
+		d.mu.RLock()
+		prev = d.snaps[submodelID]
+		d.mu.RUnlock()
+	}
+	if prev == nil {
+		return nil
 	}
 
-	curr, err := snapshotFromSubmodel(sme.Submodel)
+	curr, err := smdiff.Take(sme.Submodel)
 	if err != nil {
-		return nil, nil
+		return nil
 	}
 
-	changed := prev.changedIDs(curr)
-	if len(changed) == 0 {
-		return nil, nil
+	changes := smdiff.Compare(prev, curr)
+	if !changes.ElementsChanged() {
+		return nil
 	}
 
-	out := make([]*event.SubmodelEvent, 0, len(changed))
-	for _, idShort := range changed {
-		smEvent := &event.SubmodelEvent{
-			Type:               event.SmeUpdated,
+	newEvent := func(typ event.SubmodelEventType, idShort string) *event.SubmodelEvent {
+		return &event.SubmodelEvent{
+			Type:               typ,
 			SubmodelID:         submodelID,
 			ElementIDShortPath: idShort,
 			// The expanded update's submodel is the post-image of every
@@ -183,117 +204,27 @@ func (d *snapshotDiffer) expand(sme *event.SubmodelEvent, submodelID string) ([]
 			Submodel:  sme.Submodel,
 			Timestamp: sme.Timestamp,
 		}
-		// Find the element in the current submodel for the payload. Absent
-		// means the element was removed in this update: emit its deletion.
-		for _, el := range sme.Submodel.SubmodelElements() {
-			if el == nil {
-				continue
-			}
-			if s := el.IDShort(); s != nil && *s == idShort {
-				smEvent.Element = el
-				break
-			}
-		}
-		if _, existed := prev.elements[idShort]; !existed {
-			// Added by this update. The MongoDB pre-image diff reports the
-			// same case as SmeCreated, and a BasicEventElement restricted to
-			// create must receive it.
-			smEvent.Type = event.SmeCreated
-		}
-		if smEvent.Element == nil {
-			smEvent.Type = event.SmeDeleted
-			// The cached snapshot is the deleted element's pre-image: it types
-			// the reference key and supplies the semanticId.
-			smEvent.PriorElement = prev.element(idShort)
-		}
-		out = append(out, smEvent)
 	}
-	return out, curr
-}
-
-// submodelSnapshot stores the JSON-serialised submodel elements keyed by
-// idShort, used for change detection in cache-based SME expansion.
-type submodelSnapshot struct {
-	elements map[string][]byte
-}
-
-// changedIDs returns the idShort values whose element differs between the
-// cached snapshot and other, including elements removed in other (an observed
-// element's removal must surface as a delete — dropping it would break the
-// observable perspective's "a real deletion is never lost" contract).
-// Comparison is by raw JSON bytes.
-func (s *submodelSnapshot) changedIDs(other *submodelSnapshot) []string {
-	var changed []string
-	for id := range s.elements {
-		if _, exists := other.elements[id]; !exists {
-			changed = append(changed, id)
-		}
+	x := &expansion{restChanged: changes.RestChanged, curr: curr}
+	for _, id := range changes.Deleted {
+		e := newEvent(event.SmeDeleted, id)
+		// The prior state is the deleted element's pre-image: it types the
+		// reference key and supplies the semanticId.
+		e.PriorElement = prev.Element(id)
+		x.elements = append(x.elements, e)
 	}
-	for id, newBytes := range other.elements {
-		oldBytes, exists := s.elements[id]
-		if !exists || len(oldBytes) != len(newBytes) {
-			changed = append(changed, id)
-			continue
-		}
-		// Compare byte-by-byte. Inlined to avoid bytes.Equal overhead at scale.
-		different := false
-		for i := range oldBytes {
-			if oldBytes[i] != newBytes[i] {
-				different = true
-				break
-			}
-		}
-		if different {
-			changed = append(changed, id)
-		}
+	for _, id := range changes.Created {
+		// Added by this update. The MongoDB pre-image diff reports the same
+		// case as SmeCreated, and a BasicEventElement restricted to create
+		// must receive it.
+		e := newEvent(event.SmeCreated, id)
+		e.Element = smdiff.FindElement(sme.Submodel, id)
+		x.elements = append(x.elements, e)
 	}
-	return changed
-}
-
-// snapshotFromSubmodel builds a submodelSnapshot from an ISubmodel by
-// serialising each SubmodelElement to JSON via the SDK.
-func snapshotFromSubmodel(sm aastypes.ISubmodel) (*submodelSnapshot, error) {
-	elems := sm.SubmodelElements()
-	snap := &submodelSnapshot{
-		elements: make(map[string][]byte, len(elems)),
+	for _, id := range changes.Updated {
+		e := newEvent(event.SmeUpdated, id)
+		e.Element = smdiff.FindElement(sme.Submodel, id)
+		x.elements = append(x.elements, e)
 	}
-	for _, el := range elems {
-		if el == nil {
-			// expand skips nil elements too; a nil here must not panic the
-			// pipeline.
-			continue
-		}
-		id := el.IDShort()
-		if id == nil || *id == "" {
-			continue
-		}
-		m, err := jsonization.ToJsonable(el)
-		if err != nil {
-			return nil, fmt.Errorf("jsonize element %s: %w", *id, err)
-		}
-		data, err := json.Marshal(m)
-		if err != nil {
-			return nil, fmt.Errorf("marshal element %s: %w", *id, err)
-		}
-		snap.elements[*id] = data
-	}
-	return snap, nil
-}
-
-// element decodes the cached JSON of the element idShort back into an SDK
-// element. Nil when the snapshot does not hold it or it no longer decodes.
-func (s *submodelSnapshot) element(idShort string) aastypes.ISubmodelElement {
-	data, ok := s.elements[idShort]
-	if !ok {
-		return nil
-	}
-	var m any
-	if err := json.Unmarshal(data, &m); err != nil {
-		return nil
-	}
-	el, err := jsonization.SubmodelElementFromJsonable(m)
-	if err != nil {
-		return nil
-	}
-	return el
+	return x
 }

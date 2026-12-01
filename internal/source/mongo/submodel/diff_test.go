@@ -368,3 +368,25 @@ func TestDiff_AttachPostImageKeepsNonElementUpdate(t *testing.T) {
 		t.Errorf("element event and trailing SmUpdated must share the post-image")
 	}
 }
+
+// A nil element cannot be keyed: diffEvents reports that expansion is not
+// possible (the caller then emits the whole-entity fallback) instead of
+// panicking in the SDK's jsonization, which dereferences every element.
+func TestDiff_NilElementRefusesExpansion(t *testing.T) {
+	prop := func(v string) aastypes.ISubmodelElement {
+		p := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+		id := "Temperature"
+		p.SetIDShort(&id)
+		p.SetValue(&v)
+		return p
+	}
+	pre := aastypes.NewSubmodel("urn:sm:1")
+	pre.SetSubmodelElements([]aastypes.ISubmodelElement{prop("20")})
+	post := aastypes.NewSubmodel("urn:sm:1")
+	post.SetSubmodelElements([]aastypes.ISubmodelElement{prop("21"), nil})
+
+	events, err := diffEvents(pre, post, time.Now(), false)
+	if err == nil {
+		t.Fatalf("diffEvents = %v, nil; want an error so the caller falls back", events)
+	}
+}
