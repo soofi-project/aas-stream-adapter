@@ -194,7 +194,8 @@ type SourceConfig struct {
 	EvaluationOnlyLossyNoPreImages bool
 	// ReplicaURI is the DSN of the PostgreSQL sources' replica database
 	// (SOURCE_REPLICA_URI). Required for SOURCE_TYPE=postgresql. The replica
-	// is a separate database — by default on its own PostgreSQL instance —
+	// is a separate database — by default on its own PostgreSQL instance,
+	// one per process (enforced with an advisory lock, replica.LockReplica) —
 	// migrated by BaSyx' configuration service at the primary's version. Its
 	// role needs ownership of the replica's tables and
 	// GRANT SET ON PARAMETER session_replication_role (PostgreSQL 15+).

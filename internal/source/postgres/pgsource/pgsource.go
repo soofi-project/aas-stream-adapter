@@ -55,6 +55,7 @@ type Process struct {
 	log      *slog.Logger
 	primary  *pgxpool.Pool
 	replica  *pgxpool.Pool
+	lock     *replica.Lock
 	db       *replica.DB
 	streamer *cdc.WalStreamer
 	engine   *replica.Engine
@@ -112,6 +113,11 @@ func Open(ctx context.Context, cfg Config) (*Process, error) {
 		return nil, fmt.Errorf("postgres: %w", err)
 	}
 	if p.replica, err = replica.OpenPool(ctx, cfg.ReplicaURI); err != nil {
+		return nil, fmt.Errorf("postgres: %w", err)
+	}
+	// Before Prepare, which may seed: a replica another process applies to
+	// must not be touched, whatever SOURCE_REPLICA_RESEED permits.
+	if p.lock, err = replica.LockReplica(ctx, p.replica); err != nil {
 		return nil, fmt.Errorf("postgres: %w", err)
 	}
 	prepared, err := replica.Prepare(ctx, replica.PrepareConfig{
@@ -207,6 +213,8 @@ func (p *Process) close() {
 	if p.db != nil {
 		_ = p.db.Close()
 	}
+	// Before the pool: closing it waits for the lock's connection.
+	p.lock.Release()
 	if p.replica != nil {
 		p.replica.Close()
 	}
