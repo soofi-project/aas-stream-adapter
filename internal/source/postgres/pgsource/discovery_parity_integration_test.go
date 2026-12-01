@@ -109,11 +109,14 @@ func paritySubmodel(smID string) map[string]any {
 				parityBEE("", sm(), akExt("urn:parity:sem:whole"), nil, "t-list", "output", "on"),
 				parityBEE("", sm(akKey("Property", "Temp")), nil, nil, "", "input", "off"),
 			), "semanticIdListElement", akExt("urn:parity:sem:whole")),
-			list("Outer", "SubmodelElementList",
+			// AASd-115: Events[1] has no semanticId and takes the list's.
+			// Outer's semanticIdListElement applies to the inner list, not to
+			// its item, so Outer[0][0] has none.
+			withListAttr(list("Outer", "SubmodelElementList",
 				list("", "BasicEventElement",
 					parityBEE("", sm(akKey("SubmodelElementCollection", "Coll")), nil, modelBroker, "t-nested", "output", "on"),
 				),
-			),
+			), "semanticIdListElement", akExt("urn:parity:sem:outer")),
 			map[string]any{
 				"modelType": "Entity", "idShort": "Ent", "entityType": "SelfManagedEntity",
 				"globalAssetId": "urn:parity:asset",
@@ -265,6 +268,13 @@ func TestScanAndStreamDiscoveryAgreePostgres(t *testing.T) {
 	}
 	if got := gotScan["IndexBEE"].ObservedIDShortPath; got != "Values[1]" {
 		t.Errorf("IndexBEE observed path %q, want Values[1]", got)
+	}
+	// AASd-115, so agreement on a missing semanticId fails.
+	if got, want := gotScan["Events[1]"].SemanticID, aasref.CanonicalReference(akExt("urn:parity:sem:whole")); want == nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("Events[1] semanticId %v, want the list's semanticIdListElement %v", got, want)
+	}
+	if got := gotScan["Outer[0][0]"].SemanticID; got != nil {
+		t.Errorf("Outer[0][0] semanticId %v, want none (not a first-level child of Outer)", got)
 	}
 	if got := gotScan["Outer[0][0]"].EventElementKeys; len(got) != 3 {
 		t.Errorf("Outer[0][0] keys %v, want three levels", got)

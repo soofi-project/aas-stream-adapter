@@ -240,8 +240,8 @@ func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEleme
 			s.log.Warn("mongo/scanner: skipping submodel: no string id")
 			continue
 		}
-		walkBasicEventElements(normalized["submodelElements"], "", nil, func(path string, keys []aasref.Key, elem map[string]any) {
-			d := elementToDiscovered(submodelID, elem)
+		walkBasicEventElements(normalized["submodelElements"], "", nil, func(path string, keys []aasref.Key, elem map[string]any, listSemanticID any) {
+			d := elementToDiscovered(submodelID, elem, listSemanticID)
 			d.EventElementIDShortPath = path
 			d.EventElementKeys = keys
 			discovered = append(discovered, d)
@@ -259,7 +259,9 @@ func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEleme
 // walkElements traversal so the startup scan and the live change stream
 // agree on which BEEs exist — including the visited element's own idShort path
 // (AASd-128 brackets for SML children) and its typed key chain (one key per
-// level, list items keyed by position), passed to visit alongside the element.
+// level, list items keyed by position), passed to visit alongside the element,
+// and for a direct child of a SubmodelElementList the list's
+// semanticIdListElement (AASd-115).
 //
 // v is expected to be the post-cdc.DecodeDocument normalised form: plain Go
 // map/slice types with `modelType` synthesised from the Spring `_class` hint.
@@ -285,13 +287,14 @@ func walkBasicEventElements(v any, prefix string, prefixKeys []aasref.Key, visit
 			}
 			keys = appendKey(prefixKeys, aasref.Key{Type: mapKeyType(elem), Value: id})
 		}
-		descendMapElement(elem, path, keys, visit)
+		descendMapElement(elem, path, keys, nil, visit)
 	}
 }
 
-// mapVisitor receives each BasicEventElement with its idShort path and typed
-// key chain below the Submodel.
-type mapVisitor func(path string, keys []aasref.Key, elem map[string]any)
+// mapVisitor receives each BasicEventElement with its idShort path, its typed
+// key chain below the Submodel and, when the BEE is a direct child of a
+// SubmodelElementList, that list's raw semanticIdListElement (nil otherwise).
+type mapVisitor func(path string, keys []aasref.Key, elem map[string]any, listSemanticID any)
 
 // appendKey returns prefix + k in a fresh slice, so sibling branches never
 // share (and overwrite) one backing array.
@@ -312,11 +315,14 @@ func mapKeyType(elem map[string]any) string {
 
 // descendMapElement dispatches one decoded element at its resolved path: BEEs
 // are visited, containers are recursed into. SubmodelElementList children have
-// no idShort of their own and are addressed as "parent[i]".
-func descendMapElement(elem map[string]any, path string, keys []aasref.Key, visit mapVisitor) {
+// no idShort of their own and are addressed as "parent[i]". listSemanticID is
+// the semanticIdListElement of the list elem is a direct child of (nil when
+// elem is not a list item): AASd-115 applies it to a first-level child only,
+// so it is never passed further down.
+func descendMapElement(elem map[string]any, path string, keys []aasref.Key, listSemanticID any, visit mapVisitor) {
 	switch elem["modelType"] {
 	case "BasicEventElement":
-		visit(path, keys, elem)
+		visit(path, keys, elem, listSemanticID)
 	case "SubmodelElementCollection":
 		walkBasicEventElements(elem["value"], path, keys, visit)
 	case "SubmodelElementList":
@@ -330,7 +336,7 @@ func descendMapElement(elem map[string]any, path string, keys []aasref.Key, visi
 				continue
 			}
 			descendMapElement(child, fmt.Sprintf("%s[%d]", path, i),
-				appendKey(keys, aasref.Key{Type: mapKeyType(child), Value: fmt.Sprintf("%d", i)}), visit)
+				appendKey(keys, aasref.Key{Type: mapKeyType(child), Value: fmt.Sprintf("%d", i)}), elem["semanticIdListElement"], visit)
 		}
 	case "Entity":
 		walkBasicEventElements(elem["statements"], path, keys, visit)
@@ -353,8 +359,9 @@ func descendMapElement(elem map[string]any, path string, keys []aasref.Key, visi
 }
 
 // elementToDiscovered converts a decoded BasicEventElement map into a
-// DiscoveredEventElement.
-func elementToDiscovered(submodelID string, elem map[string]any) scanner.DiscoveredEventElement {
+// DiscoveredEventElement. listSemanticID is the raw semanticIdListElement of
+// the list elem is a direct child of, nil otherwise.
+func elementToDiscovered(submodelID string, elem map[string]any, listSemanticID any) scanner.DiscoveredEventElement {
 	d := scanner.DiscoveredEventElement{
 		SubmodelID: submodelID,
 	}
@@ -366,7 +373,12 @@ func elementToDiscovered(submodelID string, elem map[string]any) scanner.Discove
 	// canonical reference key the sink map matches against.
 	d.MessageBroker = aasref.ReferenceKey(elem["messageBroker"])
 
+	// AASd-115: a list item without a semanticId of its own has the list's
+	// semanticIdListElement, as route.DiscoverFromSubmodel applies it.
 	d.SemanticID = aasref.CanonicalReference(elem["semanticId"])
+	if d.SemanticID == nil {
+		d.SemanticID = aasref.CanonicalReference(listSemanticID)
+	}
 	// cdc.DecodeDocument has already mapped BaSyx Java's constant names
 	// ("INPUT", "OFF") to the Part 1 literals.
 	dir, _ := elem["direction"].(string)

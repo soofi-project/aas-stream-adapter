@@ -21,7 +21,7 @@ func TestElementToDiscovered_DirectionAndState(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			d := elementToDiscovered("urn:sm:1", c.elem)
+			d := elementToDiscovered("urn:sm:1", c.elem, nil)
 			if d.Direction != c.wantDir || d.State != c.wantState || d.Active() != c.wantActive {
 				t.Errorf("got %q/%q active=%v, want %q/%q active=%v",
 					d.Direction, d.State, d.Active(), c.wantDir, c.wantState, c.wantActive)

@@ -94,7 +94,7 @@ func TestWalkBasicEventElements_MalformedListShapes(t *testing.T) {
 		"not an object either",
 	}
 	got := map[string][]aasref.Key{}
-	walkBasicEventElements(elems, "", nil, func(path string, keys []aasref.Key, _ map[string]any) {
+	walkBasicEventElements(elems, "", nil, func(path string, keys []aasref.Key, _ map[string]any, _ any) {
 		got[path] = keys
 	})
 	want := map[string][]aasref.Key{

@@ -56,7 +56,7 @@ func TestElementToDiscovered(t *testing.T) {
 		},
 	}
 
-	d := elementToDiscovered("http://example.com/sm/1", elem)
+	d := elementToDiscovered("http://example.com/sm/1", elem, nil)
 
 	if d.SubmodelID != "http://example.com/sm/1" {
 		t.Errorf("SubmodelID = %q, want %q", d.SubmodelID, "http://example.com/sm/1")
@@ -110,7 +110,7 @@ func TestElementToDiscovered_WithObservedSemanticID(t *testing.T) {
 		},
 	}
 
-	d := elementToDiscovered("http://example.com/sm/2", elem)
+	d := elementToDiscovered("http://example.com/sm/2", elem, nil)
 
 	if d.ObservedSemanticID == nil {
 		t.Fatal("expected ObservedSemanticID, got nil")
@@ -143,7 +143,7 @@ func TestElementToDiscovered_ObservedTargetsDifferentSubmodel(t *testing.T) {
 		},
 	}
 
-	d := elementToDiscovered("http://example.com/sm/HOME", elem)
+	d := elementToDiscovered("http://example.com/sm/HOME", elem, nil)
 
 	if d.SubmodelID != "http://example.com/sm/HOME" {
 		t.Errorf("SubmodelID = %q, want %q (must stay the scanning submodel's id)", d.SubmodelID, "http://example.com/sm/HOME")
@@ -171,7 +171,7 @@ func TestElementToDiscovered_ObservedAASLevel(t *testing.T) {
 		},
 	}
 
-	d := elementToDiscovered("http://example.com/sm/HOME", elem)
+	d := elementToDiscovered("http://example.com/sm/HOME", elem, nil)
 
 	if d.ObservedKind != "AssetAdministrationShell" {
 		t.Errorf("ObservedKind = %q, want %q", d.ObservedKind, "AssetAdministrationShell")
@@ -202,7 +202,7 @@ func TestElementToDiscovered_ObservedMalformedLeadingKey(t *testing.T) {
 		},
 	}
 
-	d := elementToDiscovered("http://example.com/sm/HOME", elem)
+	d := elementToDiscovered("http://example.com/sm/HOME", elem, nil)
 
 	if d.ObservedKind != "" {
 		t.Errorf("ObservedKind = %q, want empty (malformed/unsupported leading key)", d.ObservedKind)
@@ -221,7 +221,7 @@ func TestElementToDiscovered_MessageBrokerString(t *testing.T) {
 		"messageTopic":  "aas/events",
 		"messageBroker": "http://broker.example.com",
 	}
-	d := elementToDiscovered("sm1", elem)
+	d := elementToDiscovered("sm1", elem, nil)
 	if want := aasref.ReferenceKey("http://broker.example.com"); d.MessageBroker != want {
 		t.Errorf("MessageBroker = %q, want %q", d.MessageBroker, want)
 	}
@@ -239,8 +239,8 @@ func TestElementToDiscovered_ModelReferenceBroker(t *testing.T) {
 			},
 		}
 	}
-	a := elementToDiscovered("sm1", map[string]any{"messageBroker": broker("https://x/sm/infra", "Kafka")})
-	b := elementToDiscovered("sm1", map[string]any{"messageBroker": broker("https://x/sm", "infra/Kafka")})
+	a := elementToDiscovered("sm1", map[string]any{"messageBroker": broker("https://x/sm/infra", "Kafka")}, nil)
+	b := elementToDiscovered("sm1", map[string]any{"messageBroker": broker("https://x/sm", "infra/Kafka")}, nil)
 	if want := aasref.ReferenceKey(broker("https://x/sm/infra", "Kafka")); a.MessageBroker != want {
 		t.Errorf("MessageBroker = %q, want %q", a.MessageBroker, want)
 	}
@@ -251,7 +251,7 @@ func TestElementToDiscovered_ModelReferenceBroker(t *testing.T) {
 
 func TestElementToDiscovered_Minimal(t *testing.T) {
 	elem := map[string]any{"idShort": "minimal"}
-	d := elementToDiscovered("sm1", elem)
+	d := elementToDiscovered("sm1", elem, nil)
 	if d.SubmodelID != "sm1" {
 		t.Errorf("SubmodelID = %q", d.SubmodelID)
 	}
@@ -268,7 +268,7 @@ func TestElementToDiscovered_Minimal(t *testing.T) {
 // result signals a walker bug (e.g. descending into a leaf it should skip).
 func idShorts(elems []any) []string {
 	var got []string
-	walkBasicEventElements(elems, "", nil, func(_ string, _ []aasref.Key, m map[string]any) {
+	walkBasicEventElements(elems, "", nil, func(_ string, _ []aasref.Key, m map[string]any, _ any) {
 		s, _ := m["idShort"].(string)
 		got = append(got, s)
 	})
@@ -288,7 +288,7 @@ func TestWalkBasicEventElements_KeyChain(t *testing.T) {
 		}},
 	}
 	got := map[string][]aasref.Key{}
-	walkBasicEventElements(elems, "", nil, func(path string, keys []aasref.Key, _ map[string]any) {
+	walkBasicEventElements(elems, "", nil, func(path string, keys []aasref.Key, _ map[string]any, _ any) {
 		got[path] = keys
 	})
 	want := map[string][]aasref.Key{
@@ -307,7 +307,7 @@ func TestWalkBasicEventElements_KeyChain(t *testing.T) {
 // beePaths collects the idShort path of every BEE the walker visits.
 func beePaths(elems []any) []string {
 	var got []string
-	walkBasicEventElements(elems, "", nil, func(path string, _ []aasref.Key, _ map[string]any) {
+	walkBasicEventElements(elems, "", nil, func(path string, _ []aasref.Key, _ map[string]any, _ any) {
 		got = append(got, path)
 	})
 	return got
@@ -489,7 +489,7 @@ func TestWalkBasicEventElements_EmptyAndNonArray(t *testing.T) {
 	// branch (the field is absent from the normalised map).
 	for _, v := range []any{nil, []any{}, "not an array", 42} {
 		var got []string
-		walkBasicEventElements(v, "", nil, func(_ string, _ []aasref.Key, m map[string]any) {
+		walkBasicEventElements(v, "", nil, func(_ string, _ []aasref.Key, m map[string]any, _ any) {
 			s, _ := m["idShort"].(string)
 			got = append(got, s)
 		})

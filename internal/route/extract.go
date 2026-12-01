@@ -28,7 +28,8 @@ import (
 //
 // The field mapping mirrors the scanners' map-based extraction
 // (internal/aasref, elementToDiscovered): the element's own semanticId feeds
-// SemanticID, the observed reference feeds ObservedIDShortPath, ObservedKeys
+// SemanticID, or, for a direct child of a SubmodelElementList without one,
+// the list's semanticIdListElement (AASd-115); the observed reference feeds ObservedIDShortPath, ObservedKeys
 // and ObservedSemanticID. The walk tracks each element's own idShort path
 // (AASd-128 brackets for SML children) and typed key chain to fill
 // EventElementIDShortPath and EventElementKeys.
@@ -37,8 +38,8 @@ func DiscoverFromSubmodel(sm aastypes.ISubmodel) []scanner.DiscoveredEventElemen
 		return nil
 	}
 	var out []scanner.DiscoveredEventElement
-	walkElements(sm.SubmodelElements(), "", nil, func(path string, keys []aasref.Key, bee aastypes.IBasicEventElement) {
-		d := discoveredFromBEE(sm.ID(), bee)
+	walkElements(sm.SubmodelElements(), "", nil, func(path string, keys []aasref.Key, bee aastypes.IBasicEventElement, listSemanticID aastypes.IReference) {
+		d := discoveredFromBEE(sm.ID(), bee, listSemanticID)
 		d.EventElementIDShortPath = path
 		d.EventElementKeys = keys
 		out = append(out, d)
@@ -46,9 +47,11 @@ func DiscoverFromSubmodel(sm aastypes.ISubmodel) []scanner.DiscoveredEventElemen
 	return out
 }
 
-// beeVisitor receives each BasicEventElement with its idShort path and its
-// typed key chain (one key per level below the Submodel).
-type beeVisitor func(path string, keys []aasref.Key, bee aastypes.IBasicEventElement)
+// beeVisitor receives each BasicEventElement with its idShort path, its
+// typed key chain (one key per level below the Submodel) and, when the BEE is
+// a direct child of a SubmodelElementList, that list's semanticIdListElement
+// (nil otherwise).
+type beeVisitor func(path string, keys []aasref.Key, bee aastypes.IBasicEventElement, listSemanticID aastypes.IReference)
 
 // walkElements descends the SubmodelElement tree, tracking each element's
 // idShort path and typed key chain, and calls visit for every
@@ -71,7 +74,7 @@ func walkElements(elems []aastypes.ISubmodelElement, prefix string, prefixKeys [
 			}
 			keys = appendKey(prefixKeys, aasref.Key{Type: aasref.ElementKeyType(el), Value: *id})
 		}
-		descendElement(el, path, keys, visit)
+		descendElement(el, path, keys, nil, visit)
 	}
 }
 
@@ -84,14 +87,17 @@ func appendKey(prefix []aasref.Key, k aasref.Key) []aasref.Key {
 }
 
 // descendElement dispatches one element at its resolved path: BEEs are
-// visited, containers are recursed into.
-func descendElement(el aastypes.ISubmodelElement, path string, keys []aasref.Key, visit beeVisitor) {
+// visited, containers are recursed into. listSemanticID is the
+// semanticIdListElement of the list el is a direct child of (nil when el is
+// not a list item): AASd-115 applies it to a first-level child only, so it is
+// never passed further down.
+func descendElement(el aastypes.ISubmodelElement, path string, keys []aasref.Key, listSemanticID aastypes.IReference, visit beeVisitor) {
 	// ISubmodelElementList is checked before ISubmodelElementCollection: both
 	// interfaces are structurally satisfied by an SML, and list children need
 	// index-bracket paths instead of idShort segments.
 	switch v := el.(type) {
 	case aastypes.IBasicEventElement:
-		visit(path, keys, v)
+		visit(path, keys, v, listSemanticID)
 	case aastypes.ISubmodelElementList:
 		for i, child := range v.Value() {
 			if child == nil {
@@ -99,7 +105,7 @@ func descendElement(el aastypes.ISubmodelElement, path string, keys []aasref.Key
 			}
 			idx := fmt.Sprintf("%d", i)
 			descendElement(child, fmt.Sprintf("%s[%d]", path, i),
-				appendKey(keys, aasref.Key{Type: aasref.ElementKeyType(child), Value: idx}), visit)
+				appendKey(keys, aasref.Key{Type: aasref.ElementKeyType(child), Value: idx}), v.SemanticIDListElement(), visit)
 		}
 	case aastypes.ISubmodelElementCollection:
 		walkElements(v.Value(), path, keys, visit)
@@ -110,8 +116,9 @@ func descendElement(el aastypes.ISubmodelElement, path string, keys []aasref.Key
 
 // discoveredFromBEE converts a BasicEventElement into a
 // DiscoveredEventElement, the aastypes counterpart of the scanners'
-// elementToDiscovered.
-func discoveredFromBEE(submodelID string, bee aastypes.IBasicEventElement) scanner.DiscoveredEventElement {
+// elementToDiscovered. listSemanticID is the semanticIdListElement of the
+// list bee is a direct child of, nil otherwise.
+func discoveredFromBEE(submodelID string, bee aastypes.IBasicEventElement, listSemanticID aastypes.IReference) scanner.DiscoveredEventElement {
 	d := scanner.DiscoveredEventElement{
 		SubmodelID: submodelID,
 	}
@@ -120,7 +127,14 @@ func discoveredFromBEE(submodelID string, bee aastypes.IBasicEventElement) scann
 		d.MessageTopic = *topic
 	}
 	d.MessageBroker = aasref.ReferenceKeyFromSDK(bee.MessageBroker())
-	d.SemanticID = aasref.ReferenceJSON(bee.SemanticID())
+	// AASd-115: a list item without a semanticId of its own has the list's
+	// semanticIdListElement. AASd-107 makes an own one equal to it, so the
+	// own one wins without a conflict.
+	sem := bee.SemanticID()
+	if sem == nil {
+		sem = listSemanticID
+	}
+	d.SemanticID = aasref.ReferenceJSON(sem)
 	if dir, ok := stringification.DirectionToString(bee.Direction()); ok {
 		d.Direction = scanner.DirectionLiteral(dir)
 	}
