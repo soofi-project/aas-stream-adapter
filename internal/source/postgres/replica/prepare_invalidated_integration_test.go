@@ -92,11 +92,13 @@ func TestPrepareRefusesInvalidatedSlot(t *testing.T) {
 // the idle slot. Invalidation happens at checkpoint time, not at write time.
 func invalidateSlot(ctx context.Context, t *testing.T, primary *pgxpool.Pool, slot string) {
 	t.Helper()
-	_, err := primary.Exec(ctx, `CREATE TABLE itest_wal_filler (id int)`)
+	// Outside public: Prepare compares the primary's public tables with the
+	// replica's, and a filler table there would fail that check first.
+	_, err := primary.Exec(ctx, `CREATE SCHEMA itest_filler; CREATE TABLE itest_filler.wal (id int)`)
 	must(t, err)
 	var status string
 	for i := 0; i < 30; i++ {
-		_, err := primary.Exec(ctx, `INSERT INTO itest_wal_filler VALUES ($1)`, i)
+		_, err := primary.Exec(ctx, `INSERT INTO itest_filler.wal VALUES ($1)`, i)
 		must(t, err)
 		_, err = primary.Exec(ctx, `SELECT pg_switch_wal()`)
 		must(t, err)
