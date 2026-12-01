@@ -5,6 +5,7 @@ package pgsource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -188,8 +189,22 @@ func (p *Process) Err() error {
 
 func (p *Process) start(ctx context.Context) {
 	p.startOnce.Do(func() {
+		// The engine stops when the hold on the replica is lost: another
+		// process could take the replica from then on.
+		ectx, cancel := context.WithCancelCause(ctx)
 		go func() {
-			err := p.engine.Run(ctx)
+			select {
+			case <-p.lock.Lost():
+				cancel(replica.ErrReplicaLockLost)
+			case <-ectx.Done():
+			}
+		}()
+		go func() {
+			defer cancel(nil)
+			err := p.engine.Run(ectx)
+			if cause := context.Cause(ectx); errors.Is(cause, replica.ErrReplicaLockLost) {
+				err = cause
+			}
 			if err != nil && ctx.Err() == nil {
 				p.log.Error("postgres: replica engine stopped; the slot redelivers the failed commit on restart",
 					"error", err)

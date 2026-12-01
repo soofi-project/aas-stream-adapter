@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/soofi-project/aas-stream-adapter/internal/itest"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/replica"
 )
@@ -52,6 +54,52 @@ func TestOpenRefusesAReplicaInUse(t *testing.T) {
 		t.Fatalf("after the first process closed: %v", err)
 	}
 	second.Close()
+}
+
+// TestEngineStopsWhenTheReplicaLockIsLost: when the server ends the session
+// that holds the replica lock, the engine stops with ErrReplicaLockLost
+// instead of applying on, so a restart takes the lock again or is refused.
+func TestEngineStopsWhenTheReplicaLockIsLost(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	st := itest.StartBasyxGoStack(ctx, t)
+
+	p, err := Open(ctx, Config{
+		PrimaryURI: st.Primary.QueryURI, ReplicaURI: st.ReplicaURI, Slot: "itest_lock_lost",
+		Streams: gateStreams(gateLogger()), Logger: gateLogger(),
+	})
+	must(t, err)
+	t.Cleanup(p.Close)
+	src, err := p.Source("submodel")
+	must(t, err)
+	items, err := src.Start(ctx, nil)
+	must(t, err)
+
+	admin, err := pgxpool.New(ctx, st.ReplicaURI)
+	must(t, err)
+	t.Cleanup(admin.Close)
+	var n int
+	must(t, admin.QueryRow(ctx, `
+		SELECT count(pg_terminate_backend(l.pid)) FROM pg_locks l
+		WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
+		  AND ((l.classid::bigint << 32) | l.objid::bigint) = $1`,
+		int64(0x6161737265706c32)).Scan(&n)) // replica.ownerLock
+	if n != 1 {
+		t.Fatalf("terminated %d lock sessions, want 1", n)
+	}
+
+	// The drain's channel closes once the engine stopped.
+	deadline := time.After(60 * time.Second)
+	for open := true; open; {
+		select {
+		case _, open = <-items:
+		case <-deadline:
+			t.Fatal("the engine kept running after the replica lock was lost")
+		}
+	}
+	if err := p.Err(); !errors.Is(err, replica.ErrReplicaLockLost) {
+		t.Fatalf("engine error = %v, want ErrReplicaLockLost", err)
+	}
 }
 
 func replicaPosition(ctx context.Context, t *testing.T, p *Process) string {

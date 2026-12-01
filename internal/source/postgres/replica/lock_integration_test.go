@@ -62,3 +62,50 @@ func TestLockReplicaIsExclusive(t *testing.T) {
 	}
 	again.Release()
 }
+
+// TestLockReplicaNoticesALostLock: a session-level lock ends with its
+// session. When the server terminates the lock's session, Lost closes, so
+// the process stops before another one can take the replica under it. While
+// the lock holds, Lost stays open.
+func TestLockReplicaNoticesALostLock(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	conns := itest.StartPostgres(ctx, t)
+	pool, err := pgxpool.New(ctx, conns.QueryURI)
+	must(t, err)
+	t.Cleanup(pool.Close)
+	admin, err := pgxpool.New(ctx, conns.QueryURI)
+	must(t, err)
+	t.Cleanup(admin.Close)
+
+	l, err := lockReplica(ctx, pool, 100*time.Millisecond)
+	must(t, err)
+	defer l.Release()
+
+	select {
+	case <-l.Lost():
+		t.Fatal("Lost closed while the lock was held")
+	case <-time.After(500 * time.Millisecond):
+	}
+
+	terminateLockHolder(ctx, t, admin)
+	select {
+	case <-l.Lost():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the terminated lock session went unnoticed")
+	}
+}
+
+// terminateLockHolder ends the session that holds ownerLock, as an operator's
+// pg_terminate_backend or a dropped connection would.
+func terminateLockHolder(ctx context.Context, t *testing.T, admin *pgxpool.Pool) {
+	t.Helper()
+	var n int
+	must(t, admin.QueryRow(ctx, `
+		SELECT count(pg_terminate_backend(pid)) FROM pg_locks
+		WHERE locktype = 'advisory' AND granted AND objsubid = 1
+		  AND ((classid::bigint << 32) | objid::bigint) = $1`, ownerLock).Scan(&n))
+	if n != 1 {
+		t.Fatalf("terminated %d lock sessions, want 1", n)
+	}
+}
