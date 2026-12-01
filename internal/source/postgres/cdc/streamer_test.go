@@ -1,6 +1,10 @@
 package cdc
 
 import (
+	"context"
+	"io"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pglogrepl"
@@ -40,3 +44,43 @@ func TestConfirmLSNIsMonotonic(t *testing.T) {
 		t.Errorf("flushLSN() = %s, want 300 after higher confirm", got)
 	}
 }
+
+// A WAL message the streamer cannot read must stop the stream instead of
+// being skipped: a skipped Insert, Update or Delete would vanish from its
+// commit, and the replica would apply the commit without it.
+func TestHandleCopyDataStopsOnUnreadableMessage(t *testing.T) {
+	header := make([]byte, 24) // XLogData: walStart, serverWALEnd, serverTime
+	xlog := func(payload ...byte) []byte {
+		return append(append([]byte{pglogrepl.XLogDataByteID}, header...), payload...)
+	}
+	cases := []struct {
+		name string
+		data []byte
+	}{
+		{"unknown message type", xlog('?', 0, 0, 0, 0)},
+		{"truncated insert", xlog('I', 0, 0)},
+		{"header only", xlog()},
+		{"short header", []byte{pglogrepl.XLogDataByteID, 0, 0, 0}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			log := slog.New(slog.NewTextHandler(io.Discard, nil))
+			s := &WalStreamer{processor: NewMessageProcessor(log), log: log}
+			called := false
+			err := s.handleCopyData(context.Background(), c.data, func(TxGroup) error {
+				called = true
+				return nil
+			})
+			if err == nil {
+				t.Fatal("an unreadable WAL message was skipped; it must stop the stream")
+			}
+			if !strings.Contains(err.Error(), "cdc:") {
+				t.Errorf("error = %v, want a cdc error", err)
+			}
+			if called {
+				t.Error("the handler ran for an unreadable message")
+			}
+		})
+	}
+}
+

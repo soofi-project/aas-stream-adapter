@@ -247,16 +247,21 @@ func (s *WalStreamer) handleCopyData(ctx context.Context, data []byte, handler f
 
 	switch data[0] {
 	case pglogrepl.XLogDataByteID:
+		// A WAL message that cannot be read stops the stream. Skipping it
+		// would drop a row change from its commit: the replica would apply
+		// the commit without it, diverge from the primary, and emit no event
+		// for the row, all silently. Stopping lets the slot redeliver the
+		// commit after a restart, and a message that never parses keeps the
+		// adapter down loudly instead.
 		walData := data[1:]
-		if len(walData) < 24 {
-			return nil
+		if len(walData) <= 24 {
+			return fmt.Errorf("cdc: XLogData of %d bytes carries no pgoutput message", len(walData))
 		}
 		payload := walData[24:]
 
 		msg, err := pglogrepl.Parse(payload)
 		if err != nil {
-			s.log.Warn("cdc: parse pgoutput message", "error", err)
-			return nil
+			return fmt.Errorf("cdc: parse pgoutput message of type %q: %w", payload[0], err)
 		}
 
 		if err := s.handleMessage(ctx, msg, handler); err != nil {
