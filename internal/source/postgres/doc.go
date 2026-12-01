@@ -1,33 +1,31 @@
 // Package postgres hosts the BaSyx Go Components / PostgreSQL change-data-
-// capture source adapters — the AAS, Submodel and ConceptDescription
-// listeners, plus the BasicEventElement scanner — built on PostgreSQL
-// logical replication (pgoutput) consumed via pglogrepl.
+// capture source: PostgreSQL logical replication (pgoutput, consumed via
+// pglogrepl) feeds a replica database that only the adapter writes, and every
+// event is derived from that replica inside the transaction that applies its
+// commit (SOURCE_CONTENT_READ=live, a measurement mode, reads the primary
+// instead).
 //
-// This file is a foundation placeholder created by the WAL spike. It pins the
-// replication dependencies (pgx, pglogrepl) so they survive `go mod tidy`
-// before any listener code lands; there is no production logic here yet.
-//
-// Two findings from the spike are load-bearing for the listener design:
+// Two findings are load-bearing for the design:
 //   - Scope the PUBLICATION to the repository tables, NOT `FOR ALL TABLES`:
 //     because the Go env runs with the registry integrated, one repository
 //     write also touches descriptor tables in the same transaction, so a
 //     `FOR ALL TABLES` publication would double-emit every change.
 //   - DELETE records carry only the primary key under `REPLICA IDENTITY
 //     default`. For aas/submodel/submodel_element that PK is the surrogate
-//     bigint, not the business identifier, so the listener maps it back via
+//     bigint, not the business identifier, so the observed tables run under
 //     `REPLICA IDENTITY FULL` (self-describing DELETE tuples) instead of an
 //     unbounded surrogate→identifier cache.
 //
-// # Implemented adapters
+// # Subpackages
 //
-//   - postgres/aas: AAS repository WAL listener — implemented.
-//   - postgres/submodel: Submodel repository WAL listener — implemented.
-//   - postgres/conceptdescription: ConceptDescription — implemented.
-//   - postgres/cdc: shared pgoutput decoding and transaction grouping.
+//   - postgres/pgsource: assembles one process — slot, replica, engine and
+//     one outbox stream per logical source.
+//   - postgres/cdc: WAL streaming, pgoutput decoding, transaction grouping
+//     and the schema-version guard.
+//   - postgres/replica: the log-fed replica — provisioning, seed, apply,
+//     the engine and the outbox streams.
+//   - postgres/submodel, postgres/aas, postgres/conceptdescription: the
+//     per-entity event derivers and reconstruction.
+//   - postgres/pgq: the query surface the derivers read through.
+//   - postgres/scanner: BasicEventElement discovery for the bridge.
 package postgres
-
-import (
-	// Pinned for the WAL listeners; see package doc.
-	_ "github.com/jackc/pglogrepl"
-	_ "github.com/jackc/pgx/v5"
-)
