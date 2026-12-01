@@ -13,7 +13,7 @@ import (
 // The standby flush LSN reported to Postgres must only ever be an LSN that has
 // been explicitly confirmed as durably stored downstream. Before any
 // confirmation it must be zero (nothing safe to release yet) — never the
-// in-flight transaction's BeginLSN, which was the data-loss bug.
+// in-flight transaction's position, which was the data-loss bug.
 func TestFlushLSNStartsAtZero(t *testing.T) {
 	s := &WalStreamer{}
 	if got := s.flushLSN(); got != 0 {
@@ -83,4 +83,3 @@ func TestHandleCopyDataStopsOnUnreadableMessage(t *testing.T) {
 		})
 	}
 }
-

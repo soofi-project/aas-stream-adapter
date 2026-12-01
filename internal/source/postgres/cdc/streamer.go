@@ -56,7 +56,6 @@ func (s *WalStreamer) flushLSN() pglogrepl.LSN {
 }
 
 type TxGroup struct {
-	BeginLSN   pglogrepl.LSN
 	CommitLSN  pglogrepl.LSN
 	CommitTime time.Time
 	XID        uint32
@@ -284,7 +283,10 @@ func (s *WalStreamer) handleCopyData(ctx context.Context, data []byte, handler f
 }
 
 func (s *WalStreamer) handleMessage(ctx context.Context, msg pglogrepl.Message, handler func(TxGroup) error) error {
-	group := s.processor.Process(msg)
+	group, err := s.processor.Process(msg)
+	if err != nil {
+		return err
+	}
 	if group != nil {
 		return handler(*group)
 	}

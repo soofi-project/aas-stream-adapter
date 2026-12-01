@@ -11,7 +11,7 @@ import (
 func TestProcessorBeginCommitNoChanges(t *testing.T) {
 	p := NewMessageProcessor(slog.Default())
 
-	group := p.Process(&pglogrepl.BeginMessage{
+	group := process(t, p, &pglogrepl.BeginMessage{
 		FinalLSN: 0x100,
 		Xid:      42,
 	})
@@ -19,16 +19,13 @@ func TestProcessorBeginCommitNoChanges(t *testing.T) {
 		t.Fatal("Begin should not return a group")
 	}
 
-	group = p.Process(&pglogrepl.CommitMessage{
+	group = process(t, p, &pglogrepl.CommitMessage{
 		CommitLSN:         0x200,
 		CommitTime:        time.Now(),
 		TransactionEndLSN: 0x200,
 	})
 	if group == nil {
 		t.Fatal("Commit should return a group")
-	}
-	if group.BeginLSN != 0x100 {
-		t.Errorf("BeginLSN = %x, want 100", group.BeginLSN)
 	}
 	if group.CommitLSN != 0x200 {
 		t.Errorf("CommitLSN = %x, want 200", group.CommitLSN)
@@ -42,7 +39,7 @@ func TestProcessorBeginCommitWithInsert(t *testing.T) {
 	p := NewMessageProcessor(slog.Default())
 
 	// Register relation first.
-	p.Process(&pglogrepl.RelationMessage{
+	process(t, p, &pglogrepl.RelationMessage{
 		RelationID:   1,
 		RelationName: "aas",
 		Namespace:    "public",
@@ -52,8 +49,8 @@ func TestProcessorBeginCommitWithInsert(t *testing.T) {
 		},
 	})
 
-	p.Process(&pglogrepl.BeginMessage{FinalLSN: 0x100, Xid: 1})
-	p.Process(&pglogrepl.InsertMessage{
+	process(t, p, &pglogrepl.BeginMessage{FinalLSN: 0x100, Xid: 1})
+	process(t, p, &pglogrepl.InsertMessage{
 		RelationID: 1,
 		Tuple: &pglogrepl.TupleData{
 			Columns: []*pglogrepl.TupleDataColumn{
@@ -63,7 +60,7 @@ func TestProcessorBeginCommitWithInsert(t *testing.T) {
 		},
 	})
 
-	group := p.Process(&pglogrepl.CommitMessage{CommitLSN: 0x200, CommitTime: time.Now()})
+	group := process(t, p, &pglogrepl.CommitMessage{CommitLSN: 0x200, CommitTime: time.Now()})
 	if group == nil {
 		t.Fatal("expected a group after commit")
 	}
@@ -85,22 +82,22 @@ func TestProcessorBeginCommitWithInsert(t *testing.T) {
 func TestProcessorGroupByTable(t *testing.T) {
 	p := NewMessageProcessor(slog.Default())
 
-	p.Process(&pglogrepl.RelationMessage{
+	process(t, p, &pglogrepl.RelationMessage{
 		RelationID:   1,
 		RelationName: "aas",
 		Columns:      []*pglogrepl.RelationMessageColumn{{Name: "id", DataType: 23}},
 	})
-	p.Process(&pglogrepl.RelationMessage{
+	process(t, p, &pglogrepl.RelationMessage{
 		RelationID:   2,
 		RelationName: "aas_payload",
 		Columns:      []*pglogrepl.RelationMessageColumn{{Name: "aas_id", DataType: 23}},
 	})
 
-	p.Process(&pglogrepl.BeginMessage{FinalLSN: 0x100, Xid: 1})
-	p.Process(&pglogrepl.InsertMessage{RelationID: 1, Tuple: &pglogrepl.TupleData{Columns: []*pglogrepl.TupleDataColumn{{Data: []byte("1"), DataType: pglogrepl.TupleDataTypeText}}}})
-	p.Process(&pglogrepl.InsertMessage{RelationID: 2, Tuple: &pglogrepl.TupleData{Columns: []*pglogrepl.TupleDataColumn{{Data: []byte("1"), DataType: pglogrepl.TupleDataTypeText}}}})
+	process(t, p, &pglogrepl.BeginMessage{FinalLSN: 0x100, Xid: 1})
+	process(t, p, &pglogrepl.InsertMessage{RelationID: 1, Tuple: &pglogrepl.TupleData{Columns: []*pglogrepl.TupleDataColumn{{Data: []byte("1"), DataType: pglogrepl.TupleDataTypeText}}}})
+	process(t, p, &pglogrepl.InsertMessage{RelationID: 2, Tuple: &pglogrepl.TupleData{Columns: []*pglogrepl.TupleDataColumn{{Data: []byte("1"), DataType: pglogrepl.TupleDataTypeText}}}})
 
-	group := p.Process(&pglogrepl.CommitMessage{CommitLSN: 0x200})
+	group := process(t, p, &pglogrepl.CommitMessage{CommitLSN: 0x200})
 	if group == nil {
 		t.Fatal("expected a group")
 	}
@@ -118,7 +115,7 @@ func TestProcessorGroupByTable(t *testing.T) {
 func TestProcessorInsertUpdateSameTxn(t *testing.T) {
 	p := NewMessageProcessor(slog.Default())
 
-	p.Process(&pglogrepl.RelationMessage{
+	process(t, p, &pglogrepl.RelationMessage{
 		RelationID:   1,
 		RelationName: "submodel_element",
 		Columns: []*pglogrepl.RelationMessageColumn{
@@ -127,9 +124,9 @@ func TestProcessorInsertUpdateSameTxn(t *testing.T) {
 		},
 	})
 
-	p.Process(&pglogrepl.BeginMessage{FinalLSN: 0x100, Xid: 1})
+	process(t, p, &pglogrepl.BeginMessage{FinalLSN: 0x100, Xid: 1})
 	// Insert
-	p.Process(&pglogrepl.InsertMessage{
+	process(t, p, &pglogrepl.InsertMessage{
 		RelationID: 1,
 		Tuple: &pglogrepl.TupleData{
 			Columns: []*pglogrepl.TupleDataColumn{
@@ -139,7 +136,7 @@ func TestProcessorInsertUpdateSameTxn(t *testing.T) {
 		},
 	})
 	// Update (set root_sme_id to self)
-	p.Process(&pglogrepl.UpdateMessage{
+	process(t, p, &pglogrepl.UpdateMessage{
 		RelationID: 1,
 		NewTuple: &pglogrepl.TupleData{
 			Columns: []*pglogrepl.TupleDataColumn{
@@ -149,7 +146,7 @@ func TestProcessorInsertUpdateSameTxn(t *testing.T) {
 		},
 	})
 
-	group := p.Process(&pglogrepl.CommitMessage{CommitLSN: 0x200})
+	group := process(t, p, &pglogrepl.CommitMessage{CommitLSN: 0x200})
 	if group == nil {
 		t.Fatal("expected a group")
 	}
@@ -161,7 +158,7 @@ func TestProcessorInsertUpdateSameTxn(t *testing.T) {
 func TestProcessorDeleteWithNullColumn(t *testing.T) {
 	p := NewMessageProcessor(slog.Default())
 
-	p.Process(&pglogrepl.RelationMessage{
+	process(t, p, &pglogrepl.RelationMessage{
 		RelationID:   1,
 		RelationName: "aas",
 		Columns: []*pglogrepl.RelationMessageColumn{
@@ -170,9 +167,9 @@ func TestProcessorDeleteWithNullColumn(t *testing.T) {
 		},
 	})
 
-	p.Process(&pglogrepl.BeginMessage{FinalLSN: 0x100, Xid: 1})
+	process(t, p, &pglogrepl.BeginMessage{FinalLSN: 0x100, Xid: 1})
 	// Simulate a DELETE with only the PK visible (REPLICA IDENTITY DEFAULT).
-	p.Process(&pglogrepl.DeleteMessage{
+	process(t, p, &pglogrepl.DeleteMessage{
 		RelationID:   1,
 		OldTupleType: 'K',
 		OldTuple: &pglogrepl.TupleData{
@@ -183,7 +180,7 @@ func TestProcessorDeleteWithNullColumn(t *testing.T) {
 		},
 	})
 
-	group := p.Process(&pglogrepl.CommitMessage{CommitLSN: 0x200})
+	group := process(t, p, &pglogrepl.CommitMessage{CommitLSN: 0x200})
 	if group == nil {
 		t.Fatal("expected a group")
 	}
@@ -205,7 +202,7 @@ func TestProcessorDeleteWithNullColumn(t *testing.T) {
 
 func TestProcessorCommitWithoutBegin(t *testing.T) {
 	p := NewMessageProcessor(slog.Default())
-	group := p.Process(&pglogrepl.CommitMessage{CommitLSN: 0x200})
+	group := process(t, p, &pglogrepl.CommitMessage{CommitLSN: 0x200})
 	if group != nil {
 		t.Error("expected nil for commit without begin")
 	}
@@ -213,13 +210,13 @@ func TestProcessorCommitWithoutBegin(t *testing.T) {
 
 func TestProcessorInsertWithoutBegin(t *testing.T) {
 	p := NewMessageProcessor(slog.Default())
-	_ = p.Process(&pglogrepl.RelationMessage{
+	process(t, p, &pglogrepl.RelationMessage{
 		RelationID:   1,
 		RelationName: "aas",
 		Columns:      []*pglogrepl.RelationMessageColumn{{Name: "id", DataType: 23}},
 	})
 	// Insert without a preceding Begin should be silently ignored.
-	_ = p.Process(&pglogrepl.InsertMessage{
+	process(t, p, &pglogrepl.InsertMessage{
 		RelationID: 1,
 		Tuple:      &pglogrepl.TupleData{Columns: []*pglogrepl.TupleDataColumn{{Data: []byte("1"), DataType: pglogrepl.TupleDataTypeText}}},
 	})
@@ -228,38 +225,71 @@ func TestProcessorInsertWithoutBegin(t *testing.T) {
 	}
 }
 
+// A change on a relation the stream never described must stop the stream:
+// skipping it would let the commit reach the replica without that row.
 func TestProcessorUnknownRelation(t *testing.T) {
+	cases := []struct {
+		name string
+		msg  pglogrepl.Message
+	}{
+		{"insert", &pglogrepl.InsertMessage{RelationID: 999,
+			Tuple: &pglogrepl.TupleData{Columns: []*pglogrepl.TupleDataColumn{{Data: []byte("x"), DataType: pglogrepl.TupleDataTypeText}}}}},
+		{"update", &pglogrepl.UpdateMessage{RelationID: 999,
+			NewTuple: &pglogrepl.TupleData{Columns: []*pglogrepl.TupleDataColumn{{Data: []byte("x"), DataType: pglogrepl.TupleDataTypeText}}}}},
+		{"delete", &pglogrepl.DeleteMessage{RelationID: 999,
+			OldTuple: &pglogrepl.TupleData{Columns: []*pglogrepl.TupleDataColumn{{Data: []byte("x"), DataType: pglogrepl.TupleDataTypeText}}}}},
+		{"truncate", &pglogrepl.TruncateMessage{RelationNum: 1, RelationIDs: []uint32{999}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := NewMessageProcessor(slog.Default())
+			process(t, p, &pglogrepl.BeginMessage{FinalLSN: 0x100, Xid: 1})
+			if _, err := p.Process(c.msg); err == nil {
+				t.Fatal("a change on an unknown relation was accepted; it must stop the stream")
+			}
+		})
+	}
+}
+
+// A tuple with more columns than its relation message describes must stop
+// the stream instead of losing the surplus columns.
+func TestProcessorTupleWiderThanRelation(t *testing.T) {
 	p := NewMessageProcessor(slog.Default())
-
-	p.Process(&pglogrepl.BeginMessage{FinalLSN: 0x100, Xid: 1})
-	// Insert for a relation that was never declared.
-	p.Process(&pglogrepl.InsertMessage{
-		RelationID: 999,
-		Tuple:      &pglogrepl.TupleData{Columns: []*pglogrepl.TupleDataColumn{{Data: []byte("x"), DataType: pglogrepl.TupleDataTypeText}}},
-	})
-
-	group := p.Process(&pglogrepl.CommitMessage{CommitLSN: 0x200})
-	if group == nil {
-		t.Fatal("expected a group")
+	process(t, p, &pglogrepl.RelationMessage{RelationID: 1, RelationName: "t", ColumnNum: 1,
+		Columns: []*pglogrepl.RelationMessageColumn{{Name: "id"}}})
+	process(t, p, &pglogrepl.BeginMessage{FinalLSN: 0x100, Xid: 1})
+	_, err := p.Process(&pglogrepl.InsertMessage{RelationID: 1, Tuple: &pglogrepl.TupleData{Columns: []*pglogrepl.TupleDataColumn{
+		{Data: []byte("1"), DataType: pglogrepl.TupleDataTypeText},
+		{Data: []byte("2"), DataType: pglogrepl.TupleDataTypeText},
+	}}})
+	if err == nil {
+		t.Fatal("a tuple wider than its relation was accepted; the surplus column would be lost")
 	}
-	if len(group.Changes) != 0 {
-		t.Errorf("expected 0 changes (unknown relation skipped), got %d", len(group.Changes))
+}
+
+// process is Process for messages that must not fail.
+func process(t *testing.T, p *MessageProcessor, msg pglogrepl.Message) *TxGroup {
+	t.Helper()
+	g, err := p.Process(msg)
+	if err != nil {
+		t.Fatalf("Process(%T): %v", msg, err)
 	}
+	return g
 }
 
 // The replica's apply needs NULL, unchanged TOAST and a value apart, and the
 // old tuple of an UPDATE whose key may have changed.
 func TestProcessorColumnStatesAndOldTuple(t *testing.T) {
 	p := NewMessageProcessor(slog.Default())
-	p.Process(&pglogrepl.RelationMessage{
+	process(t, p, &pglogrepl.RelationMessage{
 		RelationID:   7,
 		RelationName: "property_element",
 		Columns: []*pglogrepl.RelationMessageColumn{
 			{Name: "id"}, {Name: "value_text"}, {Name: "value_num"},
 		},
 	})
-	p.Process(&pglogrepl.BeginMessage{FinalLSN: 0x10, Xid: 1})
-	p.Process(&pglogrepl.UpdateMessage{
+	process(t, p, &pglogrepl.BeginMessage{FinalLSN: 0x10, Xid: 1})
+	process(t, p, &pglogrepl.UpdateMessage{
 		RelationID:   7,
 		OldTupleType: pglogrepl.UpdateMessageTupleTypeKey,
 		OldTuple: &pglogrepl.TupleData{Columns: []*pglogrepl.TupleDataColumn{
@@ -273,8 +303,8 @@ func TestProcessorColumnStatesAndOldTuple(t *testing.T) {
 			{DataType: pglogrepl.TupleDataTypeNull},
 		}},
 	})
-	p.Process(&pglogrepl.TruncateMessage{RelationNum: 1, RelationIDs: []uint32{7}})
-	g := p.Process(&pglogrepl.CommitMessage{CommitLSN: 0x20})
+	process(t, p, &pglogrepl.TruncateMessage{RelationNum: 1, RelationIDs: []uint32{7}})
+	g := process(t, p, &pglogrepl.CommitMessage{CommitLSN: 0x20})
 	if g == nil || len(g.Changes) != 2 {
 		t.Fatalf("group = %+v, want 2 changes", g)
 	}

@@ -1,6 +1,7 @@
 package cdc
 
 import (
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -25,23 +26,28 @@ func NewMessageProcessor(logger *slog.Logger) *MessageProcessor {
 }
 
 // Process handles one pglogrepl.Message and returns a completed TxGroup
-// when a CommitMessage finalises a transaction. Returns nil otherwise.
-func (p *MessageProcessor) Process(msg pglogrepl.Message) *TxGroup {
+// when a CommitMessage finalises a transaction, nil otherwise.
+//
+// A row change it cannot map to a known relation is an error, not a skip:
+// dropping it would let the commit reach the replica without that row, and
+// the replica would diverge and emit no event for it, silently. pgoutput
+// sends a relation's description before its first change in every session
+// and again after DDL, so the error means a broken stream.
+func (p *MessageProcessor) Process(msg pglogrepl.Message) (*TxGroup, error) {
 	switch m := msg.(type) {
 	case *pglogrepl.RelationMessage:
 		p.relations.Add(m)
 
 	case *pglogrepl.BeginMessage:
 		p.Current = &TxGroup{
-			BeginLSN: m.FinalLSN,
-			XID:      m.Xid,
-			Tables:   make(map[string]bool),
+			XID:    m.Xid,
+			Tables: make(map[string]bool),
 		}
 
 	case *pglogrepl.CommitMessage:
 		group := p.Current
 		if group == nil {
-			return nil
+			return nil, nil
 		}
 		p.Current = nil
 		group.CommitLSN = m.CommitLSN
@@ -51,13 +57,16 @@ func (p *MessageProcessor) Process(msg pglogrepl.Message) *TxGroup {
 		// can reconstruct. Stamping the host clock at that point gives the
 		// handler a real "record in hand" instant to time against.
 		group.ReceivedAt = time.Now()
-		return group
+		return group, nil
 
 	case *pglogrepl.InsertMessage:
 		if p.Current == nil {
-			return nil
+			return nil, nil
 		}
-		ch := p.parseChange(Insert, m.RelationID, m.Tuple)
+		ch, err := p.parseChange(Insert, m.RelationID, m.Tuple)
+		if err != nil {
+			return nil, err
+		}
 		if ch != nil {
 			p.Current.Changes = append(p.Current.Changes, *ch)
 			p.Current.Tables[ch.Table] = true
@@ -65,16 +74,23 @@ func (p *MessageProcessor) Process(msg pglogrepl.Message) *TxGroup {
 
 	case *pglogrepl.UpdateMessage:
 		if p.Current == nil {
-			return nil
+			return nil, nil
 		}
 		tuple := m.NewTuple
 		if tuple == nil {
 			tuple = m.OldTuple
 		}
-		ch := p.parseChange(Update, m.RelationID, tuple)
+		ch, err := p.parseChange(Update, m.RelationID, tuple)
+		if err != nil {
+			return nil, err
+		}
 		if ch != nil {
 			if m.NewTuple != nil && m.OldTuple != nil {
-				if old := p.parseChange(Update, m.RelationID, m.OldTuple); old != nil {
+				old, err := p.parseChange(Update, m.RelationID, m.OldTuple)
+				if err != nil {
+					return nil, err
+				}
+				if old != nil {
 					ch.OldColumns = old.Columns
 				}
 			}
@@ -84,13 +100,12 @@ func (p *MessageProcessor) Process(msg pglogrepl.Message) *TxGroup {
 
 	case *pglogrepl.TruncateMessage:
 		if p.Current == nil {
-			return nil
+			return nil, nil
 		}
 		for _, oid := range m.RelationIDs {
 			rel, ok := p.relations.Get(oid)
 			if !ok {
-				p.log.Warn("cdc: unknown relation OID in TRUNCATE, skipping", "oid", oid)
-				continue
+				return nil, fmt.Errorf("cdc: TRUNCATE of unknown relation OID %d in xid %d", oid, p.Current.XID)
 			}
 			p.log.Warn("cdc: TRUNCATE in the stream", "table", rel.Name, "xid", p.Current.XID)
 			p.Current.Changes = append(p.Current.Changes, Change{Type: Truncate, Table: rel.Name})
@@ -99,37 +114,40 @@ func (p *MessageProcessor) Process(msg pglogrepl.Message) *TxGroup {
 
 	case *pglogrepl.DeleteMessage:
 		if p.Current == nil {
-			return nil
+			return nil, nil
 		}
-		ch := p.parseChange(Delete, m.RelationID, m.OldTuple)
+		ch, err := p.parseChange(Delete, m.RelationID, m.OldTuple)
+		if err != nil {
+			return nil, err
+		}
 		if ch != nil {
 			p.Current.Changes = append(p.Current.Changes, *ch)
 			p.Current.Tables[ch.Table] = true
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func (p *MessageProcessor) Relations() *RelationCache {
 	return p.relations
 }
 
-func (p *MessageProcessor) parseChange(ct ChangeType, relationID uint32, tuple *pglogrepl.TupleData) *Change {
+func (p *MessageProcessor) parseChange(ct ChangeType, relationID uint32, tuple *pglogrepl.TupleData) (*Change, error) {
 	if tuple == nil {
-		return nil
+		return nil, nil
 	}
 	rel, ok := p.relations.Get(relationID)
 	if !ok {
-		p.log.Warn("cdc: unknown relation OID, skipping", "oid", relationID)
-		return nil
+		return nil, fmt.Errorf("cdc: %c on unknown relation OID %d", ct, relationID)
+	}
+	if len(tuple.Columns) > len(rel.Columns) {
+		return nil, fmt.Errorf("cdc: %c on %s carries %d columns, its relation message %d",
+			ct, rel.Name, len(tuple.Columns), len(rel.Columns))
 	}
 
 	cols := make(map[string][]byte)
 	states := make(map[string]ColumnState, len(tuple.Columns))
 	for i, col := range tuple.Columns {
-		if i >= len(rel.Columns) {
-			break
-		}
 		name := rel.Columns[i].Name
 		switch col.DataType {
 		case pglogrepl.TupleDataTypeNull:
@@ -147,5 +165,5 @@ func (p *MessageProcessor) parseChange(ct ChangeType, relationID uint32, tuple *
 		Table:   rel.Name,
 		Columns: cols,
 		States:  states,
-	}
+	}, nil
 }
