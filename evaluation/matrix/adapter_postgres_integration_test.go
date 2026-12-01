@@ -128,7 +128,7 @@ func TestAdapterPostgresMatrix(t *testing.T) {
 	api := NewBasyxAPI(in.basyxURL)
 
 	// Warmup: same rationale as TestAdapterMongoMatrix — the adapter's WAL
-	// slot only starts consuming once CreateSlot has run, so a submodel
+	// slot only starts consuming once the adapter has created it, so a submodel
 	// created before that point is missed. Retry until an event lands.
 	eventually(t, 120*time.Second, func() error {
 		if p.hasExited() {

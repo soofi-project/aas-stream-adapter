@@ -27,7 +27,7 @@ import (
 // Testcontainers-based PostgreSQL + BaSyx Go harness for the matrix cells.
 // Mirrors docker-compose.database.postgres.yml and its bringup gotchas,
 // but boots in strict sequence instead of compose's
-// depends_on: this is what closes the CreatePublication-vs-migration race —
+// depends_on: this is what closes the publication-vs-migration race —
 // the adapter binary is only built/started after GET /shells confirms the
 // schema migration has already run.
 //

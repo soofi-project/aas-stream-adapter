@@ -92,21 +92,31 @@ var ErrUnsupportedSchema = errors.New("cdc: unsupported BaSyx Go schema version"
 // events, which is strictly worse than one that does not start. An operator who
 // has verified a new version adds it to SupportedSchemaVersions.
 //
-// A *missing* marker is a different case and is not fatal. The table is
-// BaSyx Go's own and older builds may predate it; refusing to start there would
-// make the guard a compatibility break rather than a check. It logs loudly
-// instead, which is the most an absent marker can support.
+// A *missing* marker is refused too. The replica has to be migrated by BaSyx'
+// configuration service at the primary's version, and that service writes the
+// marker; a primary without one could never match its replica. Refusing here,
+// before anything alters the primary (REPLICA IDENTITY FULL), keeps the
+// refusal free of side effects.
 func (s *WalStreamer) VerifySchemaVersion(ctx context.Context) error {
 	version, state, err := ReadSchemaVersion(ctx, s.queryPool)
 	if err != nil {
 		return err
 	}
+	if err := checkSchemaVersion(version, state); err != nil {
+		return err
+	}
+	s.log.Info("cdc: BaSyx Go schema version verified", "version", version, "state", state)
+	return nil
+}
+
+// checkSchemaVersion is the decision of VerifySchemaVersion on the marker's
+// version and state ("" for a missing marker).
+func checkSchemaVersion(version, state string) error {
 	if version == "" {
-		s.log.Warn("cdc: no BaSyx Go schema-version marker in the database — "+
-			"the mapping's assumptions about table and column names cannot be checked, "+
-			"and a schema change would surface as missing events rather than as an error",
-			"table", schemaVersionTable, "supported", SupportedSchemaVersions)
-		return nil
+		return fmt.Errorf("%w: the database has no %s marker, so the mapping's assumptions about "+
+			"table and column names cannot be checked. Run BaSyx' configuration service "+
+			"(basyxconfigurationservice-go) against it first",
+			ErrUnsupportedSchema, schemaVersionTable)
 	}
 	if state != schemaStateClean {
 		return fmt.Errorf("%w: %s reports state %q, not %q — the schema is mid-migration, "+
@@ -121,7 +131,6 @@ func (s *WalStreamer) VerifySchemaVersion(ctx context.Context) error {
 			"cdc.SupportedSchemaVersions",
 			ErrUnsupportedSchema, version, strings.Join(SupportedSchemaVersions, ", "), version)
 	}
-	s.log.Info("cdc: BaSyx Go schema version verified", "version", version, "state", state)
 	return nil
 }
 

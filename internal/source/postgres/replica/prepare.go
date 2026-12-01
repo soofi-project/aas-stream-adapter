@@ -69,6 +69,11 @@ type startState struct {
 	// server never resends what a slot confirmed, so the commits in between
 	// are gone — typically a replica restored from an older backup.
 	behindSlot bool
+	// slotInvalidated: the server invalidated the slot (wal_status=lost) —
+	// max_slot_wal_keep_size let it drop WAL the slot still needed. The slot
+	// row survives, but START_REPLICATION refuses it, and the commits it lost
+	// are gone.
+	slotInvalidated bool
 	// seedPending: the replica carries the marker of an unfinished seed of
 	// this slot.
 	seedPending bool
@@ -87,6 +92,10 @@ type startState struct {
 //	no    yes    the slot was dropped while the replica stands at some LSN; a
 //	             new slot starts later: re-seed, only with permission
 //
+// An invalidated slot exists but cannot be resumed from: it blocks the
+// resume and asks for a re-seed. An unfinished seed is redone either way,
+// since that drops the slot.
+//
 // Every refusal is the emergency path. A re-seed cannot know which commits
 // happened between the replica's state and the new slot, so it cannot emit
 // their events; it has to be a decision someone took, not something the
@@ -97,12 +106,16 @@ func decideStart(s startState) (startAction, error) {
 	switch {
 	case !s.slotExists && !s.statePresent:
 		return actionSeed, nil
-	case s.slotExists && s.statePresent && !s.foreignOrigin && !s.behindSlot:
+	case s.slotExists && s.statePresent && !s.foreignOrigin && !s.behindSlot && !s.slotInvalidated:
 		return actionResume, nil
 	case s.slotExists && !s.statePresent && s.seedPending:
 		return actionRedoSeed, nil
 	case s.reseed:
 		return actionReseed, nil
+	case s.slotExists && s.slotInvalidated:
+		return 0, fmt.Errorf("%w: the server invalidated the replication slot (wal_status=%s): the WAL it "+
+			"required was recycled (max_slot_wal_keep_size), so the changes committed since its last "+
+			"confirmed position are no longer in the log."+hint, ErrReseedRequired, walStatusLost)
 	case s.slotExists && s.statePresent && s.foreignOrigin:
 		return 0, fmt.Errorf("%w: the replica was seeded from a different PostgreSQL cluster than "+
 			"this primary (system identifiers differ), so its position means nothing here."+hint, ErrReseedRequired)
@@ -162,7 +175,7 @@ func Prepare(ctx context.Context, cfg PrepareConfig) (Prepared, error) {
 		return out, err
 	}
 
-	slotExists, confirmed, err := slotPosition(ctx, cfg.Primary, cfg.SlotName)
+	slotExists, confirmed, walStatus, err := slotPosition(ctx, cfg.Primary, cfg.SlotName)
 	if err != nil {
 		return out, err
 	}
@@ -174,7 +187,8 @@ func Prepare(ctx context.Context, cfg PrepareConfig) (Prepared, error) {
 	if err != nil {
 		return out, err
 	}
-	st := startState{slotExists: slotExists, statePresent: statePresent, seedPending: pending, reseed: cfg.Reseed}
+	st := startState{slotExists: slotExists, statePresent: statePresent, seedPending: pending, reseed: cfg.Reseed,
+		slotInvalidated: slotExists && walStatus == walStatusLost}
 	if statePresent {
 		origin, err := ReadOrigin(ctx, cfg.Replica)
 		if err != nil {
@@ -194,6 +208,11 @@ func Prepare(ctx context.Context, cfg PrepareConfig) (Prepared, error) {
 
 	switch action {
 	case actionResume:
+		if walStatus == walStatusUnreserved {
+			log.Warn("replica: the replication slot is past max_slot_wal_keep_size and no longer reserved; "+
+				"the next checkpoint may invalidate it, and resuming then needs a re-seed",
+				"slot", cfg.SlotName, "wal_status", walStatus)
+		}
 		log.Info("replica: resuming", "slot", cfg.SlotName, "lsn", lsn)
 		out.StartLSN = lsn
 		return out, nil
@@ -232,26 +251,43 @@ func Prepare(ctx context.Context, cfg PrepareConfig) (Prepared, error) {
 	return out, nil
 }
 
-// slotPosition reports whether the slot exists and its confirmed_flush_lsn
-// (0 while it has confirmed nothing).
-func slotPosition(ctx context.Context, q Querier, slot string) (bool, pglogrepl.LSN, error) {
-	var confirmed *string
+// wal_status values of pg_replication_slots that Prepare reacts to.
+// "reserved" and "extended" are healthy.
+const (
+	// walStatusUnreserved: the slot's WAL exceeds max_slot_wal_keep_size and
+	// is no longer reserved — still readable, but removable at the next
+	// checkpoint.
+	walStatusUnreserved = "unreserved"
+	// walStatusLost: the WAL is gone and the slot is invalidated.
+	walStatusLost = "lost"
+)
+
+// slotPosition reports whether the slot exists, its confirmed_flush_lsn (0
+// while it has confirmed nothing) and its wal_status ("" while it has
+// reserved no WAL yet).
+func slotPosition(ctx context.Context, q Querier, slot string) (bool, pglogrepl.LSN, string, error) {
+	var confirmed, walStatus *string
 	err := q.QueryRow(ctx,
-		`SELECT confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = $1`, slot).Scan(&confirmed)
+		`SELECT confirmed_flush_lsn::text, wal_status FROM pg_replication_slots WHERE slot_name = $1`,
+		slot).Scan(&confirmed, &walStatus)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, 0, nil
+		return false, 0, "", nil
 	}
 	if err != nil {
-		return false, 0, fmt.Errorf("replica: check slot %q: %w", slot, err)
+		return false, 0, "", fmt.Errorf("replica: check slot %q: %w", slot, err)
+	}
+	status := ""
+	if walStatus != nil {
+		status = *walStatus
 	}
 	if confirmed == nil {
-		return true, 0, nil
+		return true, 0, status, nil
 	}
 	lsn, err := pglogrepl.ParseLSN(*confirmed)
 	if err != nil {
-		return false, 0, fmt.Errorf("replica: parse confirmed_flush_lsn %q of slot %q: %w", *confirmed, slot, err)
+		return false, 0, "", fmt.Errorf("replica: parse confirmed_flush_lsn %q of slot %q: %w", *confirmed, slot, err)
 	}
-	return true, lsn, nil
+	return true, lsn, status, nil
 }
 
 // primarySystemID returns the primary cluster's system identifier, read with

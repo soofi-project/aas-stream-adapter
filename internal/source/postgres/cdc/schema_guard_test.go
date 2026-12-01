@@ -1,7 +1,9 @@
 package cdc
 
 import (
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -26,5 +28,38 @@ func TestSupportedSchemaVersionsCoversTheVerifiedReleases(t *testing.T) {
 			t.Errorf("SupportedSchemaVersions = %v, missing the verified release %q",
 				SupportedSchemaVersions, verified)
 		}
+	}
+}
+
+// A missing marker is refused before anything alters the primary: the
+// replica, migrated by the configuration service, always has one, so a
+// primary without one could never match it.
+func TestCheckSchemaVersion(t *testing.T) {
+	cases := []struct {
+		name, version, state string
+		ok                   bool
+		mention              string
+	}{
+		{"supported and clean", "v1.2.3", "clean", true, ""},
+		{"missing marker", "", "", false, schemaVersionTable},
+		{"mid-migration", "v1.2.3", "dirty", false, "mid-migration"},
+		{"unsupported", "v1.2.4", "clean", false, "v1.2.4"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := checkSchemaVersion(c.version, c.state)
+			if c.ok {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrUnsupportedSchema) {
+				t.Fatalf("err = %v, want ErrUnsupportedSchema", err)
+			}
+			if !strings.Contains(err.Error(), c.mention) {
+				t.Errorf("error %q does not mention %q", err, c.mention)
+			}
+		})
 	}
 }

@@ -43,13 +43,16 @@ func TestReplicationURI_DerivedDSNDrivesBothProtocols(t *testing.T) {
 	setupTestTable(ctx, t, pool)
 	defer dropTestTable(ctx, pool)
 
+	// The publication and slot come from replica.Prepare in production; here
+	// they are set up over the configured (query) DSN.
+	ensureTestSlot(ctx, t, configuredURI, "derived_dsn_slot", "derived_dsn_pub")
+
 	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	s, err := NewWalStreamer(ctx, WalStreamerConfig{
 		ReplURI:     ReplicationURI(configuredURI),
 		QueryURI:    configuredURI,
 		SlotName:    "derived_dsn_slot",
 		Publication: "derived_dsn_pub",
-		Tables:      []string{"public.test_wal"},
 		Logger:      log,
 	})
 	if err != nil {
@@ -57,25 +60,39 @@ func TestReplicationURI_DerivedDSNDrivesBothProtocols(t *testing.T) {
 	}
 	defer s.Close()
 
-	// CreatePublication runs over the query pool, CreateSlot over the
-	// replication connection — so both protocols are exercised, on DSNs that
-	// both came from the one configured value.
-	if err := s.CreatePublication(ctx); err != nil {
-		t.Fatalf("CreatePublication: %v", err)
-	}
-	defer s.DropPublication(context.Background())
-
-	if err := s.CreateSlot(ctx); err != nil {
-		t.Fatalf("CreateSlot: %v", err)
+	// Query protocol: EnsureReplicaIdentityFull reads pg_class over the query
+	// pool, which the configured DSN opened.
+	if err := s.EnsureReplicaIdentityFull(ctx, "public.test_wal"); err != nil {
+		t.Fatalf("EnsureReplicaIdentityFull over the configured DSN: %v", err)
 	}
 
-	var exists bool
-	if err := pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = $1)`,
-		"derived_dsn_slot").Scan(&exists); err != nil {
-		t.Fatalf("check slot: %v", err)
+	// Replication protocol: START_REPLICATION and a decoded commit over the
+	// connection the derived DSN opened.
+	streamCtx, streamCancel := context.WithCancel(ctx)
+	defer streamCancel()
+	got := make(chan TxGroup, 1)
+	streamErr := make(chan error, 1)
+	go func() {
+		streamErr <- s.Stream(streamCtx, 0, func(txg TxGroup) error {
+			select {
+			case got <- txg:
+			default:
+			}
+			return nil
+		})
+	}()
+	awaitSlotActive(ctx, t, pool, "derived_dsn_slot")
+	if _, err := pool.Exec(ctx, `INSERT INTO test_wal (id, label, value) VALUES (1, 'derived', 1)`); err != nil {
+		t.Fatalf("insert: %v", err)
 	}
-	if !exists {
-		t.Error("replication slot was not created from the derived DSN")
+	select {
+	case txg := <-got:
+		if len(txg.Changes) != 1 || string(txg.Changes[0].Columns["label"]) != "derived" {
+			t.Fatalf("decoded commit = %+v, want the one insert", txg.Changes)
+		}
+	case err := <-streamErr:
+		t.Fatalf("Stream over the derived replication DSN: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("no commit decoded over the derived replication DSN")
 	}
 }

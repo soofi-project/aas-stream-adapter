@@ -1,6 +1,10 @@
 package cdc
 
 import (
+	"context"
+	"io"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pglogrepl"
@@ -9,7 +13,7 @@ import (
 // The standby flush LSN reported to Postgres must only ever be an LSN that has
 // been explicitly confirmed as durably stored downstream. Before any
 // confirmation it must be zero (nothing safe to release yet) — never the
-// in-flight transaction's BeginLSN, which was the data-loss bug.
+// in-flight transaction's position, which was the data-loss bug.
 func TestFlushLSNStartsAtZero(t *testing.T) {
 	s := &WalStreamer{}
 	if got := s.flushLSN(); got != 0 {
@@ -22,31 +26,6 @@ func TestConfirmLSNAdvancesFlushLSN(t *testing.T) {
 	s.ConfirmLSN(pglogrepl.LSN(100))
 	if got := s.flushLSN(); got != pglogrepl.LSN(100) {
 		t.Errorf("flushLSN() = %s, want 100 after ConfirmLSN(100)", got)
-	}
-}
-
-// A reused publication from an older adapter version can cover fewer tables;
-// the table-set comparison decides whether ALTER PUBLICATION ... SET TABLE
-// must run. It must be order-insensitive and catch both missing and extra
-// tables.
-func TestSameTableSet(t *testing.T) {
-	cases := []struct {
-		name string
-		a, b []string
-		want bool
-	}{
-		{"identical", []string{"x", "y"}, []string{"x", "y"}, true},
-		{"reordered", []string{"y", "x"}, []string{"x", "y"}, true},
-		{"missing in a", []string{"x"}, []string{"x", "y"}, false},
-		{"extra in a", []string{"x", "y", "z"}, []string{"x", "y"}, false},
-		{"disjoint", []string{"x"}, []string{"y"}, false},
-		{"both empty", nil, nil, true},
-		{"one empty", []string{"x"}, nil, false},
-	}
-	for _, c := range cases {
-		if got := sameTableSet(c.a, c.b); got != c.want {
-			t.Errorf("%s: sameTableSet(%v, %v) = %v, want %v", c.name, c.a, c.b, got, c.want)
-		}
 	}
 }
 
@@ -63,5 +42,44 @@ func TestConfirmLSNIsMonotonic(t *testing.T) {
 	s.ConfirmLSN(pglogrepl.LSN(300))
 	if got := s.flushLSN(); got != pglogrepl.LSN(300) {
 		t.Errorf("flushLSN() = %s, want 300 after higher confirm", got)
+	}
+}
+
+// A WAL message the streamer cannot read must stop the stream instead of
+// being skipped: a skipped Insert, Update or Delete would vanish from its
+// commit, and the replica would apply the commit without it.
+func TestHandleCopyDataStopsOnUnreadableMessage(t *testing.T) {
+	header := make([]byte, 24) // XLogData: walStart, serverWALEnd, serverTime
+	xlog := func(payload ...byte) []byte {
+		return append(append([]byte{pglogrepl.XLogDataByteID}, header...), payload...)
+	}
+	cases := []struct {
+		name string
+		data []byte
+	}{
+		{"unknown message type", xlog('?', 0, 0, 0, 0)},
+		{"truncated insert", xlog('I', 0, 0)},
+		{"header only", xlog()},
+		{"short header", []byte{pglogrepl.XLogDataByteID, 0, 0, 0}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			log := slog.New(slog.NewTextHandler(io.Discard, nil))
+			s := &WalStreamer{processor: NewMessageProcessor(log), log: log}
+			called := false
+			err := s.handleCopyData(context.Background(), c.data, func(TxGroup) error {
+				called = true
+				return nil
+			})
+			if err == nil {
+				t.Fatal("an unreadable WAL message was skipped; it must stop the stream")
+			}
+			if !strings.Contains(err.Error(), "cdc:") {
+				t.Errorf("error = %v, want a cdc error", err)
+			}
+			if called {
+				t.Error("the handler ran for an unreadable message")
+			}
+		})
 	}
 }

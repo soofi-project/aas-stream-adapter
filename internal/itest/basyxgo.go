@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -113,12 +114,21 @@ func (st BasyxGoStack) NewReplicaDatabase(ctx context.Context, t *testing.T, nam
 // Everything is torn down via t.Cleanup.
 func StartBasyxGoStack(ctx context.Context, t *testing.T) BasyxGoStack {
 	t.Helper()
+	return StartBasyxGoStackWith(ctx, t, nil)
+}
+
+// StartBasyxGoStackWith is StartBasyxGoStack with server settings of the
+// primary overridden, e.g. max_slot_wal_keep_size to provoke an invalidated
+// slot. They are startup flags (-c): a command-line setting outranks
+// ALTER SYSTEM, so a test cannot change them later.
+func StartBasyxGoStackWith(ctx context.Context, t *testing.T, primarySettings map[string]string) BasyxGoStack {
+	t.Helper()
 
 	nw := StartNetwork(ctx, t)
 	keyPEM := devRSAKeyPEM(t)
 
-	primaryURI := startBasyxGoPostgres(ctx, t, nw, basyxGoPrimaryAlias, true)
-	replicaURI := startBasyxGoPostgres(ctx, t, nw, basyxGoReplicaAlias, false)
+	primaryURI := startBasyxGoPostgres(ctx, t, nw, basyxGoPrimaryAlias, true, primarySettings)
+	replicaURI := startBasyxGoPostgres(ctx, t, nw, basyxGoReplicaAlias, false, nil)
 
 	runBasyxGoConfigService(ctx, t, nw, basyxGoPrimaryAlias, keyPEM)
 	runBasyxGoConfigService(ctx, t, nw, basyxGoReplicaAlias, keyPEM)
@@ -152,7 +162,7 @@ func StartBasyxGoStack(ctx context.Context, t *testing.T) BasyxGoStack {
 func StartBasyxGoSchema(ctx context.Context, t *testing.T) (queryURI string) {
 	t.Helper()
 	nw := StartNetwork(ctx, t)
-	uri := startBasyxGoPostgres(ctx, t, nw, basyxGoPrimaryAlias, false)
+	uri := startBasyxGoPostgres(ctx, t, nw, basyxGoPrimaryAlias, false, nil)
 	runBasyxGoConfigService(ctx, t, nw, basyxGoPrimaryAlias, devRSAKeyPEM(t))
 	return uri
 }
@@ -160,20 +170,28 @@ func StartBasyxGoSchema(ctx context.Context, t *testing.T) (queryURI string) {
 // startBasyxGoPostgres boots one PostgreSQL 16 instance on nw under alias and
 // returns its host query DSN for BasyxGoDatabase. logical enables
 // wal_level=logical with the shipped stack's replication settings; the
-// replica needs none of them.
-func startBasyxGoPostgres(ctx context.Context, t *testing.T, nw *testcontainers.DockerNetwork, alias string, logical bool) string {
+// replica needs none of them. overrides replace or add settings.
+func startBasyxGoPostgres(ctx context.Context, t *testing.T, nw *testcontainers.DockerNetwork, alias string, logical bool, overrides map[string]string) string {
 	t.Helper()
 
-	cmd := []string{"postgres"}
+	settings := map[string]string{}
 	if logical {
-		for _, kv := range []string{
-			"wal_level=logical",
-			"max_replication_slots=10",
-			"max_wal_senders=10",
-			"max_slot_wal_keep_size=2GB",
-		} {
-			cmd = append(cmd, "-c", kv)
-		}
+		settings["wal_level"] = "logical"
+		settings["max_replication_slots"] = "10"
+		settings["max_wal_senders"] = "10"
+		settings["max_slot_wal_keep_size"] = "2GB"
+	}
+	for k, v := range overrides {
+		settings[k] = v
+	}
+	cmd := []string{"postgres"}
+	keys := make([]string, 0, len(settings))
+	for k := range settings {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		cmd = append(cmd, "-c", k+"="+settings[k])
 	}
 
 	c, err := testcontainers.Run(ctx, "postgres:16",
