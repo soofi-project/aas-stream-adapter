@@ -168,6 +168,24 @@ func FindKafkaMessageByKey(t *testing.T, brokers, topic, key string, timeout tim
 	}
 }
 
+// AwaitKafkaLeader waits until topic's partition 0 has a leader that answers
+// an offset request, or fails the test after timeout. A broker that was just
+// resumed or restarted answers "Not Leader For Partition" for a short while.
+func AwaitKafkaLeader(t *testing.T, brokers, topic string, timeout time.Duration) {
+	t.Helper()
+	Eventually(t, timeout, func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		conn, err := kafkago.DialLeader(ctx, "tcp", firstBroker(brokers), topic, 0)
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		_, _, err = conn.ReadOffsets()
+		return err
+	})
+}
+
 // ReadKafkaTopic returns every message on topic's partition 0 up to the
 // high-water mark read at the call. Unlike DrainKafkaMessages it does not
 // take a quiet interval for the end, and every error, a missing topic

@@ -351,6 +351,14 @@ func runSinkMapScenario(ctx context.Context, t *testing.T, api *itest.BasyxGoAPI
 	t.Logf("before restart: b2 on NATS %d time(s)", r.count(bothNats, "b2"))
 
 	unpause()
+	// A resumed broker answers "Not Leader For Partition" for a moment; the
+	// strict reads below must not meet that.
+	for _, tp := range sinkMapTopics {
+		if tp.kafka {
+			itest.AwaitKafkaLeader(t, brokers, tp.topic, 60*time.Second)
+		}
+	}
+	itest.AwaitKafkaLeader(t, brokers, kafkaDefaultTopic, 60*time.Second)
 	stop, errCh = startBridgeFallible(ctx, t, cfg, logger)
 	r.await(errCh, 120*time.Second, "b2, k3 and n2 redelivered on their sinks", func() bool {
 		return r.count(bothKafka, "b2") > 0 && r.count(toKafka, "k3") > 0 &&

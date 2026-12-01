@@ -41,6 +41,7 @@ func TestStartKafkaPausable(t *testing.T) {
 
 	unpause()
 	unpause() // idempotent
+	AwaitKafkaLeader(t, brokers, topic, 60*time.Second)
 	Eventually(t, 60*time.Second, func() error { return write("after", 5*time.Second) })
 
 	// The write timed out during the pause may still land after unpause, so
