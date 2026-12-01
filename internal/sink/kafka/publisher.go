@@ -217,7 +217,10 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envel
 // PublishTo implements mirror.TopicPublisher: like Publish, but to topic
 // instead of the configured default topic. It does not create topic itself:
 // the bridge calls EnsureRoutedTopic once per routed topic before the first
-// PublishTo, and the writer's AllowAutoTopicCreation remains the fallback.
+// PublishTo. The writer's AllowAutoTopicCreation is the fallback when that
+// fails, and it is needed either way: only with it does the writer ask the
+// broker about a topic missing from its cached metadata instead of failing
+// until the next metadata refresh.
 func (p *Publisher) PublishTo(ctx context.Context, topic string, ev event.Event, env event.Envelope) error {
 	return p.publish(ctx, topic, ev, env)
 }
@@ -285,7 +288,31 @@ func tooLarge(err error) bool {
 // triggers broker-side creation but the first produce arrives before the
 // partition leader is elected.
 func (p *Publisher) EnsureTopic(ctx context.Context) error {
-	if err := p.createTopic(ctx, p.topic); err != nil {
+	brokers := splitBrokers(p.url)
+	conn, err := dialAny(brokers, func(addr string) (*kafkago.Conn, error) {
+		return kafkago.DialContext(ctx, "tcp", addr)
+	})
+	if err != nil {
+		return fmt.Errorf("kafka: dial broker: %w", err)
+	}
+	defer conn.Close()
+
+	controller, err := conn.Controller()
+	if err != nil {
+		return fmt.Errorf("kafka: find controller: %w", err)
+	}
+	cc, err := kafkago.DialContext(ctx, "tcp", net.JoinHostPort(controller.Host, strconv.Itoa(controller.Port)))
+	if err != nil {
+		return fmt.Errorf("kafka: dial controller: %w", err)
+	}
+	defer cc.Close()
+
+	err = cc.CreateTopics(kafkago.TopicConfig{
+		Topic:             p.topic,
+		NumPartitions:     1,
+		ReplicationFactor: 1,
+	})
+	if err != nil {
 		return fmt.Errorf("kafka: create event topic %q: %w", p.topic, err)
 	}
 	return nil
@@ -296,10 +323,12 @@ func (p *Publisher) EnsureTopic(ctx context.Context) error {
 // stall the pipeline.
 const routedTopicTimeout = 15 * time.Second
 
-// EnsureRoutedTopic provisions a routed topic (a BasicEventElement's
-// messageTopic) like EnsureTopic and then waits until its partition leader
-// answers. Without it the first produce to a new topic fails with
-// "Unknown Topic Or Partition", which kafka-go does not retry (#266). A topic
+// EnsureRoutedTopic creates a routed topic (a BasicEventElement's
+// messageTopic) with the broker's default partition count and replication
+// factor, exactly what broker auto-create would apply, and then waits until
+// its partition leader answers. Without it the first produce to a new topic
+// fails with "Unknown Topic Or Partition", which kafka-go does not retry
+// (#266). A topic
 // that already exists counts as success and is waited on too, so a caller
 // that lost a concurrent create does not publish before the leader is up.
 // Any other create error (for example a missing CreateTopics permission)
@@ -307,7 +336,7 @@ const routedTopicTimeout = 15 * time.Second
 func (p *Publisher) EnsureRoutedTopic(ctx context.Context, topic string) error {
 	ctx, cancel := context.WithTimeout(ctx, routedTopicTimeout)
 	defer cancel()
-	if err := p.createTopic(ctx, topic); err != nil && !errors.Is(err, kafkago.TopicAlreadyExists) {
+	if err := p.createRoutedTopic(ctx, topic); err != nil && !errors.Is(err, kafkago.TopicAlreadyExists) {
 		return fmt.Errorf("kafka: create routed topic %q: %w", topic, err)
 	}
 	if err := p.awaitLeader(ctx, topic); err != nil {
@@ -316,35 +345,22 @@ func (p *Publisher) EnsureRoutedTopic(ctx context.Context, topic string) error {
 	return nil
 }
 
-// createTopic creates topic with one partition and replication factor 1 via
-// the cluster controller. kafka-go already treats an existing topic as
-// success.
-func (p *Publisher) createTopic(ctx context.Context, topic string) error {
-	conn, err := dialAny(splitBrokers(p.url), func(addr string) (*kafkago.Conn, error) {
-		return kafkago.DialContext(ctx, "tcp", addr)
+// createRoutedTopic creates topic through the cluster controller. -1 for
+// partitions and replication factor selects the broker defaults
+// (num.partitions, default.replication.factor; CreateTopics v4+, Kafka 2.4+).
+func (p *Publisher) createRoutedTopic(ctx context.Context, topic string) error {
+	client := &kafkago.Client{Addr: kafkago.TCP(splitBrokers(p.url)...)}
+	res, err := client.CreateTopics(ctx, &kafkago.CreateTopicsRequest{
+		Topics: []kafkago.TopicConfig{{
+			Topic:             topic,
+			NumPartitions:     -1,
+			ReplicationFactor: -1,
+		}},
 	})
 	if err != nil {
-		return fmt.Errorf("dial broker: %w", err)
+		return err
 	}
-	defer conn.Close()
-	applyDeadline(ctx, conn)
-
-	controller, err := conn.Controller()
-	if err != nil {
-		return fmt.Errorf("find controller: %w", err)
-	}
-	cc, err := kafkago.DialContext(ctx, "tcp", net.JoinHostPort(controller.Host, strconv.Itoa(controller.Port)))
-	if err != nil {
-		return fmt.Errorf("dial controller: %w", err)
-	}
-	defer cc.Close()
-	applyDeadline(ctx, cc)
-
-	return cc.CreateTopics(kafkago.TopicConfig{
-		Topic:             topic,
-		NumPartitions:     1,
-		ReplicationFactor: 1,
-	})
+	return res.Errors[topic]
 }
 
 // awaitLeader polls until the leader of topic's partition 0 answers an
