@@ -9,6 +9,8 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/sink/kafka"
+	natssink "github.com/soofi-project/aas-stream-adapter/internal/sink/nats"
 	"github.com/soofi-project/aas-stream-adapter/internal/wiring"
 )
 
@@ -77,14 +79,28 @@ func buildPublishers(cfg *config.Config, logger *slog.Logger) (*bridgePublishers
 	}, nil
 }
 
-// destinationProvisioner is the optional interface a Publisher implements when
-// a routed destination needs backing storage before the first publish to it —
-// the NATS publisher's EnsureSubjectStream (JetStream only acknowledges
-// publishes on subjects an existing stream matches). Kafka and MQTT need no
-// per-destination provisioning (broker auto-create / plain topics).
-type destinationProvisioner interface {
+// subjectStreamProvisioner is the NATS publisher's per-destination hook:
+// JetStream only acknowledges publishes on subjects an existing stream
+// matches, so EnsureSubjectStream creates that stream.
+type subjectStreamProvisioner interface {
 	EnsureSubjectStream(ctx context.Context, subject string) error
 }
+
+// routedTopicProvisioner is the Kafka publisher's per-destination hook: the
+// first produce to a topic that does not exist yet fails with "Unknown Topic
+// Or Partition" and is not retried, so EnsureRoutedTopic creates the topic and
+// waits for its leader (#266). MQTT needs no per-destination provisioning.
+type routedTopicProvisioner interface {
+	EnsureRoutedTopic(ctx context.Context, topic string) error
+}
+
+// Compile-time assertions: the decorator wraps the real sinks only while
+// these methods keep their signatures. wrapPublisher otherwise falls back to
+// the bare publisher without a word.
+var (
+	_ subjectStreamProvisioner = (*natssink.Publisher)(nil)
+	_ routedTopicProvisioner   = (*kafka.Publisher)(nil)
+)
 
 // provisioningPublisher decorates a TopicPublisher so each routed destination
 // is provisioned once (memoized) before the first PublishTo on it. Routed
@@ -94,26 +110,31 @@ type destinationProvisioner interface {
 type provisioningPublisher struct {
 	mirror.Publisher
 	topics mirror.TopicPublisher
-	prov   destinationProvisioner
+	ensure func(ctx context.Context, dest string) error
 	log    *slog.Logger
 
-	// provisioned memoizes destinations whose EnsureSubjectStream succeeded.
+	// provisioned memoizes destinations whose ensure succeeded.
 	provisioned sync.Map
 }
 
 // wrapPublisher returns pub decorated with per-destination provisioning when
-// pub supports both per-message topics and destination provisioning; otherwise
+// pub supports per-message topics and one of the provisioning hooks; otherwise
 // pub is returned unchanged.
 func wrapPublisher(pub mirror.Publisher, logger *slog.Logger) mirror.Publisher {
 	tp, ok := pub.(mirror.TopicPublisher)
 	if !ok {
 		return pub
 	}
-	prov, ok := pub.(destinationProvisioner)
-	if !ok {
+	var ensure func(ctx context.Context, dest string) error
+	switch prov := pub.(type) {
+	case subjectStreamProvisioner:
+		ensure = prov.EnsureSubjectStream
+	case routedTopicProvisioner:
+		ensure = prov.EnsureRoutedTopic
+	default:
 		return pub
 	}
-	return &provisioningPublisher{Publisher: pub, topics: tp, prov: prov, log: logger}
+	return &provisioningPublisher{Publisher: pub, topics: tp, ensure: ensure, log: logger}
 }
 
 // PublishTo implements mirror.TopicPublisher: it ensures the destination
@@ -123,9 +144,9 @@ func wrapPublisher(pub mirror.Publisher, logger *slog.Logger) mirror.Publisher {
 func (p *provisioningPublisher) PublishTo(ctx context.Context, topic string, ev event.Event, env event.Envelope) error {
 	// Check-then-act races between the bridge's three pipelines, which
 	// share this decorator; the race is harmless because sync.Map keeps the
-	// memo consistent and EnsureSubjectStream is idempotent.
+	// memo consistent and both hooks are idempotent.
 	if _, done := p.provisioned.Load(topic); !done {
-		if err := p.prov.EnsureSubjectStream(ctx, topic); err != nil {
+		if err := p.ensure(ctx, topic); err != nil {
 			p.log.Warn("could not provision routed destination; publish may fail", "topic", topic, "error", err)
 		} else {
 			p.provisioned.Store(topic, struct{}{})

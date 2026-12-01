@@ -81,3 +81,66 @@ func TestProvisioningPublisherRetriesFailedProvisioning(t *testing.T) {
 		t.Errorf("ensure called %d times, want 2 (failure not memoized)", len(f.ensured))
 	}
 }
+
+// fakeKafkaTopicPublisher records publishes and calls of the Kafka sink's
+// provisioning hook, EnsureRoutedTopic (#266). It has no EnsureSubjectStream.
+type fakeKafkaTopicPublisher struct {
+	ensured   []string
+	ensureErr error
+	published []string
+}
+
+func (f *fakeKafkaTopicPublisher) Name() string { return "fake-kafka" }
+func (f *fakeKafkaTopicPublisher) Publish(context.Context, event.Event, event.Envelope) error {
+	return nil
+}
+func (f *fakeKafkaTopicPublisher) Close() error { return nil }
+func (f *fakeKafkaTopicPublisher) PublishTo(_ context.Context, topic string, _ event.Event, _ event.Envelope) error {
+	f.published = append(f.published, topic)
+	return nil
+}
+func (f *fakeKafkaTopicPublisher) EnsureRoutedTopic(_ context.Context, topic string) error {
+	f.ensured = append(f.ensured, topic)
+	return f.ensureErr
+}
+
+// A Kafka-style publisher gets the decorator too, and each routed topic is
+// created exactly once, before its first publish.
+func TestProvisioningPublisherEnsuresKafkaTopicOncePerTopic(t *testing.T) {
+	f := &fakeKafkaTopicPublisher{}
+	wrapped, ok := wrapPublisher(f, slog.Default()).(*provisioningPublisher)
+	if !ok {
+		t.Fatal("wrapPublisher did not decorate a publisher with EnsureRoutedTopic")
+	}
+
+	for _, topic := range []string{"a", "b", "a", "a"} {
+		if err := wrapped.PublishTo(context.Background(), topic, nil, event.Envelope{}); err != nil {
+			t.Fatalf("PublishTo(%q): %v", topic, err)
+		}
+	}
+	if len(f.published) != 4 {
+		t.Errorf("published %d messages, want 4", len(f.published))
+	}
+	if len(f.ensured) != 2 || f.ensured[0] != "a" || f.ensured[1] != "b" {
+		t.Errorf("ensured = %v, want [a b] (once per distinct topic)", f.ensured)
+	}
+}
+
+// A failed topic creation does not block the publish (the broker's
+// auto-create stays the fallback) and is retried on the next publish.
+func TestProvisioningPublisherRetriesFailedKafkaTopic(t *testing.T) {
+	f := &fakeKafkaTopicPublisher{ensureErr: errors.New("not authorized")}
+	wrapped := wrapPublisher(f, slog.Default()).(mirror.TopicPublisher)
+
+	for range 2 {
+		if err := wrapped.PublishTo(context.Background(), "a", nil, event.Envelope{}); err != nil {
+			t.Fatalf("PublishTo: %v", err)
+		}
+	}
+	if len(f.published) != 2 {
+		t.Errorf("published %d messages, want 2 (provisioning failure must not block)", len(f.published))
+	}
+	if len(f.ensured) != 2 {
+		t.Errorf("ensure called %d times, want 2 (failure not memoized)", len(f.ensured))
+	}
+}
