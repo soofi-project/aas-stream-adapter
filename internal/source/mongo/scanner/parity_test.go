@@ -51,10 +51,14 @@ func TestScanAndStreamDiscoveryAgree(t *testing.T) {
 	// AASd-115: an item without a semanticId of its own has the list's.
 	inheriting := newBEE(nil)
 	inheriting.SetSemanticID(nil)
+	// An own semanticId wins, also one that differs from the list's (an
+	// AASd-107 violation, kept to pin the precedence).
+	own := newBEE(nil)
+	own.SetSemanticID(gref("urn:sem:own"))
 	hooks := aastypes.NewSubmodelElementList(aastypes.AASSubmodelElementsBasicEventElement)
 	hooks.SetIDShort(str("Hooks"))
 	hooks.SetSemanticIDListElement(gref("urn:sem:alarm")) // AASd-107: the item carries this semanticId
-	hooks.SetValue([]aastypes.ISubmodelElement{listItem, inheriting})
+	hooks.SetValue([]aastypes.ISubmodelElement{listItem, inheriting, own})
 	events := aastypes.NewSubmodelElementCollection()
 	events.SetIDShort(str("Events"))
 	events.SetValue([]aastypes.ISubmodelElement{top, hooks})
@@ -101,7 +105,7 @@ func TestScanAndStreamDiscoveryAgree(t *testing.T) {
 
 	// Pin the discovered set, so a change applied to both walks alike (e.g.
 	// descending Operation instead of Entity) cannot pass on agreement alone.
-	want := []string{"Events.OnTop", "Events.Hooks[0]", "Events.Hooks[1]", "Ent.InEntity", "Outer[0][0]"}
+	want := []string{"Events.OnTop", "Events.Hooks[0]", "Events.Hooks[1]", "Events.Hooks[2]", "Ent.InEntity", "Outer[0][0]"}
 	for name, ds := range map[string][]scn.DiscoveredEventElement{"stream": stream, "scan": scan} {
 		var paths []string
 		for _, d := range ds {
@@ -120,7 +124,10 @@ func TestScanAndStreamDiscoveryAgree(t *testing.T) {
 	if got, want := scan[2].SemanticID, aasref.ReferenceJSON(gref("urn:sem:alarm")); !reflect.DeepEqual(got, want) {
 		t.Errorf("Hooks[1] semanticId %v, want the list's semanticIdListElement %v", got, want)
 	}
-	if got := scan[4].SemanticID; got != nil {
+	if got, want := scan[3].SemanticID, aasref.ReferenceJSON(gref("urn:sem:own")); !reflect.DeepEqual(got, want) {
+		t.Errorf("Hooks[2] semanticId %v, want its own %v", got, want)
+	}
+	if got := scan[5].SemanticID; got != nil {
 		t.Errorf("Outer[0][0] semanticId %v, want none (not a first-level child of Outer)", got)
 	}
 	// Agreement on an empty broker would pass the comparison above.

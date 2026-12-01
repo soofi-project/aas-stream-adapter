@@ -14,7 +14,8 @@ import (
 // semanticId of its own takes the list's semanticIdListElement:
 //
 //   - Hooks[0]: list item without semanticId -> inherits urn:sem:hooks
-//   - Hooks[1]: list item with its own semanticId -> keeps it
+//   - Hooks[1]: list item with its own semanticId -> keeps it, also when it
+//     differs from the list's (an AASd-107 violation, so own-wins is pinned)
 //   - Wrapped[0].Inner: BEE inside a collection that is the list item -> no
 //     inheritance (not first level)
 //   - Outer[0][0]: item of an inner list without semanticIdListElement,
@@ -44,7 +45,7 @@ func aasd115Submodel(observed aastypes.IReference) aastypes.ISubmodel {
 
 	return submodelOf("urn:sm:1",
 		list(strptr("Hooks"), aastypes.AASSubmodelElementsBasicEventElement, "urn:sem:hooks",
-			newBEE(observed), withSem(newBEE(observed), "urn:sem:hooks")),
+			newBEE(observed), withSem(newBEE(observed), "urn:sem:own")),
 		list(strptr("Wrapped"), aastypes.AASSubmodelElementsSubmodelElementCollection, "urn:sem:wrapped", wrapper),
 		list(strptr("Outer"), aastypes.AASSubmodelElementsSubmodelElementList, "urn:sem:outer",
 			list(nil, aastypes.AASSubmodelElementsBasicEventElement, "", newBEE(observed))),
@@ -60,7 +61,7 @@ func TestDiscoverFromSubmodel_AASd115ListItemSemanticID(t *testing.T) {
 	}
 	want := map[string]map[string]any{
 		"Hooks[0]":         semRefMap("urn:sem:hooks"),
-		"Hooks[1]":         semRefMap("urn:sem:hooks"),
+		"Hooks[1]":         semRefMap("urn:sem:own"),
 		"Wrapped[0].Inner": nil,
 		"Outer[0][0]":      nil,
 		"Plain":            nil,

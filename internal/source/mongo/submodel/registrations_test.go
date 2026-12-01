@@ -213,3 +213,22 @@ func TestRegistrationsChanged_ContainerTypeChanged(t *testing.T) {
 		t.Errorf("not marked")
 	}
 }
+
+// AASd-115: an item without a semanticId of its own has the list's
+// semanticIdListElement, so changing only that changes the registration
+// and the commit is marked.
+func TestRegistrationsChanged_SemanticIDListElementOfBEEList(t *testing.T) {
+	withSem := func(iri string) string {
+		l := smlJSON("Events", listBEE("A", "t1"))
+		return l[:len(l)-1] + `, "semanticIdListElement": {"type": "ExternalReference", "keys": [{"type": "GlobalReference", "value": "` + iri + `"}]}}`
+	}
+	evs, changed, _ := mapMarked(t,
+		submodelWithElements(withSem("https://www.AAS.io/Event/update")),
+		submodelWithElements(withSem("https://www.AAS.io/Event/create")))
+	if len(evs) == 0 {
+		t.Fatal("no events: the fixture did not decode")
+	}
+	if !changed {
+		t.Errorf("not marked")
+	}
+}

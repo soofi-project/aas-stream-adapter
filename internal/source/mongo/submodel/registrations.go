@@ -51,10 +51,14 @@ func registrationsChanged(pre, post aastypes.ISubmodel, events []event.Event) bo
 // ISubmodelElementList is checked before ISubmodelElementCollection, as in
 // route.DiscoverFromSubmodel: a list satisfies the collection interface
 // structurally, and its children have no idShort, only a position.
+//
+// A BasicEventElement that is a direct list item also carries the list's
+// semanticIdListElement in its JSON: it is the item's semanticId when the
+// item has none (AASd-115), so changing it alone changes the registration.
 func basicEventElements(el aastypes.ISubmodelElement) (map[string][]byte, error) {
 	out := map[string][]byte{}
-	var walk func(el aastypes.ISubmodelElement, path string) error
-	walk = func(el aastypes.ISubmodelElement, path string) error {
+	var walk func(el aastypes.ISubmodelElement, path string, listSemanticID aastypes.IReference) error
+	walk = func(el aastypes.ISubmodelElement, path string, listSemanticID aastypes.IReference) error {
 		switch v := el.(type) {
 		case nil:
 			return nil
@@ -63,6 +67,13 @@ func basicEventElements(el aastypes.ISubmodelElement) (map[string][]byte, error)
 			if err != nil {
 				return fmt.Errorf("jsonize BasicEventElement %s: %w", path, err)
 			}
+			if listSemanticID != nil {
+				sem, err := jsonization.ToJsonable(listSemanticID)
+				if err != nil {
+					return fmt.Errorf("jsonize semanticIdListElement of %s: %w", path, err)
+				}
+				m["semanticIdListElement"] = sem
+			}
 			data, err := json.Marshal(m)
 			if err != nil {
 				return fmt.Errorf("marshal BasicEventElement %s: %w", path, err)
@@ -70,19 +81,19 @@ func basicEventElements(el aastypes.ISubmodelElement) (map[string][]byte, error)
 			out[path] = data
 		case aastypes.ISubmodelElementList:
 			for i, child := range v.Value() {
-				if err := walk(child, segment(path, child, "["+strconv.Itoa(i)+"]")); err != nil {
+				if err := walk(child, segment(path, child, "["+strconv.Itoa(i)+"]"), v.SemanticIDListElement()); err != nil {
 					return err
 				}
 			}
 		case aastypes.ISubmodelElementCollection:
 			for _, child := range v.Value() {
-				if err := walk(child, segment(path, child, idShortOf(child))); err != nil {
+				if err := walk(child, segment(path, child, idShortOf(child)), nil); err != nil {
 					return err
 				}
 			}
 		case aastypes.IEntity:
 			for _, child := range v.Statements() {
-				if err := walk(child, segment(path, child, idShortOf(child))); err != nil {
+				if err := walk(child, segment(path, child, idShortOf(child)), nil); err != nil {
 					return err
 				}
 			}
@@ -92,7 +103,7 @@ func basicEventElements(el aastypes.ISubmodelElement) (map[string][]byte, error)
 	if el == nil {
 		return out, nil
 	}
-	return out, walk(el, segment("", el, ""))
+	return out, walk(el, segment("", el, ""), nil)
 }
 
 // segment appends child's step to path: its model type and name (an idShort
