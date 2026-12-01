@@ -6,6 +6,12 @@ metadata:
     {{- include "aas-stream-adapter.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  # Recreate, not RollingUpdate: the adapter is a single writer. On
+  # PostgreSQL a process holds its replica and its replication slot
+  # exclusively, so a new pod started beside the old one is refused until
+  # the old one is gone, never becomes ready, and a rolling update stalls.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       {{- include "aas-stream-adapter.selectorLabels" . | nindent 6 }}

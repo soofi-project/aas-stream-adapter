@@ -5,6 +5,7 @@ package pgsource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -55,6 +56,7 @@ type Process struct {
 	log      *slog.Logger
 	primary  *pgxpool.Pool
 	replica  *pgxpool.Pool
+	lock     *replica.Lock
 	db       *replica.DB
 	streamer *cdc.WalStreamer
 	engine   *replica.Engine
@@ -112,6 +114,11 @@ func Open(ctx context.Context, cfg Config) (*Process, error) {
 		return nil, fmt.Errorf("postgres: %w", err)
 	}
 	if p.replica, err = replica.OpenPool(ctx, cfg.ReplicaURI); err != nil {
+		return nil, fmt.Errorf("postgres: %w", err)
+	}
+	// Before Prepare, which may seed: a replica another process applies to
+	// must not be touched, whatever SOURCE_REPLICA_RESEED permits.
+	if p.lock, err = replica.LockReplica(ctx, p.replica); err != nil {
 		return nil, fmt.Errorf("postgres: %w", err)
 	}
 	prepared, err := replica.Prepare(ctx, replica.PrepareConfig{
@@ -182,8 +189,22 @@ func (p *Process) Err() error {
 
 func (p *Process) start(ctx context.Context) {
 	p.startOnce.Do(func() {
+		// The engine stops when the hold on the replica is lost: another
+		// process could take the replica from then on.
+		ectx, cancel := context.WithCancelCause(ctx)
 		go func() {
-			err := p.engine.Run(ctx)
+			select {
+			case <-p.lock.Lost():
+				cancel(replica.ErrReplicaLockLost)
+			case <-ectx.Done():
+			}
+		}()
+		go func() {
+			defer cancel(nil)
+			err := p.engine.Run(ectx)
+			if cause := context.Cause(ectx); errors.Is(cause, replica.ErrReplicaLockLost) {
+				err = cause
+			}
 			if err != nil && ctx.Err() == nil {
 				p.log.Error("postgres: replica engine stopped; the slot redelivers the failed commit on restart",
 					"error", err)
@@ -207,6 +228,8 @@ func (p *Process) close() {
 	if p.db != nil {
 		_ = p.db.Close()
 	}
+	// Before the pool: closing it waits for the lock's connection.
+	p.lock.Release()
 	if p.replica != nil {
 		p.replica.Close()
 	}
