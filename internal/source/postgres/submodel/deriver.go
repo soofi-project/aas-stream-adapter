@@ -91,7 +91,13 @@ type Deriver struct {
 	// reads the primary, where the commit is already visible, so the
 	// "prior" state would be the post state. Ignored with WholeEntity set.
 	AttachPriorImage bool
-	log              *slog.Logger
+	// ReadsLive is set with SOURCE_CONTENT_READ=live. Resolve then reads the
+	// primary as it is now, not the replica before the commit, so an
+	// element's submodel can be gone because a later commit deleted it. Only
+	// in that mode is a missing submodel skipped; on the replica it means
+	// divergence.
+	ReadsLive bool
+	log       *slog.Logger
 	// reader is a test seam; production reads through dbReader.
 	reader func(q pgq.Querier) stateReader
 }
@@ -596,8 +602,18 @@ func (d *Deriver) resolveTouchedRoots(ctx context.Context, pre stateReader, tg c
 			if err != nil {
 				return nil, nil, err
 			}
+			if !found && !d.ReadsLive {
+				// The element path never sees a submodel created in its own
+				// commit (that commit writes a submodel row, and its elements
+				// are not foreign), so the replica should have it. The strict
+				// apply does not catch this: the element INSERT succeeds with
+				// foreign keys off.
+				return nil, nil, fmt.Errorf("element %s belongs to submodel surrogate %s, which the replica does not have; "+
+					"re-seed it by deleting the adapter_replica_state row in the replica and restarting with SOURCE_REPLICA_RESEED=1: %w",
+					smeID, info.submodelSurrogate, replica.ErrDiverged)
+			}
 			if !found {
-				d.log.Warn("postgres/submodel: element's submodel not in the replica, skipping",
+				d.log.Warn("postgres/submodel: element's submodel not on the primary any more (SOURCE_CONTENT_READ=live), skipping",
 					"sme_id", smeID, "submodel_surrogate", info.submodelSurrogate)
 				continue
 			}
