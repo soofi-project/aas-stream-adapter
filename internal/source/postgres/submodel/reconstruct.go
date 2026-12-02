@@ -349,9 +349,7 @@ func fillElementPayload(ctx context.Context, q pgq.Querier, id int64, elem map[s
 		WHERE submodel_element_id = $1
 	`, id)
 
-	// supplemental_semantic_ids_payload was not read, so every element was
-	// published without its supplementalSemanticIds (the submodel's own were
-	// read). BaSyx Go writes [] for none; setJSONBIfSet omits it.
+	// BaSyx Go writes [] for no supplementalSemanticIds; setJSONBIfSet omits it.
 	var description, displayName, extensions, embeddedDataSpecs, qualifiers, supplemental *string
 	switch err := row.Scan(&description, &displayName, &extensions, &embeddedDataSpecs, &qualifiers, &supplemental); {
 	case err == nil:
@@ -604,8 +602,7 @@ func fillJSONBRelElement(ctx context.Context, q pgq.Querier, id int64, elem map[
 
 // fillAnnotatedRelElement reads first and second like a RelationshipElement,
 // and the annotations, which BaSyx Go stores as child submodel_element rows
-// (getChildElements, setAnnotatedRelationshipChildren). Without them every
-// AnnotatedRelationshipElement was published without its annotations.
+// (getChildElements, setAnnotatedRelationshipChildren).
 func fillAnnotatedRelElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
 	if err := fillJSONBRelElement(ctx, q, id, elem, "annotated_relationship_element"); err != nil {
 		return err
@@ -642,8 +639,7 @@ func fillEntityElement(ctx context.Context, q pgq.Querier, id int64, elem map[st
 	setJSONBIfSet(elem, "specificAssetIds", specificAssetIDs)
 
 	// Statements are child submodel_element rows of the entity, as BaSyx Go
-	// stores and reads them (getChildElements, setEntityChildren). Without
-	// this every entity was published without its statements.
+	// stores and reads them (getChildElements, setEntityChildren).
 	statements, err := queryChildElements(ctx, q, id)
 	if err != nil {
 		return fmt.Errorf("read statements of entity %d: %w", id, err)
@@ -750,7 +746,7 @@ func fillSubmodelElementList(ctx context.Context, q pgq.Querier, id int64, elem 
 	setJSONBIfSet(elem, "semanticIdListElement", semanticIDList)
 
 	// A SubmodelElementList's contents live in child submodel_element rows, the
-	// same as a SubmodelElementCollection — without this the list was emitted empty.
+	// same as a SubmodelElementCollection.
 	children, err := queryChildElements(ctx, q, id)
 	if err != nil {
 		return err
