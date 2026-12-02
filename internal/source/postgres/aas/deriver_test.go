@@ -9,6 +9,7 @@ import (
 	"time"
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
@@ -48,7 +49,7 @@ func (f *fakeState) parentOf(_ context.Context, table, pk string) (string, bool,
 func (f *fakeState) readShell(_ context.Context, id string) (aastypes.IAssetAdministrationShell, error) {
 	f.reads = append(f.reads, id)
 	if !f.shells[id] {
-		return nil, fmt.Errorf("no shell %s", id)
+		return nil, fmt.Errorf("no shell %s: %w", id, pgx.ErrNoRows)
 	}
 	return newMinimalAAS(id), nil
 }

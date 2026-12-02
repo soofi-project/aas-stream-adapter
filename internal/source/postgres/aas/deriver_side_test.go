@@ -75,13 +75,13 @@ func TestEverySideTableYieldsAnUpdate(t *testing.T) {
 	cases := map[string]cdc.Change{
 		"thumbnail":            ch("thumbnail_file_element", cdc.Update, "id", "1"),
 		"specificAssetId":      ch("specific_asset_id", cdc.Update, "id", "5", "asset_information_id", "1"),
-		"specificAssetId del":  ch("specific_asset_id", cdc.Delete, "id", "5"),
+		"specificAssetId del":  withNull(ch("specific_asset_id", cdc.Delete, "id", "5"), "asset_information_id"),
 		"semanticId":           ch("specific_asset_id_payload", cdc.Update, "specific_asset_id", "5"),
 		"externalSubjectId":    ch("specific_asset_id_external_subject_id_reference", cdc.Update, "id", "5"),
 		"external key":         ch("specific_asset_id_external_subject_id_reference_key", cdc.Update, "id", "2", "reference_id", "5"),
 		"external payload":     ch("specific_asset_id_external_subject_id_reference_payload", cdc.Update, "id", "3", "reference_id", "5"),
 		"supplemental":         ch("specific_asset_id_supplemental_semantic_id_reference", cdc.Update, "id", "8", "specific_asset_id_id", "5"),
-		"supplemental del":     ch("specific_asset_id_supplemental_semantic_id_reference", cdc.Delete, "id", "8"),
+		"supplemental del":     withNull(ch("specific_asset_id_supplemental_semantic_id_reference", cdc.Delete, "id", "8"), "specific_asset_id_id"),
 		"supplemental key":     ch("specific_asset_id_supplemental_semantic_id_reference_key", cdc.Update, "id", "4", "reference_id", "8"),
 		"supplemental payload": ch("specific_asset_id_supplemental_semantic_id_reference_payload", cdc.Update, "id", "6", "reference_id", "8"),
 		"reference payload":    ch("aas_submodel_reference_payload", cdc.Update, "id", "7", "reference_id", "9"),
@@ -138,7 +138,7 @@ func TestRegistrySpecificAssetIDsAreIgnored(t *testing.T) {
 			withNull(ch("specific_asset_id", cdc.Insert, "id", "40", "descriptor_id", "3"), "asset_information_id")},
 		"update": {registry(), registry(),
 			withNull(ch("specific_asset_id", cdc.Update, "id", "40", "descriptor_id", "3"), "asset_information_id")},
-		"delete": {registry(), newState(), ch("specific_asset_id", cdc.Delete, "id", "40")},
+		"delete": {registry(), newState(), withNull(ch("specific_asset_id", cdc.Delete, "id", "40"), "asset_information_id")},
 		"key of its externalSubjectId": {registry(), registry(),
 			ch("specific_asset_id_external_subject_id_reference_key", cdc.Update, "id", "41", "reference_id", "40")},
 		"payload, inserted with it": {newState(), registry(),
@@ -154,6 +154,36 @@ func TestRegistrySpecificAssetIDsAreIgnored(t *testing.T) {
 	}
 }
 
+// A registry row deleted together with its externalSubjectId and
+// supplementalSemanticIds: every child ends at the row's NULL
+// asset_information_id in the state before the commit.
+func TestRegistryRowDeletedWithItsChildren(t *testing.T) {
+	pre := newState().row("specific_asset_id", "40", "").
+		row("specific_asset_id_external_subject_id_reference_key", "41", "40").
+		row("specific_asset_id_supplemental_semantic_id_reference", "42", "40").
+		row("specific_asset_id_supplemental_semantic_id_reference_key", "43", "42")
+	evs, err := deriveErr(pre, newState(), nil,
+		withNull(ch("specific_asset_id", cdc.Delete, "id", "40"), "asset_information_id"),
+		ch("specific_asset_id_external_subject_id_reference", cdc.Delete, "id", "40"),
+		withNull(ch("specific_asset_id_external_subject_id_reference_key", cdc.Delete, "id", "41"), "reference_id"),
+		withNull(ch("specific_asset_id_supplemental_semantic_id_reference", cdc.Delete, "id", "42"), "specific_asset_id_id"),
+		withNull(ch("specific_asset_id_supplemental_semantic_id_reference_key", cdc.Delete, "id", "43"), "reference_id"),
+	)
+	if err != nil || len(evs) != 0 {
+		t.Fatalf("events %+v, err %v; want none", evs, err)
+	}
+}
+
+// Under SOURCE_CONTENT_READ=live a registry row may already be gone from
+// both reads; that is no shell's change either.
+func TestRegistryRowGoneWhenReadingLive(t *testing.T) {
+	evs, err := deriveErr(newState(), newState(), func(d *Deriver) { d.ReadsLive = true },
+		withNull(ch("specific_asset_id", cdc.Delete, "id", "40"), "asset_information_id"))
+	if err != nil || len(evs) != 0 {
+		t.Fatalf("events %+v, err %v; want none", evs, err)
+	}
+}
+
 // F38: a side row that is there while its shell is not means the replica has
 // diverged, whether the row is in the state before the commit or only in the
 // one after it. The deriver stops instead of dropping the event.
@@ -166,6 +196,9 @@ func TestSideRowWithoutShellIsDivergence(t *testing.T) {
 		"before the commit": {orphan(), orphan(), ch("specific_asset_id_payload", cdc.Update, "specific_asset_id", "5")},
 		"after the commit":  {newState(), orphan(), ch("specific_asset_id_payload", cdc.Insert, "specific_asset_id", "5")},
 		"by surrogate":      {newState(), newState(), ch("thumbnail_file_element", cdc.Update, "id", "1")},
+		// The deleted row is gone after the commit; the shell the walk
+		// reached before it is still missing.
+		"deleted row": {orphan(), newState(), withNull(ch("specific_asset_id", cdc.Delete, "id", "5"), "asset_information_id")},
 		"submodel reference key": {newState().row("aas_submodel_reference", "9", "1"), newState().row("aas_submodel_reference", "9", "1"),
 			ch("aas_submodel_reference_key", cdc.Insert, "id", "3", "reference_id", "9")},
 	}
@@ -185,6 +218,19 @@ func TestSideRowWithoutShellIsSkippedWhenReadingLive(t *testing.T) {
 	orphan := newState().row("specific_asset_id", "5", "1")
 	evs, err := deriveErr(orphan, orphan, func(d *Deriver) { d.ReadsLive = true },
 		ch("specific_asset_id_payload", cdc.Update, "specific_asset_id", "5"))
+	if err != nil || len(evs) != 0 {
+		t.Fatalf("events %+v, err %v; want none", evs, err)
+	}
+}
+
+// With SOURCE_CONTENT_READ=live a shell that Resolve found can be gone by the
+// time Derive reads it: skip, do not stop.
+func TestShellGoneBeforeDeriveIsSkippedWhenReadingLive(t *testing.T) {
+	pre := shellState()
+	post := shellState()
+	post.shells["urn:a"] = false
+	evs, err := deriveErr(pre, post, func(d *Deriver) { d.ReadsLive = true },
+		ch("thumbnail_file_element", cdc.Update, "id", "1"))
 	if err != nil || len(evs) != 0 {
 		t.Fatalf("events %+v, err %v; want none", evs, err)
 	}
@@ -245,8 +291,8 @@ func TestSideRowsOfTheCommitsShellAddNoEvent(t *testing.T) {
 		}, event.AasCreated},
 		"deleted": {shellState(), newState(), []cdc.Change{
 			ch("aas", cdc.Delete, "id", "1", "aas_id", "urn:a"),
-			ch("specific_asset_id", cdc.Delete, "id", "5"),
-			ch("specific_asset_id_supplemental_semantic_id_reference", cdc.Delete, "id", "8"),
+			withNull(ch("specific_asset_id", cdc.Delete, "id", "5"), "asset_information_id"),
+			withNull(ch("specific_asset_id_supplemental_semantic_id_reference", cdc.Delete, "id", "8"), "specific_asset_id_id"),
 			ch("thumbnail_file_element", cdc.Delete, "id", "1"),
 		}, event.AasDeleted},
 	}

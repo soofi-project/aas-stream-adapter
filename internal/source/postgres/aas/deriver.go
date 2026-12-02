@@ -36,6 +36,9 @@ type Deriver struct {
 	// primary as it is now, not the replica before the commit, so a side
 	// row's shell can be gone because a later commit deleted it. Only in that
 	// mode is a missing shell skipped; on the replica it means divergence.
+	// A commit that only deletes side rows of a shell resolves in that mode
+	// only while the rows' parents are still there; without them it yields
+	// no event, as the live read cannot know the rows any more.
 	ReadsLive bool
 	log       *slog.Logger
 	// reader is a test seam; production reads through dbReader.
@@ -364,7 +367,15 @@ type sideDerivation struct {
 	skipIDs        map[string]bool
 	ids            []string
 	seen           map[string]bool
-	deferred       []cdc.Change
+	deferred       []deferredChange
+}
+
+// deferredChange is a change resolved again after the commit. surrogate is
+// the shell the walk reached before the commit, if any: a deleted row is gone
+// afterwards, and its shell is still owed an event, or a divergence report.
+type deferredChange struct {
+	c         cdc.Change
+	surrogate string
 }
 
 func (s *sideDerivation) empty() bool { return len(s.ids) == 0 && len(s.deferred) == 0 }
@@ -389,7 +400,7 @@ func (s *sideDerivation) resolve(ctx context.Context, pre stateReader, changes [
 		case res == walkNotShell, res == walkShell && s.skipSurrogates[surrogate]:
 			continue
 		case res == walkAbsent:
-			s.deferred = append(s.deferred, c)
+			s.deferred = append(s.deferred, deferredChange{c: c})
 			continue
 		}
 		id, found, err := pre.aasIDBySurrogate(ctx, surrogate)
@@ -397,7 +408,7 @@ func (s *sideDerivation) resolve(ctx context.Context, pre stateReader, changes [
 			return fmt.Errorf("resolve shell of a %s change: %w", c.Table, err)
 		}
 		if !found {
-			s.deferred = append(s.deferred, c)
+			s.deferred = append(s.deferred, deferredChange{c: c, surrogate: surrogate})
 			continue
 		}
 		s.add(id)
@@ -407,10 +418,14 @@ func (s *sideDerivation) resolve(ctx context.Context, pre stateReader, changes [
 
 func (s *sideDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.Event, error) {
 	post := s.d.reader(q)
-	for _, c := range s.deferred {
+	for _, dc := range s.deferred {
+		c := dc.c
 		surrogate, res, err := s.walk.walk(ctx, post, c)
 		if err != nil {
 			return nil, fmt.Errorf("resolve shell of a %s change after the commit: %w", c.Table, err)
+		}
+		if res == walkAbsent && dc.surrogate != "" {
+			surrogate, res = dc.surrogate, walkShell
 		}
 		switch {
 		case res == walkNotShell, res == walkShell && s.skipSurrogates[surrogate]:
@@ -434,6 +449,12 @@ func (s *sideDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.Eve
 	events := make([]event.Event, 0, len(s.ids))
 	for _, id := range s.ids {
 		shell, err := post.readShell(ctx, id)
+		if err != nil && s.d.ReadsLive && errors.Is(err, pgx.ErrNoRows) {
+			// On the primary as it is now, a later commit may have deleted
+			// the shell that Resolve found.
+			s.d.log.WarnContext(ctx, "postgres/aas: shell not on the primary any more (SOURCE_CONTENT_READ=live), skipping", "aas_id", id)
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("read shell %q after a side-table change: %w", id, err)
 		}
