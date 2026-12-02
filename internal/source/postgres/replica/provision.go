@@ -97,10 +97,9 @@ func OpenPool(ctx context.Context, uri string) (*pgxpool.Pool, error) {
 	// settings: the time zone sets the offset of a TIMESTAMPTZ, and IntervalStyle
 	// the form of an INTERVAL (postgres "00:00:01", iso_8601 "PT1S"). Pin both
 	// so events do not depend on how the replica instance is configured.
-	// IntervalStyle is pinned to PostgreSQL's default, under which BaSyx Go's
-	// REST API answers unless its server is configured otherwise. It is also the
-	// style the replication connection receives values in (cdc.valueTextParams),
-	// and the apply parses them on these connections. DateStyle and
+	// IntervalStyle is pinned to PostgreSQL's default (see fillBasicEventElement),
+	// which is also the style the replication connection receives values in
+	// (cdc.valueTextParams), parsed by the apply on these connections. DateStyle and
 	// extra_float_digits need no pin: to_json renders dates as ISO 8601 under
 	// any DateStyle, and numeric values are NUMERIC, cast to text in SQL.
 	cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"

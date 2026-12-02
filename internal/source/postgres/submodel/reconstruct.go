@@ -385,7 +385,8 @@ func fillElementPayload(ctx context.Context, q pgq.Querier, id int64, elem map[s
 // stopped the replica engine. The offset of a TIMESTAMPTZ follows the session
 // time zone, which the replica pool pins to UTC (replica.OpenPool), so the
 // event always carries +00:00. REST follows the time zone of BaSyx' own
-// session (its postgres.timezone setting, otherwise the server's default).
+// session (basyx-go-components v1.1.5: postgres.timezone, configuration.go
+// and postgres_dsn.go; unset, the server's default).
 // Both denote the same instant, only the offset can differ.
 func temporalAsText(column string) string {
 	return `trim(both '"' from to_json(` + column + `)::text)`
