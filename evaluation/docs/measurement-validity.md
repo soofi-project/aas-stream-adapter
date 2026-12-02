@@ -123,6 +123,18 @@ misaddressed, zero inversions). Stands.
 | Size axis (2026-09-10) | Not rerun. Same payload change applies. |
 | BaSyx versions | Pinned and stated: BaSyx Java milestone-10, BaSyx Go 1.1.5 with its own eventing off (the default: `eventing.enabled`, `eventing.feed.enabled`, `history.mode` and `rebac.enabled` all off). Every mutating write still upserts `resource_revision` in its transaction. The Go outbox is the follow-up comparison, not part of this paper. |
 
+## MongoDB decoder fix after the 2026-11-16 reruns (#280)
+
+`470f73c` changed how the MongoDB sources decode stored documents.
+A Blob value, which BaSyx Java stores as BSON Binary, now becomes base64. Before, the SDK rejected every submodel that held a Blob, and the stream dropped every change to it.
+`type` is now rewritten only on a Reference and its keys, so a qualifier's free-text type stays as written.
+
+Every MongoDB result set above still holds.
+The seed data, the matrix fixtures and the dataset contain no Blob.
+The campaign logs contain no dropped-event messages.
+The only qualifier in the fixtures has the type `"Offered"` (`deploy/compose/aasx/MiR100_Type.json`). That is no enum value, so the old decoder left it unchanged too.
+`run-arm.sh` starts with an empty seed folder anyway.
+
 ## Where each result set lives
 
 | Result set | Report | Raw results | Run constants |
