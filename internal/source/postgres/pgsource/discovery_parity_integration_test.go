@@ -101,7 +101,9 @@ func paritySubmodel(smID string) map[string]any {
 				map[string]any{"modelType": "Property", "valueType": "xs:int", "value": "11"},
 			), "valueTypeListElement", "xs:int"), // AASd-109
 			parityBEE("TopBEE", withRSID(sm(akKey("Property", "Temp")), "urn:parity:sem:temp"),
-				akExt("urn:parity:sem:alarm"), modelBroker, "t-top", "output", "on"),
+				// referredSemanticId lives only in BaSyx' JSONB payload of the
+				// reference, not in its key tables.
+				withRSID(akExt("urn:parity:sem:alarm"), "urn:parity:sem:alarm:referred"), modelBroker, "t-top", "output", "on"),
 			parityBEE("IndexBEE", withRSID(sm(akKey("SubmodelElementList", "Values"), akKey("Property", "1")), "urn:parity:sem:value"),
 				akModelRef(akKey("ConceptDescription", "urn:parity:cd:index")), nil, "t-index", "output", "on"),
 			// AASd-107: an item's semanticId equals semanticIdListElement.
@@ -245,7 +247,7 @@ func TestScanAndStreamDiscoveryAgreePostgres(t *testing.T) {
 	if top.ObservedKind != "SubmodelElement" || top.ObservedIDShortPath != "Temp" || top.ObservedTargetID != smID {
 		t.Errorf("TopBEE observed = %q %q %q", top.ObservedKind, top.ObservedTargetID, top.ObservedIDShortPath)
 	}
-	if top.SemanticID == nil || top.ObservedSemanticID == nil || len(top.EventElementKeys) != 1 {
+	if top.SemanticID == nil || top.SemanticID["referredSemanticId"] == nil || top.ObservedSemanticID == nil || len(top.EventElementKeys) != 1 {
 		t.Errorf("TopBEE semanticId %v, observed semanticId %v, keys %v", top.SemanticID, top.ObservedSemanticID, top.EventElementKeys)
 	}
 	wantBroker := aasref.ReferenceKey(akModelRef(akKey("Submodel", "https://parity.example/sm/infra"), akKey("SubmodelElementCollection", "Kafka")))

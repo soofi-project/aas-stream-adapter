@@ -35,7 +35,7 @@ func TestUnknownEnumInSubmodelIsAnError(t *testing.T) {
 			"unknown ModellingKind value 99",
 		},
 		"ReferenceTypes": {
-			pgqtest.Rule{Match: smSemRef, Rows: [][]any{{unknownEnum}}},
+			pgqtest.Rule{Match: smSemRef, Rows: [][]any{{nil, unknownEnum}}},
 			"unknown ReferenceTypes value 99",
 		},
 		"KeyTypes": {
@@ -55,7 +55,7 @@ func TestUnknownEnumInElementSemanticIDIsAnError(t *testing.T) {
 		rule pgqtest.Rule
 		want string
 	}{
-		"ReferenceTypes": {pgqtest.Rule{Match: elemSemRef, Rows: [][]any{{unknownEnum}}}, "unknown ReferenceTypes value 99"},
+		"ReferenceTypes": {pgqtest.Rule{Match: elemSemRef, Rows: [][]any{{nil, unknownEnum}}}, "unknown ReferenceTypes value 99"},
 		"KeyTypes":       {pgqtest.Rule{Match: elemSemKeys, Rows: [][]any{{unknownEnum, "urn:x"}}}, "unknown KeyTypes value 99"},
 	} {
 		t.Run(name, func(t *testing.T) {

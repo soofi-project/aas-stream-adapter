@@ -52,7 +52,7 @@ func withRules(t *testing.T, base []pgqtest.Rule, override ...pgqtest.Rule) *pgq
 func elementRules() []pgqtest.Rule {
 	return []pgqtest.Rule{
 		{Match: elemPayload, Rows: [][]any{{description, nil, nil, nil, nil, nil}}},
-		{Match: elemSemRef, Rows: [][]any{{0}}},
+		{Match: elemSemRef, Rows: [][]any{{nil, 0}}},
 		{Match: elemSemKeys, Rows: [][]any{{keyTypeGlobal, "urn:x"}}},
 	}
 }
@@ -203,7 +203,7 @@ func TestMultiLanguagePropertyValueID(t *testing.T) {
 func submodelRules() []pgqtest.Rule {
 	return []pgqtest.Rule{
 		{Match: smCore, Rows: [][]any{{int64(1), "sm", nil, nil, nil, nil, nil, nil, nil, nil, nil}}},
-		{Match: smSemRef, Rows: [][]any{{0}}},
+		{Match: smSemRef, Rows: [][]any{{nil, 0}}},
 		{Match: smSemKeys, Rows: [][]any{{keyTypeGlobal, "urn:x"}}},
 		{Match: smTopElems},
 	}
@@ -300,5 +300,74 @@ func TestChildElementReadErrorsPropagate(t *testing.T) {
 				t.Fatalf("buildElementMap error = %v, want %v", err, errBoom)
 			}
 		})
+	}
+}
+
+// BaSyx Go keeps a semanticId as JSON beside its key tables, and only the
+// JSON holds referredSemanticId. As in BaSyx' read path, the JSON wins and
+// the key tables are the fallback.
+func TestSemanticIDPayload(t *testing.T) {
+	const withReferred = `{"type":"ModelReference","keys":[{"type":"ConceptDescription","value":"urn:cd"}],` +
+		`"referredSemanticId":{"type":"ExternalReference","keys":[{"type":"GlobalReference","value":"urn:referred"}]}}`
+	cases := []struct {
+		name      string
+		row       []any
+		keys      pgqtest.Rule
+		wantKey   string
+		wantRSID  bool
+		wantSemID bool
+	}{
+		// The keys rule errors: the payload must be enough on its own.
+		{"payload wins", []any{withReferred, 0}, pgqtest.Rule{Match: elemSemKeys, Err: errBoom}, "urn:cd", true, true},
+		{"payload without reference row", []any{withReferred, nil}, pgqtest.Rule{Match: elemSemKeys, Err: errBoom}, "urn:cd", true, true},
+		{"no payload", []any{nil, 0}, pgqtest.Rule{Match: elemSemKeys, Rows: [][]any{{keyTypeGlobal, "urn:x"}}}, "urn:x", false, true},
+		{"empty payload", []any{"{}", 0}, pgqtest.Rule{Match: elemSemKeys, Rows: [][]any{{keyTypeGlobal, "urn:x"}}}, "urn:x", false, true},
+		{"JSON null payload", []any{"null", 0}, pgqtest.Rule{Match: elemSemKeys, Rows: [][]any{{keyTypeGlobal, "urn:x"}}}, "urn:x", false, true},
+		{"neither", []any{nil, nil}, pgqtest.Rule{Match: elemSemKeys, Err: errBoom}, "", false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			elem, err := buildCapability(withRules(t, elementRules(),
+				pgqtest.Rule{Match: elemSemRef, Rows: [][]any{c.row}}, c.keys))
+			if err != nil {
+				t.Fatalf("buildElementMap: %v", err)
+			}
+			sem, ok := elem["semanticId"].(map[string]any)
+			if ok != c.wantSemID {
+				t.Fatalf("semanticId present = %v, want %v: %v", ok, c.wantSemID, elem)
+			}
+			if !ok {
+				return
+			}
+			keys, _ := sem["keys"].([]any)
+			if len(keys) != 1 || keys[0].(map[string]any)["value"] != c.wantKey {
+				t.Errorf("semanticId keys = %v, want %s", keys, c.wantKey)
+			}
+			if _, has := sem["referredSemanticId"]; has != c.wantRSID {
+				t.Errorf("referredSemanticId present = %v, want %v: %v", has, c.wantRSID, sem)
+			}
+		})
+	}
+
+	_, err := buildCapability(withRules(t, elementRules(),
+		pgqtest.Rule{Match: elemSemRef, Rows: [][]any{{"{not json", 0}}}))
+	if err == nil {
+		t.Errorf("undecodable payload: no error")
+	}
+}
+
+// The submodel's own semanticId takes the same path.
+func TestSubmodelSemanticIDPayload(t *testing.T) {
+	const withReferred = `{"type":"ModelReference","keys":[{"type":"ConceptDescription","value":"urn:cd"}],` +
+		`"referredSemanticId":{"type":"ExternalReference","keys":[{"type":"GlobalReference","value":"urn:referred"}]}}`
+	sm, err := assembleSM(withRules(t, submodelRules(),
+		pgqtest.Rule{Match: smSemRef, Rows: [][]any{{withReferred, 0}}},
+		pgqtest.Rule{Match: smSemKeys, Err: errBoom}))
+	if err != nil {
+		t.Fatalf("assembleSubmodelMap: %v", err)
+	}
+	sem, _ := sm["semanticId"].(map[string]any)
+	if sem == nil || sem["referredSemanticId"] == nil {
+		t.Errorf("semanticId = %v, want the payload with its referredSemanticId", sm["semanticId"])
 	}
 }

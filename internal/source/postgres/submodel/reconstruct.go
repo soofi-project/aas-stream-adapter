@@ -124,36 +124,79 @@ func setSubmodelPayloads(root map[string]any, r submodelRow) {
 }
 
 func querySubmodelSemanticID(ctx context.Context, q pgq.Querier, submodelDBID int64, root map[string]any) error {
-	row := q.QueryRow(ctx, `
-		SELECT type FROM submodel_semantic_id_reference WHERE id = $1
-	`, submodelDBID)
-
-	// No row means the submodel has no semanticId. Any other error stops the
-	// derivation: a submodel published without the semanticId it has would be
-	// a wrong event, and inside the replica transaction the failed query has
-	// aborted the transaction anyway.
-	var refType int
-	if err := row.Scan(&refType); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		return fmt.Errorf("query submodel semanticId: %w", err)
-	}
-
-	keys, err := queryContextRefKeys(ctx, q, "submodel_semantic_id_reference_key", submodelDBID)
+	semanticID, err := readSemanticID(ctx, q, "submodel_semantic_id_reference", submodelDBID)
 	if err != nil {
-		return fmt.Errorf("query submodel semanticId keys: %w", err)
+		return fmt.Errorf("submodel: %w", err)
 	}
-	// A Reference needs at least one key; a reference row without keys is
-	// treated as no semanticId, as for an element (fillElementPayload).
-	if len(keys) > 0 {
-		refTypeName, err := referenceTypeName(refType)
-		if err != nil {
-			return fmt.Errorf("submodel semanticId: %w", err)
-		}
-		root["semanticId"] = map[string]any{"type": refTypeName, "keys": keys}
+	if semanticID != nil {
+		root["semanticId"] = semanticID
 	}
 	return nil
+}
+
+// readSemanticID reads the semanticId of the submodel or element with
+// database id id, as BaSyx Go's read path does: table is the reference table
+// (…_semantic_id_reference), and BaSyx keeps the whole Reference twice,
+// relationally in table and its _key table, and as JSON in table's _payload
+// table. Only the JSON holds a referredSemanticId, so it wins, and the key
+// tables are the fallback when there is none. The JSON and the reference
+// row come in one query; a second query reads the keys, only without JSON.
+//
+// No semanticId at all, or a reference row without keys, is nil. Any other
+// error stops the derivation: an entity published without the semanticId it
+// has would be a wrong event, and inside the replica transaction the failed
+// query has aborted the transaction anyway.
+func readSemanticID(ctx context.Context, q pgq.Querier, table string, id int64) (map[string]any, error) {
+	var payload *string
+	var refType *int
+	err := q.QueryRow(ctx, fmt.Sprintf(`
+		SELECT
+			(SELECT parent_reference_payload::text FROM %[1]s_payload WHERE reference_id = $1 LIMIT 1),
+			(SELECT type FROM %[1]s WHERE id = $1)
+	`, table), id).Scan(&payload, &refType)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("query semanticId: %w", err)
+	}
+	if ref, err := referenceFromPayload(payload); err != nil || ref != nil {
+		return ref, err
+	}
+	if refType == nil {
+		return nil, nil
+	}
+	keys, err := queryContextRefKeys(ctx, q, table+"_key", id)
+	if err != nil {
+		return nil, fmt.Errorf("query semanticId keys: %w", err)
+	}
+	// A Reference needs at least one key.
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	refTypeName, err := referenceTypeName(*refType)
+	if err != nil {
+		return nil, fmt.Errorf("semanticId: %w", err)
+	}
+	return map[string]any{"type": refTypeName, "keys": keys}, nil
+}
+
+// referenceFromPayload decodes a reference's JSON payload column. NULL, JSON
+// null and a Reference without keys ({} is BaSyx' COALESCE default) are
+// absent, so the caller falls back to the key tables. JSON that does not
+// decode is an error, as in BaSyx' ParseReferenceJSON.
+func referenceFromPayload(payload *string) (map[string]any, error) {
+	if payload == nil || *payload == "" {
+		return nil, nil
+	}
+	var ref map[string]any
+	if err := json.Unmarshal([]byte(*payload), &ref); err != nil {
+		return nil, fmt.Errorf("decode semanticId payload: %w", err)
+	}
+	if keys, _ := ref["keys"].([]any); len(keys) == 0 {
+		return nil, nil
+	}
+	return ref, nil
 }
 
 func queryContextRefKeys(ctx context.Context, q pgq.Querier, table string, refID int64) ([]any, error) {
@@ -206,9 +249,7 @@ func querySubmodelElements(ctx context.Context, q pgq.Querier, smID string, root
 		if err != nil {
 			return fmt.Errorf("build submodel element %d: %w", r.id, err)
 		}
-		if elem != nil {
-			elements = append(elements, elem)
-		}
+		elements = append(elements, elem)
 	}
 
 	if len(elements) > 0 {
@@ -324,27 +365,12 @@ func fillElementPayload(ctx context.Context, q pgq.Querier, id int64, elem map[s
 		return fmt.Errorf("query element %d payload: %w", id, err)
 	}
 
-	var refType int
-	if err := q.QueryRow(ctx, `
-		SELECT type FROM submodel_element_semantic_id_reference WHERE id = $1
-	`, id).Scan(&refType); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		return fmt.Errorf("query element %d semanticId: %w", id, err)
-	}
-	keys, err := queryContextRefKeys(ctx, q, "submodel_element_semantic_id_reference_key", id)
+	semanticID, err := readSemanticID(ctx, q, "submodel_element_semantic_id_reference", id)
 	if err != nil {
-		return fmt.Errorf("query element %d semanticId keys: %w", id, err)
+		return fmt.Errorf("element %d: %w", id, err)
 	}
-	// A Reference needs at least one key; a reference row without keys is
-	// treated as no semanticId, as before.
-	if len(keys) > 0 {
-		refTypeName, err := referenceTypeName(refType)
-		if err != nil {
-			return fmt.Errorf("element %d semanticId: %w", id, err)
-		}
-		elem["semanticId"] = map[string]any{"type": refTypeName, "keys": keys}
+	if semanticID != nil {
+		elem["semanticId"] = semanticID
 	}
 	return nil
 }
@@ -792,9 +818,7 @@ func queryChildElements(ctx context.Context, q pgq.Querier, parentID int64) ([]a
 		if err != nil {
 			return nil, fmt.Errorf("build child element %d: %w", r.id, err)
 		}
-		if elem != nil {
-			children = append(children, elem)
-		}
+		children = append(children, elem)
 	}
 	return children, nil
 }

@@ -118,12 +118,20 @@ func akEDS(name string) []any {
 	}}
 }
 
-// withAllMetadata fills every payload column of an element: semanticId,
-// supplementalSemanticIds, qualifiers, description, displayName, extensions,
-// embeddedDataSpecifications and category.
+// akReferredSem is a semanticId with a referredSemanticId. BaSyx Go keeps
+// that only in the reference's JSONB payload, not in the key tables.
+func akReferredSem(tag string) map[string]any {
+	ref := akModelRef(akKey("ConceptDescription", "urn:cd:"+tag))
+	ref["referredSemanticId"] = akExt("urn:referred:" + tag)
+	return ref
+}
+
+// withAllMetadata fills every payload column of an element: semanticId (with
+// a referredSemanticId), supplementalSemanticIds, qualifiers, description,
+// displayName, extensions, embeddedDataSpecifications and category.
 func withAllMetadata(m map[string]any, tag string) map[string]any {
 	m["category"] = "PARAMETER"
-	m["semanticId"] = akExt("urn:sem:" + tag)
+	m["semanticId"] = akReferredSem(tag)
 	m["supplementalSemanticIds"] = []any{akExt("urn:supp:" + tag + ":1"), akExt("urn:supp:" + tag + ":2")}
 	m["qualifiers"] = []any{
 		map[string]any{"type": "q:" + tag, "valueType": "xs:int", "value": "5", "kind": "ConceptQualifier"},
@@ -277,7 +285,7 @@ func allKindsSubmodel() map[string]any {
 		"administration": map[string]any{
 			"version": "1", "revision": "2", "creator": akExt("urn:creator"), "templateId": "urn:template:allkinds",
 		},
-		"semanticId":              akExt("urn:sem:submodel"),
+		"semanticId":              akReferredSem("submodel"),
 		"supplementalSemanticIds": []any{akExt("urn:supp:submodel")},
 		"description":             akLangs("en", "all kinds", "de", "alle Arten"),
 		"displayName":             akLangs("en", "All Kinds"),
