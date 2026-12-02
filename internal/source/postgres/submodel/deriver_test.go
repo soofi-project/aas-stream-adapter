@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/pgq"
@@ -224,32 +226,59 @@ func TestDeriveChildPatchResolvesToRoot(t *testing.T) {
 }
 
 // The element is gone by the time the commit is processed — the case that
-// used to crash-loop. Its delete needs nothing from after the commit.
+// used to crash-loop. Its delete needs nothing from after the commit: the
+// root's own delete tuple supplies its concrete key type, not a child's, and
+// observableReference keeps it through the outbox.
 func TestDeriveElementDeleteNeedsNoRead(t *testing.T) {
 	pre, post := newState("pre"), newState("post")
 	pre.idents["1"] = "urn:sm"
+	child := smeTuple(cdc.Delete, "11", "1", "10", "Coll.a")
+	root := smeTuple(cdc.Delete, "10", "1", "", "Coll")
+	root.Columns["model_type"] = []byte(fmt.Sprint(int(aastypes.ModelTypeSubmodelElementCollection)))
 	evs := mustDerive(t, false, pre, post,
-		smeTuple(cdc.Delete, "11", "1", "10", "Coll.a"),
-		smeTuple(cdc.Delete, "10", "1", "", "Coll"),
+		child, root,
 		change("property_element", cdc.Delete, "id", "11"),
 	)
 	ev := one(t, evs)
-	if ev.Type != event.SmeDeleted || ev.ElementIDShortPath != "Coll" || ev.ElementKeyType == "" || ev.SubmodelID != "urn:sm" {
+	if ev.Type != event.SmeDeleted || ev.ElementIDShortPath != "Coll" || ev.SubmodelID != "urn:sm" {
 		t.Fatalf("event = %+v", ev)
+	}
+	const want = "SubmodelElementCollection"
+	if ev.ElementKeyType != want {
+		t.Errorf("ElementKeyType = %q, want %q from the root's tuple", ev.ElementKeyType, want)
 	}
 	if len(post.reads) != 0 {
 		t.Fatalf("a delete read from the post-commit state: %v", post.reads)
 	}
+
+	b, err := event.Encode(ev)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	decoded, err := event.Decode(b)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	p, err := event.ToIDTAPayload(decoded, event.Envelope{}, event.LoadChangeTypeSemantics())
+	if err != nil {
+		t.Fatalf("ToIDTAPayload: %v", err)
+	}
+	keys := aasref.ReferenceKeys(p.ObservableReference)
+	wantKeys := []aasref.Key{{Type: "Submodel", Value: "urn:sm"}, {Type: want, Value: "Coll"}}
+	if !slices.Equal(keys, wantKeys) {
+		t.Errorf("observableReference keys = %v, want %v", keys, wantKeys)
+	}
 }
 
 // A delete tuple without owner columns (REPLICA IDENTITY DEFAULT) still
-// resolves: the replica before the commit has the row.
+// resolves: the replica before the commit has the row. Without model_type
+// the key type stays empty, and the payload falls back to the abstract one.
 func TestDeriveDeleteWithoutOwnerColumnsResolvesFromPreState(t *testing.T) {
 	pre, post := newState("pre"), newState("post")
 	pre.owners["10"] = [2]string{"urn:sm", "10"}
 	pre.paths["10"] = "Coll"
 	ev := one(t, mustDerive(t, false, pre, post, change("submodel_element", cdc.Delete, "id", "10")))
-	if ev.Type != event.SmeDeleted || ev.ElementIDShortPath != "Coll" || ev.SubmodelID != "urn:sm" {
+	if ev.Type != event.SmeDeleted || ev.ElementIDShortPath != "Coll" || ev.SubmodelID != "urn:sm" || ev.ElementKeyType != "" {
 		t.Fatalf("event = %+v", ev)
 	}
 }
