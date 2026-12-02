@@ -844,9 +844,9 @@ func assembleSubmodelElementMap(ctx context.Context, q pgq.Querier, id string) (
 		SELECT id_short, category, model_type FROM submodel_element WHERE id = $1
 	`, numericID)
 
-	// Pointers: id_short and category are nullable. This is the query
-	// the adapter runs for every WAL change, so a NULL here used to terminate
-	// the stream and take the process down.
+	// Pointers: id_short and category are nullable, and a NULL scanned into
+	// a non-pointer fails the read, which stops the replica engine at that
+	// commit.
 	var idShort, category *string
 	var modelType int
 	if err := row.Scan(&idShort, &category, &modelType); err != nil {
@@ -900,8 +900,7 @@ func querySubmodelIdentifier(ctx context.Context, q pgq.Querier, surrogateID str
 
 // enumLiteral maps a BaSyx-Go integer enum column to its spec literal via
 // the SDK's own table, rather than a hand-written switch that can silently
-// desync from it (see keyTypeName in postgres/scanner for the enum this
-// already happened to once). BaSyx Go stores these integers only from parsed
+// desync from it. BaSyx Go stores these integers only from parsed
 // SDK objects, so a value the SDK does not know means hand-edited data or
 // SDKs whose enums differ. That stops the derivation instead of falling back
 // to a valid-looking literal, as for asset_kind in the aas package.
@@ -944,8 +943,7 @@ func keyTypeName(t int) (string, error) {
 }
 
 // xsdTypeName maps the BaSyx-Go integer `value_type` to the spec xsd string.
-// BaSyx Go persists it as int(aastypes.DataTypeDefXSD) (0-based iota); a
-// hand-written switch here was off-by-one and dropped hexBinary.
+// BaSyx Go persists it as int(aastypes.DataTypeDefXSD) (0-based iota).
 func xsdTypeName(valueType int) (string, error) {
 	return enumLiteral("DataTypeDefXSD", valueType, stringification.DataTypeDefXSDToString)
 }
