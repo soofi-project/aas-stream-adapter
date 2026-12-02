@@ -406,8 +406,12 @@ func (m *mixedDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.Ev
 }
 
 // ChangesRegistrations implements replica.RegistrationChanger. The engine
-// stamps one answer on every outbox row of the commit. The route gate holds
-// submodel-level events anyway, so the element part decides.
+// stamps one answer on every outbox row of the commit, and the element part
+// decides. A registration change in the submodel part is covered by order:
+// the route gate holds SmCreated and SmUpdated until the commit is applied,
+// and Derive emits them before the element events. SmDeleted is not held, so
+// a BasicEventElement deleted with its submodel can still match an unmarked
+// element event of the same commit, which needs a cross-submodel observed.
 func (m *mixedDerivation) ChangesRegistrations() bool { return m.elements.marked }
 
 // classifySubmodels classifies the commit's submodel rows by business
