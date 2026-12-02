@@ -250,14 +250,31 @@ func rowToDiscovered(r scanRow) scanner.DiscoveredEventElement {
 	return d
 }
 
-// resolveSemanticID queries submodel_element_semantic_id_reference and its
-// _key table to reconstruct the semanticId reference for the given element,
-// as a canonical Reference map. Nil if no semanticId is set.
+// resolveSemanticID reads the semanticId of the given element as a canonical
+// Reference map, as BaSyx Go's read path and the stream's reconstruction do:
+// the Reference's JSON in submodel_element_semantic_id_reference_payload,
+// the only place that holds a referredSemanticId, and otherwise the
+// relational submodel_element_semantic_id_reference and its _key table. Nil
+// if no semanticId is set.
 func (s *postgresScanner) resolveSemanticID(ctx context.Context, smeID int64) map[string]any {
-	var refType int
+	var payload *string
+	var refType *int
 	if err := s.pool.QueryRow(ctx, `
-		SELECT type FROM submodel_element_semantic_id_reference WHERE id = $1
-	`, smeID).Scan(&refType); err != nil {
+		SELECT
+			(SELECT parent_reference_payload::text FROM submodel_element_semantic_id_reference_payload WHERE reference_id = $1 LIMIT 1),
+			(SELECT type FROM submodel_element_semantic_id_reference WHERE id = $1)
+	`, smeID).Scan(&payload, &refType); err != nil {
+		return nil
+	}
+	if payload != nil && *payload != "" {
+		var ref map[string]any
+		if err := json.Unmarshal([]byte(*payload), &ref); err == nil {
+			if keys, _ := ref["keys"].([]any); len(keys) > 0 {
+				return aasref.CanonicalReference(ref)
+			}
+		}
+	}
+	if refType == nil {
 		return nil
 	}
 
@@ -283,7 +300,7 @@ func (s *postgresScanner) resolveSemanticID(ctx context.Context, smeID int64) ma
 		return nil
 	}
 
-	return aasref.CanonicalReference(map[string]any{"type": referenceTypeName(refType), "keys": keys})
+	return aasref.CanonicalReference(map[string]any{"type": referenceTypeName(*refType), "keys": keys})
 }
 
 // semanticIDOrListElement applies AASd-115: a direct child of a
