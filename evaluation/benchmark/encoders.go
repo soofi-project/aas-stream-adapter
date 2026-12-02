@@ -1,14 +1,14 @@
 // Wire-format encoders for the payload-encoding benchmark.
 //
-// These are a self-contained re-implementation of the two encoders in
-// internal/sink/kafka (jsonEncoder / jsonBlobEncoder) plus the
+// These are a self-contained re-implementation of the four encoders in
+// internal/sink/wire (json, json+string, json+base64, json+blob) plus the
 // IDTAEventPayload shape from internal/event. The evaluation module is
 // black-box-only (never imports internal/*), so the encoders are duplicated
 // here against an equivalent local type. The wire bytes produced are byte-for-byte
 // identical to what the real adapter publishes, which is what makes the size
 // and throughput numbers paper-relevant.
 //
-// Keep this file in sync with internal/sink/kafka/publisher.go and
+// Keep this file in sync with internal/sink/wire/wire.go and
 // internal/event/idta_payload.go if the wire format ever changes. That is no
 // longer only a request: testdata/wire-golden.json records the bytes produced
 // here, and internal/sink/kafka/wire_golden_test.go re-encodes the same inputs
