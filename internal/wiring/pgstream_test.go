@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
+	pgAAS "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/aas"
 	pgSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
 )
 
@@ -35,5 +36,22 @@ func TestPGStreamAttachesPriorImage(t *testing.T) {
 				t.Errorf("AttachPriorImage = %v, want %v", d.AttachPriorImage, c.want)
 			}
 		})
+	}
+}
+
+// The shell stream skips a side row whose shell is gone only with
+// SOURCE_CONTENT_READ=live; on the replica that is divergence (#277).
+func TestPGStreamAASReadsLive(t *testing.T) {
+	for read, want := range map[config.ContentRead]bool{
+		config.ContentReadLive: true, config.ContentReadReplica: false, "": false,
+	} {
+		spec := pgStream(PGStreamAAS, nil, config.SourceConfig{ContentRead: read})
+		d, ok := spec.Deriver.(*pgAAS.Deriver)
+		if !ok {
+			t.Fatalf("deriver is %T, want *aas.Deriver", spec.Deriver)
+		}
+		if d.ReadsLive != want {
+			t.Errorf("content read %q: ReadsLive = %v, want %v", read, d.ReadsLive, want)
+		}
 	}
 }

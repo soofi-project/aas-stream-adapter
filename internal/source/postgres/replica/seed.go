@@ -197,16 +197,20 @@ var readPathIndexes = map[string][][]string{
 	"submodel_element_qualifier":   {{"sme_id"}},
 	"operation_variable":           {{"operation_id"}},
 	"specific_asset_id":            {{"asset_information_id"}},
+	"aas_submodel_reference":       {{"aas_id"}},
+	"specific_asset_id_supplemental_semantic_id_reference": {{"specific_asset_id_id"}},
 }
 
 // keepIndex reports whether a btree index over cols on table is on the
-// replica's read path. Every *_reference_key table keeps its reference_id
-// index: reference keys are always read by their reference.
+// replica's read path. Every *_reference_key and *_reference_payload table
+// keeps its reference_id index: reference keys and payloads are always read
+// by their reference.
 func keepIndex(table, method string, cols []string) bool {
 	if method != "btree" || len(cols) == 0 {
 		return false
 	}
-	if strings.HasSuffix(table, "_reference_key") && slices.Equal(cols, []string{"reference_id"}) {
+	if (strings.HasSuffix(table, "_reference_key") || strings.HasSuffix(table, "_reference_payload")) &&
+		slices.Equal(cols, []string{"reference_id"}) {
 		return true
 	}
 	for _, want := range readPathIndexes[table] {
