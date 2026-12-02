@@ -13,14 +13,22 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/itest"
+	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
 
 // The scanner builds the bridge's route index once, at startup. A read it
 // cannot complete must fail the scan: a partial index lets the bridge report
 // ready and silently drop every event of the BEEs it skipped (#279). These
 // tests break one read at a time in BaSyx' own schema (itest.StartBasyxGoSchema)
-// and expect Scan to return an error. The cases share one database and run in
-// order; the schema-changing ones come last and the table drop last of all.
+// and expect Scan to fail at that read. Guards pin what must stay a non-error,
+// so that a BEE deleted between the main query and its follow-up queries
+// converges through the stream instead of stopping the bridge.
+//
+// The cases share one database and run in order. Each gets a fresh scanner,
+// so no statement cached by an earlier case can fail before the read under
+// test (pgx caches prepared statements per connection, and a cached plan
+// whose result type changed fails with "cached plan must not change result
+// type"). Schema changes are reverted in t.Cleanup; the table drop comes last.
 
 const (
 	scanSMID   = 1
@@ -45,12 +53,12 @@ func seedScanFixture(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 		scanBEEID, int(aastypes.DirectionOutput), int(aastypes.StateOfEventOn))
 }
 
-// seedSemanticID gives the BEE a semanticId with one key of keyType, in the
-// relational tables, plus payload as its JSON copy unless payload is "".
-func seedSemanticID(ctx context.Context, t *testing.T, pool *pgxpool.Pool, keyType int, payload string) {
+// seedSemanticID gives the BEE a semanticId of refType with one key of
+// keyType, in the relational tables, plus payload as its JSON copy unless
+// payload is "".
+func seedSemanticID(ctx context.Context, t *testing.T, pool *pgxpool.Pool, refType, keyType int, payload string) {
 	t.Helper()
-	exec(ctx, t, pool, `INSERT INTO submodel_element_semantic_id_reference (id, type) VALUES ($1, $2)`,
-		scanBEEID, int(aastypes.ReferenceTypesExternalReference))
+	exec(ctx, t, pool, `INSERT INTO submodel_element_semantic_id_reference (id, type) VALUES ($1, $2)`, scanBEEID, refType)
 	exec(ctx, t, pool, `INSERT INTO submodel_element_semantic_id_reference_key (reference_id, position, type, value) VALUES ($1, 0, $2, 'urn:sem:bee')`,
 		scanBEEID, keyType)
 	if payload != "" {
@@ -66,16 +74,59 @@ func exec(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sql string, arg
 	}
 }
 
-// wantScanError runs Scan and expects it to fail, naming the BEE.
-func wantScanError(ctx context.Context, t *testing.T, s *postgresScanner) {
+// alterColumnToText retypes table.column to text, sets the row with id to a
+// non-numeric value, and restores the integer column and value at cleanup.
+// A non-numeric value, so pgx cannot parse it into an int either.
+func alterColumnToText(ctx context.Context, t *testing.T, pool *pgxpool.Pool, table, column string, id, restore int) {
+	t.Helper()
+	exec(ctx, t, pool, fmt.Sprintf(`ALTER TABLE %s ALTER COLUMN %s TYPE text`, table, column))
+	t.Cleanup(func() {
+		exec(ctx, t, pool, fmt.Sprintf(`UPDATE %s SET %s = $2 WHERE id = $1`, table, column), id, fmt.Sprint(restore))
+		exec(ctx, t, pool, fmt.Sprintf(`ALTER TABLE %[1]s ALTER COLUMN %[2]s TYPE int USING %[2]s::int`, table, column))
+	})
+	exec(ctx, t, pool, fmt.Sprintf(`UPDATE %s SET %s = 'x' WHERE id = $1`, table, column), id)
+}
+
+// newScanner returns a scanner with its own pool, closed at cleanup.
+func newScanner(ctx context.Context, t *testing.T, uri string) *postgresScanner {
+	t.Helper()
+	s, err := New(ctx, Config{URI: uri})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+// wantScanError runs Scan and expects it to fail at stage, the part of the
+// error message that names the read: "scan row", "semanticId:" or
+// "key chain:". The per-element stages must also name the BEE.
+func wantScanError(ctx context.Context, t *testing.T, s *postgresScanner, stage string) {
 	t.Helper()
 	got, _, err := s.Scan(ctx)
 	if err == nil {
-		t.Fatalf("Scan returned %d elements and no error, want an error", len(got))
+		t.Fatalf("Scan returned %d elements and no error, want an error at %q", len(got), stage)
 	}
-	if !strings.Contains(err.Error(), "Coll.BEE") && !strings.Contains(err.Error(), fmt.Sprint(scanBEEID)) {
-		t.Errorf("Scan error %q does not name the BEE (Coll.BEE or sme_id %d)", err, scanBEEID)
+	if !strings.Contains(err.Error(), stage) {
+		t.Errorf("Scan error %q, want it at %q", err, stage)
 	}
+	if stage != "scan row" && !strings.Contains(err.Error(), `"Coll.BEE"`) {
+		t.Errorf("Scan error %q does not name the BEE Coll.BEE", err)
+	}
+}
+
+// wantOneBEE runs Scan, expects it to succeed with the fixture's BEE and
+// returns it.
+func wantOneBEE(ctx context.Context, t *testing.T, s *postgresScanner) scanner.DiscoveredEventElement {
+	t.Helper()
+	got, _, err := s.Scan(ctx)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(got) != 1 || got[0].EventElementIDShortPath != "Coll.BEE" {
+		t.Fatalf("Scan = %+v, want one BEE at Coll.BEE", got)
+	}
+	return got[0]
 }
 
 func TestScanFailsOnReadErrors(t *testing.T) {
@@ -88,87 +139,113 @@ func TestScanFailsOnReadErrors(t *testing.T) {
 		t.Fatalf("pool: %v", err)
 	}
 	defer pool.Close()
-	s, err := New(ctx, Config{URI: uri})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	defer s.Close()
 
-	// Guard, green before and after the fix: a BEE without a semanticId and
-	// one with a well-formed semanticId both scan.
+	extRef := int(aastypes.ReferenceTypesExternalReference)
+	globalRef := int(aastypes.KeyTypesGlobalReference)
+
+	// Guards: what must scan without an error.
 	t.Run("no semanticId scans", func(t *testing.T) {
 		seedScanFixture(ctx, t, pool)
-		got, _, err := s.Scan(ctx)
-		if err != nil {
-			t.Fatalf("Scan: %v", err)
+		got := wantOneBEE(ctx, t, newScanner(ctx, t, uri))
+		if got.SemanticID != nil {
+			t.Errorf("SemanticID = %v, want nil", got.SemanticID)
 		}
-		if len(got) != 1 || got[0].SemanticID != nil || got[0].EventElementIDShortPath != "Coll.BEE" {
-			t.Fatalf("Scan = %+v, want one BEE at Coll.BEE without semanticId", got)
-		}
-		if len(got[0].EventElementKeys) != 2 || got[0].EventElementKeys[0].Type != "SubmodelElementCollection" {
-			t.Errorf("EventElementKeys = %+v, want typed chain Coll/BEE", got[0].EventElementKeys)
+		if len(got.EventElementKeys) != 2 || got.EventElementKeys[0].Type != "SubmodelElementCollection" || got.EventElementKeys[1].Type != "BasicEventElement" {
+			t.Errorf("EventElementKeys = %+v, want typed chain Coll/BEE", got.EventElementKeys)
 		}
 	})
-	t.Run("well-formed semanticId scans", func(t *testing.T) {
+	t.Run("semanticId from key tables scans", func(t *testing.T) {
 		seedScanFixture(ctx, t, pool)
-		seedSemanticID(ctx, t, pool, int(aastypes.KeyTypesGlobalReference), "")
-		got, _, err := s.Scan(ctx)
+		seedSemanticID(ctx, t, pool, extRef, globalRef, "")
+		got := wantOneBEE(ctx, t, newScanner(ctx, t, uri))
+		keys, _ := got.SemanticID["keys"].([]any)
+		if got.SemanticID["type"] != "ExternalReference" || len(keys) != 1 {
+			t.Errorf("SemanticID = %v, want an ExternalReference with one key", got.SemanticID)
+		}
+	})
+	t.Run("semanticId payload wins", func(t *testing.T) {
+		seedScanFixture(ctx, t, pool)
+		seedSemanticID(ctx, t, pool, extRef, globalRef,
+			`{"type":"ExternalReference","keys":[{"type":"GlobalReference","value":"urn:sem:bee"}],"referredSemanticId":{"type":"ExternalReference","keys":[{"type":"GlobalReference","value":"urn:sem:referred"}]}}`)
+		got := wantOneBEE(ctx, t, newScanner(ctx, t, uri))
+		if got.SemanticID["referredSemanticId"] == nil {
+			t.Errorf("SemanticID = %v, want the payload's referredSemanticId", got.SemanticID)
+		}
+	})
+	// A chain that does not match the path, as after a concurrent delete or
+	// move: warn and fall back, no error.
+	t.Run("chain not matching the path scans untyped", func(t *testing.T) {
+		seedScanFixture(ctx, t, pool)
+		exec(ctx, t, pool, `UPDATE submodel_element SET idshort_path = 'Coll.Mid.BEE' WHERE id = $1`, scanBEEID)
+		got, _, err := newScanner(ctx, t, uri).Scan(ctx)
 		if err != nil {
 			t.Fatalf("Scan: %v", err)
 		}
-		if len(got) != 1 || got[0].SemanticID == nil {
-			t.Fatalf("Scan = %+v, want one BEE with semanticId", got)
+		if len(got) != 1 || got[0].EventElementKeys != nil {
+			t.Errorf("Scan = %+v, want one BEE without typed keys", got)
+		}
+	})
+	// An undefined model_type is the generic key type, not an error.
+	t.Run("unknown model_type scans generic", func(t *testing.T) {
+		seedScanFixture(ctx, t, pool)
+		exec(ctx, t, pool, `UPDATE submodel_element SET model_type = 999 WHERE id = $1`, scanCollID)
+		got := wantOneBEE(ctx, t, newScanner(ctx, t, uri))
+		if len(got.EventElementKeys) != 2 || got.EventElementKeys[0].Type != "SubmodelElement" {
+			t.Errorf("EventElementKeys = %+v, want generic first key", got.EventElementKeys)
 		}
 	})
 
-	// B4-F46: an undefined key type is an error, as in the stream's
-	// reconstruction, not a marker string.
+	// B4-F46: undefined enum values are errors, as in the stream's
+	// reconstruction, not marker strings.
 	t.Run("unknown key type", func(t *testing.T) {
 		seedScanFixture(ctx, t, pool)
-		seedSemanticID(ctx, t, pool, 999, "")
-		wantScanError(ctx, t, s)
+		seedSemanticID(ctx, t, pool, extRef, 999, "")
+		wantScanError(ctx, t, newScanner(ctx, t, uri), "semanticId:")
 	})
-
+	t.Run("unknown reference type", func(t *testing.T) {
+		seedScanFixture(ctx, t, pool)
+		seedSemanticID(ctx, t, pool, 7, globalRef, "")
+		wantScanError(ctx, t, newScanner(ctx, t, uri), "semanticId:")
+	})
 	// B4-F46: a payload that is valid JSON but no Reference object stops the
 	// stream's reconstruction; the scan must not fall back to the key tables.
 	t.Run("non-object semanticId payload", func(t *testing.T) {
 		seedScanFixture(ctx, t, pool)
-		seedSemanticID(ctx, t, pool, int(aastypes.KeyTypesGlobalReference), `[]`)
-		wantScanError(ctx, t, s)
+		seedSemanticID(ctx, t, pool, extRef, globalRef, `[]`)
+		wantScanError(ctx, t, newScanner(ctx, t, uri), "semanticId:")
 	})
-
-	// B4-F48: the key chain query reads model_type, the main JOIN does not.
-	// A model_type that cannot be read fails only the chain.
-	t.Run("key chain read error", func(t *testing.T) {
+	// B4-F46: a key row that cannot be scanned was skipped, leaving a shorter
+	// key list.
+	t.Run("semanticId key row scan error", func(t *testing.T) {
 		seedScanFixture(ctx, t, pool)
-		exec(ctx, t, pool, `ALTER TABLE submodel_element ALTER COLUMN model_type TYPE text`)
-		exec(ctx, t, pool, `UPDATE submodel_element SET model_type = 'x' WHERE id = $1`, scanCollID)
-		wantScanError(ctx, t, s)
-		exec(ctx, t, pool, `UPDATE submodel_element SET model_type = $2 WHERE id = $1`, scanCollID, fmt.Sprint(int(aastypes.ModelTypeSubmodelElementCollection)))
-		exec(ctx, t, pool, `ALTER TABLE submodel_element ALTER COLUMN model_type TYPE int USING model_type::int`)
+		seedSemanticID(ctx, t, pool, extRef, globalRef, "")
+		exec(ctx, t, pool, `ALTER TABLE submodel_element_semantic_id_reference_key ALTER COLUMN type TYPE text`)
+		t.Cleanup(func() {
+			exec(ctx, t, pool, `UPDATE submodel_element_semantic_id_reference_key SET type = $1`, fmt.Sprint(globalRef))
+			exec(ctx, t, pool, `ALTER TABLE submodel_element_semantic_id_reference_key ALTER COLUMN type TYPE int USING type::int`)
+		})
+		exec(ctx, t, pool, `UPDATE submodel_element_semantic_id_reference_key SET type = 'x'`)
+		wantScanError(ctx, t, newScanner(ctx, t, uri), "semanticId:")
 	})
-
+	// B4-F48: the key chain query reads model_type, the main JOIN does not.
+	t.Run("key chain scan error", func(t *testing.T) {
+		seedScanFixture(ctx, t, pool)
+		alterColumnToText(ctx, t, pool, "submodel_element", "model_type", scanCollID, int(aastypes.ModelTypeSubmodelElementCollection))
+		wantScanError(ctx, t, newScanner(ctx, t, uri), "key chain: scan model_type")
+	})
 	// B4-F43, a guard: a row of the main query that cannot be scanned. pgx
 	// makes a scan error fatal for the result set and rows.Err returns it, so
-	// this failed the scan before #279 too; it pins that behaviour. A
-	// non-numeric value, so pgx cannot parse it into *int either.
+	// this failed the scan before #279 too; it pins that behaviour.
 	t.Run("row scan error", func(t *testing.T) {
 		seedScanFixture(ctx, t, pool)
-		exec(ctx, t, pool, `ALTER TABLE basic_event_element ALTER COLUMN direction TYPE text`)
-		exec(ctx, t, pool, `UPDATE basic_event_element SET direction = 'x' WHERE id = $1`, scanBEEID)
-		got, _, err := s.Scan(ctx)
-		if err == nil {
-			t.Fatalf("Scan returned %d elements and no error, want an error", len(got))
-		}
-		exec(ctx, t, pool, `UPDATE basic_event_element SET direction = $2 WHERE id = $1`, scanBEEID, fmt.Sprint(int(aastypes.DirectionOutput)))
-		exec(ctx, t, pool, `ALTER TABLE basic_event_element ALTER COLUMN direction TYPE int USING direction::int`)
+		alterColumnToText(ctx, t, pool, "basic_event_element", "direction", scanBEEID, int(aastypes.DirectionOutput))
+		wantScanError(ctx, t, newScanner(ctx, t, uri), "scan row")
 	})
-
 	// B4-F46: any read error of the semanticId, here a missing table the main
 	// JOIN does not touch. Last, since the table stays dropped.
 	t.Run("semanticId read error", func(t *testing.T) {
 		seedScanFixture(ctx, t, pool)
 		exec(ctx, t, pool, `DROP TABLE submodel_element_semantic_id_reference_payload CASCADE`)
-		wantScanError(ctx, t, s)
+		wantScanError(ctx, t, newScanner(ctx, t, uri), "semanticId: query semanticId")
 	})
 }
