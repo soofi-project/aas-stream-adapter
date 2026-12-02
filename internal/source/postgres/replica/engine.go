@@ -232,7 +232,9 @@ type commitResult struct {
 // For each commit, in order:
 //
 //  1. LSN guard: a commit at or below the replica's position is already in
-//     it (redelivered after a crash between commit and slot confirm).
+//     it. The slot redelivers such a commit after a crash between commit
+//     and slot confirm, and after every restart: the confirmed position is
+//     the commit record's start, and PostgreSQL skips only commits before it.
 //  2. Resolve against the pre-apply state, per stream.
 //  3. Apply the commit's rows.
 //  4. Derive per stream against the post-apply state.
