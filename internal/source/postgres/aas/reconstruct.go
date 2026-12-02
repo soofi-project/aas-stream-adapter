@@ -518,9 +518,8 @@ func jsonbValue(payload *string) (val any, ok bool) {
 
 // assetKindName maps the BaSyx-Go integer asset_kind to the spec AssetKind
 // literal via the SDK's own table, rather than a hand-written switch that can
-// silently desync from it (see keyTypeName in postgres/scanner for the enum
-// this already happened to once). ok is false for a value the SDK does not
-// know.
+// silently desync from it (a hand-written copy of the KeyTypes table once
+// did). ok is false for a value the SDK does not know.
 func assetKindName(kind int) (string, bool) {
 	return stringification.AssetKindToString(aastypes.AssetKind(kind))
 }

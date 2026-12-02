@@ -17,6 +17,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
+	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
 )
 
 const (
@@ -140,6 +141,11 @@ type scanRow struct {
 // submodel_element_semantic_id_reference tables per element (for a list item
 // without one, the list's semanticIdListElement, AASd-115), and its typed
 // key chain by walking parent_sme_id up to the top-level element.
+//
+// A read that fails, on the main query or on any element's semanticId or key
+// chain, fails the whole scan. The index is built once, at startup: a partial
+// one would let the bridge report ready and silently drop every event of the
+// elements it lacks, so the bridge stops instead.
 func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventElement, scanner.ResumeToken, error) {
 	var lsn pglogrepl.LSN
 	if err := s.pool.QueryRow(ctx, "SELECT pg_current_wal_lsn()").Scan(&lsn); err != nil {
@@ -176,12 +182,23 @@ func (s *postgresScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEl
 	for rows.Next() {
 		var r scanRow
 		if err := rows.Scan(&r.SMEID, &r.SubmodelID, &r.MessageTopic, &r.MessageBroker, &r.Observed, &r.IDShortPath, &r.Direction, &r.State, &r.ListSemanticID); err != nil {
-			s.log.Warn("postgres/scanner: skip row: scan failed", "error", err)
-			continue
+			// pgx makes a scan error fatal for the whole result set, so
+			// there is no next row to skip to.
+			return nil, nil, fmt.Errorf("postgres/scanner: scan row: %w", err)
 		}
 		d := rowToDiscovered(r)
-		d.SemanticID = semanticIDOrListElement(s.resolveSemanticID(ctx, r.SMEID), r.ListSemanticID)
-		d.EventElementKeys = s.resolveEventElementKeys(ctx, r.SMEID, d.EventElementIDShortPath)
+		own, err := s.resolveSemanticID(ctx, r.SMEID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("postgres/scanner: BasicEventElement %q (sme_id %d) in submodel %q: semanticId: %w",
+				d.EventElementIDShortPath, r.SMEID, r.SubmodelID, err)
+		}
+		d.SemanticID = semanticIDOrListElement(own, r.ListSemanticID)
+		keys, err := s.resolveEventElementKeys(ctx, r.SMEID, d.EventElementIDShortPath)
+		if err != nil {
+			return nil, nil, fmt.Errorf("postgres/scanner: BasicEventElement %q (sme_id %d) in submodel %q: key chain: %w",
+				d.EventElementIDShortPath, r.SMEID, r.SubmodelID, err)
+		}
+		d.EventElementKeys = keys
 		discovered = append(discovered, d)
 	}
 	if err := rows.Err(); err != nil {
@@ -251,59 +268,20 @@ func rowToDiscovered(r scanRow) scanner.DiscoveredEventElement {
 }
 
 // resolveSemanticID reads the semanticId of the given element as a canonical
-// Reference map, as BaSyx Go's read path and the stream's reconstruction do:
+// Reference map, through the stream's own reconstruction
+// (submodel.ReadSemanticID), so scan and stream agree on it by construction:
 // the Reference's JSON in submodel_element_semantic_id_reference_payload,
 // the only place that holds a referredSemanticId, and otherwise the
 // relational submodel_element_semantic_id_reference and its _key table. Nil
-// if no semanticId is set.
-func (s *postgresScanner) resolveSemanticID(ctx context.Context, smeID int64) map[string]any {
-	var payload *string
-	var refType *int
-	if err := s.pool.QueryRow(ctx, `
-		SELECT
-			(SELECT parent_reference_payload::text FROM submodel_element_semantic_id_reference_payload WHERE reference_id = $1 LIMIT 1),
-			(SELECT type FROM submodel_element_semantic_id_reference WHERE id = $1)
-	`, smeID).Scan(&payload, &refType); err != nil {
-		return nil
+// if no semanticId is set. A read that fails, a key type or reference type
+// the SDK does not define, or a payload that is no Reference object is an
+// error, as it is for the stream.
+func (s *postgresScanner) resolveSemanticID(ctx context.Context, smeID int64) (map[string]any, error) {
+	ref, err := submodel.ReadSemanticID(ctx, s.pool, "submodel_element_semantic_id_reference", smeID)
+	if err != nil || ref == nil {
+		return nil, err
 	}
-	// JSON that does not decode falls back to the key tables here, while the
-	// reconstruction stops on it. BaSyx writes the JSON with the SDK's own
-	// serialiser, so only a foreign writer could tell the two apart.
-	if payload != nil && *payload != "" {
-		var ref map[string]any
-		if err := json.Unmarshal([]byte(*payload), &ref); err == nil {
-			if keys, _ := ref["keys"].([]any); len(keys) > 0 {
-				return aasref.CanonicalReference(ref)
-			}
-		}
-	}
-	if refType == nil {
-		return nil
-	}
-
-	keyRows, err := s.pool.Query(ctx, `
-		SELECT type, value FROM submodel_element_semantic_id_reference_key
-		WHERE reference_id = $1 ORDER BY position
-	`, smeID)
-	if err != nil {
-		return nil
-	}
-	defer keyRows.Close()
-
-	var keys []any
-	for keyRows.Next() {
-		var kt int
-		var val string
-		if err := keyRows.Scan(&kt, &val); err != nil {
-			continue
-		}
-		keys = append(keys, map[string]any{"type": keyTypeName(kt), "value": val})
-	}
-	if len(keys) == 0 {
-		return nil
-	}
-
-	return aasref.CanonicalReference(map[string]any{"type": referenceTypeName(*refType), "keys": keys})
+	return aasref.CanonicalReference(ref), nil
 }
 
 // semanticIDOrListElement applies AASd-115: a direct child of a
@@ -319,6 +297,7 @@ func semanticIDOrListElement(own map[string]any, listJSONB *string) map[string]a
 	}
 	var ref any
 	if err := json.Unmarshal([]byte(*listJSONB), &ref); err != nil {
+		// Unreachable for a JSONB column: PostgreSQL only returns valid JSON.
 		return nil
 	}
 	return aasref.CanonicalReference(ref)
@@ -343,17 +322,19 @@ const eventElementChainQuery = `
 // into the brackets, per AASd-128) and the concrete key types from the
 // model_type of each element on the parent_sme_id chain. Taking the values
 // from the path rather than the position column keeps them identical to what
-// the live stream derives from the reconstructed submodel. Nil when the chain
-// cannot be read or does not line up with the path; the event's `source` then
-// falls back to keys derived from the idShort path alone.
-func (s *postgresScanner) resolveEventElementKeys(ctx context.Context, smeID int64, idShortPath string) []aasref.Key {
+// the live stream derives from the reconstructed submodel.
+//
+// A chain that cannot be read is an error. A chain that was read but does not
+// line up with the path (an element deleted after the main query, say) is
+// nil without an error: the event's `source` then falls back to keys derived
+// from the idShort path alone, and the stream replays the change.
+func (s *postgresScanner) resolveEventElementKeys(ctx context.Context, smeID int64, idShortPath string) ([]aasref.Key, error) {
 	if idShortPath == "" {
-		return nil
+		return nil, nil
 	}
 	rows, err := s.pool.Query(ctx, eventElementChainQuery, smeID)
 	if err != nil {
-		s.log.Warn("postgres/scanner: resolve BasicEventElement key chain failed", "sme_id", smeID, "error", err)
-		return nil
+		return nil, fmt.Errorf("query: %w", err)
 	}
 	defer rows.Close()
 
@@ -361,20 +342,21 @@ func (s *postgresScanner) resolveEventElementKeys(ctx context.Context, smeID int
 	for rows.Next() {
 		var modelType int
 		if err := rows.Scan(&modelType); err != nil {
-			s.log.Warn("postgres/scanner: scan BasicEventElement key chain failed", "sme_id", smeID, "error", err)
-			return nil
+			return nil, fmt.Errorf("scan model_type: %w", err)
 		}
 		types = append(types, aasref.ModelTypeKeyType(aastypes.ModelType(modelType)))
 	}
-	if rows.Err() != nil {
-		return nil
+	// rows.Next also returns false on a read error; without this check a
+	// failed read looked like a shorter chain.
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read: %w", err)
 	}
 	keys := keysFromPathAndTypes(idShortPath, types)
 	if keys == nil {
 		s.log.Warn("postgres/scanner: BasicEventElement ancestor chain does not match its idshort_path; source falls back to untyped ancestors",
 			"sme_id", smeID, "idshort_path", idShortPath, "chain_length", len(types))
 	}
-	return keys
+	return keys, nil
 }
 
 // keysFromPathAndTypes zips an idShort path's levels (idShorts and list
@@ -389,28 +371,4 @@ func keysFromPathAndTypes(idShortPath string, types []string) []aasref.Key {
 		keys[i].Type = types[i]
 	}
 	return keys
-}
-
-// keyTypeName converts a KeyTypes integer enum to its spec string name, via
-// the SDK's own table (aas/reconstruct.go and submodel/reconstruct.go
-// resolve this the same way; a hand-written copy here previously drifted
-// from it — enum 0 is AnnotatedRelationshipElement, not "Anonymous", and
-// there is no value 24).
-func keyTypeName(kt int) string {
-	if s, ok := stringification.KeyTypesToString(aastypes.KeyTypes(kt)); ok {
-		return s
-	}
-	return fmt.Sprintf("KeyTypes(%d)", kt)
-}
-
-// referenceTypeName converts a ReferenceTypes integer enum to its spec string name.
-func referenceTypeName(rt int) string {
-	switch rt {
-	case 0:
-		return "ExternalReference"
-	case 1:
-		return "ModelReference"
-	default:
-		return fmt.Sprintf("ReferenceTypes(%d)", rt)
-	}
 }

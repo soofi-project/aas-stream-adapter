@@ -124,7 +124,7 @@ func setSubmodelPayloads(root map[string]any, r submodelRow) {
 }
 
 func querySubmodelSemanticID(ctx context.Context, q pgq.Querier, submodelDBID int64, root map[string]any) error {
-	semanticID, err := readSemanticID(ctx, q, "submodel_semantic_id_reference", submodelDBID)
+	semanticID, err := ReadSemanticID(ctx, q, "submodel_semantic_id_reference", submodelDBID)
 	if err != nil {
 		return fmt.Errorf("submodel: %w", err)
 	}
@@ -134,7 +134,7 @@ func querySubmodelSemanticID(ctx context.Context, q pgq.Querier, submodelDBID in
 	return nil
 }
 
-// readSemanticID reads the semanticId of the submodel or element with
+// ReadSemanticID reads the semanticId of the submodel or element with
 // database id id, as BaSyx Go's read path does: table is the reference table
 // (…_semantic_id_reference), and BaSyx keeps the whole Reference twice,
 // relationally in table and its _key table, and as JSON in table's _payload
@@ -146,7 +146,11 @@ func querySubmodelSemanticID(ctx context.Context, q pgq.Querier, submodelDBID in
 // error stops the derivation: an entity published without the semanticId it
 // has would be a wrong event, and inside the replica transaction the failed
 // query has aborted the transaction anyway.
-func readSemanticID(ctx context.Context, q pgq.Querier, table string, id int64) (map[string]any, error) {
+//
+// The bridge's startup scan (postgres/scanner) reads a BasicEventElement's
+// semanticId through this function too, so scan and stream agree on it by
+// construction.
+func ReadSemanticID(ctx context.Context, q pgq.Querier, table string, id int64) (map[string]any, error) {
 	var payload *string
 	var refType *int
 	err := q.QueryRow(ctx, fmt.Sprintf(`
@@ -363,7 +367,7 @@ func fillElementPayload(ctx context.Context, q pgq.Querier, id int64, elem map[s
 		return fmt.Errorf("query element %d payload: %w", id, err)
 	}
 
-	semanticID, err := readSemanticID(ctx, q, "submodel_element_semantic_id_reference", id)
+	semanticID, err := ReadSemanticID(ctx, q, "submodel_element_semantic_id_reference", id)
 	if err != nil {
 		return fmt.Errorf("element %d: %w", id, err)
 	}
