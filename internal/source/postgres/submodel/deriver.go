@@ -115,6 +115,10 @@ var _ replica.Deriver = (*Deriver)(nil)
 // stateReader is everything derivation asks of one state of the replica.
 // found is false when the row does not exist in that state.
 type stateReader interface {
+	// smeOwner resolves an element to its submodel's identifier and its root
+	// element. found is false without the element row. smID is "" when the
+	// element row exists but its submodel row does not, which on the replica
+	// means divergence (Deriver.missingSubmodel).
 	smeOwner(ctx context.Context, smeID string) (smID, rootID string, found bool, err error)
 	submodelIdentifier(ctx context.Context, surrogate string) (string, bool, error)
 	elementPath(ctx context.Context, smeID string) (string, bool, error)
@@ -606,19 +610,10 @@ func (d *Deriver) resolveTouchedRoots(ctx context.Context, pre stateReader, tg c
 			if err != nil {
 				return nil, nil, err
 			}
-			if !found && !d.ReadsLive {
-				// The element path never sees a submodel created in its own
-				// commit (that commit writes a submodel row, and its elements
-				// are not foreign), so the replica should have it. The strict
-				// apply does not catch this: the element INSERT succeeds with
-				// foreign keys off.
-				return nil, nil, fmt.Errorf("element %s belongs to submodel surrogate %s, which the replica does not have; "+
-					"re-seed it by deleting the adapter_replica_state row in the replica and restarting with SOURCE_REPLICA_RESEED=1: %w",
-					smeID, info.submodelSurrogate, replica.ErrDiverged)
-			}
 			if !found {
-				d.log.Warn("postgres/submodel: element's submodel not on the primary any more (SOURCE_CONTENT_READ=live), skipping",
-					"sme_id", smeID, "submodel_surrogate", info.submodelSurrogate)
+				if err := d.missingSubmodel(ctx, smeID, "submodel surrogate "+info.submodelSurrogate); err != nil {
+					return nil, nil, err
+				}
 				continue
 			}
 			smID, rootID = id, info.rootID
@@ -629,6 +624,12 @@ func (d *Deriver) resolveTouchedRoots(ctx context.Context, pre stateReader, tg c
 			}
 			if !found {
 				deferred = append(deferred, c)
+				continue
+			}
+			if id == "" {
+				if err := d.missingSubmodel(ctx, smeID, "its submodel"); err != nil {
+					return nil, nil, err
+				}
 				continue
 			}
 			smID, rootID = id, root
@@ -655,6 +656,26 @@ func (d *Deriver) resolveTouchedRoots(ctx context.Context, pre stateReader, tg c
 		})
 	}
 	return result, deferred, nil
+}
+
+// missingSubmodel handles an element whose submodel row the read state does
+// not have. On the replica that is divergence: the element path never sees a
+// submodel created in its own commit (that commit writes a submodel row, and
+// its elements are not foreign), and the strict apply does not catch it,
+// because an element row applies with foreign keys off. It stops the engine
+// with ErrDiverged. With SOURCE_CONTENT_READ=live the read state is the
+// primary as it is now, where a later commit may have deleted the submodel;
+// it warns and returns nil, and the caller skips the element. owner names
+// the missing submodel for the message.
+func (d *Deriver) missingSubmodel(ctx context.Context, smeID, owner string) error {
+	if d.ReadsLive {
+		d.log.WarnContext(ctx, "postgres/submodel: element's submodel not on the primary any more (SOURCE_CONTENT_READ=live), skipping",
+			"sme_id", smeID, "submodel", owner)
+		return nil
+	}
+	return fmt.Errorf("element %s belongs to %s, which the replica does not have; "+
+		"re-seed it by deleting the adapter_replica_state row in the replica and restarting with SOURCE_REPLICA_RESEED=1: %w",
+		smeID, owner, replica.ErrDiverged)
 }
 
 func cachedIdentifier(ctx context.Context, r stateReader, surrogate string, cache map[string]string) (string, bool, error) {
@@ -809,6 +830,12 @@ func (e *elementDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.
 				// deleted within it, or a detail row without its element.
 				e.d.log.Debug("postgres/submodel: element change resolves in neither state, skipping",
 					"table", c.Table, "sme_id", smeID)
+				continue
+			}
+			if smID == "" {
+				if err := e.d.missingSubmodel(ctx, smeID, "its submodel"); err != nil {
+					return nil, err
+				}
 				continue
 			}
 			if seen[rootID] || e.skip[smID] {

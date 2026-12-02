@@ -858,7 +858,9 @@ func assembleSubmodelElementMap(ctx context.Context, q pgq.Querier, id string) (
 
 // querySMEOwner resolves a submodel_element.id to its owning submodel's
 // business identifier and its root element's id (root_sme_id, which BaSyx Go
-// sets to the element's own id for a top-level element).
+// sets to the element's own id for a top-level element). The submodel is
+// left-joined: submodelID is "" when the element row exists but its submodel
+// row does not, so that case is not mistaken for a missing element.
 func querySMEOwner(ctx context.Context, q pgq.Querier, smeID string) (submodelID, rootID string, err error) {
 	id, err := strconv.ParseInt(smeID, 10, 64)
 	if err != nil {
@@ -870,15 +872,16 @@ func querySMEOwner(ctx context.Context, q pgq.Querier, smeID string) (submodelID
 	row := q.QueryRow(ctx, `
 		SELECT s.submodel_identifier, COALESCE(se.root_sme_id, se.id)
 		FROM submodel_element se
-		JOIN submodel s ON s.id = se.submodel_id
+		LEFT JOIN submodel s ON s.id = se.submodel_id
 		WHERE se.id = $1
 	`, id)
 
+	var smIdentifier *string
 	var rootIDNum int64
-	if err := row.Scan(&submodelID, &rootIDNum); err != nil {
+	if err := row.Scan(&smIdentifier, &rootIDNum); err != nil {
 		return "", "", fmt.Errorf("resolve submodel_element %d owner: %w", id, err)
 	}
-	return submodelID, strconv.FormatInt(rootIDNum, 10), nil
+	return deref(smIdentifier), strconv.FormatInt(rootIDNum, 10), nil
 }
 
 // querySubmodelIdentifier resolves a submodel surrogate id to its business
