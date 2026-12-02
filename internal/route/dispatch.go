@@ -42,8 +42,10 @@ type dispatcher struct {
 	// pipeline for all others.
 	validTopic func(brokerKey, topic string) error
 
-	// warnedTopics gates the rejected-topic warning to once per
-	// BasicEventElement, broker and topic.
+	// warnedTopics holds, per BasicEventElement and broker, the topic last
+	// reported as rejected: the warning repeats only when the topic changes,
+	// and an accepted topic clears the entry, so the set stays one entry per
+	// misconfigured BEE.
 	warnedTopics sync.Map
 
 	// warnedBrokers gates the unmapped-messageBroker warning to once per
@@ -225,26 +227,38 @@ func (d *dispatcher) warnUnmappedBroker(ctx context.Context, broker, containingI
 	}
 }
 
+// topicWarnKey identifies one BasicEventElement on one broker for the
+// rejected-topic warning.
+type topicWarnKey struct {
+	bee    beeIdentity
+	broker string
+}
+
 // topicAccepted reports whether reg's messageTopic can be published on the
 // sink its messageBroker selects. An empty topic always can: the sink's
-// configured default topic applies. A rejected topic is reported once per
-// BasicEventElement, broker and topic, and the registration is skipped for
-// this change rather than published elsewhere: payload.topic must equal the
+// configured default topic applies. A rejected topic is reported once, and
+// again only after the BEE's topic has changed. The registration is skipped
+// for this change rather than published elsewhere: payload.topic must equal the
 // BEE's messageTopic, so neither the default topic nor a sanitised name may
 // stand in for it.
 func (d *dispatcher) topicAccepted(ctx context.Context, reg scanner.DiscoveredEventElement, log *slog.Logger) bool {
-	if d.validTopic == nil || reg.MessageTopic == "" {
+	if d.validTopic == nil {
 		return true
 	}
-	err := d.validTopic(reg.MessageBroker, reg.MessageTopic)
+	key := topicWarnKey{bee: beeIdentityOf(reg), broker: reg.MessageBroker}
+	var err error
+	if reg.MessageTopic != "" {
+		err = d.validTopic(reg.MessageBroker, reg.MessageTopic)
+	}
 	if err == nil {
+		d.warnedTopics.Delete(key)
 		return true
 	}
-	key := destinationKey{topic: reg.MessageTopic, broker: reg.MessageBroker, bee: beeIdentityOf(reg)}
-	if _, warned := d.warnedTopics.LoadOrStore(key, struct{}{}); !warned {
+	if prev, warned := d.warnedTopics.Swap(key, reg.MessageTopic); !warned || prev != reg.MessageTopic {
 		log.WarnContext(ctx, "route: skipping BasicEventElement whose messageTopic its sink cannot publish on",
 			"submodel_id", reg.SubmodelID, "bee_path", reg.EventElementIDShortPath,
-			"message_topic", reg.MessageTopic, "error", err)
+			"message_topic", reg.MessageTopic, "message_broker", aasref.DescribeReferenceKey(reg.MessageBroker),
+			"error", err)
 	}
 	return false
 }

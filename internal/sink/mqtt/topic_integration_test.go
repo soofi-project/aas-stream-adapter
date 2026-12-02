@@ -29,13 +29,16 @@ func TestValidateTopicAgreesWithBroker(t *testing.T) {
 	var mu sync.Mutex
 	got := map[string]int{}
 	sub := paho.NewClient(paho.NewClientOptions().AddBroker(url).SetClientID("topic-check-sub"))
-	if tok := sub.Connect(); tok.Wait() && tok.Error() != nil {
-		t.Fatalf("subscriber connect: %v", tok.Error())
-	}
+	// The container reports ready before Mosquitto accepts connections.
+	itest.Eventually(t, 30*time.Second, func() error {
+		tok := sub.Connect()
+		tok.Wait()
+		return tok.Error()
+	})
 	defer sub.Disconnect(250)
 	record := func(_ paho.Client, m paho.Message) { mu.Lock(); got[m.Topic()]++; mu.Unlock() }
-	// '#' does not match topics starting with '$' or '/'.
-	for _, f := range []string{"#", "/#", "$SYS/#", "$foo/#", "$SYSTEM/#"} {
+	// '#' does not match topics starting with '$'.
+	for _, f := range []string{"#", "$SYS/#", "$foo/#", "$SYSTEM/#"} {
 		if tok := sub.Subscribe(f, 1, record); tok.Wait() && tok.Error() != nil {
 			t.Fatalf("subscribe %s: %v", f, tok.Error())
 		}

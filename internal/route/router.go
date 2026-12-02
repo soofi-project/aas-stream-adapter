@@ -86,8 +86,9 @@ type BasicEventElementRouter struct {
 
 	// ValidTopic reports why the sink a messageBroker reference key selects
 	// cannot publish on a messageTopic, or nil when it can. A registration
-	// whose non-empty topic fails is skipped with a warning, once per
-	// BasicEventElement, broker and topic. nil checks nothing.
+	// whose non-empty topic fails is skipped with a warning per
+	// BasicEventElement and broker, repeated only when its topic changes.
+	// nil checks nothing.
 	ValidTopic func(brokerKey, topic string) error
 
 	// setupOnce builds the parts below from the exported configuration on

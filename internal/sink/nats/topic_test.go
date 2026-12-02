@@ -16,6 +16,20 @@ var natsSubjectCases = []struct {
 	{"a..b", false},
 	{".lead", false},
 	{"trail.", false},
+	{"p\vq", true},
+	{"plant\u00a0line1.t", true},
+	{"p\u0085q", true},
+	{"p\rq", false},
+	{"p\nq", false},
+	{"p\fq", false},
+	{"_INBOX.x", true},
+	{"$JS.API.INFO", false},
+	{"$SYS.x", false},
+	// plant.line1 already has a stream when these run: a wildcard overlapping
+	// it gets none.
+	{"plant.*", false},
+	{"plant.>", false},
+	{"a.>.b", false},
 }
 
 func TestValidateTopic(t *testing.T) {

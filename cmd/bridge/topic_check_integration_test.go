@@ -38,7 +38,7 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// A BasicEventElement whose messageTopic the sink cannot publish on (#283)
+// A BasicEventElement whose messageTopic the sink cannot publish on
 // is skipped with a warning; the bridge keeps running and routes the other
 // BEEs. Before the fix the failed publish ended the pipeline, and with it
 // every pipeline of the bridge, and a restart replayed the same event.

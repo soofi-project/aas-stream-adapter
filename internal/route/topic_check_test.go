@@ -125,3 +125,24 @@ func TestRoutersPassValidTopicToDispatcher(t *testing.T) {
 		})
 	}
 }
+
+// The warning repeats only when the BEE's topic changes: another rejected
+// topic, or the same one again after an accepted topic in between.
+func TestDispatcher_RejectedTopicWarningRearmsOnChange(t *testing.T) {
+	d := newTestDispatcher()
+	d.validTopic = func(_, topic string) error {
+		if strings.HasPrefix(topic, "bad") {
+			return errors.New("not a topic name")
+		}
+		return nil
+	}
+	log, buf := bufLogger()
+	for _, topic := range []string{"bad1", "bad1", "bad2", "good", "bad2", "", "bad2", "bad2"} {
+		reg := bee("urn:sm:1", "Evt", "Prop_A", topic)
+		d.change(context.Background(), updatedEvent, "urn:sm:1",
+			[]scanner.DiscoveredEventElement{reg}, log, kindUpdated, kindUpdated, "Prop_A")
+	}
+	if n := strings.Count(buf.String(), "messageTopic its sink cannot publish on"); n != 4 {
+		t.Errorf("warned %d times, want 4 (bad1, bad2, bad2 after good, bad2 after default):\n%s", n, buf.String())
+	}
+}

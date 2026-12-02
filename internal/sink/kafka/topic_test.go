@@ -21,6 +21,9 @@ var kafkaTopicCases = []struct {
 	{".", false},
 	{"..", false},
 	{"...", true},
+	{"__consumer_offsets", false},
+	{"__transaction_state", false},
+	{"__foo", true},
 }
 
 func TestValidateTopic(t *testing.T) {
