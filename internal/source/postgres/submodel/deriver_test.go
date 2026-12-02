@@ -2,10 +2,10 @@ package submodel
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +13,7 @@ import (
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/pgq"
@@ -262,29 +263,22 @@ func TestDeriveElementDeleteNeedsNoRead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ToIDTAPayload: %v", err)
 	}
-	raw, err := json.Marshal(p.ObservableReference)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ref struct {
-		Keys []struct{ Type, Value string } `json:"keys"`
-	}
-	if err := json.Unmarshal(raw, &ref); err != nil {
-		t.Fatal(err)
-	}
-	if n := len(ref.Keys); n != 2 || ref.Keys[1].Type != want || ref.Keys[1].Value != "Coll" {
-		t.Errorf("observableReference = %s, want Submodel urn:sm then %s Coll", raw, want)
+	keys := aasref.ReferenceKeys(p.ObservableReference)
+	wantKeys := []aasref.Key{{Type: "Submodel", Value: "urn:sm"}, {Type: want, Value: "Coll"}}
+	if !slices.Equal(keys, wantKeys) {
+		t.Errorf("observableReference keys = %v, want %v", keys, wantKeys)
 	}
 }
 
 // A delete tuple without owner columns (REPLICA IDENTITY DEFAULT) still
-// resolves: the replica before the commit has the row.
+// resolves: the replica before the commit has the row. Without model_type
+// the key type stays empty, and the payload falls back to the abstract one.
 func TestDeriveDeleteWithoutOwnerColumnsResolvesFromPreState(t *testing.T) {
 	pre, post := newState("pre"), newState("post")
 	pre.owners["10"] = [2]string{"urn:sm", "10"}
 	pre.paths["10"] = "Coll"
 	ev := one(t, mustDerive(t, false, pre, post, change("submodel_element", cdc.Delete, "id", "10")))
-	if ev.Type != event.SmeDeleted || ev.ElementIDShortPath != "Coll" || ev.SubmodelID != "urn:sm" {
+	if ev.Type != event.SmeDeleted || ev.ElementIDShortPath != "Coll" || ev.SubmodelID != "urn:sm" || ev.ElementKeyType != "" {
 		t.Fatalf("event = %+v", ev)
 	}
 }
