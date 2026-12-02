@@ -383,8 +383,10 @@ func fillElementPayload(ctx context.Context, q pgq.Querier, id int64, elem map[s
 // (2024-01-01 08:00:00+00, 10:00:00.500000). Scanning the column itself into
 // a string fails: pgx reads these types in binary format, and a single date
 // stopped the replica engine. The offset of a TIMESTAMPTZ follows the session
-// time zone, which the replica pool pins to UTC (replica.OpenPool), as BaSyx'
-// own server session runs in UTC.
+// time zone, which the replica pool pins to UTC (replica.OpenPool), so the
+// event always carries +00:00. REST follows the time zone of BaSyx' own
+// session (its postgres.timezone setting, otherwise the server's default).
+// Both denote the same instant, only the offset can differ.
 func temporalAsText(column string) string {
 	return `trim(both '"' from to_json(` + column + `)::text)`
 }
@@ -655,14 +657,14 @@ func fillEntityElement(ctx context.Context, q pgq.Querier, id int64, elem map[st
 }
 
 func fillBasicEventElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
-	// last_update (TIMESTAMPTZ), min_interval and max_interval (INTERVAL)
-	// were not read, so every BasicEventElement was published without them.
-	// BaSyx Go's read path puts the raw columns into jsonb_build_object
+	// BaSyx Go's read path puts last_update (TIMESTAMPTZ), min_interval and
+	// max_interval (INTERVAL) as raw columns into jsonb_build_object
 	// (submodel_element_value_expression.go), so REST returns their to_json
 	// text; temporalAsText is that expression. For an INTERVAL the text
-	// follows the session's IntervalStyle: under PostgreSQL's default it is
-	// "00:00:01", not the xs:duration "PT1S" the client wrote. That is BaSyx'
-	// own answer, and the event matches it rather than correcting it.
+	// follows the session's IntervalStyle, which the replica pool pins to
+	// PostgreSQL's default (replica.OpenPool): "00:00:01", not the xs:duration
+	// "PT1S" the client wrote. That is BaSyx' own answer, and the event matches
+	// it rather than correcting it.
 	row := q.QueryRow(ctx, `
 		SELECT observed, direction, state, message_topic, message_broker,
 			`+temporalAsText("last_update")+`, `+temporalAsText("min_interval")+`, `+temporalAsText("max_interval")+`
