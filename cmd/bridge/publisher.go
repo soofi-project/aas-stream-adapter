@@ -15,11 +15,13 @@ import (
 )
 
 // bridgePublishers is what the bridge publishes through: the publisher the
-// pipelines share, the routers' KnownBroker (nil with a single sink), and the
-// startup provisioning and shutdown of every underlying sink.
+// pipelines share, the routers' KnownBroker (nil with a single sink) and
+// ValidTopic, and the startup provisioning and shutdown of every underlying
+// sink.
 type bridgePublishers struct {
 	pipeline    mirror.Publisher
 	knownBroker func(brokerKey string) bool
+	validTopic  func(brokerKey, topic string) error
 	provision   func(ctx context.Context)
 	close       func()
 }
@@ -48,9 +50,10 @@ func buildPublishers(cfg *config.Config, logger *slog.Logger) (*bridgePublishers
 			return nil, fmt.Errorf("build publisher: %w", err)
 		}
 		return &bridgePublishers{
-			pipeline:  wrap(raw),
-			provision: func(ctx context.Context) { wiring.ProvisionPublisher(ctx, raw, logger) },
-			close:     func() { raw.Close() },
+			pipeline:   wrap(raw),
+			validTopic: func(_, topic string) error { return wiring.ValidTopicOn(raw, topic) },
+			provision:  func(ctx context.Context) { wiring.ProvisionPublisher(ctx, raw, logger) },
+			close:      func() { raw.Close() },
 		}, nil
 	}
 
@@ -70,6 +73,7 @@ func buildPublishers(cfg *config.Config, logger *slog.Logger) (*bridgePublishers
 	return &bridgePublishers{
 		pipeline:    set,
 		knownBroker: set.Known,
+		validTopic:  set.ValidTopic,
 		provision: func(ctx context.Context) {
 			set.EachRaw(func(name string, raw mirror.Publisher) {
 				wiring.ProvisionPublisher(ctx, raw, logger.With("sink", name))

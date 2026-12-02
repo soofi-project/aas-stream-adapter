@@ -309,7 +309,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		return err
 	}
 	defer pubs.close()
-	pipelinePublisher, knownBroker := pubs.pipeline, pubs.knownBroker
+	pipelinePublisher, knownBroker, validTopic := pubs.pipeline, pubs.knownBroker, pubs.validTopic
 
 	// Checkpoint store keys are the bare source name (e.g. "postgresql-
 	// submodel-repo"), which a separately-deployed cmd/adapter instance for
@@ -368,6 +368,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		BarrierTimeout: barrierTimeout,
 		Routed:         routed,
 		KnownBroker:    knownBroker,
+		ValidTopic:     validTopic,
 	}
 	// The AAS and ConceptDescription pipelines get their own routers, sharing
 	// the Index. They have no commit coordination with the Maintainer: their
@@ -380,12 +381,14 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		Log:         logger,
 		Perspective: route.Perspective(cfg.Perspective),
 		KnownBroker: knownBroker,
+		ValidTopic:  validTopic,
 	}
 	cdRouter := &route.ConceptDescriptionRouter{
 		Index:       index,
 		Log:         logger,
 		Perspective: route.Perspective(cfg.Perspective),
 		KnownBroker: knownBroker,
+		ValidTopic:  validTopic,
 	}
 	// Evict a submodel's SME-expansion snapshot once no BasicEventElement
 	// observes it any more. Wired before the maintainer starts mutating the
