@@ -20,6 +20,8 @@ var mqttTopicCases = []struct {
 	{"plant/#", false},
 	{"a\x00b", false},
 	{"$SYS/x", false},
+	{"$foo/x", true},
+	{"$SYSTEM/x", false},
 	{strings.Repeat("x", 65535), true},
 	{strings.Repeat("x", 65536), false},
 }

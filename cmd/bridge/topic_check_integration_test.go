@@ -114,6 +114,12 @@ func TestBridgeSkipsBEEWithTopicTheSinkRejects(t *testing.T) {
 		t.Errorf("rejected-topic warning logged %d times over %d changes, want once", n, touch)
 	}
 
+	// The rejected BEE stays in the index, so its submodel's changes are not
+	// mistaken for a registration gap.
+	if strings.Contains(logs.String(), "possible registration gap") {
+		t.Errorf("rejected topic reported as a registration gap; log:\n%s", logs.String())
+	}
+
 	stop()
 	select {
 	case err := <-errCh:

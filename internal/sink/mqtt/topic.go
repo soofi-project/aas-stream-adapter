@@ -14,10 +14,11 @@ const maxTopicBytes = 65535
 
 // ValidateTopic reports whether an MQTT broker delivers a publish on topic:
 // a non-empty, well-formed UTF-8 topic name of at most 65535 bytes, without
-// U+0000, without the wildcards '+' and '#', and not starting with '$', which
-// brokers reserve for themselves. A broker drops such a publish while the
-// client still reports success, and on a wildcard or U+0000 it closes the
-// connection, losing the next message too.
+// U+0000, without the wildcards '+' and '#', and not starting with $SYS. A broker drops such a publish while the client still reports
+// success, and on a wildcard or U+0000 it closes the connection. MQTT reserves
+// every '$' topic for the server, but only the $SYS prefix is known to be
+// refused (verified against Mosquitto, which delivers other '$' topics such
+// as $foo/x); brokers that refuse more are not checked here.
 func ValidateTopic(topic string) error {
 	switch {
 	case topic == "":
@@ -30,8 +31,8 @@ func ValidateTopic(topic string) error {
 		return fmt.Errorf("mqtt: topic %q contains U+0000", topic)
 	case strings.ContainsAny(topic, "+#"):
 		return fmt.Errorf("mqtt: topic %q contains a wildcard ('+' or '#'), which a publish may not", topic)
-	case strings.HasPrefix(topic, "$"):
-		return fmt.Errorf("mqtt: topic %q starts with '$', which brokers reserve", topic)
+	case strings.HasPrefix(topic, "$SYS"):
+		return fmt.Errorf("mqtt: topic %q starts with $SYS, which the broker keeps for itself", topic)
 	}
 	return nil
 }

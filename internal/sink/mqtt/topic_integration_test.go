@@ -35,7 +35,7 @@ func TestValidateTopicAgreesWithBroker(t *testing.T) {
 	defer sub.Disconnect(250)
 	record := func(_ paho.Client, m paho.Message) { mu.Lock(); got[m.Topic()]++; mu.Unlock() }
 	// '#' does not match topics starting with '$' or '/'.
-	for _, f := range []string{"#", "/#", "$SYS/#"} {
+	for _, f := range []string{"#", "/#", "$SYS/#", "$foo/#", "$SYSTEM/#"} {
 		if tok := sub.Subscribe(f, 1, record); tok.Wait() && tok.Error() != nil {
 			t.Fatalf("subscribe %s: %v", f, tok.Error())
 		}
