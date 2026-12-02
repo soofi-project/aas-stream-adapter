@@ -659,14 +659,16 @@ func (d *Deriver) resolveTouchedRoots(ctx context.Context, pre stateReader, tg c
 }
 
 // missingSubmodel handles an element whose submodel row the read state does
-// not have. On the replica that is divergence: the element path never sees a
-// submodel created in its own commit (that commit writes a submodel row, and
-// its elements are not foreign), and the strict apply does not catch it,
-// because an element row applies with foreign keys off. It stops the engine
-// with ErrDiverged. With SOURCE_CONTENT_READ=live the read state is the
-// primary as it is now, where a later commit may have deleted the submodel;
-// it warns and returns nil, and the caller skips the element. owner names
-// the missing submodel for the message.
+// not have. On the replica that is divergence: both states it reads hold
+// whole commits of a primary that enforces its foreign keys, so an element
+// row without its submodel row cannot come from the primary. The element
+// path never sees a submodel created in its own commit (that commit writes a
+// submodel row, and its elements are not foreign), and the strict apply does
+// not catch it, because an element row applies with foreign keys off. It
+// stops the engine with ErrDiverged. With SOURCE_CONTENT_READ=live the read
+// state is the primary as it is now, where a later commit may have deleted
+// the submodel; it warns and returns nil, and the caller skips the element.
+// owner names the missing submodel for the message.
 func (d *Deriver) missingSubmodel(ctx context.Context, smeID, owner string) error {
 	if d.ReadsLive {
 		d.log.WarnContext(ctx, "postgres/submodel: element's submodel not on the primary any more (SOURCE_CONTENT_READ=live), skipping",

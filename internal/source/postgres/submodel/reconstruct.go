@@ -861,6 +861,7 @@ func assembleSubmodelElementMap(ctx context.Context, q pgq.Querier, id string) (
 // sets to the element's own id for a top-level element). The submodel is
 // left-joined: submodelID is "" when the element row exists but its submodel
 // row does not, so that case is not mistaken for a missing element.
+// submodel_identifier is NOT NULL, so "" means no submodel row.
 func querySMEOwner(ctx context.Context, q pgq.Querier, smeID string) (submodelID, rootID string, err error) {
 	id, err := strconv.ParseInt(smeID, 10, 64)
 	if err != nil {
