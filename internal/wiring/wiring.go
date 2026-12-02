@@ -174,12 +174,15 @@ func pgStream(name string, logger *slog.Logger, cfg config.SourceConfig) pgsourc
 	case PGStreamConceptDescription:
 		return pgsource.Stream{Name: name, SourceName: pgCD.SourceName, Deriver: pgCD.NewDeriver(logger)}
 	case PGStreamMaintainer:
+		m := pgSubmodel.NewDeriver(true, logger)
+		m.ReadsLive = cfg.ContentRead == config.ContentReadLive
 		return pgsource.Stream{Name: name, SourceName: pgSubmodel.SourceName + "-maintainer",
-			Deriver: pgSubmodel.NewDeriver(true, logger), ReplicaIdentityFull: pgSubmodel.ReplicaIdentityFullTables}
+			Deriver: m, ReplicaIdentityFull: pgSubmodel.ReplicaIdentityFullTables}
 	default:
 		d := pgSubmodel.NewDeriver(false, logger)
 		d.AttachPostImage = cfg.AttachSubmodelPostImage
 		d.AttachPriorImage = cfg.AttachSubmodelPriorImage && cfg.ContentRead != config.ContentReadLive
+		d.ReadsLive = cfg.ContentRead == config.ContentReadLive
 		return pgsource.Stream{Name: name, SourceName: pgSubmodel.SourceName,
 			Deriver: d, ReplicaIdentityFull: pgSubmodel.ReplicaIdentityFullTables}
 	}

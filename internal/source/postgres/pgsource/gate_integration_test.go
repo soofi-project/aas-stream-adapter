@@ -62,7 +62,11 @@ func gateStreams(log *slog.Logger) []Stream {
 // before any drain starts.
 func runBacklog(ctx context.Context, t *testing.T, live bool) (*Process, itest.BasyxGoStack) {
 	t.Helper()
-	return runBacklogWith(ctx, t, live, gateStreams(gateLogger()))
+	streams := gateStreams(gateLogger())
+	// As wired in production (wiring.pgStream): live mode reads the primary
+	// as it is now, where a later delete may have removed a submodel.
+	streams[0].Deriver.(*pgSubmodel.Deriver).ReadsLive = live
+	return runBacklogWith(ctx, t, live, streams)
 }
 
 // runBacklogWith is runBacklog with the given streams.
