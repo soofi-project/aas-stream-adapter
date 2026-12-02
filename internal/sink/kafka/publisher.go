@@ -2,10 +2,12 @@
 // the pure-Go github.com/segmentio/kafka-go client (no CGo / librdkafka).
 //
 // Each observed change is mapped to the IDTA wire-format payload
-// (event.ToIDTAPayload), encoded (JSON), and written to a configured topic. The
-// changed entity's id is used as the Kafka message key so all changes to one
-// entity hash to the same partition and therefore stay ordered, even across a
-// multi-partition topic.
+// (event.ToIDTAPayload), encoded in one of the wire encodings (package wire),
+// and written to a configured topic. The key values of the payload's
+// observableReference, joined by "/", are the Kafka message key, so all
+// changes to one observable hash to the same partition and stay ordered, even
+// across a multi-partition topic. Events of different observables are ordered
+// only on a single-partition topic.
 //
 // Durability and retries are delegated to the kafka-go Writer: RequiredAcks
 // controls how many in-sync replicas must acknowledge before Publish returns,
