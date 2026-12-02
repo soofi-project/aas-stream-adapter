@@ -93,10 +93,17 @@ func OpenPool(ctx context.Context, uri string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("replica: parse replica URI: %w", err)
 	}
-	// Temporal values are read as text in the session time zone (the offset of
-	// a TIMESTAMPTZ in the event follows it). Pin it to UTC so events do not
-	// depend on how the replica instance is configured.
+	// Temporal values are read as to_json text, which follows two session
+	// settings: the time zone sets the offset of a TIMESTAMPTZ, and IntervalStyle
+	// the form of an INTERVAL (postgres "00:00:01", iso_8601 "PT1S"). Pin both
+	// so events do not depend on how the replica instance is configured.
+	// IntervalStyle is pinned to PostgreSQL's default (see fillBasicEventElement),
+	// which is also the style the replication connection receives values in
+	// (cdc.valueTextParams), parsed by the apply on these connections. DateStyle and
+	// extra_float_digits need no pin: to_json renders dates as ISO 8601 under
+	// any DateStyle, and numeric values are NUMERIC, cast to text in SQL.
 	cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"
+	cfg.ConnConfig.RuntimeParams["intervalstyle"] = "postgres"
 	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
 		return setReplicationRole(ctx, c)
 	}
