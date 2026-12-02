@@ -225,6 +225,17 @@ type TopicPublisher interface {
 	PublishTo(ctx context.Context, topic string, ev event.Event, env event.Envelope) error
 }
 
+// TopicValidator is an optional extension of TopicPublisher for sinks whose
+// broker accepts only some topic names. Part 1 allows any messageTopic of 1
+// to 255 characters, but Kafka rejects '/' and NATS rejects whitespace, and
+// MQTT drops wildcard topics while the client still reports success.
+// ValidateTopic returns an error for a topic the sink's broker would not
+// deliver to, so a router can skip that destination instead of handing the
+// sink an event it cannot publish.
+type TopicValidator interface {
+	ValidateTopic(topic string) error
+}
+
 // SinkSelector is an optional extension of Publisher for a set of sinks
 // (cmd/bridge with SINKS_FILE): Run asks it, per outgoing event, which sink
 // takes the event, by the event's BrokerRef, and publishes on that sink. Run

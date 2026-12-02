@@ -34,6 +34,9 @@ type ConceptDescriptionRouter struct {
 	// KnownBroker reports whether a configured sink is mapped to a
 	// messageBroker reference key (see BasicEventElementRouter.KnownBroker).
 	KnownBroker func(brokerKey string) bool
+	// ValidTopic reports why a messageTopic cannot be published on the sink
+	// its messageBroker selects (see BasicEventElementRouter.ValidTopic).
+	ValidTopic func(brokerKey, topic string) error
 
 	base entityRouterBase
 }
@@ -41,7 +44,7 @@ type ConceptDescriptionRouter struct {
 // Route implements mirror.Router. Events other than ConceptDescription events
 // are dropped.
 func (r *ConceptDescriptionRouter) Route(ctx context.Context, ev event.Event) ([]mirror.RoutedEvent, error) {
-	r.base.setup(r.Log, r.ChangeTypes, r.KnownBroker)
+	r.base.setup(r.Log, r.ChangeTypes, r.KnownBroker, r.ValidTopic)
 	cdEv, ok := ev.(*event.ConceptDescriptionEvent)
 	if !ok {
 		r.base.log.DebugContext(ctx, "route: dropping event the ConceptDescription router does not route",

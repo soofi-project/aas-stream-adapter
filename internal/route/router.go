@@ -84,6 +84,13 @@ type BasicEventElementRouter struct {
 	// every non-empty broker.
 	KnownBroker func(brokerKey string) bool
 
+	// ValidTopic reports why the sink a messageBroker reference key selects
+	// cannot publish on a messageTopic, or nil when it can. A registration
+	// whose non-empty topic fails is skipped with a warning per
+	// BasicEventElement and broker, repeated only when its topic changes.
+	// nil checks nothing.
+	ValidTopic func(brokerKey, topic string) error
+
 	// setupOnce builds the parts below from the exported configuration on
 	// the first Route, Await or ConfirmRouted. The exported fields (and, when
 	// Log is nil, slog.Default and the change-type environment) are read only
@@ -117,6 +124,7 @@ func (r *BasicEventElementRouter) setup() {
 		r.log = routerLogger(r.Log)
 		r.disp.vocab = vocabularyFor(r.ChangeTypes)
 		r.disp.knownBroker = r.KnownBroker
+		r.disp.validTopic = r.ValidTopic
 		r.gate.applied = r.Barrier
 		r.gate.timeout = r.BarrierTimeout
 		r.gate.routed = r.Routed

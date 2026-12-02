@@ -35,6 +35,18 @@ type dispatcher struct {
 	// knownBroker reports whether a configured sink is mapped to a
 	// messageBroker reference key; nil maps none (single-sink mode).
 	knownBroker func(brokerKey string) bool
+	// validTopic reports why the sink a messageBroker reference key selects
+	// cannot publish on a messageTopic, or nil when it can; nil checks
+	// nothing. A registration whose non-empty topic fails is skipped, so one
+	// BasicEventElement with a topic its transport rejects never stops the
+	// pipeline for all others.
+	validTopic func(brokerKey, topic string) error
+
+	// warnedTopics holds, per BasicEventElement and broker, the topic last
+	// reported as rejected: the warning repeats only when the topic changes,
+	// and an accepted topic clears the entry, so the set stays one entry per
+	// misconfigured BEE.
+	warnedTopics sync.Map
 
 	// warnedBrokers gates the unmapped-messageBroker warning to once per
 	// distinct reference, so a hot submodel does not flood the log.
@@ -105,6 +117,9 @@ func (d *dispatcher) change(
 			continue
 		}
 		seen[k] = struct{}{}
+		if !d.topicAccepted(ctx, reg, log) {
+			continue
+		}
 		d.warnUnmappedBroker(ctx, k.broker, containingID, log)
 
 		env := d.envelope(ctx, reg, log)
@@ -157,6 +172,9 @@ func (d *dispatcher) observable(ctx context.Context, sme *event.SubmodelEvent, s
 			continue
 		}
 		seen[k] = struct{}{}
+		if !d.topicAccepted(ctx, reg, log) {
+			continue
+		}
 		env := d.envelope(ctx, reg, log)
 		env.Observable, env.ObservableSemanticID = observable.ref, observable.semanticID
 		d.warnUnmappedBroker(ctx, k.broker, submodelID, log)
@@ -207,6 +225,42 @@ func (d *dispatcher) warnUnmappedBroker(ctx context.Context, broker, containingI
 		log.WarnContext(ctx, "route: messageBroker reference not mapped to a sink, publishing to default sink",
 			"message_broker", aasref.DescribeReferenceKey(broker), "submodel_id", containingID)
 	}
+}
+
+// topicWarnKey identifies one BasicEventElement on one broker for the
+// rejected-topic warning.
+type topicWarnKey struct {
+	bee    beeIdentity
+	broker string
+}
+
+// topicAccepted reports whether reg's messageTopic can be published on the
+// sink its messageBroker selects. An empty topic always can: the sink's
+// configured default topic applies. A rejected topic is reported once, and
+// again only after the BEE's topic has changed. The registration is skipped
+// for this change rather than published elsewhere: payload.topic must equal the
+// BEE's messageTopic, so neither the default topic nor a sanitised name may
+// stand in for it.
+func (d *dispatcher) topicAccepted(ctx context.Context, reg scanner.DiscoveredEventElement, log *slog.Logger) bool {
+	if d.validTopic == nil {
+		return true
+	}
+	key := topicWarnKey{bee: beeIdentityOf(reg), broker: reg.MessageBroker}
+	var err error
+	if reg.MessageTopic != "" {
+		err = d.validTopic(reg.MessageBroker, reg.MessageTopic)
+	}
+	if err == nil {
+		d.warnedTopics.Delete(key)
+		return true
+	}
+	if prev, warned := d.warnedTopics.Swap(key, reg.MessageTopic); !warned || prev != reg.MessageTopic {
+		log.WarnContext(ctx, "route: skipping BasicEventElement whose messageTopic its sink cannot publish on",
+			"submodel_id", reg.SubmodelID, "bee_path", reg.EventElementIDShortPath,
+			"message_topic", reg.MessageTopic, "message_broker", aasref.DescribeReferenceKey(reg.MessageBroker),
+			"error", err)
+	}
+	return false
 }
 
 // envelope returns the Envelope one registration contributes: `source` (the

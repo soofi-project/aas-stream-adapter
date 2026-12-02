@@ -18,13 +18,14 @@ type entityRouterBase struct {
 	disp      dispatcher
 }
 
-// setup builds the base from the router's Log, ChangeTypes and KnownBroker on
-// first use. They must be set before the router is used.
-func (b *entityRouterBase) setup(log *slog.Logger, changeTypes event.ChangeTypeSemantics, knownBroker func(string) bool) {
+// setup builds the base from the router's Log, ChangeTypes, KnownBroker and
+// ValidTopic on first use. They must be set before the router is used.
+func (b *entityRouterBase) setup(log *slog.Logger, changeTypes event.ChangeTypeSemantics, knownBroker func(string) bool, validTopic func(brokerKey, topic string) error) {
 	b.setupOnce.Do(func() {
 		b.log = routerLogger(log)
 		b.disp.vocab = vocabularyFor(changeTypes)
 		b.disp.knownBroker = knownBroker
+		b.disp.validTopic = validTopic
 	})
 }
 

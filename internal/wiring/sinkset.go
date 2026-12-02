@@ -84,6 +84,33 @@ func (s *SinkSet) Known(brokerRef string) bool {
 	return ok
 }
 
+// ValidTopic reports why the sink brokerRef selects cannot publish on topic,
+// or nil when it can, for the routers' ValidTopic. It selects the sink as
+// Select does (a listed reference's sink, else the default) and checks the
+// publisher as built, before decoration (ValidTopicOn).
+func (s *SinkSet) ValidTopic(brokerRef, topic string) error {
+	name := s.def
+	if e, ok := s.cfg.Lookup(brokerRef); ok {
+		name = e.Name
+	}
+	return ValidTopicOn(s.sinks[name].raw, topic)
+}
+
+// ValidTopicOn reports why pub cannot publish on topic, or nil when it can.
+// A sink without per-message topics (not a mirror.TopicPublisher, such as
+// HTTP) publishes every event on its own endpoint and ignores the topic, so
+// any topic is fine for it. A sink that is a mirror.TopicValidator decides
+// itself; any other is not checked.
+func ValidTopicOn(pub mirror.Publisher, topic string) error {
+	if _, ok := pub.(mirror.TopicPublisher); !ok {
+		return nil
+	}
+	if v, ok := pub.(mirror.TopicValidator); ok {
+		return v.ValidateTopic(topic)
+	}
+	return nil
+}
+
 // Name lists the sinks in file order, the default marked with '*'. It is for
 // logs only.
 func (s *SinkSet) Name() string {
