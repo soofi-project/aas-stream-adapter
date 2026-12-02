@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"strings"
 	"time"
 )
@@ -100,6 +102,78 @@ func (a *BasyxGoAPI) PutShell(id string, shell any) error {
 // DeleteShell removes the shell with id.
 func (a *BasyxGoAPI) DeleteShell(id string) error {
 	_, err := a.do(http.MethodDelete, "/shells/"+EncodeID(id), nil, okStatuses...)
+	return err
+}
+
+// GetShell returns the shell with id as raw JSON.
+func (a *BasyxGoAPI) GetShell(id string) (json.RawMessage, error) {
+	return a.do(http.MethodGet, "/shells/"+EncodeID(id), nil, http.StatusOK)
+}
+
+func shellPath(id string) string { return "/shells/" + EncodeID(id) }
+
+// PutAssetInformation replaces the shell's assetInformation.
+func (a *BasyxGoAPI) PutAssetInformation(shellID string, assetInformation any) error {
+	_, err := a.do(http.MethodPut, shellPath(shellID)+"/asset-information", assetInformation, okStatuses...)
+	return err
+}
+
+// PutThumbnail uploads content as the shell's thumbnail (multipart field
+// "file", as the AAS API defines it).
+func (a *BasyxGoAPI) PutThumbnail(shellID, fileName, contentType string, content []byte) error {
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	h := make(textproto.MIMEHeader)
+	h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename=%q`, fileName))
+	h.Set("Content-Type", contentType)
+	part, err := w.CreatePart(h)
+	if err != nil {
+		return err
+	}
+	if _, err := part.Write(content); err != nil {
+		return err
+	}
+	if err := w.WriteField("fileName", fileName); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	path := shellPath(shellID) + "/asset-information/thumbnail"
+	req, err := http.NewRequest(http.MethodPut, a.baseURL+path, &body)
+	if err != nil {
+		return fmt.Errorf("itest: build PUT %s: %w", path, err)
+	}
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("itest: PUT %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	for _, ok := range okStatuses {
+		if resp.StatusCode == ok {
+			return nil
+		}
+	}
+	return fmt.Errorf("itest: PUT %s: status %d: %s", path, resp.StatusCode, out)
+}
+
+// DeleteThumbnail removes the shell's thumbnail.
+func (a *BasyxGoAPI) DeleteThumbnail(shellID string) error {
+	_, err := a.do(http.MethodDelete, shellPath(shellID)+"/asset-information/thumbnail", nil, okStatuses...)
+	return err
+}
+
+// CreateSubmodelReference POSTs a submodel reference to the shell.
+func (a *BasyxGoAPI) CreateSubmodelReference(shellID string, ref any) error {
+	_, err := a.do(http.MethodPost, shellPath(shellID)+"/submodel-refs", ref, http.StatusCreated, http.StatusOK)
+	return err
+}
+
+// DeleteSubmodelReference removes the shell's reference to submodelID.
+func (a *BasyxGoAPI) DeleteSubmodelReference(shellID, submodelID string) error {
+	_, err := a.do(http.MethodDelete, shellPath(shellID)+"/submodel-refs/"+EncodeID(submodelID), nil, okStatuses...)
 	return err
 }
 

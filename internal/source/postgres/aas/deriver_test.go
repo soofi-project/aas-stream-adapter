@@ -9,6 +9,7 @@ import (
 	"time"
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
@@ -17,13 +18,22 @@ import (
 
 type fakeState struct {
 	bySurrogate map[string]string
-	byReference map[string]string
-	shells      map[string]bool
-	reads       []string
+	// parents maps table and primary key to the parent column; "" is NULL.
+	parents map[string]map[string]string
+	shells  map[string]bool
+	reads   []string
 }
 
 func newState() *fakeState {
-	return &fakeState{bySurrogate: map[string]string{}, byReference: map[string]string{}, shells: map[string]bool{}}
+	return &fakeState{bySurrogate: map[string]string{}, parents: map[string]map[string]string{}, shells: map[string]bool{}}
+}
+
+func (f *fakeState) row(table, pk, parent string) *fakeState {
+	if f.parents[table] == nil {
+		f.parents[table] = map[string]string{}
+	}
+	f.parents[table][pk] = parent
+	return f
 }
 
 func (f *fakeState) aasIDBySurrogate(_ context.Context, s string) (string, bool, error) {
@@ -31,15 +41,15 @@ func (f *fakeState) aasIDBySurrogate(_ context.Context, s string) (string, bool,
 	return id, ok, nil
 }
 
-func (f *fakeState) aasIDByReference(_ context.Context, r string) (string, bool, error) {
-	id, ok := f.byReference[r]
-	return id, ok, nil
+func (f *fakeState) parentOf(_ context.Context, table, pk string) (string, bool, error) {
+	p, ok := f.parents[table][pk]
+	return p, ok, nil
 }
 
 func (f *fakeState) readShell(_ context.Context, id string) (aastypes.IAssetAdministrationShell, error) {
 	f.reads = append(f.reads, id)
 	if !f.shells[id] {
-		return nil, fmt.Errorf("no shell %s", id)
+		return nil, fmt.Errorf("no shell %s: %w", id, pgx.ErrNoRows)
 	}
 	return newMinimalAAS(id), nil
 }
@@ -161,7 +171,7 @@ func TestDeriveTwoShellsInOneCommit(t *testing.T) {
 // replica before it still knows the shell.
 func TestDeriveRemovedReferenceResolvesFromPreState(t *testing.T) {
 	pre, post := newState(), newState()
-	pre.byReference["9"] = "urn:a"
+	pre.row("aas_submodel_reference", "9", "1").bySurrogate["1"] = "urn:a"
 	post.shells["urn:a"] = true
 	evs := derive(t, pre, post, ch("aas_submodel_reference_key", cdc.Delete, "id", "3", "reference_id", "9"))
 	if len(evs) != 1 || evs[0].Type != event.AasUpdated || evs[0].AAS.ID() != "urn:a" {
@@ -172,7 +182,7 @@ func TestDeriveRemovedReferenceResolvesFromPreState(t *testing.T) {
 // Keys of a reference this commit created resolve after the commit.
 func TestDeriveNewReferenceKeysResolveAfterTheCommit(t *testing.T) {
 	post := newState()
-	post.byReference["9"] = "urn:a"
+	post.row("aas_submodel_reference", "9", "1").bySurrogate["1"] = "urn:a"
 	post.shells["urn:a"] = true
 	evs := derive(t, newState(), post, ch("aas_submodel_reference_key", cdc.Insert, "id", "3", "reference_id", "9"))
 	if len(evs) != 1 || evs[0].AAS.ID() != "urn:a" {

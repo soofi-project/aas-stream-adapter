@@ -81,6 +81,11 @@ func TestKeepIndex(t *testing.T) {
 		{"aas", "btree", []string{"administration_created_at"}, false},
 		{"submodel_semantic_id_reference_key", "btree", []string{"reference_id"}, true},
 		{"submodel_semantic_id_reference_key", "btree", []string{"reference_id", "value"}, false},
+		{"submodel_element_semantic_id_reference_payload", "btree", []string{"reference_id"}, true},
+		{"aas_submodel_reference", "btree", []string{"aas_id"}, true},
+		{"specific_asset_id", "btree", []string{"asset_information_id"}, true},
+		{"specific_asset_id", "btree", []string{"descriptor_id"}, false},
+		{"specific_asset_id_supplemental_semantic_id_reference", "btree", []string{"specific_asset_id_id"}, true},
 		{"submodel_element", "btree", nil, false},
 	}
 	for _, c := range cases {

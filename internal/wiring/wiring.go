@@ -169,8 +169,10 @@ const (
 func pgStream(name string, logger *slog.Logger, cfg config.SourceConfig) pgsource.Stream {
 	switch name {
 	case PGStreamAAS:
+		d := pgAAS.NewDeriver(logger)
+		d.ReadsLive = cfg.ContentRead == config.ContentReadLive
 		return pgsource.Stream{Name: name, SourceName: pgAAS.SourceName,
-			Deriver: pgAAS.NewDeriver(logger), ReplicaIdentityFull: pgAAS.ReplicaIdentityFullTables}
+			Deriver: d, ReplicaIdentityFull: pgAAS.ReplicaIdentityFullTables}
 	case PGStreamConceptDescription:
 		return pgsource.Stream{Name: name, SourceName: pgCD.SourceName, Deriver: pgCD.NewDeriver(logger)}
 	case PGStreamMaintainer:

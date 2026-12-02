@@ -34,8 +34,9 @@ var systemTables = []string{"basyxsystem", "history_guard_config"}
 // registryPrefixes are the AAS and submodel registry's tables. The
 // environment keeps the registry in the same database, so a submodel delete
 // also deletes descriptor rows, but nothing in a repository event is read from
-// them. specific_asset_id is deliberately not here: it is shared with
-// asset_information and carries a shell's specificAssetIds.
+// them. specific_asset_id and its payload and reference tables are
+// deliberately not here: the registry shares them with the shells, whose
+// specificAssetIds they hold.
 var registryPrefixes = []string{"aas_descriptor", "submodel_descriptor", "company_descriptor"}
 
 var registryTables = []string{"descriptor", "descriptor_payload"}
