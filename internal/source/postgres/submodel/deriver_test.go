@@ -26,8 +26,24 @@ type fakeState struct {
 	elems  map[string]aastypes.ISubmodelElement
 	sms    map[string]aastypes.ISubmodel
 	types  map[string]aastypes.ModelType // sme id -> model type
-	err    error
-	reads  []string
+	// smSurrogates maps sme id -> submodel surrogate (submodel_element.submodel_id).
+	smSurrogates map[string]string
+	err          error
+	reads        []string
+}
+
+func (f *fakeState) submodelSurrogates(_ context.Context, smeIDs []string) (map[string]string, error) {
+	f.reads = append(f.reads, fmt.Sprintf("surrogates:%v", smeIDs))
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := map[string]string{}
+	for _, id := range smeIDs {
+		if s, ok := f.smSurrogates[id]; ok {
+			out[id] = s
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeState) modelType(_ context.Context, smeID string) (aastypes.ModelType, bool, error) {
