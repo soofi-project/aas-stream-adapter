@@ -80,8 +80,8 @@ type Span struct {
 	// spans to its ground-truth commits. Zero when the change carried no
 	// commit time (checkpoint-only items have no event).
 	CommitTime time.Time
-	// CommitID is the change's unique identifier in the database log (MongoDB's
-	// oplog clusterTime, PostgreSQL's commit LSN, unique per change). It joins
+	// CommitID identifies the change's commit in the database log (MongoDB's
+	// oplog clusterTime, PostgreSQL's commit LSN, unique per commit). It joins
 	// as exactly as CommitTime does — both sides read it off the same log — and
 	// where a clock resolution would merge two commits in the same instant, the
 	// ID still separates them (MongoDB's wall time is millisecond-grained; at

@@ -67,7 +67,7 @@ type IDTAEventPayload struct {
 	// received payload that carries one decodes.
 	SubjectID map[string]any `json:"subjectId,omitempty"`
 
-	// CommitID is the change's unique identifier in the database log (MongoDB
+	// CommitID identifies the change's commit in the database log (MongoDB
 	// clusterTime, PostgreSQL commit LSN), shared by every event a single
 	// commit produced. A consumer can group the events of one commit by this
 	// value and, because it is derived from the log position rather than

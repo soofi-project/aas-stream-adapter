@@ -92,8 +92,10 @@ type StreamItem struct {
 	// Event is the zero value and must not be routed or published.
 	CheckpointOnly bool
 
-	// CommitID is the change's unique identifier in the database log (MongoDB
-	// oplog clusterTime, PostgreSQL commit LSN), carried for two purposes: so
+	// CommitID identifies the change's commit in the database log (MongoDB
+	// oplog clusterTime, PostgreSQL commit LSN). It is unique per commit, not
+	// per change: the changes of one MongoDB multi-document transaction share
+	// it (see cdc.ChangeItems). It is carried for two purposes: so
 	// the pipeline can attribute its publish and store spans to the same commit
 	// the source's receive/reconstruct/handoff spans carry, and so the sinks
 	// can stamp the wire payload's commitId correlation field. Empty only on
