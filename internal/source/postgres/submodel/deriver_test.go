@@ -2,6 +2,7 @@ package submodel
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -224,21 +225,55 @@ func TestDeriveChildPatchResolvesToRoot(t *testing.T) {
 }
 
 // The element is gone by the time the commit is processed — the case that
-// used to crash-loop. Its delete needs nothing from after the commit.
+// used to crash-loop. Its delete needs nothing from after the commit: the
+// root's own delete tuple supplies its concrete key type, not a child's, and
+// observableReference keeps it through the outbox.
 func TestDeriveElementDeleteNeedsNoRead(t *testing.T) {
 	pre, post := newState("pre"), newState("post")
 	pre.idents["1"] = "urn:sm"
+	child := smeTuple(cdc.Delete, "11", "1", "10", "Coll.a")
+	root := smeTuple(cdc.Delete, "10", "1", "", "Coll")
+	root.Columns["model_type"] = []byte(fmt.Sprint(int(aastypes.ModelTypeSubmodelElementCollection)))
 	evs := mustDerive(t, false, pre, post,
-		smeTuple(cdc.Delete, "11", "1", "10", "Coll.a"),
-		smeTuple(cdc.Delete, "10", "1", "", "Coll"),
+		child, root,
 		change("property_element", cdc.Delete, "id", "11"),
 	)
 	ev := one(t, evs)
-	if ev.Type != event.SmeDeleted || ev.ElementIDShortPath != "Coll" || ev.ElementKeyType == "" || ev.SubmodelID != "urn:sm" {
+	if ev.Type != event.SmeDeleted || ev.ElementIDShortPath != "Coll" || ev.SubmodelID != "urn:sm" {
 		t.Fatalf("event = %+v", ev)
+	}
+	const want = "SubmodelElementCollection"
+	if ev.ElementKeyType != want {
+		t.Errorf("ElementKeyType = %q, want %q from the root's tuple", ev.ElementKeyType, want)
 	}
 	if len(post.reads) != 0 {
 		t.Fatalf("a delete read from the post-commit state: %v", post.reads)
+	}
+
+	b, err := event.Encode(ev)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	decoded, err := event.Decode(b)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	p, err := event.ToIDTAPayload(decoded, event.Envelope{}, event.LoadChangeTypeSemantics())
+	if err != nil {
+		t.Fatalf("ToIDTAPayload: %v", err)
+	}
+	raw, err := json.Marshal(p.ObservableReference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref struct {
+		Keys []struct{ Type, Value string } `json:"keys"`
+	}
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(ref.Keys); n != 2 || ref.Keys[1].Type != want || ref.Keys[1].Value != "Coll" {
+		t.Errorf("observableReference = %s, want Submodel urn:sm then %s Coll", raw, want)
 	}
 }
 
