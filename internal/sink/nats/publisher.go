@@ -1,7 +1,8 @@
 // Package nats implements mirror.Publisher for a NATS JetStream broker.
 //
 // Each observed change is mapped to the IDTA wire-format payload
-// (event.ToIDTAPayload), encoded (JSON or json+blob), and published to a
+// (event.ToIDTAPayload), encoded in one of the wire encodings (package wire),
+// and published to a
 // configured subject. The stream is provisioned at startup via EnsureStream,
 // which creates or updates the JetStream stream so that it persists messages on
 // the configured subject.
