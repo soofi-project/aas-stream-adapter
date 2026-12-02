@@ -152,3 +152,41 @@ func groupOf(changes ...cdc.Change) cdc.TxGroup {
 	}
 	return tg
 }
+
+// A PUT that re-creates A's row under a new surrogate, with A's elements
+// deleted under the old one and inserted under the new one, plus a value
+// change of B: A's elements stay part of A's submodel event, only B's change
+// becomes an element event.
+func TestResolveMixedCommitPutWithNewSurrogate(t *testing.T) {
+	pre, post := mixedStates()
+	post.idents["3"] = "urn:a"
+	evs := mustDerive(t, false, pre, post,
+		smRow(cdc.Delete, "1", "urn:a"),
+		smeTuple(cdc.Delete, "10", "1", "", "PA"),
+		change("property_element", cdc.Delete, "id", "10"),
+		smRow(cdc.Insert, "3", "urn:a"),
+		smeTuple(cdc.Insert, "13", "3", "", "PA"),
+		change("property_element", cdc.Insert, "id", "13"),
+		change("property_element", cdc.Update, "id", "20"),
+	)
+	if len(evs) != 2 || evs[0].Type != event.SmUpdated || evs[0].Submodel.ID() != "urn:a" ||
+		evs[1].Type != event.SmeUpdated || evs[1].SubmodelID != "urn:b" {
+		t.Fatalf("events = %+v, want SmUpdated(urn:a), SmeUpdated(urn:b)", evs)
+	}
+}
+
+// A submodel delete cascades to its elements and their detail rows; none of
+// them is an element event of its own next to B's change.
+func TestResolveMixedCommitSubmodelDelete(t *testing.T) {
+	pre, post := mixedStates()
+	evs := mustDerive(t, false, pre, post,
+		smRow(cdc.Delete, "1", "urn:a"),
+		smeTuple(cdc.Delete, "10", "1", "", "PA"),
+		change("property_element", cdc.Delete, "id", "10"),
+		change("property_element", cdc.Update, "id", "20"),
+	)
+	if len(evs) != 2 || evs[0].Type != event.SmDeleted || evs[0].Submodel.ID() != "urn:a" ||
+		evs[1].Type != event.SmeUpdated || evs[1].SubmodelID != "urn:b" {
+		t.Fatalf("events = %+v, want SmDeleted(urn:a), SmeUpdated(urn:b)", evs)
+	}
+}
