@@ -320,8 +320,8 @@ func dropUniqueConstraints(ctx context.Context, tx pgx.Tx, tables []string) erro
 }
 
 // reindexPrimaryKeys rebuilds the primary-key index of every non-empty table
-// after the copy. COPY has to maintain it row by row (the apply upserts on
-// it, so it cannot be dropped), which leaves it about 75 % larger than a
+// after the copy. COPY has to maintain it row by row (the apply finds rows
+// by it, so it cannot be dropped), which leaves it about 75 % larger than a
 // sorted build; REINDEX replaces it with the compact one.
 func reindexPrimaryKeys(ctx context.Context, pool *pgxpool.Pool, tables []string, workers int, log *slog.Logger) error {
 	rows, err := pool.Query(ctx, `

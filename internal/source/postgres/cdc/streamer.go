@@ -128,7 +128,7 @@ func NewWalStreamer(ctx context.Context, cfg WalStreamerConfig) (*WalStreamer, e
 		logger = slog.Default()
 	}
 
-	replConn, err := pgconn.Connect(ctx, cfg.ReplURI)
+	replConn, err := connectReplication(ctx, cfg.ReplURI)
 	if err != nil {
 		return nil, fmt.Errorf("cdc: replication connect: %w", err)
 	}
