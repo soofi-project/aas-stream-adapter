@@ -338,7 +338,7 @@ var specEnumValues = map[string][]string{
 }
 
 // Reference.type (ReferenceTypes) and Key.type (KeyTypes) are enums under the
-// key "type", but so is no other "type": Qualifier.type is free text
+// key "type", but no other "type" is: Qualifier.type is free text
 // (QualifierType is a NameType). So "type" is not in specEnumValues;
 // normalizeEnums rewrites it only by context, on a Reference (a map with a
 // "keys" array) and on the keys inside it, and leaves every other "type" as

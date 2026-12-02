@@ -137,3 +137,20 @@ func TestDecodeDocument_NormalizesNestedReferences(t *testing.T) {
 		t.Errorf("referredSemanticId = %v, want normalised types", rs)
 	}
 }
+
+// Through the driver, the old binary subtype 0x02 arrives without its inner
+// length prefix, so only the payload is encoded.
+func TestDecodeDocument_OldBinarySubtypeRoundTrip(t *testing.T) {
+	doc, err := bson.Marshal(bson.D{{Key: "_id", Value: "sm"},
+		{Key: "value", Value: bson.Binary{Subtype: bson.TypeBinaryBinaryOld, Data: []byte("hi")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := DecodeDocument(doc)
+	if err != nil {
+		t.Fatalf("DecodeDocument: %v", err)
+	}
+	if m["value"] != "aGk=" {
+		t.Errorf("value = %#v, want aGk=", m["value"])
+	}
+}
