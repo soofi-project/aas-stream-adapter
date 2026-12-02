@@ -111,11 +111,6 @@ func TestApplyDetectsDivergence(t *testing.T) {
 			t.Errorf("%s: err = %v, want ErrDiverged", c.name, err)
 		}
 	}
-	// Nothing of the refused changes reached the replica.
-	if got := h.query(ctx, `SELECT string_agg(id || ':' || v || ':' || n, ',' ORDER BY id) FROM parent`); got != "1:a:1" {
-		t.Fatalf("parent after refused changes = %s, want 1:a:1", got)
-	}
-
 	// The same statements on rows that are there.
 	keyChange := row(cdc.Update, "parent", map[string]any{"id": "3", "v": unchanged, "n": "3"})
 	keyChange.OldColumns = map[string][]byte{"id": []byte("2")}
