@@ -499,7 +499,11 @@ func TestEnumLookup_NoCanonicalCollisions(t *testing.T) {
 	// normalizeEnums matches by canonical form; if two distinct spec values in a
 	// field shared a canonical key, buildEnumLookup would silently drop one and a
 	// real value could be mis-mapped. Guard against that for every field.
+	fields := map[string][]string{"Reference.type": referenceTypes, "Key.type": keyTypes}
 	for field, values := range specEnumValues {
+		fields[field] = values
+	}
+	for field, values := range fields {
 		seen := make(map[string]string, len(values))
 		for _, v := range values {
 			c := canonicalizeEnum(v)

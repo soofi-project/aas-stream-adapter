@@ -9,6 +9,7 @@
 package cdc
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strconv"
@@ -334,14 +335,17 @@ var specEnumValues = map[string][]string{
 		"RATIONAL_MEASURE", "REAL_COUNT", "REAL_CURRENCY", "REAL_MEASURE",
 		"STRING", "STRING_TRANSLATABLE", "TIME", "TIMESTAMP",
 	},
-	// Reference.type (ReferenceTypes) and Key.type (KeyTypes) share the "type"
-	// key. The two value sets do not collide under canonicalizeEnum, so the union
-	// is unambiguous. Free-form "type" strings elsewhere that match nothing here
-	// are left untouched.
-	"type": {
-		// ReferenceTypes
-		"ExternalReference", "ModelReference",
-		// KeyTypes
+}
+
+// Reference.type (ReferenceTypes) and Key.type (KeyTypes) are enums under the
+// key "type", but no other "type" is: Qualifier.type is free text
+// (QualifierType is a NameType). So "type" is not in specEnumValues;
+// normalizeEnums rewrites it only by context, on a Reference (a map with a
+// "keys" array) and on the keys inside it, and leaves every other "type" as
+// written.
+var (
+	referenceTypes = []string{"ExternalReference", "ModelReference"}
+	keyTypes       = []string{
 		"AnnotatedRelationshipElement", "AssetAdministrationShell",
 		"BasicEventElement", "Blob", "Capability", "ConceptDescription",
 		"DataElement", "Entity", "EventElement", "File", "FragmentReference",
@@ -349,8 +353,10 @@ var specEnumValues = map[string][]string{
 		"Property", "Range", "Referable", "ReferenceElement", "RelationshipElement",
 		"Submodel", "SubmodelElement", "SubmodelElementCollection",
 		"SubmodelElementList",
-	},
-}
+	}
+	referenceTypeLookup = canonicalLookup(referenceTypes)
+	keyTypeLookup       = canonicalLookup(keyTypes)
+)
 
 // dataTypeDefXsd is the DataTypeDefXsd enum (Property/Range valueType). Spec
 // values are xs:-prefixed; BaSyx persists the Java name (INT, DATE_TIME, …).
@@ -371,13 +377,29 @@ var enumLookup = buildEnumLookup()
 func buildEnumLookup() map[string]map[string]string {
 	out := make(map[string]map[string]string, len(specEnumValues))
 	for field, values := range specEnumValues {
-		byCanon := make(map[string]string, len(values))
-		for _, v := range values {
-			byCanon[canonicalizeEnum(v)] = v
-		}
-		out[field] = byCanon
+		out[field] = canonicalLookup(values)
 	}
 	return out
+}
+
+// canonicalLookup indexes spec values by canonical form:
+// canonicalizeEnum(specValue) → specValue.
+func canonicalLookup(values []string) map[string]string {
+	byCanon := make(map[string]string, len(values))
+	for _, v := range values {
+		byCanon[canonicalizeEnum(v)] = v
+	}
+	return byCanon
+}
+
+// normalizeField replaces m[k] with its spec value when it is a string that
+// matches one in byCanon by canonical form, and leaves it untouched otherwise.
+func normalizeField(m map[string]any, k string, byCanon map[string]string) {
+	if s, isStr := m[k].(string); isStr {
+		if want, found := byCanon[canonicalizeEnum(s)]; found {
+			m[k] = want
+		}
+	}
 }
 
 // canonicalizeEnum reduces an enum value to a spelling-insensitive key: lower
@@ -403,17 +425,22 @@ func canonicalizeEnum(s string) string {
 // match nothing are left untouched (no silent data loss — the SDK surfaces the
 // real error downstream). Already-canonical values map to themselves, so
 // documents from other writers (e.g. the controlled-insert fixtures) are
-// unaffected.
+// unaffected. "type" is rewritten only on a Reference and its keys (see
+// referenceTypes).
 func normalizeEnums(v any) {
 	switch x := v.(type) {
 	case map[string]any:
+		if keys, isRef := x["keys"].([]any); isRef {
+			normalizeField(x, "type", referenceTypeLookup)
+			for _, key := range keys {
+				if km, ok := key.(map[string]any); ok {
+					normalizeField(km, "type", keyTypeLookup)
+				}
+			}
+		}
 		for k, vv := range x {
 			if byCanon, ok := enumLookup[k]; ok {
-				if s, isStr := vv.(string); isStr {
-					if want, found := byCanon[canonicalizeEnum(s)]; found {
-						x[k] = want
-					}
-				}
+				normalizeField(x, k, byCanon)
 			}
 			normalizeEnums(vv)
 		}
@@ -478,10 +505,22 @@ func pruneEmptyContainers(v any) {
 // the only container types the driver produces when decoding a document into
 // map[string]any (the path used by DecodeDocument).
 //
+// Binary data of the generic subtypes becomes a standard, padded base64
+// string, the JSON form of an AAS byte array: BaSyx Java stores Blob.value
+// (Java byte[]) as BSON Binary, and the SDK accepts only base64 text there.
+// Other subtypes (UUID, MD5, user-defined, ...) hold no AAS byte array and
+// are left as they are, so the SDK reports them rather than this function
+// reinterpreting them.
+//
 // Primitive BSON types (string, int64, float64, bool, time.Time, ...) are
 // returned as-is — they round-trip through the SDK without issue.
 func NormalizeBSONValue(v any) any {
 	switch x := v.(type) {
+	case bson.Binary:
+		if x.Subtype == bson.TypeBinaryGeneric || x.Subtype == bson.TypeBinaryBinaryOld {
+			return base64.StdEncoding.EncodeToString(x.Data)
+		}
+		return v
 	case bson.D:
 		out := make(map[string]any, len(x))
 		for _, e := range x {
