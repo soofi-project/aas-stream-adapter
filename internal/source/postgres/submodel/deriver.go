@@ -117,6 +117,9 @@ type stateReader interface {
 	// modelType is the submodel_element row's model_type (the SDK's
 	// ModelType), found false without the row.
 	modelType(ctx context.Context, smeID string) (aastypes.ModelType, bool, error)
+	// submodelSurrogates maps each of smeIDs that exists to its
+	// submodel_element.submodel_id, in one query.
+	submodelSurrogates(ctx context.Context, smeIDs []string) (map[string]string, error)
 }
 
 type dbReader struct{ q pgq.Querier }
@@ -171,6 +174,31 @@ func (r dbReader) modelType(ctx context.Context, smeID string) (aastypes.ModelTy
 	return aastypes.ModelType(mt), true, nil
 }
 
+func (r dbReader) submodelSurrogates(ctx context.Context, smeIDs []string) (map[string]string, error) {
+	ids := make([]int64, len(smeIDs))
+	for i, s := range smeIDs {
+		id, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("parse submodel_element id %q: %w", s, err)
+		}
+		ids[i] = id
+	}
+	rows, err := r.q.Query(ctx, `SELECT id::text, submodel_id::text FROM submodel_element WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read owning submodels of %d elements: %w", len(ids), err)
+	}
+	defer rows.Close()
+	out := make(map[string]string, len(ids))
+	for rows.Next() {
+		var id, sm string
+		if err := rows.Scan(&id, &sm); err != nil {
+			return nil, fmt.Errorf("read owning submodels: %w", err)
+		}
+		out[id] = sm
+	}
+	return out, rows.Err()
+}
+
 func (r dbReader) readElement(ctx context.Context, rootID string) (aastypes.ISubmodelElement, error) {
 	return readSubmodelElement(ctx, r.q, rootID)
 }
@@ -214,19 +242,45 @@ func ensureCommitMemo(ctx context.Context) context.Context {
 // replica before the commit.
 func (d *Deriver) Resolve(ctx context.Context, q pgq.Querier, tg cdc.TxGroup) (replica.Derivation, error) {
 	pre := d.reader(q)
-	if tg.Tables["submodel"] {
-		// A commit on the submodel row is a submodel-level event in both
-		// modes; its element rows are part of the whole submodel it carries.
-		roots, err := classifySubmodels(ctx, pre, tg.Changes)
-		if err != nil {
-			return nil, err
-		}
-		priors, err := d.priorSubmodels(ctx, pre, roots)
-		if err != nil {
-			return nil, err
-		}
-		return &submodelDerivation{d: d, roots: roots, priors: priors, ts: tg.CommitTime}, nil
+	if !tg.Tables["submodel"] {
+		return d.resolveElements(ctx, pre, tg, nil)
 	}
+	// A commit on a submodel row is a submodel-level event in both modes;
+	// the element rows of that submodel are part of the whole submodel it
+	// carries. Element rows of any other submodel in the same commit (one
+	// whose own row is unchanged) are element changes of their own and go
+	// the element path, or they would produce no event at all.
+	roots, err := classifySubmodels(ctx, pre, tg.Changes)
+	if err != nil {
+		return nil, err
+	}
+	priors, err := d.priorSubmodels(ctx, pre, roots)
+	if err != nil {
+		return nil, err
+	}
+	sd := &submodelDerivation{d: d, roots: roots, priors: priors, ts: tg.CommitTime}
+	foreign, err := foreignElementChanges(ctx, pre, tg.Changes, writtenSubmodels(tg.Changes))
+	if err != nil {
+		return nil, err
+	}
+	if len(foreign) == 0 {
+		return sd, nil
+	}
+	skip := make(map[string]bool, len(roots))
+	for _, r := range roots {
+		skip[r.ID] = true
+	}
+	ed, err := d.resolveElements(ctx, pre, subGroup(tg, foreign), skip)
+	if err != nil {
+		return nil, err
+	}
+	return &mixedDerivation{submodels: sd, elements: ed}, nil
+}
+
+// resolveElements resolves an element-only commit, or the element part of a
+// mixed one. skip names submodels, by identifier, whose events the commit's
+// submodel-level part already carries.
+func (d *Deriver) resolveElements(ctx context.Context, pre stateReader, tg cdc.TxGroup, skip map[string]bool) (*elementDerivation, error) {
 	roots, deferred, err := d.resolveTouchedRoots(ctx, pre, tg)
 	if err != nil {
 		return nil, err
@@ -235,8 +289,120 @@ func (d *Deriver) Resolve(ctx context.Context, q pgq.Querier, tg cdc.TxGroup) (r
 	if err != nil {
 		return nil, err
 	}
-	return &elementDerivation{d: d, roots: roots, deferred: deferred, tg: tg, marked: marked}, nil
+	return &elementDerivation{d: d, roots: roots, deferred: deferred, tg: tg, marked: marked, skip: skip}, nil
 }
+
+// writtenSubmodels returns the surrogates of the submodel rows a commit
+// writes, from new and old tuples alike.
+func writtenSubmodels(changes []cdc.Change) map[string]bool {
+	out := make(map[string]bool)
+	for _, c := range changes {
+		if c.Table != "submodel" {
+			continue
+		}
+		for _, cols := range []map[string][]byte{c.Columns, c.OldColumns} {
+			if id := string(cols["id"]); id != "" {
+				out[id] = true
+			}
+		}
+	}
+	return out
+}
+
+// foreignElementChanges returns the commit's element-table changes that do
+// not belong to a submodel in own (by surrogate). The owner comes from the
+// commit's own submodel_element tuples first and from the replica before
+// the commit otherwise, in one query for all of them. A change whose element
+// is in neither is returned too: its owner is known only after the apply,
+// and the element part drops it there if it belongs to a submodel in own.
+func foreignElementChanges(ctx context.Context, pre stateReader, changes []cdc.Change, own map[string]bool) ([]cdc.Change, error) {
+	owner := make(map[string]string)
+	for _, c := range changes {
+		if c.Table != "submodel_element" {
+			continue
+		}
+		if id, sm := string(c.Columns["id"]), string(c.Columns["submodel_id"]); id != "" && sm != "" {
+			owner[id] = sm
+		}
+	}
+	var unknown []string
+	asked := make(map[string]bool)
+	for _, c := range changes {
+		col, ok := smeIDColumn[c.Table]
+		if !ok {
+			continue
+		}
+		id := string(c.Columns[col])
+		if _, known := owner[id]; id == "" || known || asked[id] {
+			continue
+		}
+		asked[id] = true
+		unknown = append(unknown, id)
+	}
+	if len(unknown) > 0 {
+		found, err := pre.submodelSurrogates(ctx, unknown)
+		if err != nil {
+			return nil, err
+		}
+		for id, sm := range found {
+			owner[id] = sm
+		}
+	}
+	var foreign []cdc.Change
+	for _, c := range changes {
+		col, ok := smeIDColumn[c.Table]
+		if !ok {
+			continue
+		}
+		id := string(c.Columns[col])
+		if id == "" {
+			continue
+		}
+		if sm, known := owner[id]; known && own[sm] {
+			continue
+		}
+		foreign = append(foreign, c)
+	}
+	return foreign, nil
+}
+
+// subGroup returns tg with only changes, and Tables to match.
+func subGroup(tg cdc.TxGroup, changes []cdc.Change) cdc.TxGroup {
+	out := tg
+	out.Changes = changes
+	out.Tables = make(map[string]bool)
+	for _, c := range changes {
+		out.Tables[c.Table] = true
+	}
+	return out
+}
+
+// mixedDerivation is a commit that writes the row of one submodel and only
+// element rows of another. Its events are the submodel-level ones first, then
+// the element events, each part in its own order.
+type mixedDerivation struct {
+	submodels *submodelDerivation
+	elements  *elementDerivation
+}
+
+// Derive implements replica.Derivation.
+func (m *mixedDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.Event, error) {
+	ctx = ensureCommitMemo(ctx)
+	evs, err := m.submodels.Derive(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	more, err := m.elements.Derive(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	return append(evs, more...), nil
+}
+
+// ChangesRegistrations implements replica.RegistrationChanger. The engine
+// stamps one answer on every outbox row of the commit. The route gate holds
+// submodel-level events anyway, so the element part decides.
+func (m *mixedDerivation) ChangesRegistrations() bool { return m.elements.marked }
 
 // classifySubmodels classifies the commit's submodel rows by business
 // identifier (BaSyx Go implements a PUT as delete plus insert of the same
@@ -509,6 +675,9 @@ type elementDerivation struct {
 	tg       cdc.TxGroup
 	// marked is the commit's changesBasicEventElement answer.
 	marked bool
+	// skip names submodels whose events the commit's submodel-level part
+	// carries (mixedDerivation); their roots produce no element event.
+	skip map[string]bool
 }
 
 // ChangesRegistrations implements replica.RegistrationChanger.
@@ -622,7 +791,7 @@ func (e *elementDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.
 					"table", c.Table, "sme_id", smeID)
 				continue
 			}
-			if seen[rootID] {
+			if seen[rootID] || e.skip[smID] {
 				continue
 			}
 			seen[rootID] = true
