@@ -266,6 +266,9 @@ func (s *postgresScanner) resolveSemanticID(ctx context.Context, smeID int64) ma
 	`, smeID).Scan(&payload, &refType); err != nil {
 		return nil
 	}
+	// JSON that does not decode falls back to the key tables here, while the
+	// reconstruction stops on it. BaSyx writes the JSON with the SDK's own
+	// serialiser, so only a foreign writer could tell the two apart.
 	if payload != nil && *payload != "" {
 		var ref map[string]any
 		if err := json.Unmarshal([]byte(*payload), &ref); err == nil {

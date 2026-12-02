@@ -139,8 +139,8 @@ func querySubmodelSemanticID(ctx context.Context, q pgq.Querier, submodelDBID in
 // (…_semantic_id_reference), and BaSyx keeps the whole Reference twice,
 // relationally in table and its _key table, and as JSON in table's _payload
 // table. Only the JSON holds a referredSemanticId, so it wins, and the key
-// tables are the fallback when there is none. Both are read in one round
-// trip; the keys only when the JSON is absent.
+// tables are the fallback when there is none. The JSON and the reference
+// row come in one query; a second query reads the keys, only without JSON.
 //
 // No semanticId at all, or a reference row without keys, is nil. Any other
 // error stops the derivation: an entity published without the semanticId it
@@ -818,9 +818,7 @@ func queryChildElements(ctx context.Context, q pgq.Querier, parentID int64) ([]a
 		if err != nil {
 			return nil, fmt.Errorf("build child element %d: %w", r.id, err)
 		}
-		if elem != nil {
-			children = append(children, elem)
-		}
+		children = append(children, elem)
 	}
 	return children, nil
 }

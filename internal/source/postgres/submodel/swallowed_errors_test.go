@@ -322,6 +322,7 @@ func TestSemanticIDPayload(t *testing.T) {
 		{"payload without reference row", []any{withReferred, nil}, pgqtest.Rule{Match: elemSemKeys, Err: errBoom}, "urn:cd", true, true},
 		{"no payload", []any{nil, 0}, pgqtest.Rule{Match: elemSemKeys, Rows: [][]any{{keyTypeGlobal, "urn:x"}}}, "urn:x", false, true},
 		{"empty payload", []any{"{}", 0}, pgqtest.Rule{Match: elemSemKeys, Rows: [][]any{{keyTypeGlobal, "urn:x"}}}, "urn:x", false, true},
+		{"JSON null payload", []any{"null", 0}, pgqtest.Rule{Match: elemSemKeys, Rows: [][]any{{keyTypeGlobal, "urn:x"}}}, "urn:x", false, true},
 		{"neither", []any{nil, nil}, pgqtest.Rule{Match: elemSemKeys, Err: errBoom}, "", false, false},
 	}
 	for _, c := range cases {
@@ -352,5 +353,21 @@ func TestSemanticIDPayload(t *testing.T) {
 		pgqtest.Rule{Match: elemSemRef, Rows: [][]any{{"{not json", 0}}}))
 	if err == nil {
 		t.Errorf("undecodable payload: no error")
+	}
+}
+
+// The submodel's own semanticId takes the same path.
+func TestSubmodelSemanticIDPayload(t *testing.T) {
+	const withReferred = `{"type":"ModelReference","keys":[{"type":"ConceptDescription","value":"urn:cd"}],` +
+		`"referredSemanticId":{"type":"ExternalReference","keys":[{"type":"GlobalReference","value":"urn:referred"}]}}`
+	sm, err := assembleSM(withRules(t, submodelRules(),
+		pgqtest.Rule{Match: smSemRef, Rows: [][]any{{withReferred, 0}}},
+		pgqtest.Rule{Match: smSemKeys, Err: errBoom}))
+	if err != nil {
+		t.Fatalf("assembleSubmodelMap: %v", err)
+	}
+	sem, _ := sm["semanticId"].(map[string]any)
+	if sem == nil || sem["referredSemanticId"] == nil {
+		t.Errorf("semanticId = %v, want the payload with its referredSemanticId", sm["semanticId"])
 	}
 }
