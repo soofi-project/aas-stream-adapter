@@ -20,10 +20,22 @@ Each step names where the curated output goes.
 | 2 | Encoding publish latency | `BENCH_RUN=1 go test ./benchmark/ -run TestPublishLatency` x10 | same directory |
 | 3 | Matrix S1-S9, sinks, observable cell | `go test ./matrix/ -tags=integration -run Test{Adapter,Bridge}{Mongo,Postgres}Matrix`, one at a time | log into the manifest below |
 | 4 | Semantics divergence | `go test ./matrix/ -tags=integration -run TestSemanticsDivergence` | `docs/semantics-divergence-generated.md`; Java version in `-measured.md` |
-| 5 | Write-path, 6 arms | `compose/run-arm.sh <arm> <targets>`, `REPEATS=5` | `docs/writepath-results/`, `TestRenderCuratedReport` |
+| 5 | Write-path, 7 arms (`mongo-c0`, `-c1`, `-c2a`, `-c2b`, `postgres-c0`, `-c1`, `-c2`) | `compose/run-arm.sh <arm> <targets>`, `REPEATS=5`; before `postgres-c1`, the bring-up check below | `docs/writepath-results/`, `TestRenderCuratedReport` |
 | 6 | Dual-write loss and ordering | `ORDERING_CONCURRENCY=1,2,5,10,20,50 ORDERING_OPS=500 REPEATS=5 compose/run-ordering.sh <arm> <probe>` for `mongo-kafka-c2b`, `mongo-kafka-c2a`, `mongo-mqtt-c2b` | `ordering/results/`; paper table: `ORDERING_TABLE_IN=results/<kafka-set>,results/<mqtt-set> go test ./ordering -run TestRenderOrderingReport` writes `docs/ordering-results.md` (paths relative to `evaluation/ordering/`) |
 | 7 | Commit-to-broker latency incl. bridge | `compose/run-ordering.sh`, `REPEATS=5` (default concurrency 1,10) | `docs/latency-results/`, `TestRenderLatencyReport` |
 | 8 | Size axis | below | `docs/latency-results/`, same renderer |
+
+### PostgreSQL C1 bring-up check
+
+`postgres-c1` is BaSyx Go's own transactional outbox with a Kafka sink (`docker-compose.writepath.postgres-c1.yml`).
+Before its first measured sweep, confirm that its events reach the broker. A writer cost measured against an outbox that never delivers would not be the outbox's cost.
+
+1. Bring up the arm without the dataset overlay. `kafka-topics-c1` must log `Created topic submodel-events`, because BaSyx Go's Kafka client does not trigger the broker's topic auto-creation.
+2. `docker exec aas-postgresql psql -U postgres -d aas-env -Atc "SHOW wal_level; SELECT count(*) FROM pg_replication_slots; SELECT count(*) FROM event_outbox;"` gives `replica`, `0`, `0` once the preconfiguration events are delivered.
+3. PATCH one value, e.g. `BatteryLevel` of `urn:submodel:mir100:001:operationaldata` via `/submodels/{id}/submodel-elements/BatteryLevel/$value`.
+4. `docker exec aas-kafka kafka-console-consumer --bootstrap-server localhost:9092 --topic submodel-events --from-beginning --timeout-ms 8000 --property print.headers=true` shows a record with header `content-type:application/cloudevents+json` and `type` `io.admin-shell.submodel.updated.v1` for that submodel.
+
+Observed on 2026-12-03 (BaSyx Go 1.1.6): the PATCH produced exactly that record. Its `data` holds `submodelId` and `globalAssetIds` only, no value. The write-path table's caption says so.
 
 The observed-state cache and its latency benchmark no longer exist: the observable perspective reads the observable from each event's post-image instead, so there is nothing to cache and nothing to benchmark.
 

@@ -29,7 +29,7 @@
 #   run-arm.sh <arm> <targets-file>
 #
 #   <arm>           mongo-c0 | mongo-c1 | mongo-c2a | mongo-c2b
-#                   postgres-c0 | postgres-c2
+#                   postgres-c0 | postgres-c1 | postgres-c2
 #   <targets-file>  JSON working set, see ../dataset (WriteTargets). Discovery
 #                   is not usable at evaluation scale on MongoDB.
 #
@@ -134,6 +134,8 @@ case "$arm" in
                     -f evaluation/compose/docker-compose.writepath.mongo-c2b.yml "${dataset[@]}") ;;
   postgres-c0) files=("${base[@]}" "${limits[@]}"
                     -f evaluation/compose/docker-compose.writepath.postgres-c0.yml "${dataset[@]}") ;;
+  postgres-c1) files=("${base[@]}" "${limits[@]}"
+                    -f evaluation/compose/docker-compose.writepath.postgres-c1.yml "${dataset[@]}") ;;
   postgres-c2) files=("${base[@]}" "${limits[@]}"
                     -f evaluation/compose/docker-compose.writepath.postgres-c2.yml "${dataset[@]}") ;;
 esac

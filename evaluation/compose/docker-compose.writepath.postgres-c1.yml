@@ -1,0 +1,81 @@
+# Write-path evaluation — PostgreSQL C1: BaSyx Go's own eventing through its
+# transactional outbox, Kafka sink, no adapter.
+#
+# The BaSyx Go counterpart of mongo-c1. Since release 1.1.0 BaSyx Go can publish
+# CloudEvents itself: a write enqueues a row in event_outbox inside the model
+# transaction (schema patch 1_2_1), and a background dispatcher delivers it to
+# the configured sinks at least once. C1 − C0 is therefore the writer-side cost
+# of that outbox insert, paid inside every write. C2 − C1 compares it with the
+# adapter, which pays through logical decoding instead.
+#
+# C1 differs from C0 in the eventing settings only. wal_level stays at
+# `replica`, so the command block below is C0's, byte for byte (the base file's
+# `command:` is a list, and Compose replaces sequences rather than merging
+# them). Leaving it at the base file's `logical` would charge C1 for WAL that
+# no consumer reads.
+#
+# All three activation settings are required (eventing.enabled, sinks,
+# outboxEnabled); BaSyx Go refuses to start with a sink but without the outbox.
+# The event source URL comes from GENERAL_EXTERNALURL in the base file.
+#
+# Broker and topic are the adapter's (kafka:9092, submodel-events), as in
+# mongo-c1, so C1 and C2 cannot differ by transport. BaSyx Go's Kafka client
+# does not trigger the broker's topic auto-creation: without the topic every
+# delivery fails with UNKNOWN_TOPIC_OR_PARTITION and the outbox only grows
+# (observed on 1.1.6). Its documentation asks for the topic to exist first, so
+# kafka-topics-c1 creates it with the broker's defaults before BaSyx starts.
+# Each arm publishes its native format (CloudEvents here, the adapter's
+# EventPayload in C2). Nobody consumes the topic during the write-path run, so
+# the formats never meet.
+#
+# What the events carry is not what the adapter's carry: BaSyx Go 1.1.6
+# outbox events name the changed entity but carry its value only for PCN
+# records (events/mutation_sink.go, IsPCNSemanticID). A consumer that needs the
+# value reads it back over the API. The write-path table compares writer cost
+# only, and its caption says so.
+#
+# Verify before measuring: CloudEvents for the workload's writes land on
+# submodel-events (campaign-runbook.md, "PostgreSQL C1 bring-up check").
+
+name: aas-stream-adapter
+
+services:
+
+  postgresql:
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=replica"
+      - "-c"
+      - "max_replication_slots=10"
+      - "-c"
+      - "max_wal_senders=10"
+      - "-c"
+      - "max_slot_wal_keep_size=${POSTGRES_MAX_SLOT_WAL_KEEP_SIZE:-2GB}"
+
+  aas-environment-go:
+    environment:
+      BASYX_EVENTING_ENABLED: "true"
+      BASYX_EVENTING_FORMAT: cloudevents
+      BASYX_EVENTING_SINKS: kafka
+      BASYX_EVENTING_OUTBOX_ENABLED: "true"
+      BASYX_EVENTING_KAFKA_BROKERS: kafka:9092
+      BASYX_EVENTING_KAFKA_TOPIC: submodel-events
+    depends_on:
+      # Merged with the base file's dependencies (mappings merge in Compose).
+      kafka-topics-c1:
+        condition: service_completed_successfully
+
+  # One-shot: create the topic BaSyx Go publishes to (see the header).
+  kafka-topics-c1:
+    image: confluentinc/cp-kafka:${KAFKA_VERSION}
+    container_name: aas-kafka-topics-c1
+    profiles:
+      - aas-go-postgres
+    command: ["kafka-topics", "--bootstrap-server", "kafka:9092", "--create", "--if-not-exists", "--topic", "submodel-events"]
+    restart: "no"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks:
+      - aas-network

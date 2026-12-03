@@ -305,6 +305,48 @@ func TestComputePostgresDelta(t *testing.T) {
 	}
 }
 
+// The three PostgreSQL comparisons: the outbox against no eventing, the
+// adapter against no eventing, and the adapter against the outbox.
+func TestComputePostgresOutboxDeltas(t *testing.T) {
+	results := []Result{
+		{Config: "postgres-c0", Cells: []CellResult{cell(1, 4*time.Millisecond, 6*time.Millisecond, 8*time.Millisecond, 200)}},
+		{Config: "postgres-c1", Cells: []CellResult{cell(1, 6*time.Millisecond, 9*time.Millisecond, 12*time.Millisecond, 160)}},
+		{Config: "postgres-c2", Cells: []CellResult{cell(1, 5*time.Millisecond, 7*time.Millisecond, 9*time.Millisecond, 190)}},
+	}
+	for _, tc := range []struct {
+		name    string
+		wantP50 time.Duration
+	}{
+		{"Outbox-C0", 2 * time.Millisecond},
+		{"C2-C0", time.Millisecond},
+		{"C2-Outbox", -time.Millisecond},
+	} {
+		deltas := ComputeDeltas(results, mustDeltaSpec(t, tc.name))
+		if len(deltas) != 1 {
+			t.Fatalf("%s: deltas = %d, want 1", tc.name, len(deltas))
+		}
+		if deltas[0].P50Delta != tc.wantP50 {
+			t.Errorf("%s: Δp50 = %v, want %v", tc.name, deltas[0].P50Delta, tc.wantP50)
+		}
+	}
+}
+
+// The PostgreSQL section renders all three delta tables once postgres-c1 is
+// present.
+func TestRenderReportPostgresOutboxDeltas(t *testing.T) {
+	results := []Result{
+		{Config: "postgres-c0", Cells: []CellResult{cell(1, 4*time.Millisecond, 6*time.Millisecond, 8*time.Millisecond, 200)}},
+		{Config: "postgres-c1", Cells: []CellResult{cell(1, 6*time.Millisecond, 9*time.Millisecond, 12*time.Millisecond, 160)}},
+		{Config: "postgres-c2", Cells: []CellResult{cell(1, 5*time.Millisecond, 7*time.Millisecond, 9*time.Millisecond, 190)}},
+	}
+	out := RenderReport(results, RunConstants{})
+	for _, want := range []string{"Outbox-C0", "C2-C0", "C2-Outbox", "postgres-c1"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q", want)
+		}
+	}
+}
+
 func TestRenderReportContainsTablesDeltasAndConstants(t *testing.T) {
 	results := fixture()
 	results[3].Amplification = map[string]any{

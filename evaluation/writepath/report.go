@@ -124,11 +124,15 @@ func findDeltaSpec(specs []deltaSpec, name string) (deltaSpec, bool) {
 	return deltaSpec{}, false
 }
 
-// PostgresDeltaSpecs is the PostgreSQL counterpart. There is no C1 — BaSyx Go
-// ships no event mechanism to compare against, which is itself a finding — and
-// no C2a/C2b split, because pre-images are a MongoDB mechanism.
+// PostgresDeltaSpecs is the PostgreSQL counterpart. Its C1 is BaSyx Go's own
+// transactional outbox with a Kafka sink (postgres-c1). The names differ from
+// the MongoDB specs because a name must identify one comparison
+// (mustDeltaSpec): "Outbox" is postgres-c1. There is no C2a/C2b split, because
+// pre-images are a MongoDB mechanism.
 var PostgresDeltaSpecs = []deltaSpec{
+	{"Outbox-C0", "postgres-c1", "postgres-c0", "cost of BaSyx Go's own transactional outbox, paid inside every write (its events carry no value)"},
 	{"C2-C0", "postgres-c2", "postgres-c0", "cost of logical decoding plus the adapter"},
+	{"C2-Outbox", "postgres-c2", "postgres-c1", "adapter capture vs. BaSyx Go's outbox, as paid by the writer"},
 }
 
 // ComputeDeltas evaluates spec against results, one Delta per concurrency
