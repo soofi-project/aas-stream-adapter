@@ -23,29 +23,34 @@ func TestCheckpointStore_Integration(t *testing.T) {
 	ctx := context.Background()
 	url := itest.StartMQTT(ctx, t)
 
-	// Shorter LoadTimeout than the production default: the broker is local, so
-	// a retained message (when present) arrives in microseconds. Keeping the
-	// timeout tight makes the first-start case return promptly instead of
-	// blocking the test for five seconds per Load.
-	const loadTimeout = 500 * time.Millisecond
+	// Load ends on the broker's answer, not on its timeout; this one only
+	// bounds a broken test.
+	const loadTimeout = 5 * time.Second
 
 	t.Run("Load returns nil on first start", func(t *testing.T) {
 		store, err := NewCheckpointStore(CheckpointConfig{
-			URL:         url,
-			Source:      "src-first-start",
-			LoadTimeout: loadTimeout,
+			URL:    url,
+			Source: "src-first-start",
+			// LoadTimeout zero: the production default.
 		})
 		if err != nil {
 			t.Fatalf("NewCheckpointStore: %v", err)
 		}
 		defer store.Close()
 
+		start := time.Now()
 		cp, err := store.Load(ctx)
+		elapsed := time.Since(start)
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}
 		if cp != nil {
 			t.Errorf("Load = %q, want nil for a topic with no retained message yet", cp)
+		}
+		// The broker confirms an empty store; Load must not sit out its
+		// timeout to conclude it.
+		if elapsed > time.Second {
+			t.Errorf("Load took %v on an empty store, want well under the %v timeout", elapsed, defaultLoadTimeout)
 		}
 	})
 
@@ -80,16 +85,15 @@ func TestCheckpointStore_Integration(t *testing.T) {
 		}
 		defer reader.Close()
 
-		itest.Eventually(t, 5*time.Second, func() error {
-			cp, err := reader.Load(ctx)
-			if err != nil {
-				return err
-			}
-			if !bytes.Equal(cp, want) {
-				return fmt.Errorf("loaded %q, want %q", cp, want)
-			}
-			return nil
-		})
+		// One Load, no polling: the load marker arrives only after the
+		// retained checkpoint.
+		cp, err := reader.Load(ctx)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if !bytes.Equal(cp, want) {
+			t.Errorf("loaded %q, want %q", cp, want)
+		}
 	})
 
 	t.Run("last-value-wins", func(t *testing.T) {

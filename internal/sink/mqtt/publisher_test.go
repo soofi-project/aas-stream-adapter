@@ -21,8 +21,9 @@ import (
 // pre-populated so a test can model a completed, errored, or never-completing
 // publish without touching a real broker.
 type fakeToken struct {
-	err  error
-	done chan struct{}
+	err    error
+	done   chan struct{}
+	result map[string]byte // SUBACK codes, for subscribe tokens
 }
 
 func (t *fakeToken) Wait() bool {
@@ -39,6 +40,9 @@ func (t *fakeToken) WaitTimeout(d time.Duration) bool {
 }
 func (t *fakeToken) Done() <-chan struct{} { return t.done }
 func (t *fakeToken) Error() error          { return t.err }
+
+// Result models paho.SubscribeToken.Result: the SUBACK code per topic.
+func (t *fakeToken) Result() map[string]byte { return t.result }
 
 // newDoneToken returns a Token whose flow has already completed successfully.
 func newDoneToken() *fakeToken {
@@ -77,6 +81,7 @@ func (f *fakePublisher) Publish(topic string, qos byte, retained bool, payload a
 func testPublisher(pub mqttPublisher, enc encoder, qos byte) *Publisher {
 	return &Publisher{
 		pub:   pub,
+		rc:    testReconnector(&fakeConn{open: true}),
 		topic: "aas/events",
 		qos:   qos,
 		enc:   enc,
