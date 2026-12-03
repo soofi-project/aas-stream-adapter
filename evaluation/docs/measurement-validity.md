@@ -196,6 +196,9 @@ Until #294 the recorder reported drops only every 100 and at shutdown, and the h
 Now the recorder reports the first drop at once, and the harness reads the reports per cell.
 A decomposition counts only with zero dropped spans; otherwise the report says "not recorded" and gives the count (`spans_dropped`).
 The delivery verdicts and the end-to-end latency of the cell do not depend on spans and stand either way.
+The recorder reports a drop within a second, and the harness reads the log once the brokers went quiet.
+A span writer still behind at that moment reports the drop in the next cell's window, which then counts as not recorded instead of this one.
+The same backlog shows in this cell as unmatched commits.
 
 The result sets above cannot be checked afterwards: their raw container logs were not kept.
 A drop is unlikely there, since the default buffer of 16384 spans holds a whole repeat of a cell (about 500 commits at five to eight spans each), so the writer would have had to stall for most of a repeat.

@@ -259,7 +259,9 @@ func (r *AsyncRecorder) Dropped() int64 { return r.dropped.Load() }
 // log while the process is still running — a drop the harness never sees would
 // look like a phase that simply had fewer samples, and the harness counts a
 // commit's missing phase as zero time. The first drop is reported at once,
-// later ones every dropReportEvery (#294).
+// later ones every dropReportEvery, and any increase not yet reported is
+// reported within dropReportInterval, so a later cell with a few drops is not
+// read as clean (#294).
 func (r *AsyncRecorder) write() {
 	defer close(r.done)
 	var reported int64
@@ -271,10 +273,18 @@ func (r *AsyncRecorder) write() {
 				"dropped", d, "buffer", cap(r.spans))
 		}
 	}
+	tick := time.NewTicker(dropReportInterval)
+	defer tick.Stop()
 	for {
 		select {
 		case s := <-r.spans:
 			record(s)
+		case <-tick.C:
+			if d := r.dropped.Load(); d > reported {
+				reported = d
+				r.log.Warn("event span buffer full, spans dropped",
+					"dropped", d, "buffer", cap(r.spans))
+			}
 		case <-r.closing:
 			// Drain what is already queued before leaving — the spans of the
 			// last events are the ones a run ends on, and dropping them would
@@ -292,8 +302,12 @@ func (r *AsyncRecorder) write() {
 }
 
 // dropReportEvery is how many further drops it takes, after the first
-// report, to log another one.
+// report, to log another one at once.
 const dropReportEvery = 100
+
+// dropReportInterval bounds how long an unreported increase of the drop count
+// waits for its report.
+const dropReportInterval = time.Second
 
 // Close stops the writer and waits for the queued spans to be written. It is
 // safe to call once. Spans offered afterwards are counted as dropped rather

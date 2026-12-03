@@ -41,6 +41,11 @@ func TestDecomposeSpansDroppedIsNotRecorded(t *testing.T) {
 		t.Fatalf("without drops = %+v, want the ordinary decomposition", clean)
 	}
 
+	if run := renderRunSpanCell(ArmResult{Arm: ArmAdapter, Spans: &stats}, 10); !strings.Contains(run, "**not recorded**") || !strings.Contains(run, "2 spans dropped") {
+		t.Errorf("run report does not name the drop:
+%s", run)
+	}
+
 	cell := aggregateSpanCell([]ArmResult{{Arm: ArmAdapter, Spans: &stats}})
 	if cell.Collected || cell.SpansDropped != 2 {
 		t.Fatalf("aggregate = %+v, want not collected with 2 dropped spans", cell)

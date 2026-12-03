@@ -343,7 +343,14 @@ func renderLatency(cells []CellResult) string {
 // latency_report.go; see renderSpanCell there for what the phases mean.
 func renderRunSpanCell(arm ArmResult, concurrency int) string {
 	var sb strings.Builder
-	if !isPipelineArm(arm.Arm) || arm.Spans == nil || !arm.Spans.Collected {
+	if !isPipelineArm(arm.Arm) || arm.Spans == nil {
+		return sb.String()
+	}
+	if !arm.Spans.Collected {
+		if arm.Spans.SpansDropped > 0 {
+			fmt.Fprintf(&sb, "%s pipeline decomposition for N=%d: **not recorded** — %s.\n\n",
+				pipelineArmLabel(arm.Arm), concurrency, arm.Spans.Err)
+		}
 		return sb.String()
 	}
 	sp := arm.Spans

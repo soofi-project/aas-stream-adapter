@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -304,4 +305,35 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// Drops after the first report are reported within dropReportInterval even
+// when fewer than dropReportEvery follow (#294 review): a later cell with a
+// few drops must not read as clean.
+func TestAsyncRecorderReportsLaterFewDrops(t *testing.T) {
+	inner := newBlockingRecorder(64)
+	var logs syncBuffer
+	r := NewAsyncRecorder(inner, 1, slog.New(slog.NewJSONHandler(&logs, nil)))
+	defer r.Close()
+	for range 3 {
+		r.RecordSpan(Span{Name: SpanStore})
+	}
+	first := r.Dropped()
+	close(inner.release)
+	waitFor := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * dropReportInterval)
+		for !strings.Contains(logs.String(), want) {
+			if time.Now().After(deadline) {
+				t.Fatalf("no report with %s:\n%s", want, logs.String())
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	waitFor(`"dropped":` + strconv.FormatInt(first, 10))
+
+	// Fill the buffer again behind a writer that keeps up, so drops need a
+	// burst: record faster than one buffered slot can drain.
+	r.dropped.Add(2) // two further drops, as a full buffer would count them
+	waitFor(`"dropped":` + strconv.FormatInt(first+2, 10))
 }
