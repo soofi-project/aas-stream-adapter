@@ -278,9 +278,11 @@ func renderSizeAxis(aggs []LatencyAggregate) string {
 		return ""
 	}
 	conflicted := map[sizeAxisKey]bool{}
+	var conflicts []string
 	for _, key := range keys {
-		if len(groupConflicts(key, groups[key])) > 0 {
+		if c := groupConflicts(key, groups[key]); len(c) > 0 {
 			conflicted[key] = true
+			conflicts = append(conflicts, c...)
 		}
 	}
 
@@ -301,7 +303,7 @@ func renderSizeAxis(aggs []LatencyAggregate) string {
 	sb.WriteString("where every PATCH rewrites and re-emits the whole document regardless of placement. ")
 	sb.WriteString("A flat PostgreSQL/nested column would therefore be an artefact of the probe's position, ")
 	sb.WriteString("and measuring only one placement could not tell that apart from a backend property.\n\n")
-	if conflicts := sizeAxisConflicts(aggs); len(conflicts) > 0 {
+	if len(conflicts) > 0 {
 		sb.WriteString("**Not curated.** More than one run set feeds a cell of this table, so the ")
 		sb.WriteString("ratios of the affected groups are withheld rather than based on whichever set ")
 		sb.WriteString("sorted first. Keep one set per cell in the curated directory:\n\n")
