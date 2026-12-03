@@ -1,0 +1,26 @@
+# Example sink map for cmd/bridge (SINKS_FILE=/path/to/sinks.yaml).
+#
+# A BasicEventElement whose messageBroker equals one of a sink's references
+# is published on that sink; every other event goes to the default sink.
+# References are matched by value: the reference type and every key's type and
+# value, in order (referredSemanticId is ignored). Copy them from the model.
+#
+# With SINKS_FILE set, SINK_TYPE, SINK_URL and SINK_TOPIC must stay unset: the
+# default sink replaces them, and the checkpoint store connects through it.
+# Sink types: nats, mqtt, kafka (http is rejected: it cannot store checkpoints).
+version: 1
+default: plant-nats
+sinks:
+  - name: plant-nats
+    type: nats
+    url: nats://nats:4222
+    topic: aas.events
+  - name: plant-kafka
+    type: kafka
+    url: kafka:9092
+    topic: aas-events
+    references:
+      - type: ModelReference
+        keys:
+          - {type: Submodel, value: "https://example.com/sm/infrastructure"}
+          - {type: SubmodelElementCollection, value: "Kafka"}

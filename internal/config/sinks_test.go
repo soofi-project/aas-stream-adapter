@@ -395,3 +395,21 @@ func TestLoad_WithoutSinksFileKeepsSingleSink(t *testing.T) {
 		t.Errorf("Sink = %+v, want %+v", cfg.Sink, want)
 	}
 }
+
+// The example the README points to loads as documented.
+func TestLoadSinksFile_ShippedExample(t *testing.T) {
+	c, err := config.LoadSinksFile(filepath.Join("..", "..", "deploy", "compose", "sinks.example.yaml"))
+	if err != nil {
+		t.Fatalf("LoadSinksFile(example) = %v", err)
+	}
+	if c.Default != "plant-nats" || len(c.Sinks) != 2 || len(c.Warnings) != 0 {
+		t.Fatalf("Default %q, %d sinks, warnings %v; want plant-nats, 2, none", c.Default, len(c.Sinks), c.Warnings)
+	}
+	key := aasref.ReferenceKey(map[string]any{"type": "ModelReference", "keys": []any{
+		map[string]any{"type": "Submodel", "value": "https://example.com/sm/infrastructure"},
+		map[string]any{"type": "SubmodelElementCollection", "value": "Kafka"},
+	}})
+	if got, ok := c.Lookup(key); !ok || got.Name != "plant-kafka" {
+		t.Errorf("Lookup(example reference) = %q, %v; want plant-kafka", got.Name, ok)
+	}
+}
