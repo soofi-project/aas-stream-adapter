@@ -44,7 +44,7 @@ if [[ -z "$src" ]]; then
 fi
 commit="$(git -C "$src" rev-parse "${tag}^{commit}")"
 mkdir -p "$work/tree"
-git -C "$src" archive "$tag" | tar -x -C "$work/tree"
+git -C "$src" -c core.autocrlf=false archive "$tag" | tar -x -C "$work/tree"
 
 mkdir -p "$work/tree/pkg/readapi"
 cp "$root/scripts/vendor-basyx/readapi.go.tmpl" "$work/tree/pkg/readapi/readapi.go"
