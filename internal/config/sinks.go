@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"regexp"
 	"sort"
@@ -299,17 +301,78 @@ func explainDecodeError(err error) string {
 	return strings.Join(msgs, "; ")
 }
 
-// normaliseSinkURL is the form two sink URLs are compared in: case-folded,
-// without a trailing slash, and for Kafka with the broker list sorted.
-func normaliseSinkURL(typ SinkType, url string) string {
-	u := strings.TrimRight(strings.ToLower(url), "/")
-	if typ == SinkKafka {
-		parts := strings.Split(u, ",")
-		for i := range parts {
-			parts[i] = strings.TrimSpace(parts[i])
-		}
-		sort.Strings(parts)
-		u = strings.Join(parts, ",")
+// normaliseSinkURL is the form two sink URLs are compared in. Each server is
+// completed as its client library completes it (normaliseServer), and the
+// server lists of Kafka and NATS, which both libraries split at commas, are
+// sorted.
+func normaliseSinkURL(typ SinkType, raw string) string {
+	parts := []string{raw}
+	if typ == SinkKafka || typ == SinkNATS {
+		parts = strings.Split(raw, ",")
 	}
-	return u
+	servers := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			servers = append(servers, normaliseServer(typ, p))
+		}
+	}
+	sort.Strings(servers)
+	return strings.Join(servers, ",")
+}
+
+// mqttSchemes maps each scheme paho accepts to the transport it dials.
+var mqttSchemes = map[string]string{
+	"tcp": "tcp", "mqtt": "tcp",
+	"ssl": "ssl", "tls": "ssl", "mqtts": "ssl", "mqtt+ssl": "ssl", "tcps": "ssl",
+}
+
+// normaliseServer completes one server address as the client library does:
+// kafka-go fills in port 9092, nats.go adds the scheme nats:// and the port
+// 4222 (80 for ws, 443 for wss), paho adds the scheme tcp:// but no port.
+// Scheme and host are case-folded. User info stays as written: two NATS
+// users may belong to different accounts, which are separate subject
+// namespaces.
+func normaliseServer(typ SinkType, s string) string {
+	s = strings.TrimRight(s, "/")
+	if typ == SinkKafka {
+		host, port, err := net.SplitHostPort(s)
+		if err != nil {
+			host, port = s, "9092"
+		}
+		return net.JoinHostPort(strings.ToLower(host), port)
+	}
+	if !strings.Contains(s, "://") {
+		if typ == SinkNATS {
+			s = "nats://" + s
+		} else {
+			s = "tcp://" + s
+		}
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		// The client rejects it at connect; compare it as written.
+		return strings.ToLower(s)
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	if typ == SinkMQTT {
+		if transport, ok := mqttSchemes[u.Scheme]; ok {
+			u.Scheme = transport
+		}
+	}
+	host, port := strings.ToLower(u.Hostname()), u.Port()
+	if port == "" && typ == SinkNATS {
+		switch u.Scheme {
+		case "ws":
+			port = "80"
+		case "wss":
+			port = "443"
+		default:
+			port = "4222"
+		}
+	}
+	u.Host = host
+	if port != "" {
+		u.Host = net.JoinHostPort(host, port)
+	}
+	return u.String()
 }
