@@ -200,7 +200,9 @@ func TestLoadIgnoresForeignLiveMessages(t *testing.T) {
 // refused during Paho's teardown costs a retry, not the Load.
 func TestLoadReconnectsFirst(t *testing.T) {
 	sub := &fakeSubscriber{retained: []byte("cp-1")}
-	s := testStore(sub, sub.loopback(), "aas-stream-adapter/checkpoints/src-a", time.Second)
+	// Generous: Load ends on the answer; a full parallel test run once
+	// stretched this past one second.
+	s := testStore(sub, sub.loopback(), "aas-stream-adapter/checkpoints/src-a", 10*time.Second)
 	conn := &fakeConn{connectErrs: []error{errors.New("status can only transition to connecting from disconnected")}}
 	s.rc = testReconnector(conn)
 
