@@ -204,6 +204,16 @@ The result sets above cannot be checked afterwards: their raw container logs wer
 A drop is unlikely there, since the default buffer of 16384 spans holds a whole repeat of a cell (about 500 commits at five to eight spans each), so the writer would have had to stall for most of a repeat.
 The campaign run records the count.
 
+## Size axis: one run set per cell (#296)
+
+The curated latency directory held the `mongo-kafka-c2b-200k-bigbatch` diagnostic beside the curated `mongo-kafka-c2b-200k` set.
+The size-axis table therefore showed two MongoDB top-level 200 kB rows, and the renderer would have based a group's ratios on whichever set sorted first had the doubled size been the smallest.
+The diagnostic files are now out of `latency-results/` (identical copies stay in `../ordering/results/mongo-kafka-c2b-200k-bigbatch/`), and the renderer refuses a cell fed by two run labels.
+
+Every size-axis figure still holds.
+The doubled row was not the base of its group, and the PostgreSQL nested ratio the paper quotes (26.46× at N=1) renders unchanged from the remaining set.
+`latency-results.md` keeps the doubled row until the campaign regenerates it.
+
 ## Write-path capture column rendered (#297)
 
 The paper's capture column (the adapter with pre-images against no eventing) had no delta table and was computed by hand from the per-arm medians.

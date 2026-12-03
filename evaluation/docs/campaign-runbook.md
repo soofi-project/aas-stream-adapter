@@ -65,6 +65,7 @@ Do not curate partial sets: a cell has five repeats or it is rerun.
 
 Write their output to a scratch directory, not `docs/latency-results/`.
 Each curated cell directory must hold one run set only (the earlier directory held two mongodb/top-level/200 kB sets, 3205 ms and 2963 ms).
+`TestRenderLatencyReport` refuses to write the report while two run labels share a size-axis cell (backend, transport, placement, size) and names them.
 
 ## Manifest (fill in at the start of the campaign; one row per evaluation as it completes)
 
