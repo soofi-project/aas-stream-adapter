@@ -52,9 +52,10 @@ var errClosed = errors.New("mqtt: client closed")
 
 // reconnector re-opens one Paho client after a connection loss and retries a
 // publish on it. The bridge's pipelines share one publisher, and a loss fails
-// all their waiting tokens at once. There is one reconnect per loss: the first
-// goroutine starts it, the others wait for the same attempt and then only
-// re-send. Nobody holds the lock while a Connect is in flight, so every waiter
+// all their waiting tokens at once. Goroutines share the Connect in flight:
+// the first starts it, the others wait for the same attempt and then only
+// re-send. A refused attempt is not kept, so a caller arriving after it may
+// start the next one. Nobody holds the lock while a Connect is in flight, so every waiter
 // and Close stay responsive.
 type reconnector struct {
 	conn    connector
@@ -188,8 +189,9 @@ func (r *reconnector) publish(ctx context.Context, send func() paho.Token) error
 }
 
 // close marks the reconnector closed and runs disconnect under its lock, so no
-// reconnect can start after the disconnect. Paho's Disconnect waits for a
-// Connect already in flight and leaves the client disconnected.
+// reconnect can start after the disconnect. Paho's Disconnect returns after
+// its quiesce time; a Connect still in flight is ended by Paho afterwards, in
+// the background.
 func (r *reconnector) close(disconnect func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

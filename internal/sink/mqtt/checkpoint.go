@@ -198,10 +198,17 @@ func sanitizeForClientID(s string) string {
 // subscription, flagged retained, and forwards the marker afterwards, flagged
 // not retained; a non-retained publish leaves the retained value in place.
 // Paho hands messages to the handler in order (OrderMatters, its default).
-// When the marker arrives, a stored checkpoint has arrived before it. Only
-// one topic is involved, so Load needs no rights beyond those Store already
-// has. Measured against Mosquitto 2.0.18: in 200 of 200 loads the checkpoint
-// came first, and the retained value survived the markers.
+// When the marker arrives, a stored checkpoint has arrived before it. That
+// order is a property of the broker, not one MQTT promises: the broker must
+// send retained messages as part of the subscription, before it forwards
+// later publishes. Mosquitto does; measured against 2.0.18, in 200 of 200
+// loads the checkpoint came first, and the retained value survived the
+// markers. Load needs read and write on the checkpoint topic and nothing on
+// any other topic.
+//
+// One store per source is assumed. A first checkpoint that another process
+// stores for the same source while this Load runs arrives as a live,
+// non-retained message and is not taken.
 //
 // Without the marker within LoadTimeout, Load returns an error, never
 // (nil, nil). That covers a broker that grants the subscription and then
@@ -251,8 +258,18 @@ func (s *CheckpointStore) Load(ctx context.Context) (mirror.Checkpoint, error) {
 
 	tok := s.sub.Subscribe(s.topic, 1, handler)
 	// Unsubscribe even if the SUBACK never comes: Paho has already queued the
-	// SUBSCRIBE and registered the handler.
-	defer func() { _ = s.sub.Unsubscribe(s.topic) }()
+	// SUBSCRIBE and registered the handler. After the marker the connection
+	// is known to work, so Load unsubscribes before it returns. On a failure
+	// path it does not wait: on a stalled connection Paho's Unsubscribe can
+	// block for its write timeout, and Load must keep to LoadTimeout.
+	answered := false
+	defer func() {
+		if answered {
+			_ = s.sub.Unsubscribe(s.topic)
+		} else {
+			go s.sub.Unsubscribe(s.topic)
+		}
+	}()
 	select {
 	case <-tok.Done():
 		if err := tok.Error(); err != nil {
@@ -280,6 +297,7 @@ func (s *CheckpointStore) Load(ctx context.Context) (mirror.Checkpoint, error) {
 
 	select {
 	case <-markerCh:
+		answered = true
 	case <-waitCtx.Done():
 		return fail("wait for load marker", waitCtx.Err())
 	}

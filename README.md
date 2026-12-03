@@ -258,7 +258,10 @@ With `CHECKPOINT_TYPE=mqtt` (the default for the MQTT sink) the checkpoint is a
 retained message, so run that broker with persistence (Mosquitto:
 `persistence true`). A broker that loses its retained messages on a restart
 makes the adapter take its next start for a first start: it starts live and
-skips every change since its last checkpoint.
+skips every change since its last checkpoint. Loading also relies on the broker
+sending a retained message as part of a subscription, before any later publish
+on the topic, which Mosquitto does. The adapter needs read and write on the
+checkpoint topics.
 
 ## Event Format
 
