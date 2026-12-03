@@ -440,12 +440,14 @@ main() {
         trap 'rm -f "$tmp"' EXIT
         "${backend}_snapshot" "$tmp"
         [[ -s "$tmp" ]] || die "snapshot produced an empty file — nothing was dumped"
+        if [[ "$backend" == "postgres" ]]; then
+          # The sidecar first: if the database is not fit to be recorded, no
+          # dump without a sidecar is left behind.
+          postgres_write_meta "$tmp" "$(meta_path "$name")"
+        fi
         mv "$tmp" "$path"
         trap - EXIT
         info "wrote $path ($(du -h "$path" | cut -f1))"
-        if [[ "$backend" == "postgres" ]]; then
-          postgres_write_meta "$path" "$(meta_path "$name")"
-        fi
       else
         [[ -f "$path" ]] || die "no snapshot at $path — run 'snapshot $backend $name' first"
         if [[ "$backend" == "postgres" ]]; then
