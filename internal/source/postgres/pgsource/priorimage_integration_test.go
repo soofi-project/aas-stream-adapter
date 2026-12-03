@@ -154,3 +154,63 @@ func TestPriorImagePerCommit(t *testing.T) {
 		t.Fatalf("router delivered %v, want %v", delivered, wantDelivered)
 	}
 }
+
+// TestPriorImageOnDelete (#291): deleting a submodel whose BasicEventElement
+// observes one of its own elements yields, on the bridge's submodel stream, a
+// SmDeleted with an id-only Submodel and the pre-commit state, BEE included,
+// as PriorSubmodel. A bridge router whose index no longer holds the BEE (the
+// maintainer removed it) still routes the delete, once, to the BEE's topic.
+func TestPriorImageOnDelete(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	st := itest.StartBasyxGoStack(ctx, t)
+	api := st.API
+	const delSM = "urn:prior:deleted"
+	sm := itest.GoSubmodelWithCollection(delSM, "Coll", "a1")
+	sm["submodelElements"] = []any{
+		itest.GoProperty("top", "t0"),
+		map[string]any{
+			"modelType": "BasicEventElement", "idShort": "EvtTop",
+			"direction": "output", "state": "on", "messageTopic": "deleted-observer",
+			"observed": map[string]any{"type": "ModelReference", "keys": []any{
+				map[string]any{"type": "Submodel", "value": delSM},
+				map[string]any{"type": "Property", "value": "top"},
+			}},
+		},
+	}
+	must(t, api.CreateSubmodel(sm))
+
+	p, err := Open(ctx, Config{
+		PrimaryURI: st.Primary.QueryURI, ReplicaURI: st.ReplicaURI, Slot: priorSlot,
+		Streams: priorImageStreams(), Logger: gateLogger(),
+	})
+	must(t, err)
+	t.Cleanup(p.Close)
+	must(t, api.DeleteSubmodel(delSM))
+
+	evs := collect(ctx, t, p, "submodel", 1)
+	if len(evs) != 1 {
+		t.Fatalf("submodel stream: %d events, want 1: %v", len(evs), describeAll(t, evs))
+	}
+	ev := evs[0].(*event.SubmodelEvent)
+	if ev.Type != event.SmDeleted {
+		t.Fatalf("%s: want SM_DELETED", describe(t, ev))
+	}
+	if ev.Submodel == nil || ev.Submodel.ID() != delSM || len(ev.Submodel.SubmodelElements()) != 0 {
+		t.Errorf("Submodel = %s, want id-only %s", state(t, ev.Submodel), delSM)
+	}
+	bees := route.DiscoverFromSubmodel(ev.PriorSubmodel)
+	if len(bees) != 1 || bees[0].MessageTopic != "deleted-observer" || bees[0].ObservedIDShortPath != "top" {
+		t.Fatalf("PriorSubmodel BEEs = %+v, want EvtTop observing top", bees)
+	}
+	if err := p.Err(); err != nil {
+		t.Fatalf("engine failed: %v", err)
+	}
+
+	r := &route.BasicEventElementRouter{Index: route.NewIndex()}
+	out, err := r.Route(ctx, ev)
+	must(t, err)
+	if len(out) != 1 || out[0].Topic != "deleted-observer" {
+		t.Fatalf("routed %+v, want one delete to deleted-observer", out)
+	}
+}
