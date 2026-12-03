@@ -576,22 +576,28 @@ func TestPublishMaps413ToEventTooLarge(t *testing.T) {
 	}
 }
 
-// A redirect is not followed. Go would follow a 301/302/303 with a GET
-// without body, and a 2xx to that GET would report an event as delivered that
-// the endpoint never received. 307/308 are refused too, so every redirect
-// shows up as a configuration error.
-func TestPublishDoesNotFollowRedirects(t *testing.T) {
-	for _, code := range []int{301, 302, 303, 307, 308} {
-		t.Run(fmt.Sprint(code), func(t *testing.T) {
+// A 301/302/303 is not followed: Go would follow it with a GET without body,
+// and a 2xx to that GET would report an event as delivered that the endpoint
+// never received. A 307/308 keeps method and body and is followed.
+func TestPublishRedirects(t *testing.T) {
+	for _, c := range []struct {
+		code    int
+		follows bool
+	}{{301, false}, {302, false}, {303, false}, {307, true}, {308, true}} {
+		t.Run(fmt.Sprint(c.code), func(t *testing.T) {
 			var targetCalls, calls int32
+			var targetMethod string
+			var targetBody int
 			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				atomic.AddInt32(&targetCalls, 1)
+				b, _ := io.ReadAll(r.Body)
+				targetMethod, targetBody = r.Method, len(b)
 				w.WriteHeader(http.StatusOK)
 			}))
 			defer target.Close()
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				atomic.AddInt32(&calls, 1)
-				http.Redirect(w, r, target.URL+"/events", code)
+				http.Redirect(w, r, target.URL+"/events", c.code)
 			}))
 			defer srv.Close()
 
@@ -599,11 +605,20 @@ func TestPublishDoesNotFollowRedirects(t *testing.T) {
 			defer p.Close()
 
 			err := p.Publish(context.Background(), sampleEvent(), event.Envelope{})
+			if c.follows {
+				if err != nil {
+					t.Fatalf("Publish: %v", err)
+				}
+				if targetMethod != http.MethodPost || targetBody == 0 {
+					t.Errorf("target saw %s with %d bytes, want POST with the event", targetMethod, targetBody)
+				}
+				return
+			}
 			if err == nil {
 				t.Fatal("Publish returned nil, want an error for the redirect")
 			}
-			if !strings.Contains(err.Error(), fmt.Sprintf("redirect status %d", code)) || !strings.Contains(err.Error(), target.URL+"/events") {
-				t.Errorf("error = %v, want it to name status %d and the Location", err, code)
+			if !strings.Contains(err.Error(), fmt.Sprintf("redirect status %d", c.code)) || !strings.Contains(err.Error(), target.URL+"/events") {
+				t.Errorf("error = %v, want it to name status %d and the Location", err, c.code)
 			}
 			if n := atomic.LoadInt32(&targetCalls); n != 0 {
 				t.Errorf("redirect target saw %d requests, want 0", n)
@@ -694,5 +709,36 @@ func TestPublishHonoursRetryAfterUpToMaxBackoff(t *testing.T) {
 	}
 	if d := second.Sub(first); d < 250*time.Millisecond || d > 2*time.Second {
 		t.Errorf("waited %v between attempts, want about the 300ms cap (not 1ms backoff, not 1h)", d)
+	}
+}
+
+// net/http strips a password from the URL in its transport errors, but not a
+// user given without one, which is a token; the sink's error must not carry
+// it either.
+func TestTokenStaysOutOfTransportErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	srv.Close() // nothing listens any more: every attempt is a dial error
+
+	p := testPublisher(t, "http://s3cr3ttoken@"+addr+"/hook", EncodingJSON, 2)
+	defer p.Close()
+	err := p.Publish(context.Background(), sampleEvent(), event.Envelope{})
+	if err == nil || strings.Contains(err.Error(), "s3cr3ttoken") {
+		t.Errorf("Publish error = %v, want a dial error without the token", err)
+	}
+}
+
+// A Location carrying credentials is redacted in the redirect error.
+func TestRedirectLocationIsRedacted(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "https://svc:pw-s3cret@new-host/hook")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer srv.Close()
+	p := testPublisher(t, srv.URL, EncodingJSON, 1)
+	defer p.Close()
+	err := p.Publish(context.Background(), sampleEvent(), event.Envelope{})
+	if err == nil || strings.Contains(err.Error(), "pw-s3cret") {
+		t.Errorf("Publish error = %v, want an error without the password", err)
 	}
 }

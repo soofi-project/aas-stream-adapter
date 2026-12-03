@@ -3,8 +3,12 @@
 package nats
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,9 +36,10 @@ func TestProvisioningKeepsOperatorConfig(t *testing.T) {
 		t.Fatalf("jetstream: %v", err)
 	}
 
+	var logs syncBuf
 	newPub := func(t *testing.T, stream, subject string) *Publisher {
 		t.Helper()
-		p, err := New(Config{URL: url, Subject: subject, Stream: stream, Semantics: event.ChangeTypeSemantics{
+		p, err := New(Config{URL: url, Subject: subject, Stream: stream, Logger: slog.New(slog.NewTextHandler(&logs, nil)), Semantics: event.ChangeTypeSemantics{
 			Created: event.IRIChangeTypeCreated, Updated: event.IRIChangeTypeUpdated, Deleted: event.IRIChangeTypeDeleted,
 		}})
 		if err != nil {
@@ -81,6 +86,9 @@ func TestProvisioningKeepsOperatorConfig(t *testing.T) {
 		assertLimits(t, got, 50, time.Hour, "set by ops")
 		if !slices.Contains(got.Subjects, "ops.other") || !slices.Contains(got.Subjects, "ops.b") {
 			t.Errorf("subjects = %v, want ops.other and ops.b", got.Subjects)
+		}
+		if !strings.Contains(logs.String(), "adding subject to existing stream") {
+			t.Errorf("no warning about the added subject; log: %s", logs.String())
 		}
 	})
 
@@ -137,4 +145,22 @@ func TestProvisioningKeepsOperatorConfig(t *testing.T) {
 			t.Errorf("History=%d TTL=%v, want 5 and 1h", st.History(), st.TTL())
 		}
 	})
+}
+
+// syncBuf is a bytes.Buffer safe for concurrent log writes.
+type syncBuf struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuf) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuf) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

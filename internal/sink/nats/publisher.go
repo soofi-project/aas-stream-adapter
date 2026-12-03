@@ -4,8 +4,8 @@
 // (event.ToIDTAPayload), encoded in one of the wire encodings (package wire),
 // and published to a
 // configured subject. The stream is provisioned at startup via EnsureStream,
-// which creates or updates the JetStream stream so that it persists messages on
-// the configured subject.
+// which creates the JetStream stream if it is missing and otherwise uses it as
+// it is, adding only the configured subject if the stream lacks it.
 //
 // Subject = SINK_TOPIC config value (e.g. "aas-events"). Entity-type separation
 // is achieved by running one adapter instance per entity type, each with its own
@@ -199,7 +199,7 @@ func (p *Publisher) oversize(size int) error {
 // configured subject. Call it once at startup before the first Publish. An
 // existing stream keeps its configuration (ensureStream).
 func (p *Publisher) EnsureStream(ctx context.Context) error {
-	if err := ensureStream(ctx, p.js, p.stream, p.subject); err != nil {
+	if err := ensureStream(ctx, p.js, p.log, p.stream, p.subject); err != nil {
 		return fmt.Errorf("nats: ensure stream %q on subject %q: %w", p.stream, p.subject, err)
 	}
 	return nil
@@ -211,7 +211,7 @@ func (p *Publisher) EnsureStream(ctx context.Context) error {
 // messageTopic), since JetStream only acknowledges publishes on subjects an
 // existing stream matches. Idempotent per subject.
 func (p *Publisher) EnsureSubjectStream(ctx context.Context, subject string) error {
-	if err := ensureStream(ctx, p.js, routedStreamName(subject), subject); err != nil {
+	if err := ensureStream(ctx, p.js, p.log, routedStreamName(subject), subject); err != nil {
 		return fmt.Errorf("nats: ensure stream for routed subject %q: %w", subject, err)
 	}
 	return nil

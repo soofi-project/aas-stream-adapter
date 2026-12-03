@@ -163,9 +163,9 @@ func (s *CheckpointStore) Store(ctx context.Context, cp mirror.Checkpoint) error
 	return nil
 }
 
-// EnsureTopic implements checkpointProvisioner. It creates or updates the KV
-// bucket so that the bucket exists with the correct configuration before the
-// pipeline starts. Idempotent: safe to call repeatedly.
+// EnsureTopic implements checkpointProvisioner. It creates the KV bucket if it
+// is missing, before the pipeline starts; an existing bucket is used with its
+// configuration as it is. Idempotent: safe to call repeatedly.
 func (s *CheckpointStore) EnsureTopic(ctx context.Context) error {
 	_, err := s.getOrCreateKV(ctx)
 	return err

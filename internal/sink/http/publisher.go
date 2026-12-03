@@ -186,11 +186,8 @@ func New(cfg Config) (*Publisher, error) {
 
 	return &Publisher{
 		client: &http.Client{
-			Timeout: timeout,
-			// A 301/302/303 would be followed with a GET without body, and a
-			// 2xx to that GET would pass for delivery. Every redirect is
-			// therefore returned as is and fails the publish.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			Timeout:       timeout,
+			CheckRedirect: checkRedirect,
 		},
 		url:         cfg.URL,
 		safeURL:     redact.URL(cfg.URL),
@@ -209,8 +206,8 @@ func (p *Publisher) Name() string { return SinkName + ":" + p.safeURL }
 // Publish maps ev to the IDTA wire payload, encodes it, and POSTs it to the
 // configured endpoint. A 2xx response is success. A network error or a 429/5xx
 // response is retried with exponential backoff, or after a longer Retry-After
-// capped at the backoff maximum, up to MaxAttempts; a non-429 4xx and any
-// redirect (3xx) are permanent errors and are not retried. A non-nil error
+// capped at the backoff maximum, up to MaxAttempts; a non-429 4xx and a
+// 301/302/303 redirect are permanent errors and are not retried. A non-nil error
 // means the event was not accepted after all attempts — the eventing runner
 // logs and drops it.
 //
@@ -242,6 +239,12 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envel
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return fmt.Errorf("http: publish to %q: %w", p.safeURL, ctxErr)
 			}
+			// net/http strips a password from the URL it quotes, but not a
+			// user given without one (a token), so the error gets ours.
+			var uerr *url.Error
+			if errors.As(err, &uerr) {
+				uerr.URL = p.safeURL
+			}
 			lastErr = err // network-level error → retry
 			continue
 		}
@@ -259,12 +262,26 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envel
 				Hint: "the subscriber endpoint's request body limit",
 			})
 		case status >= 300 && status < 400:
-			return fmt.Errorf("http: publish to %q: redirect status %d to %q is not followed; configure the target URL", p.safeURL, status, hdr.Get("Location"))
+			return fmt.Errorf("http: publish to %q: redirect status %d to %q is not followed; configure the target URL", p.safeURL, status, redact.URL(hdr.Get("Location")))
 		default:
 			return fmt.Errorf("http: publish to %q: non-retryable status %d", p.safeURL, status)
 		}
 	}
 	return fmt.Errorf("http: publish to %q: exhausted %d attempts: %w", p.safeURL, p.maxAttempts, lastErr)
+}
+
+// checkRedirect follows a 307 or 308, which keep method and body, up to Go's
+// default of ten hops. It stops at a 301, 302 or 303: Go would follow those
+// with a GET without body, and a 2xx to that GET would pass for delivery of an
+// event the endpoint never received. The 3xx then fails the publish.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if req.Method != http.MethodPost {
+		return http.ErrUseLastResponse
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
 }
 
 // post issues a single POST and returns the response status code and

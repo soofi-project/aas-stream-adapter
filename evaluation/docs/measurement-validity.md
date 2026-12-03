@@ -165,7 +165,7 @@ A routed Kafka topic that collides with an existing one is skipped instead of st
 Every result set above still holds.
 The campaign runs one Kafka broker, whose default replication factor is 1, so the topics are created as before.
 Every run starts with fresh containers, so no stream, bucket or topic exists before the adapter creates it, and no routed topic name collides.
-The HTTP changes (no redirects, Retry-After, redacted URLs) touch no measured path: HTTP is tested for correctness only.
+The HTTP changes (301/302/303 not followed, Retry-After, redacted URLs) touch no measured path: HTTP is tested for correctness only.
 
 ## Where each result set lives
 
