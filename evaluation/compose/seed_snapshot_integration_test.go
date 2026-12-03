@@ -435,6 +435,25 @@ ALTER TABLE submodel DROP CONSTRAINT submodel_aas_id_fkey;`)
 		e.mustFail(t, "cannot read the schema marker", "verify", "postgres", "blank")
 	})
 
+	t.Run("a failing pg_dump leaves no partial file", func(t *testing.T) {
+		// pg_dump fails after the redirect has created the .partial file;
+		// the script then stops under set -e, not through die, and its EXIT
+		// trap must still remove the file.
+		bad := *e
+		bad.envFile = filepath.ToSlash(filepath.Join(t.TempDir(), "nodb.env"))
+		if err := os.WriteFile(bad.envFile, []byte("POSTGRES_USER="+ssUser+"\nPOSTGRES_DB=no_such_db\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := bad.run(t, "snapshot", "postgres", "nodb"); err == nil {
+			t.Fatal("snapshot of a database that does not exist succeeded")
+		}
+		for _, f := range []string{"nodb.postgres.dump", "nodb.postgres.dump.partial", "nodb.postgres.meta.partial"} {
+			if _, err := os.Stat(filepath.Join(e.dir, f)); err == nil {
+				t.Errorf("%s left behind after pg_dump failed", f)
+			}
+		}
+	})
+
 	t.Run("snapshot refuses a dirty marker", func(t *testing.T) {
 		e.boot(t, "v1.2.4", fixtureData+"UPDATE basyxsystem SET state = 'dirty';")
 		e.mustFail(t, "not clean", "snapshot", "postgres", "dirty")
