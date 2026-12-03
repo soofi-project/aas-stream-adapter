@@ -401,6 +401,11 @@ ALTER TABLE submodel ADD CONSTRAINT submodel_aas_id_fkey FOREIGN KEY (aas_id) RE
 ALTER TABLE submodel_element DROP CONSTRAINT submodel_element_submodel_id_fkey;
 ALTER TABLE submodel DROP CONSTRAINT submodel_aas_id_fkey;`)
 		e.mustFail(t, "foreign keys — not a BaSyx Go schema", "snapshot", "postgres", "nofk")
+		for _, f := range []string{"nofk.postgres.dump", "nofk.postgres.dump.partial", "nofk.postgres.meta", "nofk.postgres.meta.partial"} {
+			if _, err := os.Stat(filepath.Join(e.dir, f)); err == nil {
+				t.Errorf("%s left behind by a refused snapshot", f)
+			}
+		}
 		// A dump taken by hand, without a sidecar: verify must not compare
 		// against the empty list its table of contents yields.
 		cmd := exec.Command("docker", "exec", "-i", e.container, "pg_dump", "-U", ssUser, "-d", ssDB,
@@ -416,6 +421,7 @@ ALTER TABLE submodel DROP CONSTRAINT submodel_aas_id_fkey;`)
 	})
 
 	t.Run("a sidecar with a blank marker half is refused", func(t *testing.T) {
+		// The same dump as the sidecar's, or the sha check fires first.
 		copyDump(t, e, "fixture", "blank")
 		orig, err := os.ReadFile(filepath.Join(e.dir, "fixture.postgres.meta"))
 		if err != nil {
@@ -425,7 +431,6 @@ ALTER TABLE submodel DROP CONSTRAINT submodel_aas_id_fkey;`)
 		if err := os.WriteFile(filepath.Join(e.dir, "blank.postgres.meta"), []byte(blank), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		// The sidecar must belong to the dump, or the sha check fires first.
 		e.boot(t, "v1.2.4", "")
 		e.mustFail(t, "cannot read the schema marker", "verify", "postgres", "blank")
 	})

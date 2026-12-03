@@ -460,7 +460,10 @@ main() {
         local tmp="${path}.partial"
         local meta_tmp
         meta_tmp="$(meta_path "$name").partial"
-        trap 'rm -f "$tmp" "$meta_tmp"' EXIT
+        # Expanded now, not when the trap fires: after a set -e exit bash
+        # has already unwound main's locals.
+        # shellcheck disable=SC2064
+        trap "rm -f $(printf '%q %q' "$tmp" "$meta_tmp")" EXIT
         "${backend}_snapshot" "$tmp"
         [[ -s "$tmp" ]] || die "snapshot produced an empty file — nothing was dumped"
         if [[ "$backend" == "postgres" ]]; then
