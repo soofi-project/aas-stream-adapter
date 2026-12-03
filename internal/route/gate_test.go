@@ -207,3 +207,80 @@ func TestRouterSetupWiresGate(t *testing.T) {
 		t.Errorf("gate = timeout %v, routed %p, log %v; want the router's BarrierTimeout, Routed and a logger", r.gate.timeout, r.gate.routed, r.gate.log)
 	}
 }
+
+// withBEEState returns sm with the state of its first BasicEventElement set
+// to state.
+func withBEEState(sm aastypes.ISubmodel, state aastypes.StateOfEvent) aastypes.ISubmodel {
+	sm.SubmodelElements()[0].(*aastypes.BasicEventElement).SetState(state)
+	return sm
+}
+
+// A held event whose commit may change the registrations must not be routed
+// against an index that has not applied that commit: on timeout await fails
+// (#290), so mirror.Run stops before Route and the restart routes the event
+// against a fresh scan. This covers a commit the source marked, and a
+// whole-submodel create or update whose document or prior document declares
+// an active BasicEventElement, whatever it observes (the sources do not mark
+// those).
+func TestCommitGate_TimeoutFailsWhenRegistrationsMayChange(t *testing.T) {
+	cases := []struct {
+		name    string
+		ev      *event.SubmodelEvent
+		marked  bool
+		holdSME bool
+	}{
+		{"marked SmUpdated", gateEvent(event.SmUpdated), true, false},
+		{"marked SmCreated without BEE", gateEvent(event.SmCreated), true, false},
+		{"marked element event", gateEvent(event.SmeCreated), true, false},
+		{"marked element event, observable", gateEvent(event.SmeUpdated), true, true},
+		{"SmCreated with self-observing BEE",
+			&event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithBEE("urn:sm:1", "Prop_A", "t1")}, false, false},
+		{"SmCreated with BEE observing another submodel",
+			&event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithCrossBEE("urn:sm:X", "urn:sm:Z", "", "tZ")}, false, false},
+		{"unmarked SmUpdated declaring a BEE (MongoDB without pre-image, PostgreSQL whole update)",
+			&event.SubmodelEvent{Type: event.SmUpdated, Submodel: submodelWithCrossBEE("urn:sm:X", "urn:sm:Z", "", "tZ")}, false, false},
+		{"unmarked SmUpdated whose prior document declares a BEE",
+			&event.SubmodelEvent{Type: event.SmUpdated, Submodel: aastypes.NewSubmodel("urn:sm:X"), PriorSubmodel: submodelWithCrossBEE("urn:sm:X", "urn:sm:Z", "", "tZ")}, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &commitGate{applied: NewWatermark(numericCompare), timeout: gateWindow, holdElementEvents: tc.holdSME}
+			err := g.await(context.Background(), tc.ev, "7", tc.marked)
+			if !errors.Is(err, ErrBarrierTimeout) {
+				t.Fatalf("await = %v, want ErrBarrierTimeout", err)
+			}
+			if g.consumeTimedOut() {
+				t.Error("a failed await must not leave a timeout for the next Route")
+			}
+		})
+	}
+}
+
+// Every other held event keeps proceeding on timeout: the index changes only
+// on registration-changing commits, and those were all applied before.
+func TestCommitGate_TimeoutProceedsWhenRegistrationsCannotChange(t *testing.T) {
+	cases := []struct {
+		name    string
+		ev      *event.SubmodelEvent
+		holdSME bool
+	}{
+		{"unmarked SmUpdated without BEE", gateEvent(event.SmUpdated), false},
+		{"unmarked SmUpdated with inactive BEE",
+			&event.SubmodelEvent{Type: event.SmUpdated, Submodel: withBEEState(submodelWithBEE("urn:sm:1", "Prop_A", "t1"), aastypes.StateOfEventOff)}, false},
+		{"SmCreated without BEE", gateEvent(event.SmCreated), false},
+		{"SmCreated with inactive BEE",
+			&event.SubmodelEvent{Type: event.SmCreated, Submodel: withBEEState(submodelWithBEE("urn:sm:1", "Prop_A", "t1"), aastypes.StateOfEventOff)}, false},
+		{"unmarked element event, observable", gateEvent(event.SmeUpdated), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &commitGate{applied: NewWatermark(numericCompare), timeout: gateWindow, holdElementEvents: tc.holdSME}
+			if err := g.await(context.Background(), tc.ev, "7", false); err != nil {
+				t.Fatalf("await = %v, want nil after a timeout", err)
+			}
+			if g.timeoutCount() != 1 || !g.consumeTimedOut() {
+				t.Error("want one counted timeout recorded for the next Route")
+			}
+		})
+	}
+}

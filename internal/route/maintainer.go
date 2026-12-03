@@ -65,8 +65,7 @@ type MaintainerConfig struct {
 	// still finds the registrations — closing the delete direction of the
 	// Maintainer/Pipeline race (see flushCommit). Bounded by
 	// DeleteBarrierTimeout; on timeout the removal proceeds anyway (logged,
-	// counted) rather than blocking forever — the same
-	// proceed-on-timeout policy as the create/update barrier. nil disables
+	// counted) rather than blocking forever. nil disables
 	// this: today's unsynchronized RemoveSubmodel behavior.
 	PipelineRouted *Watermark
 	// DeleteBarrierTimeout bounds PipelineRouted waits. Zero uses
@@ -87,10 +86,13 @@ type MaintainerConfig struct {
 //  4. Signal readiness, then apply every stream event to the index and
 //     persist its checkpoint.
 //
-// The index is always rebuilt by a fresh scan; the persisted checkpoint only
-// widens the replay window back to before the downtime. Replayed events
-// overlap with the scan result, which is harmless: index updates are
-// idempotent full-document upserts.
+// The index is always rebuilt by a fresh scan. The persisted checkpoint lets
+// the source resume where this Maintainer stopped, which may lie before the
+// scan. Items whose commit is at or before the scan seed
+// (scanner.CommitIDCapturer) are already in the scan: their checkpoints are
+// stored, but they are not applied, so the replay cannot set the index back
+// to a state older than the scan. Without a seed every item is applied:
+// index updates are full-document upserts.
 type Maintainer struct {
 	cfg   MaintainerConfig
 	ready chan struct{}
@@ -151,10 +153,6 @@ func (m *Maintainer) Run(ctx context.Context) error {
 		return err
 	}
 	m.cfg.Index.ReplaceAll(elems)
-	log.Info("route: index built from scan",
-		"source", m.cfg.Source.Name(),
-		"registrations", m.cfg.Index.Size(),
-	)
 
 	// Seed the Applied watermark with the position the scan itself already
 	// reflects: without this, a Pipeline event whose commit
@@ -164,12 +162,27 @@ func (m *Maintainer) Run(ctx context.Context) error {
 	// report a seed (scanner.CommitIDCapturer unimplemented, or "" result)
 	// leaves the watermark unseeded — the barrier then only relies on the
 	// stream loop below, same as before this seeding existed.
+	var seed string
 	if m.cfg.Applied != nil {
 		if capturer, ok := m.cfg.Scanner.(scanner.CommitIDCapturer); ok {
-			if seed := capturer.LastScanCommitID(); seed != "" {
+			if seed = capturer.LastScanCommitID(); seed != "" {
 				m.cfg.Applied.Advance(seed)
 			}
 		}
+	}
+	log.Info("route: index built from scan",
+		"source", m.cfg.Source.Name(),
+		"registrations", m.cfg.Index.Size(),
+		"scan_commit_id", seed,
+	)
+	// inScan reports whether an item's commit is at or before the seed, so
+	// the scan already reflects it. Such an item comes from replaying the
+	// persisted position, which may lie before the scan. Applying it would
+	// set the index back to an older state, possibly without a
+	// registration, while the seeded barrier already lets the Pipeline route
+	// later commits. Its checkpoint is still stored and confirmed.
+	inScan := func(commitID string) bool {
+		return seed != "" && commitID != "" && m.cfg.Applied.compare(commitID, seed) <= 0
 	}
 
 	persisted, err := m.cfg.Store.Load(ctx)
@@ -225,6 +238,8 @@ func (m *Maintainer) Run(ctx context.Context) error {
 			// Expected in quiet periods: the position moves, nothing to apply.
 		case item.Event == nil:
 			log.Warn("route: stream item with nil event, skipping")
+		case inScan(item.CommitID):
+			// Already in the scan, see inScan.
 		case m.defersDelete(item.Event):
 			pending.add(item.CommitID, item.Event)
 		default:
@@ -341,8 +356,7 @@ func (m *Maintainer) flushCommit(ctx context.Context, commitID string, pending *
 // awaitPipelineRouted waits until PipelineRouted has passed commitID. On ctx
 // cancellation the error propagates so Run exits; on ErrWatermarkTimeout the
 // removal proceeds anyway after logging a warning and incrementing
-// deleteBarrierTimeouts, mirroring BasicEventElementRouter.Await's own
-// proceed-on-timeout policy.
+// deleteBarrierTimeouts.
 func (m *Maintainer) awaitPipelineRouted(ctx context.Context, commitID string, log *slog.Logger) error {
 	timeout := m.cfg.DeleteBarrierTimeout
 	if timeout <= 0 {

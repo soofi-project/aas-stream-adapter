@@ -28,8 +28,9 @@ import (
 
 // defaultIndexCheckpointPath is where the route index maintainer persists its
 // change-stream position when INDEX_CHECKPOINT_PATH is not set. The path must
-// live on storage that survives restarts for the persisted position to widen
-// the replay window; the index itself is always rebuilt by a fresh scan.
+// live on storage that survives restarts for the maintainer to resume there.
+// The index itself is always rebuilt by a fresh scan, and replayed changes
+// the scan already holds are not applied again (route.Maintainer).
 const defaultIndexCheckpointPath = "data/route-index-checkpoint"
 
 // loadIndexCheckpointPath reads INDEX_CHECKPOINT_PATH, falling back to

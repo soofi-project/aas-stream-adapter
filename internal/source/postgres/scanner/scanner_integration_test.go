@@ -126,6 +126,11 @@ func wantOneBEE(ctx context.Context, t *testing.T, s *postgresScanner) scanner.D
 	if len(got) != 1 || got[0].EventElementIDShortPath != "Coll.BEE" {
 		t.Fatalf("Scan = %+v, want one BEE at Coll.BEE", got)
 	}
+	// The route index barrier is seeded from this (#290): without it a
+	// restart after a barrier failure would time out on the replay again.
+	if s.LastScanCommitID() == "" {
+		t.Error("LastScanCommitID after Scan is empty, want the captured LSN")
+	}
 	return got[0]
 }
 

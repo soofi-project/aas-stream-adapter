@@ -59,6 +59,11 @@ func TestScan_TokenSeedsChangeStream(t *testing.T) {
 	if len(elems) != 1 {
 		t.Fatalf("Scan discovered %d elements, want 1", len(elems))
 	}
+	// The route index barrier is seeded from this (#290): without it a
+	// restart after a barrier failure would time out on the replay again.
+	if s.LastScanCommitID() == "" {
+		t.Error("LastScanCommitID after Scan is empty, want the captured clusterTime")
+	}
 	if elems[0].SubmodelID != smWithBEE {
 		t.Errorf("SubmodelID = %q, want %q", elems[0].SubmodelID, smWithBEE)
 	}

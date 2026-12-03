@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
@@ -733,6 +735,73 @@ func TestRun_DeleteBarrierTimeout_ProceedsAndCounts(t *testing.T) {
 	if got := m.DeleteBarrierTimeoutCount(); got != 1 {
 		t.Errorf("DeleteBarrierTimeoutCount() = %d, want 1", got)
 	}
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// TestRun_SkipsItemsAtOrBeforeScanSeed pins the replay rule of #290: an item
+// whose commit is at or before the scan seed is already in the scan, so the
+// Maintainer only stores and confirms its checkpoint and leaves the index as
+// scanned. Applying it would roll the index back to an older state while the
+// barrier is already open for later commits. An item after the seed is
+// applied as before.
+func TestRun_SkipsItemsAtOrBeforeScanSeed(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sc := &fakeScanner{token: []byte("scan-token"), seedCommitID: "100", elems: []scanner.DiscoveredEventElement{mkElem("urn:sm:A", "Prop_A", "tA")}}
+	src := newFakeSource()
+	st := &memStore{}
+	m, ix := newTestMaintainer(t, sc, src, st)
+	m.cfg.Applied = NewWatermark(numericCompare)
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	// At and before the seed: an older state of A without its BEE, and a
+	// delete of A. Neither may touch the scanned index.
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmUpdated, Submodel: aastypes.NewSubmodel("urn:sm:A")},
+		Checkpoint: mirror.Checkpoint("cp-1"), CommitID: "90",
+	}
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmDeleted, Submodel: aastypes.NewSubmodel("urn:sm:A")},
+		Checkpoint: mirror.Checkpoint("cp-2"), CommitID: "100",
+	}
+	waitUntil(t, "both replayed items stored", func() bool { return st.storedLen() == 2 })
+	assertTopics(t, ix.Lookup("urn:sm:A", "Prop_A"), "tA")
+	if got := src.confirmedCheckpoints(); len(got) != 2 || got[1] != "cp-2" {
+		t.Errorf("confirmed %v, want [cp-1 cp-2]", got)
+	}
+
+	// After the seed: applied.
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithBEE("urn:sm:B", "Prop_B", "tB")},
+		Checkpoint: mirror.Checkpoint("cp-3"), CommitID: "101",
+	}
+	waitUntil(t, "the item after the seed applied", func() bool { return len(ix.Lookup("urn:sm:B", "Prop_B")) == 1 })
+
+	cancel()
+	awaitErr(t, errCh)
+}
+
+// Without a seed (a scanner that is no scanner.CommitIDCapturer) every item
+// is applied, as before #290.
+func TestRun_WithoutSeedAppliesEveryItem(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	src := newFakeSource()
+	m, ix := newTestMaintainer(t, &plainScanner{token: []byte("scan-token")}, src, &memStore{})
+	m.cfg.Applied = NewWatermark(numericCompare)
+	errCh := runMaintainer(ctx, m)
+	awaitReady(t, m, errCh)
+
+	src.items <- mirror.StreamItem{
+		Event:      &event.SubmodelEvent{Type: event.SmCreated, Submodel: submodelWithBEE("urn:sm:A", "Prop_A", "tA")},
+		Checkpoint: mirror.Checkpoint("cp-1"), CommitID: "1",
+	}
+	waitUntil(t, "the item applied", func() bool { return len(ix.Lookup("urn:sm:A", "Prop_A")) == 1 })
 
 	cancel()
 	awaitErr(t, errCh)

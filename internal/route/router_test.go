@@ -2,7 +2,9 @@ package route
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -942,5 +944,24 @@ func TestRoute_Cache_LastRegistrationRemovedEvicts(t *testing.T) {
 				t.Errorf("Event type = %v, want SmUpdated (snapshot must have been evicted)", got)
 			}
 		})
+	}
+}
+
+// The router's Await fails on a timeout for an item the source marked as
+// changing registrations (#290), so mirror.Run stops before routing it.
+func TestAwait_MarkedItemTimeoutReturnsErrBarrierTimeout(t *testing.T) {
+	r := &BasicEventElementRouter{
+		Index: NewIndex(), Barrier: NewWatermark(numericCompare), BarrierTimeout: 20 * time.Millisecond,
+	}
+	err := r.Await(context.Background(), mirror.StreamItem{
+		Event: smEvent("urn:sm:1"), CommitID: "99", ChangesRegistrations: true,
+	})
+	if !errors.Is(err, ErrBarrierTimeout) {
+		t.Fatalf("Await = %v, want ErrBarrierTimeout", err)
+	}
+	for _, want := range []string{"99", "urn:sm:1", "ROUTE_INDEX_BARRIER_TIMEOUT"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not name %q", err, want)
+		}
 	}
 }
