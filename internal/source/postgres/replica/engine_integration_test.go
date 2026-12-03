@@ -83,6 +83,10 @@ type engineRig struct {
 	db      *DB
 	slot    string
 	pub     string
+	// live, when set, is EngineConfig.Live (SOURCE_CONTENT_READ=live).
+	live pgq.Querier
+	// maxBatch is EngineConfig.MaxBatch.
+	maxBatch int
 }
 
 // start runs an engine from the replica's current position until the
@@ -103,7 +107,7 @@ func (r *engineRig) start(ctx context.Context, hooks Hooks) (*Engine, func(), <-
 	e := NewEngine(EngineConfig{
 		Streamer: streamer, DB: r.db, StartLSN: p.StartLSN,
 		Streams: []Stream{{Name: "values", Deriver: valueDeriver{}}},
-		Logger:  testLogger(), Hooks: hooks,
+		Logger:  testLogger(), Hooks: hooks, Live: r.live, MaxBatch: r.maxBatch,
 	})
 	ectx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
@@ -317,4 +321,82 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("a checkpoint of another seed made the drain skip the remaining rows")
 	}
+}
+
+// TestEngineDerivesNothingForUnchangedContent: a PATCH that writes the value
+// an element already holds produces no event (#239); a real change still
+// does, judged against the state its own predecessor left — also when both
+// sit in one replica transaction — and in SOURCE_CONTENT_READ=live mode,
+// whose reads see the primary.
+func TestEngineDerivesNothingForUnchangedContent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	st := itest.StartBasyxGoStack(ctx, t)
+	primary, err := pgxpool.New(ctx, st.Primary.QueryURI)
+	must(t, err)
+	t.Cleanup(primary.Close)
+	replicaPool, err := OpenPool(ctx, st.ReplicaURI)
+	must(t, err)
+	t.Cleanup(replicaPool.Close)
+	db := NewDB(replicaPool)
+	t.Cleanup(func() { _ = db.Close() })
+	r := &engineRig{t: t, st: st, primary: primary, replica: replicaPool, db: db, slot: "itest_unchanged", pub: "itest_unchanged_pub"}
+
+	const sm = "urn:itest:unchanged:sm"
+	must(t, st.API.CreateSubmodel(itest.GoSubmodelWithCollection(sm, "Coll", "a1")))
+
+	waitFor := func(want []string) {
+		t.Helper()
+		itest.Eventually(t, 60*time.Second, func() error {
+			if got := r.outboxValues(ctx); fmt.Sprint(got) != fmt.Sprint(want) {
+				return fmt.Errorf("outbox holds %v, want %v", got, want)
+			}
+			return nil
+		})
+	}
+
+	// 1. One commit per transaction: x, x again, y, y again, then z as a
+	// marker that everything before it was processed.
+	r.maxBatch = 1
+	e, stop, stopped := r.start(ctx, Hooks{})
+	for _, v := range []string{"x", "x", "y", "y", "z"} {
+		must(t, st.API.PatchValue(sm, "Coll.a1", v))
+	}
+	want := []string{"v-a1->x", "x->y", "y->z"}
+	waitFor(want)
+	applied := e.Applied()
+	stop()
+	<-stopped
+
+	// 2. One batch: the commits queue up while the engine is down and are
+	// taken into one replica transaction, where each is judged against the
+	// state the previous one left.
+	for _, v := range []string{"z", "q", "q", "z"} {
+		must(t, st.API.PatchValue(sm, "Coll.a1", v))
+	}
+	r.maxBatch = 0
+	e, stop, stopped = r.start(ctx, Hooks{})
+	want = append(want, "z->q", "q->z")
+	waitFor(want)
+	if e.LargestBatch() < 2 {
+		t.Logf("the commits were not batched (largest batch %d); the in-batch case was not exercised", e.LargestBatch())
+	}
+	if e.Applied() <= applied {
+		t.Fatalf("the replica did not advance past the unchanged commits")
+	}
+	stop()
+	<-stopped
+
+	// 3. Live mode reads the primary, where the commit is already visible.
+	// The comparison must still use the replica, or every update would look
+	// unchanged and nothing would be emitted.
+	r.live = primary
+	_, stop, stopped = r.start(ctx, Hooks{})
+	must(t, st.API.PatchValue(sm, "Coll.a1", "z"))
+	must(t, st.API.PatchValue(sm, "Coll.a1", "w"))
+	want = append(want, "w->w") // live: Resolve's "old" is read from the primary too
+	waitFor(want)
+	stop()
+	<-stopped
 }
