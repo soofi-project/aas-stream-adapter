@@ -156,6 +156,17 @@ The adapter starts after the seed restore, and its first checkpoint write follow
 The 2026-11-16 matrix logs contain no `Unknown Topic Or Partition` and no adapter restart.
 The ordering and write-path runs kept no adapter logs, so for them this rests on the timing alone.
 
+## Sink review fixes after the 2026-11-16 reruns
+
+The Kafka sink now creates the event and checkpoint topics with the broker's default replication factor, still with one partition, and warns when an existing event topic has more than one partition.
+The NATS sink now uses an existing stream or KV bucket as it is, instead of resetting its configuration.
+A routed Kafka topic that collides with an existing one is skipped instead of stopping the bridge.
+
+Every result set above still holds.
+The campaign runs one Kafka broker, whose default replication factor is 1, so the topics are created as before.
+Every run starts with fresh containers, so no stream, bucket or topic exists before the adapter creates it, and no routed topic name collides.
+The HTTP changes (301/302/303 not followed, Retry-After, redacted URLs) touch no measured path: HTTP is tested for correctness only.
+
 ## Where each result set lives
 
 | Result set | Report | Raw results | Run constants |

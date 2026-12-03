@@ -20,6 +20,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/redact"
 )
 
 // DefaultCheckpointBucket is the KV bucket name used when CheckpointConfig.Bucket is empty.
@@ -95,7 +96,7 @@ func NewCheckpointStore(cfg CheckpointConfig) (*CheckpointStore, error) {
 
 	nc, err := nats.Connect(cfg.URL)
 	if err != nil {
-		return nil, fmt.Errorf("nats: connect to %q: %w", cfg.URL, err)
+		return nil, fmt.Errorf("nats: connect to %q: %w", redact.URL(cfg.URL), err)
 	}
 	js, err := jetstream.New(nc)
 	if err != nil {
@@ -113,18 +114,15 @@ func NewCheckpointStore(cfg CheckpointConfig) (*CheckpointStore, error) {
 }
 
 // getOrCreateKV returns the cached kvStore, creating the KV bucket if needed.
-// CreateOrUpdateKeyValue is idempotent: calling it on an existing bucket with
-// the same configuration is safe and simply returns the existing handle.
+// An existing bucket is opened as it is, so its configuration survives
+// (ensureKV).
 func (s *CheckpointStore) getOrCreateKV(ctx context.Context) (kvStore, error) {
 	s.kvMu.Lock()
 	defer s.kvMu.Unlock()
 	if s.kv != nil {
 		return s.kv, nil
 	}
-	kv, err := s.js.CreateOrUpdateKeyValue(ctx, jetstream.KeyValueConfig{
-		Bucket:  s.bucket,
-		History: 1,
-	})
+	kv, err := ensureKV(ctx, s.js, s.bucket)
 	if err != nil {
 		return nil, fmt.Errorf("nats: open or create KV bucket %q: %w", s.bucket, err)
 	}
@@ -165,9 +163,9 @@ func (s *CheckpointStore) Store(ctx context.Context, cp mirror.Checkpoint) error
 	return nil
 }
 
-// EnsureTopic implements checkpointProvisioner. It creates or updates the KV
-// bucket so that the bucket exists with the correct configuration before the
-// pipeline starts. Idempotent: safe to call repeatedly.
+// EnsureTopic implements checkpointProvisioner. It creates the KV bucket if it
+// is missing, before the pipeline starts; an existing bucket is used with its
+// configuration as it is. Idempotent: safe to call repeatedly.
 func (s *CheckpointStore) EnsureTopic(ctx context.Context) error {
 	_, err := s.getOrCreateKV(ctx)
 	return err

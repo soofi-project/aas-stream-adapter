@@ -36,6 +36,7 @@ import (
 	paho "github.com/eclipse/paho.mqtt.golang"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/redact"
 )
 
 // DefaultCheckpointTopicPrefix is the topic prefix used when
@@ -150,21 +151,21 @@ func NewCheckpointStore(cfg CheckpointConfig) (*CheckpointStore, error) {
 		logger.Warn("mqtt checkpoint: connection lost", "error", err)
 	}
 	opts.OnConnect = func(_ paho.Client) {
-		logger.Info("mqtt checkpoint: connected", "url", cfg.URL, "client_id", clientID)
+		logger.Info("mqtt checkpoint: connected", "url", redact.URL(cfg.URL), "client_id", clientID)
 	}
 
 	client := paho.NewClient(opts)
 	if tok := client.Connect(); tok.WaitTimeout(45 * time.Second) {
 		if err := tok.Error(); err != nil {
 			client.Disconnect(0)
-			return nil, fmt.Errorf("mqtt: checkpoint store connect to %q: %w", cfg.URL, err)
+			return nil, fmt.Errorf("mqtt: checkpoint store connect to %q: %w", redact.URL(cfg.URL), err)
 		}
 	} else {
 		// See publisher.New for the rationale: ConnectTimeout should always
 		// fire before WaitTimeout, this branch guards against a Paho
 		// regression by tearing down and surfacing a clear error.
 		client.Disconnect(250)
-		return nil, fmt.Errorf("mqtt: checkpoint store connect to %q timed out", cfg.URL)
+		return nil, fmt.Errorf("mqtt: checkpoint store connect to %q timed out", redact.URL(cfg.URL))
 	}
 
 	return &CheckpointStore{

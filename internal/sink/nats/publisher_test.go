@@ -362,8 +362,7 @@ func TestPublishToOverridesSubject(t *testing.T) {
 // routedStreamName must produce valid JetStream stream names for arbitrary
 // model-supplied messageTopics (JetStream forbids ".", "/", "*", ">", spaces
 // in stream names) and must never map two distinct subjects to the same name —
-// a shared name would let CreateOrUpdateStream re-point the stream and break
-// acks for the earlier subject.
+// a shared name would merge their streams.
 func TestRoutedStreamName(t *testing.T) {
 	subjects := []string{
 		"bee.itest.a",

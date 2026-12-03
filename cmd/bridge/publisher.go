@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -119,6 +120,9 @@ type provisioningPublisher struct {
 
 	// provisioned memoizes destinations whose ensure succeeded.
 	provisioned sync.Map
+	// rejected memoizes destinations the broker refused (mirror.ErrTopicRejected)
+	// until the bridge restarts.
+	rejected sync.Map
 }
 
 // wrapPublisher returns pub decorated with per-destination provisioning when
@@ -144,13 +148,27 @@ func wrapPublisher(pub mirror.Publisher, logger *slog.Logger) mirror.Publisher {
 // PublishTo implements mirror.TopicPublisher: it ensures the destination
 // exists (once per topic), then delegates. A provisioning failure is only a
 // warning — the publish itself decides whether the destination is usable, and
-// its error is the one that stops the pipeline.
+// its error is the one that stops the pipeline. The exception is a destination
+// the broker refuses for good (mirror.ErrTopicRejected): its events are
+// skipped with one warning, and each later one at debug level, as the router
+// skips a topic ValidateTopic rejects, so one BasicEventElement does not stop
+// the pipeline for all others. The rejection holds until the bridge restarts,
+// so removing the colliding topic takes a restart to take effect.
 func (p *provisioningPublisher) PublishTo(ctx context.Context, topic string, ev event.Event, env event.Envelope) error {
+	if _, bad := p.rejected.Load(topic); bad {
+		p.log.Debug("skipping event for routed destination its broker refuses", "topic", topic)
+		return nil
+	}
 	// Check-then-act races between the bridge's three pipelines, which
 	// share this decorator; the race is harmless because sync.Map keeps the
 	// memo consistent and both hooks are idempotent.
 	if _, done := p.provisioned.Load(topic); !done {
-		if err := p.ensure(ctx, topic); err != nil {
+		if err := p.ensure(ctx, topic); errors.Is(err, mirror.ErrTopicRejected) {
+			if _, warned := p.rejected.LoadOrStore(topic, struct{}{}); !warned {
+				p.log.Warn("skipping routed destination its broker refuses", "topic", topic, "error", err)
+			}
+			return nil
+		} else if err != nil {
 			p.log.Warn("could not provision routed destination; publish may fail", "topic", topic, "error", err)
 		} else {
 			p.provisioned.Store(topic, struct{}{})

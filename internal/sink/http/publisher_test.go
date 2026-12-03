@@ -575,3 +575,170 @@ func TestPublishMaps413ToEventTooLarge(t *testing.T) {
 		t.Errorf("server saw %d requests, want 1 (413 must not be retried)", n)
 	}
 }
+
+// A 301/302/303 is not followed: Go would follow it with a GET without body,
+// and a 2xx to that GET would report an event as delivered that the endpoint
+// never received. A 307/308 keeps method and body and is followed.
+func TestPublishRedirects(t *testing.T) {
+	for _, c := range []struct {
+		code    int
+		follows bool
+	}{{301, false}, {302, false}, {303, false}, {307, true}, {308, true}} {
+		t.Run(fmt.Sprint(c.code), func(t *testing.T) {
+			var targetCalls, calls int32
+			var targetMethod string
+			var targetBody int
+			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				atomic.AddInt32(&targetCalls, 1)
+				b, _ := io.ReadAll(r.Body)
+				targetMethod, targetBody = r.Method, len(b)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer target.Close()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				atomic.AddInt32(&calls, 1)
+				http.Redirect(w, r, target.URL+"/events", c.code)
+			}))
+			defer srv.Close()
+
+			p := testPublisher(t, srv.URL, EncodingJSON, 4)
+			defer p.Close()
+
+			err := p.Publish(context.Background(), sampleEvent(), event.Envelope{})
+			if c.follows {
+				if err != nil {
+					t.Fatalf("Publish: %v", err)
+				}
+				if targetMethod != http.MethodPost || targetBody == 0 {
+					t.Errorf("target saw %s with %d bytes, want POST with the event", targetMethod, targetBody)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("Publish returned nil, want an error for the redirect")
+			}
+			if !strings.Contains(err.Error(), fmt.Sprintf("redirect status %d", c.code)) || !strings.Contains(err.Error(), target.URL+"/events") {
+				t.Errorf("error = %v, want it to name status %d and the Location", err, c.code)
+			}
+			if n := atomic.LoadInt32(&targetCalls); n != 0 {
+				t.Errorf("redirect target saw %d requests, want 0", n)
+			}
+			if n := atomic.LoadInt32(&calls); n != 1 {
+				t.Errorf("endpoint saw %d requests, want 1 (a redirect is not retried)", n)
+			}
+		})
+	}
+}
+
+// Credentials in the endpoint URL are sent as Basic auth but never appear in
+// the sink's name or its errors, which the adapter logs at startup and on
+// every dropped event.
+func TestCredentialsStayOutOfNameAndErrors(t *testing.T) {
+	var gotUser, gotPass string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUser, gotPass, _ = r.BasicAuth()
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	withCreds := strings.Replace(srv.URL, "http://", "http://alice:s3cret@", 1)
+
+	p := testPublisher(t, withCreds, EncodingJSON, 1)
+	defer p.Close()
+	if strings.Contains(p.Name(), "s3cret") {
+		t.Errorf("Name() = %q leaks the password", p.Name())
+	}
+	err := p.Publish(context.Background(), sampleEvent(), event.Envelope{})
+	if err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("Publish error = %v, want an error without the password", err)
+	}
+	if gotUser != "alice" || gotPass != "s3cret" {
+		t.Errorf("endpoint saw Basic auth %q/%q, want alice/s3cret", gotUser, gotPass)
+	}
+
+	_, err = New(Config{URL: "http://alice:s3cret@exa mple.com/", Semantics: testSem()})
+	if err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("New error = %v, want an error without the password", err)
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		in   string
+		want time.Duration
+	}{
+		{"", 0},
+		{"3", 3 * time.Second},
+		{"0", 0},
+		{"-1", 0},
+		{"soon", 0},
+		{now.Add(90 * time.Second).Format(http.TimeFormat), 90 * time.Second},
+		{now.Add(-time.Minute).Format(http.TimeFormat), 0},
+	} {
+		if got := parseRetryAfter(c.in, now); got != c.want {
+			t.Errorf("parseRetryAfter(%q) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
+
+// A Retry-After longer than the sink's own backoff is honoured, but only up to
+// the backoff maximum, so an endpoint cannot hold the pipeline for longer.
+func TestPublishHonoursRetryAfterUpToMaxBackoff(t *testing.T) {
+	var calls int32
+	var first, second time.Time
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch atomic.AddInt32(&calls, 1) {
+		case 1:
+			first = time.Now()
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			second = time.Now()
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	p := testPublisher(t, srv.URL, EncodingJSON, 2)
+	defer p.Close()
+	p.backoffBase = time.Millisecond
+	p.backoffMax = 300 * time.Millisecond
+
+	if err := p.Publish(context.Background(), sampleEvent(), event.Envelope{}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if d := second.Sub(first); d < 250*time.Millisecond || d > 2*time.Second {
+		t.Errorf("waited %v between attempts, want about the 300ms cap (not 1ms backoff, not 1h)", d)
+	}
+}
+
+// net/http strips a password from the URL in its transport errors, but not a
+// user given without one, which is a token; the sink's error must not carry
+// it either.
+func TestTokenStaysOutOfTransportErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	srv.Close() // nothing listens any more: every attempt is a dial error
+
+	p := testPublisher(t, "http://s3cr3ttoken@"+addr+"/hook", EncodingJSON, 2)
+	defer p.Close()
+	err := p.Publish(context.Background(), sampleEvent(), event.Envelope{})
+	if err == nil || strings.Contains(err.Error(), "s3cr3ttoken") {
+		t.Errorf("Publish error = %v, want a dial error without the token", err)
+	}
+}
+
+// A Location carrying credentials is redacted in the redirect error.
+func TestRedirectLocationIsRedacted(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "https://svc:pw-s3cret@new-host/hook")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer srv.Close()
+	p := testPublisher(t, srv.URL, EncodingJSON, 1)
+	defer p.Close()
+	err := p.Publish(context.Background(), sampleEvent(), event.Envelope{})
+	if err == nil || strings.Contains(err.Error(), "pw-s3cret") {
+		t.Errorf("Publish error = %v, want an error without the password", err)
+	}
+}

@@ -2,6 +2,12 @@
 // (Discussion Paper 05/2025, Chapter 4.2.3) using only the net/http standard
 // library.
 //
+// It departs from that scenario twice. The Discussion Paper PUTs each event to
+// the BasicEventElement's messageTopic, read as an endpoint URI; this sink
+// POSTs every event to one fixed, deployment-configured URL and ignores
+// messageTopic. A per-element endpoint would wire each publisher to its
+// consumers one by one, which a broker exists to avoid.
+//
 // Unlike the broker sinks (Kafka, NATS, MQTT), the HTTP sink is an EVENTING
 // transport, not a durable mirror: it POSTs each observed change to a configured
 // subscriber endpoint fire-and-forget, with no checkpoint store and no resume.
@@ -35,6 +41,7 @@ import (
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/redact"
 	"github.com/soofi-project/aas-stream-adapter/internal/sink/wire"
 )
 
@@ -124,8 +131,10 @@ type Config struct {
 // Publisher implements mirror.Publisher by POSTing events to an HTTP endpoint.
 // Use New to construct one; Close releases idle connections.
 type Publisher struct {
-	client      *http.Client
-	url         string
+	client *http.Client
+	url    string
+	// safeURL is url with its credentials redacted, for Name, errors and logs.
+	safeURL     string
 	enc         encoder
 	maxAttempts int
 	backoffBase time.Duration
@@ -146,7 +155,13 @@ func New(cfg Config) (*Publisher, error) {
 		return nil, errors.New("http: Config.URL is required")
 	}
 	if _, err := url.ParseRequestURI(cfg.URL); err != nil {
-		return nil, fmt.Errorf("http: invalid Config.URL %q: %w", cfg.URL, err)
+		// The parse error quotes the URL, credentials included, so only its
+		// reason is wrapped.
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			err = uerr.Err
+		}
+		return nil, fmt.Errorf("http: invalid Config.URL %q: %w", redact.URL(cfg.URL), err)
 	}
 	enc, err := encoderFor(cfg.Encoding)
 	if err != nil {
@@ -170,8 +185,12 @@ func New(cfg Config) (*Publisher, error) {
 	}
 
 	return &Publisher{
-		client:      &http.Client{Timeout: timeout},
+		client: &http.Client{
+			Timeout:       timeout,
+			CheckRedirect: checkRedirect,
+		},
 		url:         cfg.URL,
+		safeURL:     redact.URL(cfg.URL),
 		enc:         enc,
 		maxAttempts: maxAttempts,
 		backoffBase: defaultBackoffBase,
@@ -182,13 +201,15 @@ func New(cfg Config) (*Publisher, error) {
 }
 
 // Name implements mirror.Publisher.
-func (p *Publisher) Name() string { return SinkName + ":" + p.url }
+func (p *Publisher) Name() string { return SinkName + ":" + p.safeURL }
 
 // Publish maps ev to the IDTA wire payload, encodes it, and POSTs it to the
 // configured endpoint. A 2xx response is success. A network error or a 429/5xx
-// response is retried with exponential backoff up to MaxAttempts; a non-429 4xx
-// is a permanent error and is not retried. A non-nil error means the event was
-// not accepted after all attempts — the eventing runner logs and drops it.
+// response is retried with exponential backoff, or after a longer Retry-After
+// capped at the backoff maximum, up to MaxAttempts; a non-429 4xx and a
+// 301/302/303 redirect are permanent errors and are not retried. A non-nil error
+// means the event was not accepted after all attempts — the eventing runner
+// logs and drops it.
 //
 // The payload's topic stays empty: the sink posts every event to one fixed,
 // deployment-configured endpoint, so there is no topic it was delivered to.
@@ -203,18 +224,26 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envel
 	}
 
 	var lastErr error
+	var retryAfter time.Duration
 	for attempt := 1; attempt <= p.maxAttempts; attempt++ {
 		if attempt > 1 {
-			if err := p.sleepBackoff(ctx, attempt); err != nil {
-				return fmt.Errorf("http: publish to %q: %w", p.url, err)
+			if err := p.sleepBackoff(ctx, attempt, retryAfter); err != nil {
+				return fmt.Errorf("http: publish to %q: %w", p.safeURL, err)
 			}
 		}
 
-		status, err := p.post(ctx, body)
+		status, hdr, err := p.post(ctx, body)
+		retryAfter = 0
 		if err != nil {
 			// A cancelled/expired context is terminal, not a transient failure.
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return fmt.Errorf("http: publish to %q: %w", p.url, ctxErr)
+				return fmt.Errorf("http: publish to %q: %w", p.safeURL, ctxErr)
+			}
+			// net/http strips a password from the URL it quotes, but not a
+			// user given without one (a token), so the error gets ours.
+			var uerr *url.Error
+			if errors.As(err, &uerr) {
+				uerr.URL = p.safeURL
 			}
 			lastErr = err // network-level error → retry
 			continue
@@ -225,44 +254,86 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envel
 			return nil
 		case status == http.StatusTooManyRequests || status >= 500:
 			lastErr = fmt.Errorf("retryable status %d", status)
+			retryAfter = parseRetryAfter(hdr.Get("Retry-After"), time.Now())
 			continue
 		case status == http.StatusRequestEntityTooLarge:
-			return fmt.Errorf("http: publish to %q: status 413: %w", p.url, &mirror.EventTooLargeError{
+			return fmt.Errorf("http: publish to %q: status 413: %w", p.safeURL, &mirror.EventTooLargeError{
 				Sink: SinkName, Size: len(body),
 				Hint: "the subscriber endpoint's request body limit",
 			})
+		case status >= 300 && status < 400:
+			return fmt.Errorf("http: publish to %q: redirect status %d to %q is not followed; configure the target URL", p.safeURL, status, redact.URL(hdr.Get("Location")))
 		default:
-			return fmt.Errorf("http: publish to %q: non-retryable status %d", p.url, status)
+			return fmt.Errorf("http: publish to %q: non-retryable status %d", p.safeURL, status)
 		}
 	}
-	return fmt.Errorf("http: publish to %q: exhausted %d attempts: %w", p.url, p.maxAttempts, lastErr)
+	return fmt.Errorf("http: publish to %q: exhausted %d attempts: %w", p.safeURL, p.maxAttempts, lastErr)
 }
 
-// post issues a single POST and returns the response status code. The response
-// body is drained and closed so the underlying connection can be reused.
-func (p *Publisher) post(ctx context.Context, body []byte) (int, error) {
+// checkRedirect follows a 307 or 308, which keep method and body, up to Go's
+// default of ten hops. It stops at a 301, 302 or 303: Go would follow those
+// with a GET without body, and a 2xx to that GET would pass for delivery of an
+// event the endpoint never received. The 3xx then fails the publish.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if req.Method != http.MethodPost {
+		return http.ErrUseLastResponse
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
+}
+
+// post issues a single POST and returns the response status code and
+// headers. The response body is drained and closed so the underlying
+// connection can be reused.
+func (p *Publisher) post(ctx context.Context, body []byte) (int, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url, bytes.NewReader(body))
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
-	return resp.StatusCode, nil
+	return resp.StatusCode, resp.Header, nil
+}
+
+// parseRetryAfter reads a Retry-After value, either delay seconds or an HTTP
+// date, and returns the delay it asks for, or 0 when it is absent or invalid.
+func parseRetryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	if n, err := strconv.Atoi(v); err == nil {
+		if n <= 0 {
+			return 0
+		}
+		return time.Duration(n) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil && t.After(now) {
+		return t.Sub(now)
+	}
+	return 0
 }
 
 // sleepBackoff waits before retry attempt (>= 2), doubling the delay from
 // backoffBase up to backoffMax, and returns ctx.Err() if the context is
-// cancelled while waiting.
-func (p *Publisher) sleepBackoff(ctx context.Context, attempt int) error {
+// cancelled while waiting. A longer delay the endpoint asked for with
+// Retry-After is honoured up to backoffMax, so one endpoint cannot stall the
+// pipeline for longer than the sink's own backoff would.
+func (p *Publisher) sleepBackoff(ctx context.Context, attempt int, retryAfter time.Duration) error {
 	d := p.backoffBase << (attempt - 2)
 	if d <= 0 || d > p.backoffMax { // <= 0 guards the shift overflowing
 		d = p.backoffMax
+	}
+	if retryAfter > d {
+		d = min(retryAfter, p.backoffMax)
 	}
 	t := time.NewTimer(d)
 	defer t.Stop()
