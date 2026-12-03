@@ -114,18 +114,15 @@ func NewCheckpointStore(cfg CheckpointConfig) (*CheckpointStore, error) {
 }
 
 // getOrCreateKV returns the cached kvStore, creating the KV bucket if needed.
-// CreateOrUpdateKeyValue is idempotent: calling it on an existing bucket with
-// the same configuration is safe and simply returns the existing handle.
+// An existing bucket is opened as it is, so its configuration survives
+// (ensureKV).
 func (s *CheckpointStore) getOrCreateKV(ctx context.Context) (kvStore, error) {
 	s.kvMu.Lock()
 	defer s.kvMu.Unlock()
 	if s.kv != nil {
 		return s.kv, nil
 	}
-	kv, err := s.js.CreateOrUpdateKeyValue(ctx, jetstream.KeyValueConfig{
-		Bucket:  s.bucket,
-		History: 1,
-	})
+	kv, err := ensureKV(ctx, s.js, s.bucket)
 	if err != nil {
 		return nil, fmt.Errorf("nats: open or create KV bucket %q: %w", s.bucket, err)
 	}

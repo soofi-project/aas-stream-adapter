@@ -195,32 +195,23 @@ func (p *Publisher) oversize(size int) error {
 	}
 }
 
-// EnsureStream creates or updates the JetStream stream so that it persists
-// messages on the configured subject. Call it once at startup before the first
-// Publish. It is idempotent: running it against an existing stream with the
-// same configuration is safe.
+// EnsureStream makes sure a JetStream stream persists messages on the
+// configured subject. Call it once at startup before the first Publish. An
+// existing stream keeps its configuration (ensureStream).
 func (p *Publisher) EnsureStream(ctx context.Context) error {
-	_, err := p.js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
-		Name:     p.stream,
-		Subjects: []string{p.subject},
-	})
-	if err != nil {
+	if err := ensureStream(ctx, p.js, p.stream, p.subject); err != nil {
 		return fmt.Errorf("nats: ensure stream %q on subject %q: %w", p.stream, p.subject, err)
 	}
 	return nil
 }
 
-// EnsureSubjectStream creates or updates a JetStream stream covering subject —
+// EnsureSubjectStream makes sure a JetStream stream covers subject —
 // the routed-destination counterpart of EnsureStream. The bridge calls it
 // before the first PublishTo on a routed subject (BasicEventElement
 // messageTopic), since JetStream only acknowledges publishes on subjects an
 // existing stream matches. Idempotent per subject.
 func (p *Publisher) EnsureSubjectStream(ctx context.Context, subject string) error {
-	_, err := p.js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
-		Name:     routedStreamName(subject),
-		Subjects: []string{subject},
-	})
-	if err != nil {
+	if err := ensureStream(ctx, p.js, routedStreamName(subject), subject); err != nil {
 		return fmt.Errorf("nats: ensure stream for routed subject %q: %w", subject, err)
 	}
 	return nil
@@ -244,8 +235,8 @@ func defaultStream(subject string) string {
 // messageTopic), not configuration, so they may carry characters JetStream
 // forbids in stream names (e.g. "/" in MQTT-style topics) — those are replaced
 // — and two distinct subjects must never map to the same stream name (a shared
-// name would make CreateOrUpdateStream re-point the stream and break acks for
-// the earlier subject), so an FNV hash of the original subject is appended.
+// name would merge their streams), so an FNV hash of the original subject is
+// appended.
 func routedStreamName(subject string) string {
 	h := fnv.New32a()
 	h.Write([]byte(subject))
