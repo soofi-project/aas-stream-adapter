@@ -328,7 +328,32 @@ func (e *Engine) processCommit(ctx context.Context, c *pgx.Conn, read pgq.Querie
 	r := commitResult{tg: tg, commitID: cdc.CommitIDFromLSN(tg.CommitLSN), written: map[string]int{}}
 	r.applyBegin = time.Now()
 	derivations := make([]Derivation, len(e.cfg.Streams))
-	dtg := e.withoutTruncates(tg)
+	// Judged against the replica itself (c), never against read: in
+	// SOURCE_CONTENT_READ=live mode read is the primary, where the commit is
+	// already visible and every update would look unchanged.
+	unchanged, err := e.applier.Unchanged(ctx, c.PgConn(), tg.Changes)
+	if err != nil {
+		return r, fmt.Errorf("replica: compare %s: %w", r.commitID, err)
+	}
+	ctg, changed := withoutUnchanged(tg, unchanged)
+	if !changed {
+		// The commit leaves every row's content as it was: apply it, advance
+		// past it, derive nothing (#239).
+		e.log.Debug("replica: commit leaves content unchanged, no events", "commit_id", r.commitID,
+			"changes", len(tg.Changes))
+		if err := e.applier.Apply(ctx, c.PgConn(), tg.Changes); err != nil {
+			return r, fmt.Errorf("replica: apply %s: %w", r.commitID, err)
+		}
+		r.applyEnd = time.Now()
+		if h := e.cfg.Hooks.AfterApply; h != nil {
+			if err := h(tg.CommitLSN); err != nil {
+				return r, err
+			}
+		}
+		r.deriveEnd = r.applyEnd
+		return r, nil
+	}
+	dtg := e.withoutTruncates(ctg)
 	for i, s := range e.cfg.Streams {
 		d, err := s.Deriver.Resolve(ctx, read, dtg)
 		if err != nil {
