@@ -85,9 +85,13 @@ type Deriver struct {
 	// its SME expansion diffs the update against the prior state, so even
 	// the first such update after a start breaks down into element events
 	// plus the submodel-level update, as MongoDB's pre-image diff does,
-	// instead of a submodel-level update alone. It costs
-	// one more reconstruction per such commit, read from the replica before
-	// the apply. Leave it unset with SOURCE_CONTENT_READ=live: that mode
+	// instead of a submodel-level update alone. It also sets the state
+	// before the commit on the SmDeleted of a deleted submodel (Submodel
+	// stays id-only), so the bridge routes the delete from the
+	// BasicEventElements it declared (#291). It costs one more
+	// reconstruction per such commit, deletes included, read from the
+	// replica before the apply, and an outbox row that carries the whole
+	// prior submodel. Leave it unset with SOURCE_CONTENT_READ=live: that mode
 	// reads the primary, where the commit is already visible, so the
 	// "prior" state would be the post state. Ignored with WholeEntity set.
 	AttachPriorImage bool

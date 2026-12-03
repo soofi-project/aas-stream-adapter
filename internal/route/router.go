@@ -413,7 +413,8 @@ func (r *BasicEventElementRouter) deleteRegistrations(sme *event.SubmodelEvent, 
 // attached it: PriorSubmodel (PostgreSQL), or else Submodel when it carries
 // elements (the MongoDB pre-image). An id-only Submodel is no image. A
 // submodel without elements declares no BasicEventElement either, so taking
-// the index for it loses nothing.
+// the index for it loses nothing. An element-less PriorSubmodel is an image:
+// the index's own registrations of that submodel are then stale and dropped.
 func deletedPriorImage(sme *event.SubmodelEvent) aastypes.ISubmodel {
 	if sme.PriorSubmodel != nil {
 		return sme.PriorSubmodel

@@ -170,7 +170,8 @@ func validateBridgeConfig(cfg *config.Config) error {
 // state of that commit; the change perspective does not need the post-image
 // and keeps its events as small as cmd/adapter's. In both perspectives the
 // SME expansion diffs a PostgreSQL submodel update against its pre-commit
-// state, so the bridge asks for that prior image.
+// state, and a submodel delete is routed from the BasicEventElements its
+// pre-commit state declared (#291), so the bridge asks for that prior image.
 func bridgeSourceConfig(cfg *config.Config) config.SourceConfig {
 	src := cfg.Source
 	src.AttachSubmodelPostImage = cfg.Perspective == config.PerspectiveObservable
