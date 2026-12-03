@@ -65,7 +65,9 @@ type MaintainerConfig struct {
 	// still finds the registrations — closing the delete direction of the
 	// Maintainer/Pipeline race (see flushCommit). Bounded by
 	// DeleteBarrierTimeout; on timeout the removal proceeds anyway (logged,
-	// counted) rather than blocking forever. nil disables
+	// counted) rather than blocking forever. A delete that carries its prior
+	// image no longer needs the wait: the router routes it from the image
+	// (BasicEventElementRouter.deleteRegistrations). nil disables
 	// this: today's unsynchronized RemoveSubmodel behavior.
 	PipelineRouted *Watermark
 	// DeleteBarrierTimeout bounds PipelineRouted waits. Zero uses

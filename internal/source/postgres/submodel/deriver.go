@@ -454,7 +454,9 @@ func classifySubmodels(ctx context.Context, pre stateReader, changes []cdc.Chang
 }
 
 // priorSubmodels reads, with AttachPriorImage set, the state before the
-// commit of every submodel the commit updates, keyed by identifier. pre is
+// commit of every submodel the commit updates or deletes, keyed by
+// identifier. The bridge diffs an update against it and routes a delete from
+// it (#291). pre is
 // the replica before the apply. It reads past the commit memo on purpose:
 // the memo holds post-commit states only (readPostSubmodel), and the engine
 // installs it after the apply, so a prior state can never be mistaken for a
@@ -469,7 +471,7 @@ func (d *Deriver) priorSubmodels(ctx context.Context, pre stateReader, roots []c
 	}
 	var priors map[string]aastypes.ISubmodel
 	for _, r := range roots {
-		if r.Outcome != cdc.RootUpdated || r.ID == "" {
+		if (r.Outcome != cdc.RootUpdated && r.Outcome != cdc.RootDeleted) || r.ID == "" {
 			continue
 		}
 		sm, err := pre.readSubmodel(ctx, r.ID)
@@ -478,8 +480,11 @@ func (d *Deriver) priorSubmodels(ctx context.Context, pre stateReader, roots []c
 			if errors.Is(err, pgx.ErrNoRows) {
 				reason = "missing in the replica"
 			}
-			d.log.WarnContext(ctx, "postgres: submodel update without a prior state; the bridge diffs it against its own snapshot",
-				"submodel_id", r.ID, "reason", reason, "error", err)
+			msg := "postgres: submodel update without a prior state; the bridge diffs it against its own snapshot"
+			if r.Outcome == cdc.RootDeleted {
+				msg = "postgres: submodel delete without a prior state; the bridge routes it against its registration index"
+			}
+			d.log.WarnContext(ctx, msg, "submodel_id", r.ID, "reason", reason, "error", err)
 			continue
 		}
 		if priors == nil {
@@ -493,8 +498,8 @@ func (d *Deriver) priorSubmodels(ctx context.Context, pre stateReader, roots []c
 type submodelDerivation struct {
 	d     *Deriver
 	roots []cdc.RootChange
-	// priors holds the pre-commit state of updated submodels by identifier
-	// (Deriver.AttachPriorImage).
+	// priors holds the pre-commit state of updated and deleted submodels by
+	// identifier (Deriver.AttachPriorImage).
 	priors map[string]aastypes.ISubmodel
 	ts     time.Time
 }
@@ -514,7 +519,9 @@ func (s *submodelDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event
 				return nil, fmt.Errorf("submodel delete with surrogate %q resolves to no identifier: the replica has diverged from the primary (or, with SOURCE_CONTENT_READ=live, the primary lacks the row); re-seed it by deleting the adapter_replica_state row in the replica and restarting with SOURCE_REPLICA_RESEED=1",
 					string(r.Last.Columns["id"]))
 			}
-			events = append(events, &event.SubmodelEvent{Type: event.SmDeleted, Submodel: aastypes.NewSubmodel(r.ID), Timestamp: s.ts})
+			// Submodel stays id-only, so the wire payload of a delete is
+			// unchanged. PriorSubmodel never reaches the wire.
+			events = append(events, &event.SubmodelEvent{Type: event.SmDeleted, Submodel: aastypes.NewSubmodel(r.ID), PriorSubmodel: s.priors[r.ID], Timestamp: s.ts})
 		case cdc.RootCreated, cdc.RootUpdated:
 			typ := event.SmCreated
 			if r.Outcome == cdc.RootUpdated {

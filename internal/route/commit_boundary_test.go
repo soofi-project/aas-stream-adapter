@@ -70,6 +70,8 @@ type bridgeConfig struct {
 	barrier time.Duration
 	pipeSt  *memStore
 	maintSt *memStore
+	// deleteBarrier bounds the Maintainer's delete wait; zero is raceTimeout.
+	deleteBarrier time.Duration
 }
 
 // startBridge wires a fresh Index, Maintainer and Pipeline, as one start of
@@ -81,6 +83,9 @@ func startBridge(t *testing.T, ctx context.Context, cfg bridgeConfig) *bridgeHar
 	routed := NewWatermark(numericCompare)
 	if cfg.maintSt == nil {
 		cfg.maintSt = &memStore{}
+	}
+	if cfg.deleteBarrier == 0 {
+		cfg.deleteBarrier = raceTimeout
 	}
 	h := &bridgeHarness{
 		index:    index,
@@ -100,7 +105,7 @@ func startBridge(t *testing.T, ctx context.Context, cfg bridgeConfig) *bridgeHar
 		Index:                index,
 		Applied:              applied,
 		PipelineRouted:       routed,
-		DeleteBarrierTimeout: raceTimeout,
+		DeleteBarrierTimeout: cfg.deleteBarrier,
 	})
 	if err != nil {
 		t.Fatalf("NewMaintainer: %v", err)
@@ -696,5 +701,53 @@ func TestCommitBoundary_SlowMaintainerStopsAtFirstItemOfCommit(t *testing.T) {
 	awaitBarrierFailure(t, h)
 	if got := h.pub.count(); got != 0 || h.pipeSt.storedLen() != 0 {
 		t.Errorf("published %d, stored %d checkpoints, want 0 and 0", got, h.pipeSt.storedLen())
+	}
+}
+
+// Delete direction, slow Pipeline (#291): the Maintainer's delete wait times
+// out and it removes X's registration before the Pipeline routes the delete
+// of X. Before the fix the delete then reached no one. Now it is routed from
+// the prior image the event carries: the MongoDB pre-image in Submodel, or
+// the PostgreSQL pre-commit state in PriorSubmodel.
+func TestCommitBoundary_DeleteRoutedFromPriorImageAfterMaintainerRemoved(t *testing.T) {
+	shapes := map[string]func(x aastypes.ISubmodel) *event.SubmodelEvent{
+		"mongo": func(x aastypes.ISubmodel) *event.SubmodelEvent {
+			return commitEvent(event.SmDeleted, x)
+		},
+		"postgres": func(x aastypes.ISubmodel) *event.SubmodelEvent {
+			ev := commitEvent(event.SmDeleted, aastypes.NewSubmodel("urn:sm:X"))
+			ev.PriorSubmodel = x
+			return ev
+		},
+	}
+	for name, mk := range shapes {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			x := submodelWithBEE("urn:sm:X", "Prop_X", "tX")
+			h := startBridge(t, ctx, bridgeConfig{
+				elems: DiscoverFromSubmodel(x), seed: "100", barrier: raceTimeout,
+				pipeSt: &memStore{}, deleteBarrier: shortBarrier,
+			})
+			del := mk(x)
+			h.maintSrc.items <- commitItem(del, "m-1", "200")
+			waitUntil(t, "the Maintainer removed X after its delete wait", func() bool {
+				return h.m.DeleteBarrierTimeoutCount() == 1 && len(h.index.Lookup("urn:sm:X", "Prop_X")) == 0
+			})
+
+			h.pipeSrc.items <- commitItem(del, "p-1", "200")
+			close(h.pipeSrc.items)
+			select {
+			case err := <-h.runErr:
+				if !errors.Is(err, mirror.ErrSourceTerminated) {
+					t.Fatalf("mirror.Run = %v, want ErrSourceTerminated", err)
+				}
+			case <-time.After(raceTimeout):
+				t.Fatal("mirror.Run did not return")
+			}
+			if got := h.pub.count(); got != 1 {
+				t.Errorf("published %d, want 1 (the delete of X, routed from its prior image)", got)
+			}
+		})
 	}
 }
