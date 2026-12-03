@@ -29,7 +29,7 @@ only in routing policy and direction:
   the index maintainer's stream position to `INDEX_CHECKPOINT_PATH`
   (default `data/route-index-checkpoint`). On a restart the index is rebuilt
   from a fresh scan, and replayed changes the scan already holds are not
-  applied again. Currently MongoDB-only.
+  applied again. Runs on MongoDB and PostgreSQL.
 - **`cmd/importer`** — passthrough IN-mirror: consumes the change events an
   OUT adapter published to the broker and applies them to a **target** BaSyx
   AAS environment via its REST API, with idempotent apply (safe under

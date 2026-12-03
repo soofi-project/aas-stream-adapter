@@ -676,3 +676,25 @@ func TestCommitBoundary_ReplayBeforeScanSeedDoesNotRollBackIndex(t *testing.T) {
 		t.Errorf("published %d, want 1 (C1 routed against the scanned index)", got)
 	}
 }
+
+// A two-item commit without any marker (#290 review): it creates A without a
+// BEE and B, whose BEE observes A. The Maintainer withholds the commit. The
+// Pipeline must stop at A, the first item, before it stores a checkpoint
+// inside the commit: had it published A against the stale index and stored
+// A's checkpoint, the replay after the restart would resume behind A, and
+// A's create would never reach B's BEE.
+func TestCommitBoundary_SlowMaintainerStopsAtFirstItemOfCommit(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := startBridge(t, ctx, bridgeConfig{seed: "100", barrier: shortBarrier, pipeSt: &memStore{}})
+
+	a := commitEvent(event.SmCreated, aastypes.NewSubmodel("urn:sm:A"))
+	b := commitEvent(event.SmCreated, submodelWithCrossBEE("urn:sm:B", "urn:sm:A", "", "tA"))
+	h.pipeSrc.items <- mirror.StreamItem{Event: a, Checkpoint: mirror.Checkpoint("p-1"), CommitID: "200", MoreInCommit: true}
+	h.pipeSrc.items <- mirror.StreamItem{Event: b, Checkpoint: mirror.Checkpoint("p-2"), CommitID: "200"}
+
+	awaitBarrierFailure(t, h)
+	if got := h.pub.count(); got != 0 || h.pipeSt.storedLen() != 0 {
+		t.Errorf("published %d, stored %d checkpoints, want 0 and 0", got, h.pipeSt.storedLen())
+	}
+}

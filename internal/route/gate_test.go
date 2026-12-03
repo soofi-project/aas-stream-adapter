@@ -27,7 +27,7 @@ func assertNotHeld(t *testing.T, g *commitGate, ev event.Event) {
 	t.Helper()
 	before := g.timeoutCount()
 	start := time.Now()
-	if err := g.await(context.Background(), ev, "7", false); err != nil {
+	if err := g.await(context.Background(), ev, "7", false, false); err != nil {
 		t.Fatalf("await(%T) = %v, want nil", ev, err)
 	}
 	if waited := time.Since(start); waited > time.Second {
@@ -41,7 +41,7 @@ func assertNotHeld(t *testing.T, g *commitGate, ev event.Event) {
 // awaitAsync runs g.await in the background and returns its result channel.
 func awaitAsync(g *commitGate, ctx context.Context, ev event.Event, commitID string) <-chan error {
 	done := make(chan error, 1)
-	go func() { done <- g.await(ctx, ev, commitID, false) }()
+	go func() { done <- g.await(ctx, ev, commitID, false, false) }()
 	return done
 }
 
@@ -131,7 +131,7 @@ func TestCommitGate_IgnoresOtherEventsAndMissingWatermark(t *testing.T) {
 // record is consumed exactly once.
 func TestCommitGate_TimeoutProceedsAndIsConsumedOnce(t *testing.T) {
 	g := &commitGate{applied: NewWatermark(numericCompare), timeout: gateWindow}
-	if err := g.await(context.Background(), gateEvent(event.SmUpdated), "7", false); err != nil {
+	if err := g.await(context.Background(), gateEvent(event.SmUpdated), "7", false, false); err != nil {
 		t.Fatalf("await = %v, want nil after a timeout", err)
 	}
 	if got := g.timeoutCount(); got != 1 {
@@ -245,7 +245,7 @@ func TestCommitGate_TimeoutFailsWhenRegistrationsMayChange(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			g := &commitGate{applied: NewWatermark(numericCompare), timeout: gateWindow, holdElementEvents: tc.holdSME}
-			err := g.await(context.Background(), tc.ev, "7", tc.marked)
+			err := g.await(context.Background(), tc.ev, "7", tc.marked, false)
 			if !errors.Is(err, ErrBarrierTimeout) {
 				t.Fatalf("await = %v, want ErrBarrierTimeout", err)
 			}
@@ -275,12 +275,30 @@ func TestCommitGate_TimeoutProceedsWhenRegistrationsCannotChange(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			g := &commitGate{applied: NewWatermark(numericCompare), timeout: gateWindow, holdElementEvents: tc.holdSME}
-			if err := g.await(context.Background(), tc.ev, "7", false); err != nil {
+			if err := g.await(context.Background(), tc.ev, "7", false, false); err != nil {
 				t.Fatalf("await = %v, want nil after a timeout", err)
 			}
 			if g.timeoutCount() != 1 || !g.consumeTimedOut() {
 				t.Error("want one counted timeout recorded for the next Route")
 			}
 		})
+	}
+}
+
+// A whole-submodel create or update that is not the last item of its commit
+// fails on timeout even without a BEE (#290 review): a later item of the same
+// commit may add a registration observing it. An element event of such a
+// commit still proceeds, so the observable perspective does not restart on
+// every slow multi-element commit.
+func TestCommitGate_TimeoutInsideMultiItemCommit(t *testing.T) {
+	for _, typ := range []event.SubmodelEventType{event.SmCreated, event.SmUpdated} {
+		g := &commitGate{applied: NewWatermark(numericCompare), timeout: gateWindow}
+		if err := g.await(context.Background(), gateEvent(typ), "7", false, true); !errors.Is(err, ErrBarrierTimeout) {
+			t.Errorf("%v with more in commit: await = %v, want ErrBarrierTimeout", typ, err)
+		}
+	}
+	g := &commitGate{applied: NewWatermark(numericCompare), timeout: gateWindow, holdElementEvents: true}
+	if err := g.await(context.Background(), gateEvent(event.SmeUpdated), "7", false, true); err != nil {
+		t.Errorf("element event with more in commit: await = %v, want nil", err)
 	}
 }

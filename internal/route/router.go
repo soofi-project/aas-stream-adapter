@@ -260,7 +260,7 @@ func submodelIDOf(sme *event.SubmodelEvent) string {
 // before this field existed.
 func (r *BasicEventElementRouter) Await(ctx context.Context, it mirror.StreamItem) error {
 	r.setup()
-	return r.gate.await(ctx, it.Event, it.CommitID, it.ChangesRegistrations)
+	return r.gate.await(ctx, it.Event, it.CommitID, it.ChangesRegistrations, it.MoreInCommit)
 }
 
 // ConfirmRouted implements mirror.RoutedConfirmer: it forwards commitID to
