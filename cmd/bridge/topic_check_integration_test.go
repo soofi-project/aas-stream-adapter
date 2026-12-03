@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	natsclient "github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/config"
@@ -86,31 +88,70 @@ func TestBridgeSkipsBEEWithTopicTheSinkRejects(t *testing.T) {
 		}
 	})
 
-	// The pipeline handles changes in order: once a change of smGood written
-	// after one of smBad arrives, the smBad change was routed (and skipped)
-	// before it, without ending the run.
+	// The bridge has no readiness signal, so rounds written before its change
+	// stream opens are not observed, and a stream can open between the two
+	// updates of one round. A good message alone therefore proves nothing
+	// about the bad change. Two phases instead.
 	touch := 0
-	itest.Eventually(t, 90*time.Second, func() error {
+	bump := func(id string) error {
 		touch++
-		for _, id := range []string{smBad, smGood} {
-			if _, err := coll.UpdateOne(ctx, bson.D{{Key: "_id", Value: id}},
-				bson.D{{Key: "$set", Value: bson.D{{Key: "submodelElements.0.value", Value: fmt.Sprint(touch)}}}}); err != nil {
-				return err
-			}
-		}
+		_, err := coll.UpdateOne(ctx, bson.D{{Key: "_id", Value: id}},
+			bson.D{{Key: "$set", Value: bson.D{{Key: "submodelElements.0.value", Value: fmt.Sprint(touch)}}}})
+		return err
+	}
+	running := func() error {
 		select {
 		case err := <-errCh:
 			return fmt.Errorf("bridge stopped: %w", err)
 		default:
+			return nil
 		}
-		_, err := tryFindNATSMessage(natsURL, goodTopc, 2*time.Second)
-		return err
+	}
+	const warning = "messageTopic its sink cannot publish on"
+
+	// Phase 1: the bad change is routed and skipped with a warning. The good
+	// update keeps the stream busy and creates the good subject's stream.
+	itest.Eventually(t, 90*time.Second, func() error {
+		for _, id := range []string{smBad, smGood} {
+			if err := bump(id); err != nil {
+				return err
+			}
+		}
+		if err := running(); err != nil {
+			return err
+		}
+		if !strings.Contains(logs.String(), warning) {
+			return errors.New("bad change not routed yet")
+		}
+		return nil
 	})
 
-	if !strings.Contains(logs.String(), "messageTopic its sink cannot publish on") {
-		t.Errorf("no warning for the rejected topic; log:\n%s", logs.String())
+	// Phase 2: after the skip, a new good change still arrives. The count is
+	// taken first, so a message from an earlier round cannot pass.
+	var before uint64
+	itest.Eventually(t, 30*time.Second, func() error {
+		n, err := natsSubjectCount(ctx, natsURL, goodTopc)
+		before = n
+		return err
+	})
+	if err := bump(smGood); err != nil {
+		t.Fatalf("update %s: %v", smGood, err)
 	}
-	if n := strings.Count(logs.String(), "messageTopic its sink cannot publish on"); n != 1 {
+	itest.Eventually(t, 30*time.Second, func() error {
+		if err := running(); err != nil {
+			return err
+		}
+		n, err := natsSubjectCount(ctx, natsURL, goodTopc)
+		if err != nil {
+			return err
+		}
+		if n <= before {
+			return fmt.Errorf("%d messages on %s, want more than %d", n, goodTopc, before)
+		}
+		return nil
+	})
+
+	if n := strings.Count(logs.String(), warning); n != 1 {
 		t.Errorf("rejected-topic warning logged %d times over %d changes, want once", n, touch)
 	}
 
@@ -129,4 +170,31 @@ func TestBridgeSkipsBEEWithTopicTheSinkRejects(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("timed out waiting for bridge to stop")
 	}
+}
+
+// natsSubjectCount returns how many messages the stream holding subject
+// stores for it.
+func natsSubjectCount(ctx context.Context, url, subject string) (uint64, error) {
+	nc, err := natsclient.Connect(url)
+	if err != nil {
+		return 0, err
+	}
+	defer nc.Close()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		return 0, err
+	}
+	name, err := js.StreamNameBySubject(ctx, subject)
+	if err != nil {
+		return 0, fmt.Errorf("stream for subject %q: %w", subject, err)
+	}
+	stream, err := js.Stream(ctx, name)
+	if err != nil {
+		return 0, err
+	}
+	info, err := stream.Info(ctx, jetstream.WithSubjectFilter(subject))
+	if err != nil {
+		return 0, err
+	}
+	return info.State.Subjects[subject], nil
 }

@@ -329,6 +329,10 @@ func CreateCheckpointTopic(ctx context.Context, cfg CheckpointConfig) error {
 	if err != nil {
 		return fmt.Errorf("kafka: create checkpoint topic %q: %w", topic, err)
 	}
+	// Wait for the leader, else the first Store can fail (see awaitLeader).
+	if err := awaitLeader(ctx, brokers, topic); err != nil {
+		return fmt.Errorf("kafka: checkpoint topic %q has no leader: %w", topic, err)
+	}
 	return nil
 }
 
