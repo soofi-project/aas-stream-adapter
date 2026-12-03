@@ -106,6 +106,7 @@ type deltaSpec struct {
 var DeltaSpecs = []deltaSpec{
 	{"C1-C0", "mongo-c1", "mongo-c0", "cost of the legacy in-band eventing approach"},
 	{"C2a-C0", "mongo-c2a", "mongo-c0", "cost of merely having a change-stream reader attached"},
+	{"C2b-C0", "mongo-c2b", "mongo-c0", "cost of capture as deployed, i.e. change-stream reader plus pre-images (the paper's capture column)"},
 	{"C2b-C2a", "mongo-c2b", "mongo-c2a", "price of element granularity, i.e. pre-image amplification"},
 	{"C2a-C1", "mongo-c2a", "mongo-c1", "out-of-band vs. in-band publishing, isolated from the pre-image feature"},
 	{"C2b-C1", "mongo-c2b", "mongo-c1", "the same comparison with element granularity switched on — carries both effects at once"},

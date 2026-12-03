@@ -214,6 +214,15 @@ Every size-axis figure still holds.
 The doubled row was not the base of its group, and the PostgreSQL nested ratio the paper quotes (26.46× at N=1) renders unchanged from the remaining set.
 `latency-results.md` keeps the doubled row until the campaign regenerates it.
 
+## Write-path capture column rendered (#297)
+
+The paper's capture column (the adapter with pre-images against no eventing) had no delta table and was computed by hand from the per-arm medians.
+The report now renders it as `C2b-C0`.
+
+Every write-path figure still holds.
+Rendering `writepath-results/` reproduces the twelve hand-computed values exactly.
+`writepath-results.md` gains the table when the campaign regenerates it.
+
 ## Where each result set lives
 
 | Result set | Report | Raw results | Run constants |
