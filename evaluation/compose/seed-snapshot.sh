@@ -5,7 +5,8 @@
 # between arms discards the dataset. Re-seeding ~40k shells six times is the
 # dominating cost of a write-path run. The arms differ only in database
 # *configuration* (wal_level, pre-image flags), never in schema — so one
-# logical dump taken once per backend is valid for every arm of that backend.
+# logical dump taken once per backend is valid for every arm of that backend
+# — at one BaSyx Go version (see the PostgreSQL checks below).
 #
 # A logical dump rather than a data-directory copy on purpose: it is
 # insensitive to those configuration differences and it writes back through

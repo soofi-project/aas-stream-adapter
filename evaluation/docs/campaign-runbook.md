@@ -47,8 +47,23 @@ for spec in 8.8k:8800 50k:50000 200k:200000; do
 done
 ```
 
-Snapshots land in `compose/.snapshots/` (machine-local, gitignored).
+Snapshots land in `compose/.snapshots/` (machine-local, gitignored) unless `SNAPSHOT_DIR` points elsewhere.
+A PostgreSQL snapshot gets a sidecar `<name>.postgres.meta` (schema marker, row counts, schema fingerprint, dump sha256) that every restore checks.
 The probe is `urn:synthetic:writepath:submodel:000009:00`.
+
+### Migrating a PostgreSQL snapshot
+
+A PostgreSQL dump only fits a database at its own BaSyx Go schema version.
+`pg_restore --clean` into a database that a newer BaSyx Go has already migrated yields a mixed schema (the 40k snapshot at `v1.1.4` into 1.1.6: marker `v1.1.4`, four foreign keys missing, 40000 shells all the same).
+`seed-snapshot.sh restore postgres` therefore refuses a dump whose marker differs from the database's.
+After a BaSyx Go upgrade, migrate the dump once with BaSyx Go's own configuration service instead of re-seeding:
+
+1. Bring up only `postgresql` from the arm's compose stack (not `aas-environment-go`) and restore into the empty database: `pg_restore --no-owner --no-acl --exit-on-error`.
+2. Record the marker (`SELECT * FROM basyxsystem`), the counts of `aas`, `submodel`, `submodel_element`, `property_element`, `concept_description`, and the foreign keys (all `convalidated`).
+3. `docker compose ... up basyx-config-go`: exit code 0, and no `BASYXCFG-TEMPORAL-CONFLICT` in its log.
+4. Check: new marker and `clean`, counts unchanged, foreign keys all validated. Optionally compare columns and foreign keys with an empty database migrated by the same service (`createdb`, then `compose run --rm --no-deps -e POSTGRES_DBNAME=<it> basyx-config-go`). On 2026-12-03 they were identical.
+5. Dump before BaSyx Go touches the database (`pg_dump --format=custom --no-owner --no-acl`), then write the sidecar from a fresh restore of that dump: `SNAPSHOT_PROVENANCE="..." seed-snapshot.sh meta postgres <name>`.
+6. Keep the old dump under a versioned name, and record both sha256 values in the manifest.
 
 ### Cells
 
@@ -72,6 +87,10 @@ Each curated cell directory must hold one run set only (the earlier directory he
 - Adapter commit / tag: `<short sha>` / `eval-2026-11`
 - Image versions (`deploy/compose/.env`): MongoDB 8.0.9, PostgreSQL 16, Kafka 7.9.1, Mosquitto `<exact tag>`, BaSyx Java 2.0.0-milestone-10, BaSyx Go 1.1.6
 - Host: Docker VM 24 CPU / 31 GiB
+- Write-path snapshots (machine-local, `SNAPSHOT_DIR=<workdir>/eval-snapshots`):
+  - `synthetic.postgres.dump`: sha256 `d0a216f2ea56bab0faa443297466e7eba8fa6df7cf901db32fd931ca248d8b79`, schema `v1.2.4`, 40000 shells. Migrated on 2026-12-03 from the 2026-11-20 rc.6 dump (schema `v1.1.4`, sha256 `f6c85e6700b7e3f3130d591a8370ba29ce242e26969a33fdc7f1edd4c4eefce1`, kept as `synthetic-v1.1.4.postgres.dump`) by BaSyx Go's configuration service 1.1.6, and dumped before any other BaSyx Go service started. Counts, foreign keys and schema fingerprint are in the sidecar `synthetic.postgres.meta`. Every restore checks them (see "Migrating a PostgreSQL snapshot" above).
+  - `synthetic.mongo.archive.gz`: sha256 `de8c4b1b38989f6799e13493d7174beffee7e992b03d5a1c7e566a0cb29dc829`, 2026-11-20, unchanged.
+  - The size-axis snapshots (`axis-*`) are taken during the campaign, on BaSyx Go 1.1.6.
 
 | # | Evaluation | Run date | Result files | Notes |
 |---|---|---|---|---|

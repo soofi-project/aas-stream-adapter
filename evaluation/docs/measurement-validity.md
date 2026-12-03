@@ -121,7 +121,7 @@ misaddressed, zero inversions). Stands.
 | Write-path (2026-09-09, `117a1c7`) | Not rerun. Between `117a1c7` and the tag the adapter changed only on the reader and event-content side (among others: the MongoDB sources now fail fast without pre-images, and the EventPayload carries spec-conformant references). The measurement is client-observed REST latency with the adapter off the request path, and the pre-image switch on the collection is unchanged, so the figures stand. |
 | Commit-to-broker latency (2026-08-14, `8a32e7d`/`d447314`) | The curated report is not rerun. The EventPayload was changed to spec-conformant references after it. An isolated run of the pre-image arm at the tag (`ordering/results/mongo-kafka-c2b_20261116T122508Z`, only three idle containers live) gave N=1 p50 1.6 ms (1.3-1.7) and N=10 p50 123.7 ms (29.3-153.9) with pipeline p50 2.2 ms at N=10, against 1.5 / 132.2 / 2.2 ms in the curated set. The paper quotes the tag run. A contended run the same day (soofi-agent live) gave 2.1 / 193.9 / 2.7 ms and is not quoted. |
 | Size axis (2026-09-10) | Not rerun. Same payload change applies. |
-| BaSyx versions | Pinned and stated: BaSyx Java milestone-10, BaSyx Go 1.1.5 with its own eventing off (the default: `eventing.enabled`, `eventing.feed.enabled`, `history.mode` and `rebac.enabled` all off). Every mutating write still upserts `resource_revision` in its transaction. The Go outbox is the follow-up comparison, not part of this paper. |
+| BaSyx versions | Pinned and stated: BaSyx Java milestone-10, BaSyx Go 1.0.0-rc.6 (no eventing), as at the tag `eval-2026-11`. The pin moved to 1.1.5 only on 2026-11-25 (#233) and to 1.1.6 for the #214 campaign (#249, below). |
 
 ## MongoDB decoder fix after the 2026-11-16 reruns (#280)
 
@@ -225,12 +225,28 @@ Rendering `writepath-results/` reproduces the twelve hand-computed values exactl
 
 ## BaSyx Go pin moves to 1.1.6 for the campaign (#249)
 
-The 2026-11-16 reruns above ran on BaSyx Go 1.1.5, and their rows keep that version.
+The 2026-11-16 reruns above ran on BaSyx Go 1.0.0-rc.6, the pin at the tag `eval-2026-11`, and their rows keep that version. #233 moved the pin to 1.1.5 only on 2026-11-25.
 The #214 campaign and the paper move to 1.1.6 (schema v1.2.4).
+BaSyx Go runs with its own eventing off, as shipped (`eventing.enabled`, `eventing.feed.enabled`, `history.mode` and `rebac.enabled` all off), except in the outbox arm C1 (#299). Every mutating write still upserts `resource_revision` in its transaction.
 Its only schema change stores `xs:date`, `xs:time` and `xs:dateTime` values of Property and Range as text and drops the typed columns.
 No evaluation scenario writes a temporal value, so the change does not touch any measured quantity.
 PostgreSQL figures are valid for the paper only once the campaign has rerun them on 1.1.6.
 The report renderers now default to 1.1.6. To re-render an older result set, set `WRITEPATH_REPORT_BASYX_GO` or `ORDERING_REPORT_BASYX_GO` to its version.
+
+## PostgreSQL snapshot migrated to schema v1.2.4 (#300)
+
+The 40k write-path snapshot `synthetic.postgres.dump` was seeded on 2026-11-20 on BaSyx Go rc.6 (schema `v1.1.4`).
+`seed-snapshot.sh restore postgres` used `pg_restore --clean --if-exists` and did not trust its exit status.
+Into a database that BaSyx Go 1.1.6 had already migrated, that restore leaves a mixed schema: marker `v1.1.4, clean`, the 1.1.6 tables present, `aas.auth_uuid` missing, the typed temporal columns still there, four foreign keys not created.
+Its only check, the shell count, still read 40000, and the adapter's schema guard accepts `v1.1.4`.
+
+No stored result is affected.
+No PostgreSQL write-path, ordering or size-axis result was written after the pin left rc.6 on 2026-11-25. The mixed schema showed up in the smoke run for #299 on 2026-12-03, whose results were not kept.
+The #199 smoke on `eval-2026-12` (2026-11-20) ran on rc.6, the dump's own version.
+
+The snapshot is now migrated once by BaSyx Go's configuration service 1.1.6 and dumped again (sha256 and provenance in `campaign-runbook.md`).
+Marker `v1.2.4, clean`, counts unchanged (40000 / 240000 / 14640000 / 14400000 / 0), 88 foreign keys validated. Columns, foreign keys and indexes are identical to an empty database migrated by the same service.
+The restore now fails closed: it checks the marker before it runs, refuses on any `pg_restore` message (a same-version restore prints none), and afterwards compares the dump's foreign keys, the row counts and a schema fingerprint against a sidecar written at snapshot time.
 
 ## Where each result set lives
 
