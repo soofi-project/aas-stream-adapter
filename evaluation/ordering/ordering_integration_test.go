@@ -103,6 +103,12 @@ func TestOrderingRun(t *testing.T) {
 		SubmodelBytes: cfg.SubmodelBytes,
 	}
 	cursor := newCursor(truth, arms, spans)
+	// On MQTT, BaSyx' publishes that fail after the commit are only logged.
+	// Counting them per cell splits the BaSyx arm's missing events into
+	// rejected publishes and read-back loss (see RejectCounter).
+	if cfg.Transport == TransportMQTT && cfg.Backend != BackendPostgres {
+		cursor.rejects = NewRejectCounter(cfg.BasyxContainer)
+	}
 
 	// Drain stragglers from the probe preparation: the probe element was
 	// created and reset before the ground truth and the recorders started,
@@ -126,6 +132,7 @@ func TestOrderingRun(t *testing.T) {
 	// would return those spans and score them as gate orphans. Discard them
 	// here, on the same drain the truth and arms get.
 	cursor.drainSpans(t)
+	cursor.drainRejects(t)
 	if len(strayTruth) > 0 || strayEvents > 0 {
 		t.Logf("drained %d pre-measurement truth commits and %d arm events before the gate",
 			len(strayTruth), strayEvents)
@@ -306,6 +313,9 @@ type cursor struct {
 	// incrementally, keyed by arm, so a cell is attributed only the spans its
 	// own commits produced. ArmBasyx has no entry — it emits no spans.
 	spans map[Arm]*SpanCollector
+	// rejects counts BaSyx' logged publish failures per cell on MQTT runs;
+	// nil where there is no BaSyx MQTT arm.
+	rejects *RejectCounter
 	// consumed[i] is how many messages of arm i earlier cells accounted for;
 	// truthConsumed is the same for the commit sequence.
 	consumed      []int
@@ -324,6 +334,19 @@ func (c *cursor) drainSpans(t *testing.T) {
 		if _, err := sc.New(); err != nil {
 			t.Logf("draining pre-gate %s spans: %v", arm, err)
 		}
+	}
+}
+
+// drainRejects discards the publish failures BaSyx logged before the gate.
+func (c *cursor) drainRejects(t *testing.T) {
+	t.Helper()
+	if c.rejects == nil {
+		return
+	}
+	if n, err := c.rejects.New(); err != nil {
+		t.Logf("draining pre-gate BaSyx publish failures: %v", err)
+	} else if n > 0 {
+		t.Logf("discarded %d BaSyx publish failures logged before the gate", n)
 	}
 }
 
@@ -387,6 +410,16 @@ func runCell(t *testing.T, cfg Config, workload Workload, cur *cursor, concurren
 		}
 	}
 
+	// BaSyx' rejected publishes for this cell, read after the streams went
+	// quiet so every failure of the cell's writes is already logged. A read
+	// failure is recorded on the arm, not fatal, like the span stream.
+	rejected, rejectErr := -1, error(nil)
+	if cur.rejects != nil {
+		if rejected, rejectErr = cur.rejects.New(); rejectErr != nil {
+			t.Logf("N=%d: BaSyx publish failures unavailable: %v", concurrency, rejectErr)
+		}
+	}
+
 	cell := CellResult{
 		Concurrency:    concurrency,
 		Ops:            len(phase.Issued),
@@ -411,6 +444,14 @@ func runCell(t *testing.T, cfg Config, workload Workload, cur *cursor, concurren
 			Skipped: skipped,
 			Defects: Analyze(ownValues, values).withAddressing(addressing),
 			Latency: latency,
+		}
+		if a.arm == ArmBasyx && cur.rejects != nil {
+			if rejectErr != nil {
+				arm.RejectedErr = rejectErr.Error()
+			} else {
+				n := rejected
+				arm.RejectedPublishes = &n
+			}
 		}
 		if isPipelineArm(a.arm) {
 			if spanErr := spanErrByArm[a.arm]; spanErr != nil {
@@ -525,6 +566,14 @@ func logCell(t *testing.T, label string, cell CellResult) {
 		// Separate line, and the unverifiable count is on it: an arm reporting
 		// "misaddressed=0" out of nothing checked has not passed the address
 		// comparison, it has not had one.
+		if arm.RejectedPublishes != nil {
+			r := *arm.RejectedPublishes
+			verdict := "consistent"
+			if !rejectConsistent(cell.TruthEvents, d.ObservedEvents, r) {
+				verdict = "INCONSISTENT: events+rejected != commits, something besides the publisher dropped messages"
+			}
+			t.Logf("%-6s N=%-3d %-8s rejected publishes=%d (%s)", label, cell.Concurrency, arm.Arm, r, verdict)
+		}
 		t.Logf("%-6s N=%-3d %-8s addressing misaddressed=%-5d checked=%-5d unverifiable=%d",
 			label, cell.Concurrency, arm.Arm, d.Misaddressed, d.AddressChecked, d.AddressUnverifiable)
 		l := arm.Latency

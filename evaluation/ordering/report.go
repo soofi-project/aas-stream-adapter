@@ -72,6 +72,13 @@ type ArmResult struct {
 	// the cell's commits. Set for the adapter arm only — BaSyx' in-request
 	// publisher has no pipeline to decompose.
 	Spans *SpanStats `json:"spans,omitempty"`
+	// RejectedPublishes counts the publishes BaSyx Java's MQTT feature failed
+	// to send in this cell and only logged (see RejectCounter): committed
+	// writes whose event was never published. Set for the BaSyx arm of MQTT
+	// runs only, nil where it was not measured. RejectedErr records why the
+	// count is missing when reading the log failed.
+	RejectedPublishes *int   `json:"rejected_publishes,omitempty"`
+	RejectedErr       string `json:"rejected_err,omitempty"`
 }
 
 // CellResult is one concurrency level, measured once and scored per arm
@@ -261,14 +268,17 @@ func RenderReport(results []Result) string {
 	sb.WriteString("as unverifiable, and its zero in the `Misaddr.` column means *not measured*, not ")
 	sb.WriteString("*none found*.\n\n")
 
-	sb.WriteString("Where a cell shows fewer **events** than **commits** on an MQTT run, part of the ")
-	sb.WriteString("gap is transport, not publisher: BaSyx' MQTT feature publishes at QoS 0, so the ")
-	sb.WriteString("broker is free to drop under load, and a subscription cannot ask for more than ")
-	sb.WriteString("was published. Each dropped message either raises `Lost` by one (it carried a ")
-	sb.WriteString("value nothing else carried) or lowers `Stale` by one (it was the duplicate), and ")
-	sb.WriteString("which of the two is not recoverable — so the publisher's own loss in such a cell ")
-	sb.WriteString("is bounded below by `Stale` and above by `Lost` rather than being a single ")
-	sb.WriteString("number. Cells with `Events` = `Commits` are unaffected, as are all Kafka cells.\n\n")
+	sb.WriteString("Where a cell shows fewer **events** than **commits** on an MQTT run, BaSyx failed ")
+	sb.WriteString("to send some publishes after their writes had committed: its MQTT client rejects a ")
+	sb.WriteString("publish while its window of QoS 1 publishes in flight is full, and BaSyx only logs ")
+	sb.WriteString("the failure. That is a second dual-write loss, at publish time rather than at the ")
+	sb.WriteString("re-read. `Rejected` counts the failures BaSyx logged in the cell, and `Events` + ")
+	sb.WriteString("`Rejected` = `Commits` when nothing else dropped a message. Each rejected publish ")
+	sb.WriteString("either raises `Lost` by one (it carried a value nothing else carried) or lowers ")
+	sb.WriteString("`Stale` by one (it was the duplicate), and which of the two is not recoverable — so ")
+	sb.WriteString("the re-read loss in such a cell is bounded below by `Stale` and above by `Lost` ")
+	sb.WriteString("rather than being a single number. Cells with `Events` = `Commits` are unaffected, ")
+	sb.WriteString("as are all Kafka cells.\n\n")
 
 	if len(results) == 0 {
 		sb.WriteString("_No runs recorded yet._\n")
@@ -460,17 +470,51 @@ func renderCells(cells []CellResult) string {
 
 func defectTable(cells []CellResult) string {
 	var sb strings.Builder
-	sb.WriteString("| N | Arm | Topic | Commits | Events | Inversion rate | Inverted/comparable | Lost | Stale | Misaddr./checked | Unverif. | Unexpected |\n")
-	sb.WriteString("|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
+	// The Rejected column exists only where it was measured (the BaSyx arm of
+	// an MQTT run), so Kafka and PostgreSQL tables keep their shape.
+	withRejected := false
+	for _, c := range cells {
+		for _, arm := range c.Arms {
+			if arm.RejectedPublishes != nil || arm.RejectedErr != "" {
+				withRejected = true
+			}
+		}
+	}
+	sb.WriteString("| N | Arm | Topic | Commits | Events | Inversion rate | Inverted/comparable | Lost | Stale | Misaddr./checked | Unverif. | Unexpected |")
+	if withRejected {
+		sb.WriteString(" Rejected |")
+	}
+	sb.WriteString("\n|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+	if withRejected {
+		sb.WriteString("---:|")
+	}
+	sb.WriteString("\n")
 	for _, c := range cells {
 		for _, arm := range c.Arms {
 			d := arm.Defects
-			fmt.Fprintf(&sb, "| %d | %s | `%s` | %d | %d | %.4f%% | %d/%d | %d | %d | %d/%d | %d | %d |\n",
+			fmt.Fprintf(&sb, "| %d | %s | `%s` | %d | %d | %.4f%% | %d/%d | %d | %d | %d/%d | %d | %d |",
 				c.Concurrency, arm.Arm, arm.Topic, c.TruthEvents, d.ObservedEvents,
 				d.InversionRate*100, d.InvertedPairs, d.ComparablePairs, d.Lost, d.Stale,
 				d.Misaddressed, d.AddressChecked, d.AddressUnverifiable, d.Unexpected)
+			if withRejected {
+				sb.WriteString(" " + rejectedCell(arm) + " |")
+			}
+			sb.WriteString("\n")
 		}
 	}
 	sb.WriteString("\n")
 	return sb.String()
+}
+
+// rejectedCell renders an arm's rejected-publish count: the number, "n/a"
+// where reading the log failed, "—" for an arm it does not apply to.
+func rejectedCell(arm ArmResult) string {
+	switch {
+	case arm.RejectedPublishes != nil:
+		return fmt.Sprint(*arm.RejectedPublishes)
+	case arm.RejectedErr != "":
+		return "n/a"
+	default:
+		return "—"
+	}
 }

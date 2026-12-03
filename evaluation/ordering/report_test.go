@@ -191,3 +191,23 @@ func TestWriteResultRecordsCampaignCommit(t *testing.T) {
 		t.Fatalf("commit not recorded:\n%s", data)
 	}
 }
+
+// The defect table gets a Rejected column only where the count was measured:
+// the BaSyx arm of an MQTT run shows its number, the adapter arm a dash, and a
+// Kafka run keeps its original columns.
+func TestDefectTableShowsRejectedOnlyWhereMeasured(t *testing.T) {
+	rejected := 93
+	mqtt := []CellResult{{Concurrency: 50, TruthEvents: 500, Arms: []ArmResult{
+		{Arm: ArmBasyx, Topic: "sm-repository/x", Defects: Defects{ObservedEvents: 407}, RejectedPublishes: &rejected},
+		{Arm: ArmAdapter, Topic: "ordering-adapter", Defects: Defects{ObservedEvents: 500}},
+	}}}
+	got := defectTable(mqtt)
+	for _, want := range []string{"| Unexpected | Rejected |", "| 407 |", " 93 |", "| 0 | — |"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("MQTT table missing %q:\n%s", want, got)
+		}
+	}
+	if kafka := defectTable(sampleResult().Cells); strings.Contains(kafka, "Rejected") {
+		t.Errorf("Kafka table has a Rejected column:\n%s", kafka)
+	}
+}

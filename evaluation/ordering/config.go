@@ -233,6 +233,10 @@ type Config struct {
 	// wiring.NewSpanRecorder as the adapter, so span decomposition works the
 	// same way once this points at the bridge's own compose service.
 	BridgeContainer string
+	// BasyxContainer is the BaSyx Java container whose log the harness reads
+	// on MQTT runs to count the publishes BaSyx rejected and only logged
+	// (ORDERING_BASYX_CONTAINER, see RejectCounter).
+	BasyxContainer string
 }
 
 // Arms lists the arms this run actually measures: Backend.Arms() plus
@@ -314,6 +318,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		IncludeBridge:    getenv("ORDERING_INCLUDE_BRIDGE") != "",
 		BridgeTopic:      envString(getenv, "ORDERING_BRIDGE_TOPIC", "ordering-bridge"),
 		BridgeContainer:  envString(getenv, "ORDERING_BRIDGE_CONTAINER", "aas-bridge-submodel"),
+		BasyxContainer:   envString(getenv, "ORDERING_BASYX_CONTAINER", "aas-environment"),
 	}
 	if cfg.Backend, err = resolveBackend(cfg.PGQueryURI, cfg.PGReplURI); err != nil {
 		return Config{}, err
