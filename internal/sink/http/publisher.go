@@ -2,6 +2,12 @@
 // (Discussion Paper 05/2025, Chapter 4.2.3) using only the net/http standard
 // library.
 //
+// It departs from that scenario twice. The Discussion Paper PUTs each event to
+// the BasicEventElement's messageTopic, read as an endpoint URI; this sink
+// POSTs every event to one fixed, deployment-configured URL and ignores
+// messageTopic. A per-element endpoint would wire each publisher to its
+// consumers one by one, which a broker exists to avoid.
+//
 // Unlike the broker sinks (Kafka, NATS, MQTT), the HTTP sink is an EVENTING
 // transport, not a durable mirror: it POSTs each observed change to a configured
 // subscriber endpoint fire-and-forget, with no checkpoint store and no resume.

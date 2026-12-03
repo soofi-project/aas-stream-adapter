@@ -25,7 +25,7 @@ Each step names where the curated output goes.
 | 7 | Commit-to-broker latency incl. bridge | `compose/run-ordering.sh`, `REPEATS=5` (default concurrency 1,10) | `docs/latency-results/`, `TestRenderLatencyReport` |
 | 8 | Size axis | below | `docs/latency-results/`, same renderer |
 
-The observed-state cache and its latency benchmark were removed with #247: the observable perspective reads the observable from each event's post-image instead (`docs/knowledge/findings/idta/observable-payload-aus-post-image.md`).
+The observed-state cache and its latency benchmark no longer exist: the observable perspective reads the observable from each event's post-image instead, so there is nothing to cache and nothing to benchmark.
 
 ## Size axis
 

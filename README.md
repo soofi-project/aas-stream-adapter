@@ -78,7 +78,7 @@ the process refuses to start on an invalid configuration.
 | `SINK_URL`          | yes      | —             | Broker connection URL (e.g. `nats://host:4222`).                            |
 | `SINK_TOPIC`        | no       | sink default  | Subject/topic/stream to publish to. Empty: the sink's default.             |
 | `CHECKPOINT_TYPE`   | no       | = `SINK_TYPE` | Checkpoint store backend (`nats`/`mqtt`/`kafka`). The store lives in the broker, so it defaults to the sink's broker. |
-| `CHECKPOINT_TOPIC`  | no       | store default | Subject/topic/stream checkpoints are stored in. Empty: the checkpoint store's default. |
+| `CHECKPOINT_TOPIC`  | no       | store default | Subject/topic/stream checkpoints are stored in. Empty: the checkpoint store's default. The checkpoint key is the source kind only (e.g. `mongodb-submodel-repo`), so two deployments that share a broker must each set their own `CHECKPOINT_TOPIC`, or one resumes from the other's position. |
 | `PAYLOAD_ENCODING`  | no       | `json`        | Wire encoding of the event payload: `json` or `json+blob`.                  |
 | `EVENT_PERSPECTIVE` | no       | `change`      | `cmd/bridge` only: what is delivered per matched BasicEventElement — `change` or `observable`. See [Event Perspectives](#event-perspectives-cmdbridge). |
 | `EVENT_METRICS`     | no       | `off`         | Per-event timing spans: `off` or `log`. `log` emits one structured line per pipeline phase at level `info`; `off` costs nothing on the hot path. |
