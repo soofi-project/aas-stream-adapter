@@ -10,6 +10,7 @@ package submodel
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,6 +19,8 @@ import (
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/eclipse-basyx/basyx-go-components/pkg/readapi"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
@@ -111,9 +114,13 @@ func NewDeriver(wholeEntity bool, log *slog.Logger) *Deriver {
 	if log == nil {
 		log = slog.Default()
 	}
-	schema := &schemaStorage{}
+	api, err := readapi.New()
+	if err != nil {
+		// readapi.New fails only on a constant verification mode it parses.
+		panic(fmt.Sprintf("postgres/submodel: embedded BaSyx read path: %v", err))
+	}
 	return &Deriver{WholeEntity: wholeEntity, log: log, reader: func(q pgq.Querier) stateReader {
-		return dbReader{q: q, schema: schema}
+		return dbReader{q: q, api: api}
 	}}
 }
 
@@ -139,21 +146,21 @@ type stateReader interface {
 	submodelSurrogates(ctx context.Context, smeIDs []string) (map[string]string, error)
 }
 
-// dbReader reads one state through q. schema is shared by every dbReader of
-// one Deriver, so the schema marker is read once, not per commit.
+// dbReader reads one state through q. Content — a submodel, an element with
+// its subtree — is read by BaSyx Go's own read path (pkg/readapi), so an
+// event carries what BaSyx' REST API would answer for the same state. That
+// path takes a *sql.Tx; q must therefore be a pgq.SQLTx.
 type dbReader struct {
-	q      pgq.Querier
-	schema *schemaStorage
+	q   pgq.Querier
+	api *readapi.Reader
 }
 
-// withStorage puts the schema's temporal storage on ctx for the Property and
-// Range readers (temporalStorageFrom).
-func (r dbReader) withStorage(ctx context.Context) (context.Context, error) {
-	s, err := r.schema.get(ctx, r.q)
-	if err != nil {
-		return nil, err
+func (r dbReader) tx() (*sql.Tx, error) {
+	s, ok := r.q.(pgq.SQLTx)
+	if !ok {
+		return nil, fmt.Errorf("postgres/submodel: content is read through a database/sql transaction, got %T", r.q)
 	}
-	return withTemporalStorage(ctx, s), nil
+	return s.SQL(), nil
 }
 
 func (r dbReader) smeOwner(ctx context.Context, smeID string) (string, string, bool, error) {
@@ -229,20 +236,29 @@ func (r dbReader) submodelSurrogates(ctx context.Context, smeIDs []string) (map[
 	return out, rows.Err()
 }
 
+// readElement reads the element rootID with its subtree. BaSyx' read path
+// addresses an element by its submodel and idShort path, so both are looked
+// up first, in the same state.
 func (r dbReader) readElement(ctx context.Context, rootID string) (aastypes.ISubmodelElement, error) {
-	ctx, err := r.withStorage(ctx)
+	tx, err := r.tx()
 	if err != nil {
 		return nil, err
 	}
-	return readSubmodelElement(ctx, r.q, rootID)
+	var smID, path string
+	if err := r.q.QueryRow(ctx, `SELECT s.submodel_identifier, e.idshort_path
+		FROM submodel_element e JOIN submodel s ON s.id = e.submodel_id
+		WHERE e.id = $1`, rootID).Scan(&smID, &path); err != nil {
+		return nil, fmt.Errorf("locate element %s: %w", rootID, err)
+	}
+	return r.api.ReadElement(ctx, tx, smID, path)
 }
 
 func (r dbReader) readSubmodel(ctx context.Context, smID string) (aastypes.ISubmodel, error) {
-	ctx, err := r.withStorage(ctx)
+	tx, err := r.tx()
 	if err != nil {
 		return nil, err
 	}
-	return readFullSubmodel(ctx, r.q, smID)
+	return r.api.ReadSubmodel(ctx, tx, smID)
 }
 
 // postSubmodelKey keys a submodel's post-commit reconstruction in the

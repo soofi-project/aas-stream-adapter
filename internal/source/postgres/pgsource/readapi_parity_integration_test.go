@@ -38,7 +38,7 @@ func TestReadAPIMatchesREST(t *testing.T) {
 
 	db := stdlib.OpenDB(*mustConnConfig(t, st.Primary.QueryURI))
 	t.Cleanup(func() { _ = db.Close() })
-	r, err := readapi.New(db)
+	r, err := readapi.New()
 	must(t, err)
 
 	seqScans := func() int64 {

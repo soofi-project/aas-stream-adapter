@@ -5,6 +5,7 @@ package pgsource
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/measure"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
@@ -136,9 +138,11 @@ func Open(ctx context.Context, cfg Config) (*Process, error) {
 	}
 	warnLegacySlots(ctx, p.primary, log)
 
-	var live replica.Querier
+	var live *sql.DB
 	if cfg.Live {
-		live = p.primary
+		// database/sql over the primary pool: BaSyx Go's read path takes a
+		// *sql.Tx, one read-only transaction per commit.
+		live = stdlib.OpenDBFromPool(p.primary)
 		log.Warn("SOURCE_CONTENT_READ=live: event content and identity are read from the primary at "+
 			"processing time, not from the replica — a lagging adapter publishes the state of now, "+
 			"not of the commit. Measurement mode, not an operating mode", "slot", cfg.Slot)

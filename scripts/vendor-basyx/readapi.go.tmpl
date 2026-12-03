@@ -7,6 +7,8 @@ package readapi
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 
 	"github.com/FriedJannik/aas-go-sdk/types"
 
@@ -24,9 +26,24 @@ type Reader struct {
 	cfg       *common.Config
 }
 
-// New returns a Reader. db only satisfies the constructors: every read goes
-// through the *sql.Tx passed to it.
-func New(db *sql.DB) (*Reader, error) {
+// errNoPool is what the Reader's own handle answers: it never connects,
+// because every read goes through the caller's transaction.
+var errNoPool = errors.New("readapi: reads go through the caller's transaction, never through a pool")
+
+type noConnector struct{}
+
+func (noConnector) Connect(context.Context) (driver.Conn, error) { return nil, errNoPool }
+func (noConnector) Driver() driver.Driver                        { return noDriver{} }
+
+type noDriver struct{}
+
+func (noDriver) Open(string) (driver.Conn, error) { return nil, errNoPool }
+
+// New returns a Reader. BaSyx Go's constructors want a pool; they get one
+// that never connects, so a read outside a transaction fails loudly instead
+// of reading some other state.
+func New() (*Reader, error) {
+	db := sql.OpenDB(noConnector{})
 	sm, err := smpersistence.NewSubmodelDatabaseFromDB(db, nil, "permissive")
 	if err != nil {
 		return nil, err
@@ -42,7 +59,9 @@ func New(db *sql.DB) (*Reader, error) {
 	return &Reader{submodels: sm, shells: aas, cfg: cfg}, nil
 }
 
-func (r *Reader) ctx(ctx context.Context) context.Context { return common.ContextWithConfig(ctx, r.cfg) }
+func (r *Reader) ctx(ctx context.Context) context.Context {
+	return common.ContextWithConfig(ctx, r.cfg)
+}
 
 // ReadSubmodel returns the whole submodel, Blob values included.
 func (r *Reader) ReadSubmodel(ctx context.Context, tx *sql.Tx, id string) (types.ISubmodel, error) {
