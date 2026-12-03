@@ -225,6 +225,27 @@ func TestDeltaSpecsIsolateTheMechanismFromThePreImageFeature(t *testing.T) {
 	}
 }
 
+// The paper's capture column is the adapter as deployed (pre-images on) against
+// no eventing. It must come out of the renderer, not be computed by hand from
+// the medians.
+func TestComputeDeltasCaptureIsC2bMinusC0(t *testing.T) {
+	spec := mustDeltaSpec(t, "C2b-C0")
+	if spec.Arm != "mongo-c2b" || spec.Baseline != "mongo-c0" {
+		t.Fatalf("C2b-C0 compares %s to %s, want mongo-c2b to mongo-c0", spec.Arm, spec.Baseline)
+	}
+	deltas := ComputeDeltas(fixture(), spec)
+	if len(deltas) != 2 {
+		t.Fatalf("deltas = %d, want 2", len(deltas))
+	}
+	// 12ms against 10ms is +20%, 90 ops/s against 100 is -10%.
+	if deltas[0].P50Pct != 20 || deltas[0].ThroughputPct != -10 {
+		t.Errorf("Δp50 = %v%%, Δthroughput = %v%%, want +20 and -10", deltas[0].P50Pct, deltas[0].ThroughputPct)
+	}
+	if md := RenderReport(fixture(), RunConstants{}); !strings.Contains(md, "**C2b-C0**") {
+		t.Error("report has no C2b-C0 delta table")
+	}
+}
+
 // The report has to carry the C2a-C1 table, not merely be able to compute it.
 func TestRenderReportShowsTheMechanismDelta(t *testing.T) {
 	md := RenderReport(fixture(), RunConstants{})
