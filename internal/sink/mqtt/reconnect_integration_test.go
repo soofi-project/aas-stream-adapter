@@ -111,7 +111,9 @@ func (h *countingHandler) WithGroup(string) slog.Handler      { return h }
 // close the first client's connection, and disconnects it again.
 func takeOver(t *testing.T, url, clientID string) {
 	t.Helper()
-	c := paho.NewClient(paho.NewClientOptions().AddBroker(url).SetClientID(clientID).SetCleanSession(true))
+	// AutoReconnect off: a thief that reconnected after the publisher took
+	// the ClientID back would cause a second loss.
+	c := paho.NewClient(paho.NewClientOptions().AddBroker(url).SetClientID(clientID).SetCleanSession(true).SetAutoReconnect(false))
 	if tok := c.Connect(); !tok.WaitTimeout(10*time.Second) || tok.Error() != nil {
 		t.Fatalf("takeover connect: %v", tok.Error())
 	}

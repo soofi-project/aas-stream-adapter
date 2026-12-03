@@ -135,6 +135,17 @@ The campaign logs contain no dropped-event messages.
 The only qualifier in the fixtures has the type `"Offered"` (`deploy/compose/aasx/MiR100_Type.json`). That is no enum value, so the old decoder left it unchanged too.
 `run-arm.sh` starts with an empty seed folder anyway.
 
+## MQTT delivery fix after the 2026-11-16 reruns
+
+The MQTT sink and checkpoint store no longer use Paho's AutoReconnect.
+Paho's reconnect could report a publish as acknowledged before the broker's PUBACK.
+The checkpoint load now waits for a marker instead of taking five seconds of silence for an empty store.
+The compose Mosquitto config now sets `persistence true`.
+
+Every MQTT result set above still holds.
+The pipeline arm of `mongo-mqtt-c2b` has 0 defects in every repetition, so no event was lost in the measured path.
+Every arm starts fresh: `run-ordering.sh` and `run-arm.sh` run `down -v` first, which also drops a persisted checkpoint, and no step restarts the broker within a run.
+
 ## Where each result set lives
 
 | Result set | Report | Raw results | Run constants |
