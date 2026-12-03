@@ -16,6 +16,7 @@ import (
 type fakeConn struct {
 	mu          sync.Mutex
 	open        bool
+	hang        chan struct{} // when set, Connect's token completes only once it is closed
 	connects    int
 	connectErrs []error
 }
@@ -30,6 +31,9 @@ func (c *fakeConn) Connect() paho.Token {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.connects++
+	if c.hang != nil {
+		return &fakeToken{done: c.hang}
+	}
 	if len(c.connectErrs) > 0 {
 		err := c.connectErrs[0]
 		c.connectErrs = c.connectErrs[1:]
@@ -189,5 +193,46 @@ func TestReconnectorPublishHonorsContextDuringBackoff(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("publish error = %v, want context.Canceled", err)
+	}
+}
+
+// While a Connect hangs (a blackholed broker), waiters still see their ctx,
+// close does not wait for the Connect, and the hanging attempt is shared, not
+// repeated.
+func TestReconnectorWaitersStayResponsiveDuringConnect(t *testing.T) {
+	conn := &fakeConn{hang: make(chan struct{})}
+	defer close(conn.hang)
+	r := testReconnector(conn)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	errs := make(chan error, 3)
+	for i := 0; i < 3; i++ {
+		go func() { errs <- r.ensure(ctx) }()
+	}
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	for i := 0; i < 3; i++ {
+		select {
+		case err := <-errs:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("ensure = %v, want context.Canceled", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("ensure did not return on ctx cancellation while Connect hangs")
+		}
+	}
+	if got := conn.connectCount(); got != 1 {
+		t.Errorf("Connect called %d times, want 1 shared attempt", got)
+	}
+
+	closed := make(chan struct{})
+	go func() {
+		r.close(nil)
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("close blocked behind a hanging Connect")
 	}
 }

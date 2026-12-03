@@ -55,10 +55,6 @@ const DefaultCheckpointTopicPrefix = "aas-stream-adapter/checkpoints"
 // before the broker has answered, Load fails rather than guess.
 const defaultLoadTimeout = 5 * time.Second
 
-// barrierSegment separates a store's private barrier topic from the
-// checkpoint topics under the same prefix: "<prefix>/_load-barrier/<clientID>".
-const barrierSegment = "_load-barrier"
-
 // defaultTopicPrefix returns cfg when non-empty, otherwise DefaultCheckpointTopicPrefix.
 // Extracted so the defaulting is unit-testable without a real MQTT connection
 // (NewCheckpointStore dials eagerly, mirroring the NATS counterpart).
@@ -101,15 +97,17 @@ type CheckpointConfig struct {
 // messages. Use NewCheckpointStore to construct one; Close disconnects the
 // underlying client.
 type CheckpointStore struct {
-	client  paho.Client
-	sub     mqttSubscriber
-	pub     mqttPublisher
-	rc      *reconnector
-	topic   string
-	barrier string // private topic Load publishes its end marker to
-	loads   atomic.Uint64
-	timeout time.Duration
-	log     *slog.Logger
+	client paho.Client
+	sub    mqttSubscriber
+	pub    mqttPublisher
+	rc     *reconnector
+	topic  string
+	// markerPrefix starts every load marker of this store; Load appends a
+	// per-call counter.
+	markerPrefix string
+	loads        atomic.Uint64
+	timeout      time.Duration
+	log          *slog.Logger
 }
 
 // NewCheckpointStore validates cfg, connects to the broker, and returns a
@@ -170,14 +168,14 @@ func NewCheckpointStore(cfg CheckpointConfig) (*CheckpointStore, error) {
 	}
 
 	return &CheckpointStore{
-		client:  client,
-		sub:     client,
-		pub:     client,
-		rc:      newReconnector(client, "mqtt checkpoint", logger),
-		topic:   prefix + "/" + cfg.Source,
-		barrier: prefix + "/" + barrierSegment + "/" + clientID,
-		timeout: timeout,
-		log:     logger,
+		client:       client,
+		sub:          client,
+		pub:          client,
+		rc:           newReconnector(client, "mqtt checkpoint", logger),
+		topic:        prefix + "/" + cfg.Source,
+		markerPrefix: "aas-stream-adapter-load-marker/" + clientID + "/",
+		timeout:      timeout,
+		log:          logger,
 	}, nil
 }
 
@@ -194,20 +192,26 @@ func sanitizeForClientID(s string) string {
 //
 // Load must tell "no checkpoint" apart from "no answer yet": taking the second
 // for the first would start the source live and skip everything since the
-// last checkpoint. So Load does not wait for a silence. It subscribes at QoS 1
-// to the checkpoint topic and to the store's private barrier topic, then
-// publishes a marker to the barrier topic. The broker sends a retained
-// checkpoint right after the subscription, before the marker, and Paho hands
-// messages to the handler in order (OrderMatters, its default). When the
-// marker arrives, a checkpoint that exists has arrived as well. Measured
-// against Mosquitto 2.0.18: 200 of 200 loads saw the checkpoint first.
+// last checkpoint. So Load does not wait for a silence. It subscribes to the
+// checkpoint topic at QoS 1 and then publishes a non-retained marker to that
+// same topic. The broker sends a stored checkpoint as part of the
+// subscription, flagged retained, and forwards the marker afterwards, flagged
+// not retained; a non-retained publish leaves the retained value in place.
+// Paho hands messages to the handler in order (OrderMatters, its default).
+// When the marker arrives, a stored checkpoint has arrived before it. Only
+// one topic is involved, so Load needs no rights beyond those Store already
+// has. Measured against Mosquitto 2.0.18: in 200 of 200 loads the checkpoint
+// came first, and the retained value survived the markers.
 //
 // Without the marker within LoadTimeout, Load returns an error, never
-// (nil, nil). A broker without persistence loses retained checkpoints on its
-// restart; that is a deployment matter (Mosquitto: persistence true).
+// (nil, nil). That covers a broker that grants the subscription and then
+// delivers nothing: Mosquitto 2.0.18 grants (QoS 1) a subscription its ACL
+// denies reading.
+// A broker without persistence loses retained checkpoints on its restart;
+// that is a deployment matter (Mosquitto: persistence true).
 func (s *CheckpointStore) Load(ctx context.Context) (mirror.Checkpoint, error) {
-	// A single deadline bounds the whole call: SUBACKs, the marker's PUBACK
-	// and the marker's delivery share it.
+	// A single deadline bounds the whole call: reconnect, SUBACK, the
+	// marker's PUBACK and the marker's delivery share it.
 	waitCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	fail := func(step string, err error) (mirror.Checkpoint, error) {
@@ -216,59 +220,58 @@ func (s *CheckpointStore) Load(ctx context.Context) (mirror.Checkpoint, error) {
 		}
 		return nil, fmt.Errorf("mqtt: load checkpoint from %q: %s: %w", s.topic, step, err)
 	}
-	if err := s.rc.ensure(waitCtx); err != nil {
+	if err := s.rc.ensureWithin(waitCtx); err != nil {
 		return fail("connect", err)
 	}
 
-	// The marker carries a per-call nonce, so a marker left over from an
-	// earlier Load that timed out cannot end this one.
-	nonce := strconv.FormatUint(s.loads.Add(1), 10)
-	// Buffered to size 1 so the Paho callback never blocks: a checkpoint topic
-	// has at most one retained message, and the marker is matched once.
+	// The marker names this client and call, so neither a checkpoint value
+	// nor a marker left over from an earlier Load can end this one.
+	marker := s.markerPrefix + strconv.FormatUint(s.loads.Add(1), 10)
+	// Buffered to size 1 so the Paho callback never blocks: a topic has at
+	// most one retained message, and the marker is matched once.
 	cpCh := make(chan []byte, 1)
 	markerCh := make(chan struct{}, 1)
 	handler := func(_ paho.Client, m paho.Message) {
-		if m.Topic() == s.barrier {
-			if string(m.Payload()) == nonce {
-				select {
-				case markerCh <- struct{}{}:
-				default:
-				}
+		if m.Retained() {
+			select {
+			// Copy: the callback owns m.Payload() for its duration; the
+			// caller may outlive the message after Unsubscribe.
+			case cpCh <- append([]byte(nil), m.Payload()...):
+			default:
 			}
 			return
 		}
-		select {
-		// Copy: the callback owns m.Payload() for its duration; the caller
-		// may outlive the message after Unsubscribe.
-		case cpCh <- append([]byte(nil), m.Payload()...):
-		default:
+		if string(m.Payload()) == marker {
+			select {
+			case markerCh <- struct{}{}:
+			default:
+			}
 		}
 	}
 
-	subscribed := make([]string, 0, 2)
-	defer func() {
-		if len(subscribed) > 0 {
-			_ = s.sub.Unsubscribe(subscribed...)
-		}
-	}()
-	// The checkpoint topic first: its retained message is queued at the
-	// broker before the barrier subscription and the marker are processed.
-	for _, topic := range []string{s.topic, s.barrier} {
-		tok := s.sub.Subscribe(topic, 1, handler)
-		select {
-		case <-tok.Done():
-			if err := tok.Error(); err != nil {
-				return fail("subscribe to "+topic, err)
-			}
-		case <-waitCtx.Done():
-			return fail("subscribe to "+topic, waitCtx.Err())
-		}
-		subscribed = append(subscribed, topic)
-	}
-	tok := s.pub.Publish(s.barrier, 1, false, []byte(nonce))
+	tok := s.sub.Subscribe(s.topic, 1, handler)
+	// Unsubscribe even if the SUBACK never comes: Paho has already queued the
+	// SUBSCRIBE and registered the handler.
+	defer func() { _ = s.sub.Unsubscribe(s.topic) }()
 	select {
 	case <-tok.Done():
 		if err := tok.Error(); err != nil {
+			return fail("subscribe", err)
+		}
+		// Paho records a refusal (SUBACK 0x80) in the token's result, not as
+		// its error.
+		if r, ok := tok.(interface{ Result() map[string]byte }); ok {
+			if code, ok := r.Result()[s.topic]; ok && code >= 0x80 {
+				return fail("subscribe", fmt.Errorf("broker refused the subscription (SUBACK 0x%02x)", code))
+			}
+		}
+	case <-waitCtx.Done():
+		return fail("subscribe", waitCtx.Err())
+	}
+	pub := s.pub.Publish(s.topic, 1, false, []byte(marker))
+	select {
+	case <-pub.Done():
+		if err := pub.Error(); err != nil {
 			return fail("publish load marker", err)
 		}
 	case <-waitCtx.Done():

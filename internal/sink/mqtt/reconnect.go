@@ -37,8 +37,11 @@ type connector interface {
 	Connect() paho.Token
 }
 
-// defaultRetryBackoff is the wait before each retry of a publish. Four attempts
-// span about 2.6 s. The first wait also covers Paho's teardown after a loss:
+// defaultRetryBackoff is the wait before each retry of a publish: four
+// attempts, 2.6 s of waiting between them. A reconnect inside an attempt is
+// bounded by the client's ConnectTimeout, so against an unreachable broker the
+// budget runs out later; ctx still ends every wait at once. The first wait
+// also covers Paho's teardown after a loss:
 // a Connect in that window is refused ("status can only transition to
 // connecting from disconnected"), measured against Mosquitto 2.0.18.
 var defaultRetryBackoff = []time.Duration{100 * time.Millisecond, 500 * time.Millisecond, 2 * time.Second}
@@ -48,18 +51,27 @@ var defaultRetryBackoff = []time.Duration{100 * time.Millisecond, 500 * time.Mil
 var errClosed = errors.New("mqtt: client closed")
 
 // reconnector re-opens one Paho client after a connection loss and retries a
-// publish on it. All reconnects of the client are serialised: the bridge's
-// pipelines share one publisher, and a loss fails all their waiting tokens at
-// once. The first goroutine reconnects, the others find the connection open
-// and only re-send.
+// publish on it. The bridge's pipelines share one publisher, and a loss fails
+// all their waiting tokens at once. There is one reconnect per loss: the first
+// goroutine starts it, the others wait for the same attempt and then only
+// re-send. Nobody holds the lock while a Connect is in flight, so every waiter
+// and Close stay responsive.
 type reconnector struct {
 	conn    connector
 	backoff []time.Duration
 	log     *slog.Logger
 	name    string // log prefix, e.g. "mqtt" or "mqtt checkpoint"
 
-	mu     sync.Mutex
-	closed bool
+	mu       sync.Mutex
+	closed   bool
+	inflight *connectAttempt
+}
+
+// connectAttempt is one Connect, shared by every goroutine that needs it. err
+// is written before done is closed.
+type connectAttempt struct {
+	done chan struct{}
+	err  error
 }
 
 func newReconnector(conn connector, name string, log *slog.Logger) *reconnector {
@@ -73,26 +85,65 @@ func (r *reconnector) ensure(ctx context.Context) error {
 		return nil
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed {
+		r.mu.Unlock()
 		return errClosed
 	}
-	// Re-check under the lock: another goroutine may have reconnected while
-	// this one waited.
-	if r.conn.IsConnectionOpen() {
-		return nil
-	}
-	r.log.Warn(r.name + ": connection lost, reconnecting")
-	tok := r.conn.Connect()
-	select {
-	case <-tok.Done():
-		if err := tok.Error(); err != nil {
-			return fmt.Errorf("reconnect: %w", err)
+	a := r.inflight
+	if a == nil {
+		// Re-check under the lock: another goroutine may have reconnected
+		// since the check above.
+		if r.conn.IsConnectionOpen() {
+			r.mu.Unlock()
+			return nil
 		}
-		r.log.Info(r.name + ": reconnected")
+		a = &connectAttempt{done: make(chan struct{})}
+		r.inflight = a
+		r.log.Warn(r.name + ": connection lost, reconnecting")
+		tok := r.conn.Connect() // returns at once; the token completes later
+		go func() {
+			<-tok.Done()
+			r.mu.Lock()
+			a.err = tok.Error()
+			r.inflight = nil
+			r.mu.Unlock()
+			if a.err == nil {
+				r.log.Info(r.name + ": reconnected")
+			}
+			close(a.done)
+		}()
+	}
+	r.mu.Unlock()
+	select {
+	case <-a.done:
+		if a.err != nil {
+			return fmt.Errorf("reconnect: %w", a.err)
+		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+// ensureWithin calls ensure until it succeeds, with the publish backoff
+// between attempts, and stops at ctx's end. Used where nothing is re-sent:
+// a Connect refused during Paho's teardown must not end the caller.
+func (r *reconnector) ensureWithin(ctx context.Context) error {
+	var err error
+	for attempt := 0; ; attempt++ {
+		if attempt > 0 {
+			if attempt > len(r.backoff) {
+				return err
+			}
+			select {
+			case <-time.After(r.backoff[attempt-1]):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		if err = r.ensure(ctx); err == nil || ctx.Err() != nil || errors.Is(err, errClosed) {
+			return err
+		}
 	}
 }
 
@@ -137,7 +188,8 @@ func (r *reconnector) publish(ctx context.Context, send func() paho.Token) error
 }
 
 // close marks the reconnector closed and runs disconnect under its lock, so no
-// reconnect can follow the disconnect.
+// reconnect can start after the disconnect. Paho's Disconnect waits for a
+// Connect already in flight and leaves the client disconnected.
 func (r *reconnector) close(disconnect func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

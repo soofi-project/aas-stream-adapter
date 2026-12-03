@@ -18,7 +18,7 @@ import (
 // broker's side of Load. A retained payload is delivered on the subscription
 // to the checkpoint topic, before Subscribe returns, as a broker queues it
 // right after the SUBACK. Paired with loopback(), it also echoes Load's
-// barrier marker to the barrier subscription, after any retained payload.
+// non-retained marker, after any retained payload.
 // Without loopback() the marker goes nowhere: a broker that never answers.
 type fakeSubscriber struct {
 	// retained is the payload delivered when a retained message exists for the
@@ -27,6 +27,8 @@ type fakeSubscriber struct {
 	retained []byte
 	// subErr, when non-nil, is returned by Subscribe.
 	subErr error
+	// subRefused makes the SUBACK carry 0x80 for the topic.
+	subRefused bool
 	// unsubbed records whether Unsubscribe was called.
 	unsubbed bool
 	// deliverAfter delays the retained delivery on a separate goroutine.
@@ -45,13 +47,18 @@ func (f *fakeSubscriber) Subscribe(topic string, _ byte, cb paho.MessageHandler)
 		close(tok.done)
 		return tok
 	}
+	if f.subRefused {
+		tok := newDoneToken()
+		tok.result = map[string]byte{topic: 0x80}
+		return tok
+	}
 	f.mu.Lock()
 	if f.handlers == nil {
 		f.handlers = map[string]paho.MessageHandler{}
 	}
 	f.handlers[topic] = cb
 	f.mu.Unlock()
-	if len(f.retained) > 0 && !strings.Contains(topic, barrierSegment) {
+	if len(f.retained) > 0 {
 		msg := &fakeMessage{topic: topic, payload: append([]byte(nil), f.retained...), retained: true}
 		if f.deliverAfter > 0 {
 			go func() {
@@ -79,6 +86,8 @@ func (f *fakeSubscriber) loopback() *loopbackPublisher {
 type loopbackPublisher struct {
 	fakePublisher
 	sub *fakeSubscriber
+	// extra payloads are delivered, non-retained, before each echoed publish.
+	extra [][]byte
 }
 
 func (l *loopbackPublisher) Publish(topic string, qos byte, retained bool, payload any) paho.Token {
@@ -87,6 +96,9 @@ func (l *loopbackPublisher) Publish(topic string, qos byte, retained bool, paylo
 	cb := l.sub.handlers[topic]
 	l.sub.mu.Unlock()
 	if cb != nil && !retained {
+		for _, e := range l.extra {
+			cb(nil, &fakeMessage{topic: topic, payload: e})
+		}
 		data, _ := payload.([]byte)
 		cb(nil, &fakeMessage{topic: topic, payload: data})
 	}
@@ -112,13 +124,13 @@ func (m *fakeMessage) Ack()              {}
 // the real Paho connection that NewCheckpointStore would establish.
 func testStore(sub mqttSubscriber, pub mqttPublisher, topic string, timeout time.Duration) *CheckpointStore {
 	return &CheckpointStore{
-		sub:     sub,
-		pub:     pub,
-		rc:      testReconnector(&fakeConn{open: true}),
-		topic:   topic,
-		barrier: topic + "/" + barrierSegment + "/test",
-		timeout: timeout,
-		log:     slog.Default(),
+		sub:          sub,
+		pub:          pub,
+		rc:           testReconnector(&fakeConn{open: true}),
+		topic:        topic,
+		markerPrefix: "test-load-marker/",
+		timeout:      timeout,
+		log:          slog.Default(),
 	}
 }
 
@@ -151,6 +163,56 @@ func TestLoadFailsWhenBrokerNeverAnswers(t *testing.T) {
 	cp, err := s.Load(context.Background())
 	if err == nil {
 		t.Fatalf("Load = (%q, nil), want an error: the broker never confirmed that no checkpoint exists", cp)
+	}
+}
+
+// Paho reports a refused subscription (SUBACK 0x80) only in the token's
+// result. Load must fail on it, not take the silence for an empty store.
+func TestLoadFailsWhenSubscriptionIsRefused(t *testing.T) {
+	sub := &fakeSubscriber{subRefused: true}
+	s := testStore(sub, sub.loopback(), "aas-stream-adapter/checkpoints/src-a", time.Second)
+
+	cp, err := s.Load(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "SUBACK 0x80") {
+		t.Fatalf("Load = (%q, %v), want a SUBACK refusal error", cp, err)
+	}
+}
+
+// A live, non-retained message on the checkpoint topic that is not this
+// call's marker is neither a checkpoint nor the end of Load.
+func TestLoadIgnoresForeignLiveMessages(t *testing.T) {
+	sub := &fakeSubscriber{retained: []byte("cp-1")}
+	pub := sub.loopback()
+	s := testStore(sub, pub, "aas-stream-adapter/checkpoints/src-a", time.Second)
+	// An earlier call's marker and a live Store forwarded to the subscription.
+	pub.extra = [][]byte{[]byte("test-load-marker/0"), []byte("cp-2")}
+
+	cp, err := s.Load(context.Background())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if string(cp) != "cp-1" {
+		t.Errorf("Load = %q, want the retained cp-1", cp)
+	}
+}
+
+// Load reconnects a lost connection before it subscribes, and a Connect
+// refused during Paho's teardown costs a retry, not the Load.
+func TestLoadReconnectsFirst(t *testing.T) {
+	sub := &fakeSubscriber{retained: []byte("cp-1")}
+	s := testStore(sub, sub.loopback(), "aas-stream-adapter/checkpoints/src-a", time.Second)
+	conn := &fakeConn{connectErrs: []error{errors.New("status can only transition to connecting from disconnected")}}
+	s.rc = testReconnector(conn)
+
+	cp, err := s.Load(context.Background())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if string(cp) != "cp-1" {
+		t.Errorf("Load = %q, want cp-1", cp)
+	}
+	if got := conn.connectCount(); got != 2 {
+		t.Errorf("Connect called %d times, want 2", got)
 	}
 }
 

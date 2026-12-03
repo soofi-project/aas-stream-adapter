@@ -121,7 +121,7 @@ func takeOver(t *testing.T, url, clientID string) {
 // A publish the broker answers with a disconnect must not report success, and
 // no publish after it may report success for a message that never arrives.
 // With Paho's AutoReconnect, the waiting token was completed without an error
-// when the reconnect re-sent the message (B6-F14).
+// when the reconnect re-sent the message.
 func TestPublisher_Integration_NoSuccessWithoutAck(t *testing.T) {
 	ctx := context.Background()
 	url := itest.StartMQTT(ctx, t)
