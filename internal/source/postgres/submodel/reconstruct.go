@@ -390,14 +390,22 @@ func fillElementPayload(ctx context.Context, q pgq.Querier, id int64, elem map[s
 // session (basyx-go-components v1.1.5: postgres.timezone, configuration.go
 // and postgres_dsn.go; unset, the server's default).
 // Both denote the same instant, only the offset can differ.
+// From schema v1.2.4 on, Property and Range keep temporal values verbatim in
+// their text columns (temporalText), so the session time zone matters only for
+// the typed columns of older schemas and for the BasicEventElement's
+// last_update, which v1.2.4 keeps.
 func temporalAsText(column string) string {
 	return `trim(both '"' from to_json(` + column + `)::text)`
 }
 
 func fillPropertyElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	storage, err := temporalStorageFrom(ctx)
+	if err != nil {
+		return fmt.Errorf("element %d: %w", id, err)
+	}
 	row := q.QueryRow(ctx, `
 		SELECT value_type, value_text, value_num::text, value_bool,
-			`+temporalAsText("value_time")+`, `+temporalAsText("value_date")+`, `+temporalAsText("value_datetime")+`
+			`+propertyTemporalColumns(storage)+`
 		FROM property_element WHERE id = $1
 	`, id)
 
@@ -493,11 +501,15 @@ func fillMultiLanguageProperty(ctx context.Context, q pgq.Querier, id int64, ele
 }
 
 func fillRangeElement(ctx context.Context, q pgq.Querier, id int64, elem map[string]any) error {
+	storage, err := temporalStorageFrom(ctx)
+	if err != nil {
+		return fmt.Errorf("element %d: %w", id, err)
+	}
 	row := q.QueryRow(ctx, `
 		SELECT value_type, min_text, min_num::text,
-			`+temporalAsText("min_time")+`, `+temporalAsText("min_date")+`, `+temporalAsText("min_datetime")+`,
+			`+rangeTemporalColumns(storage, "min")+`,
 			max_text, max_num::text,
-			`+temporalAsText("max_time")+`, `+temporalAsText("max_date")+`, `+temporalAsText("max_datetime")+`
+			`+rangeTemporalColumns(storage, "max")+`
 		FROM range_element WHERE id = $1
 	`, id)
 

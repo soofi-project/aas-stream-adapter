@@ -69,6 +69,7 @@ func TestReconstruct_NullableColumns(t *testing.T) {
 	}
 	defer pool.Close()
 	seedNullableRows(ctx, t, pool)
+	ctx = storageContext(ctx, t, pool, 0)
 
 	// The submodel table's id_short, category and kind are nullable too. A
 	// NULL scanned into a non-pointer fails readFullSubmodel, and the replica

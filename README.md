@@ -49,6 +49,21 @@ All are built from the same Dockerfile; select with the `BINARY` build arg
 
 BaSyx .NET ([eclipse-basyx/basyx-dotnet](https://github.com/eclipse-basyx/basyx-dotnet)) is intentionally not supported: it only implements AAS API v1 (one major version behind the v3 stack used everywhere else in this project) and ships no MongoDB-backed persistence, so there is no change stream for an adapter to listen to. BaSyx Python is also not supported: its server exposes only AAS and Submodel repositories (no ConceptDescription repository) and serves from a LocalFileBackend rather than a CouchDB backing store, so there is no populated `_changes` feed for an adapter to observe.
 
+### Supported BaSyx Go versions
+
+The PostgreSQL source reads BaSyx Go's database schema directly. It starts
+only against a schema version it was verified with (`cdc.SupportedSchemaVersions`)
+and refuses any other at startup.
+
+| BaSyx Go | Schema   | Notes |
+|----------|----------|-------|
+| 1.1.6    | `v1.2.4` | Pinned (`BASYX_GO_VERSION`). Temporal values (`xs:date`, `xs:time`, `xs:dateTime`) are stored verbatim as text and arrive in events unchanged. |
+| 1.1.5    | `v1.2.3` | Supported. Temporal values sit in typed columns, so BaSyx itself drops `xs:time` offsets and converts `xs:dateTime` to UTC. |
+
+The reconstruction follows the schema version of the database it reads from.
+After a BaSyx Go upgrade, migrate the replica with the new version's
+configuration service and re-seed it (`SOURCE_REPLICA_RESEED=1`).
+
 ## Supported Sinks
 
 | Sink  | Notes                        |

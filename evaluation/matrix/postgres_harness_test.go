@@ -40,7 +40,7 @@ import (
 // lifecycle to manage.
 
 const (
-	basyxGoVersion   = "1.1.5"
+	basyxGoVersion   = "1.1.6"
 	pgUser           = "postgres"
 	pgPassword       = "postgres"
 	pgDB             = "aas-env"
