@@ -273,53 +273,16 @@ func msBare(d time.Duration) string {
 // "the cost scales with the root element" from being read as "the cost scales
 // with the backend".
 func renderSizeAxis(aggs []LatencyAggregate) string {
-	type groupKey struct {
-		backend   Backend
-		transport Transport
-		placement string
-	}
-	type row struct {
-		size int
-		n1   Spread
-		n10  Spread
-	}
-
-	groups := map[groupKey][]row{}
-	keys := make([]groupKey, 0, len(aggs))
-	for _, agg := range aggs {
-		if agg.SubmodelBytes <= 0 {
-			continue
-		}
-		placement, ok := placementName(agg.Workload)
-		if !ok {
-			continue
-		}
-		backend := agg.Backend
-		if backend == "" {
-			backend = BackendMongo
-		}
-		key := groupKey{backend: backend, transport: agg.Transport, placement: placement}
-		if _, seen := groups[key]; !seen {
-			keys = append(keys, key)
-		}
-		groups[key] = append(groups[key], row{
-			size: agg.SubmodelBytes,
-			n1:   sizeAxisCell(agg, 1),
-			n10:  sizeAxisCell(agg, 10),
-		})
-	}
+	keys, groups := sizeAxisGroups(aggs)
 	if len(keys) == 0 {
 		return ""
 	}
-	slices.SortFunc(keys, func(a, b groupKey) int {
-		if c := strings.Compare(string(a.backend), string(b.backend)); c != 0 {
-			return c
+	conflicted := map[sizeAxisKey]bool{}
+	for _, key := range keys {
+		if len(groupConflicts(key, groups[key])) > 0 {
+			conflicted[key] = true
 		}
-		if c := strings.Compare(string(a.transport), string(b.transport)); c != 0 {
-			return c
-		}
-		return strings.Compare(a.placement, b.placement)
-	})
+	}
 
 	var sb strings.Builder
 	sb.WriteString("## Submodel-size axis\n\n")
@@ -338,21 +301,138 @@ func renderSizeAxis(aggs []LatencyAggregate) string {
 	sb.WriteString("where every PATCH rewrites and re-emits the whole document regardless of placement. ")
 	sb.WriteString("A flat PostgreSQL/nested column would therefore be an artefact of the probe's position, ")
 	sb.WriteString("and measuring only one placement could not tell that apart from a backend property.\n\n")
+	if conflicts := sizeAxisConflicts(aggs); len(conflicts) > 0 {
+		sb.WriteString("**Not curated.** More than one run set feeds a cell of this table, so the ")
+		sb.WriteString("ratios of the affected groups are withheld rather than based on whichever set ")
+		sb.WriteString("sorted first. Keep one set per cell in the curated directory:\n\n")
+		for _, c := range conflicts {
+			sb.WriteString("- " + c + "\n")
+		}
+		sb.WriteString("\n")
+	}
 	sb.WriteString("| Backend | Transport | Placement | Submodel | N=1 p50 | N=10 p50 | N=1 vs. smallest | N=10 vs. smallest |\n")
 	sb.WriteString("|---|---|---|---:|---:|---:|---:|---:|\n")
 	for _, key := range keys {
 		rows := groups[key]
-		slices.SortFunc(rows, func(a, b row) int { return a.size - b.size })
 		baseN1, baseN10 := rows[0].n1, rows[0].n10
 		for _, r := range rows {
+			ratioN1, ratioN10 := renderSizeRatio(r.n1, baseN1), renderSizeRatio(r.n10, baseN10)
+			if conflicted[key] {
+				ratioN1, ratioN10 = "n/a", "n/a"
+			}
 			fmt.Fprintf(&sb, "| %s | %s | %s | %d B | %s | %s | %s | %s |\n",
 				key.backend, key.transport, key.placement, r.size,
-				renderSizeP50(r.n1), renderSizeP50(r.n10),
-				renderSizeRatio(r.n1, baseN1), renderSizeRatio(r.n10, baseN10))
+				renderSizeP50(r.n1), renderSizeP50(r.n10), ratioN1, ratioN10)
 		}
 	}
 	sb.WriteString("\n")
 	return sb.String()
+}
+
+// sizeAxisKey is one group of the size axis. The sizes of a group share a ratio
+// base, so only runs of one backend, transport and probe placement may meet in
+// it.
+type sizeAxisKey struct {
+	backend   Backend
+	transport Transport
+	placement string
+}
+
+// sizeAxisRow is one run label's cell on the size axis.
+type sizeAxisRow struct {
+	label string
+	size  int
+	n1    Spread
+	n10   Spread
+}
+
+// sizeAxisGroups collects the aggregates that belong on the size axis, grouped
+// and sorted: groups by backend, transport and placement, rows by size and then
+// label, so the order (and with it the ratio base) never depends on the input.
+func sizeAxisGroups(aggs []LatencyAggregate) ([]sizeAxisKey, map[sizeAxisKey][]sizeAxisRow) {
+	groups := map[sizeAxisKey][]sizeAxisRow{}
+	var keys []sizeAxisKey
+	for _, agg := range aggs {
+		if agg.SubmodelBytes <= 0 {
+			continue
+		}
+		placement, ok := placementName(agg.Workload)
+		if !ok {
+			continue
+		}
+		backend := agg.Backend
+		if backend == "" {
+			backend = BackendMongo
+		}
+		key := sizeAxisKey{backend: backend, transport: agg.Transport, placement: placement}
+		if _, seen := groups[key]; !seen {
+			keys = append(keys, key)
+		}
+		groups[key] = append(groups[key], sizeAxisRow{
+			label: agg.Config,
+			size:  agg.SubmodelBytes,
+			n1:    sizeAxisCell(agg, 1),
+			n10:   sizeAxisCell(agg, 10),
+		})
+	}
+	slices.SortFunc(keys, func(a, b sizeAxisKey) int {
+		if c := strings.Compare(string(a.backend), string(b.backend)); c != 0 {
+			return c
+		}
+		if c := strings.Compare(string(a.transport), string(b.transport)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.placement, b.placement)
+	})
+	for _, rows := range groups {
+		slices.SortFunc(rows, func(a, b sizeAxisRow) int {
+			if a.size != b.size {
+				return a.size - b.size
+			}
+			return strings.Compare(a.label, b.label)
+		})
+	}
+	return keys, groups
+}
+
+// groupConflicts names every size of one group that more than one run label
+// measured. Such a cell has two answers and the table can show neither as the
+// group's figure: a diagnostic set, or a pre-images-off arm, beside the curated
+// one would otherwise pass for a second row of the same measurement.
+func groupConflicts(key sizeAxisKey, rows []sizeAxisRow) []string {
+	bySize := map[int][]string{}
+	var sizes []int
+	for _, r := range rows {
+		if _, seen := bySize[r.size]; !seen {
+			sizes = append(sizes, r.size)
+		}
+		bySize[r.size] = append(bySize[r.size], r.label)
+	}
+	var out []string
+	for _, size := range sizes {
+		if labels := bySize[size]; len(labels) > 1 {
+			out = append(out, fmt.Sprintf("%s | %s | %s | %d B: %s",
+				key.backend, key.transport, key.placement, size, strings.Join(labels, ", ")))
+		}
+	}
+	return out
+}
+
+// sizeAxisConflicts lists every size-axis cell fed by more than one run label.
+func sizeAxisConflicts(aggs []LatencyAggregate) []string {
+	keys, groups := sizeAxisGroups(aggs)
+	var out []string
+	for _, key := range keys {
+		out = append(out, groupConflicts(key, groups[key])...)
+	}
+	return out
+}
+
+// SizeAxisConflicts reports the size-axis cells that more than one run label of
+// results measured. A curated report must have none, and TestRenderLatencyReport
+// refuses to write one that does.
+func SizeAxisConflicts(results []Result) []string {
+	return sizeAxisConflicts(AggregateLatency(results))
 }
 
 // placementName maps a workload onto its probe placement on the size axis. The

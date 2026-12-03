@@ -156,6 +156,57 @@ func TestRenderSizeAxisKeepsTransportsApart(t *testing.T) {
 	}
 }
 
+// Two run labels at one size of one group are two answers to one question. The
+// renderer must not pick one silently (the ratio base would be whichever the
+// sort put first): it names the labels and withholds the group's ratios, while
+// groups without a conflict render as before.
+func TestRenderSizeAxisRefusesTwoRunSetsAtOneSize(t *testing.T) {
+	results := []Result{
+		sizeRun("mongo-kafka-c2b-8.8k", 8800, "", BackendMongo, 2*time.Millisecond, 10*time.Millisecond),
+		sizeRun("mongo-kafka-c2a-8.8k", 8800, "", BackendMongo, 4*time.Millisecond, 20*time.Millisecond),
+		sizeRun("mongo-kafka-c2b-200k", 200000, "", BackendMongo, 45*time.Millisecond, 175*time.Millisecond),
+		sizeRun("postgres-kafka-nested-8.8k", 8800, "nested", BackendPostgres, 2*time.Millisecond, 5*time.Millisecond),
+		sizeRun("postgres-kafka-nested-200k", 200000, "nested", BackendPostgres, 45*time.Millisecond, 50*time.Millisecond),
+	}
+	aggs := AggregateLatency(results)
+
+	conflicts := sizeAxisConflicts(aggs)
+	if len(conflicts) != 1 {
+		t.Fatalf("sizeAxisConflicts = %q, want exactly one conflict", conflicts)
+	}
+	for _, label := range []string{"mongo-kafka-c2a-8.8k", "mongo-kafka-c2b-8.8k", "8800 B"} {
+		if !strings.Contains(conflicts[0], label) {
+			t.Errorf("conflict %q does not name %q", conflicts[0], label)
+		}
+	}
+
+	report := renderSizeAxis(aggs)
+	if !strings.Contains(report, "Not curated") || !strings.Contains(report, "mongo-kafka-c2a-8.8k") {
+		t.Errorf("report does not flag the conflict:\n%s", report)
+	}
+	if !strings.Contains(report, "| mongodb | kafka | top-level | 200000 B | 45.0 ms | 175.0 ms | n/a | n/a |") {
+		t.Errorf("the conflicting group must withhold its ratios:\n%s", report)
+	}
+	if !strings.Contains(report, "| postgresql | kafka | nested | 200000 B | 45.0 ms | 50.0 ms | 22.50× | 10.00× |") {
+		t.Errorf("a group without a conflict must render as before:\n%s", report)
+	}
+}
+
+// A curated set without duplicates has no conflict.
+func TestSizeAxisConflictsEmptyWithoutDuplicates(t *testing.T) {
+	results := []Result{
+		sizeRun("postgres-kafka-nested-8.8k", 8800, "nested", BackendPostgres, 2*time.Millisecond, 5*time.Millisecond),
+		sizeRun("postgres-kafka-nested-200k", 200000, "nested", BackendPostgres, 45*time.Millisecond, 50*time.Millisecond),
+		sizeRun("postgres-kafka-8.8k", 8800, "", BackendPostgres, 2*time.Millisecond, 5*time.Millisecond),
+	}
+	if got := SizeAxisConflicts(results); len(got) != 0 {
+		t.Errorf("SizeAxisConflicts = %q, want none", got)
+	}
+	if report := renderSizeAxis(AggregateLatency(results)); strings.Contains(report, "Not curated") {
+		t.Errorf("conflict-free report flags a conflict:\n%s", report)
+	}
+}
+
 // renderSizeRatio's reference is the group's smallest size. When that row's
 // cell is absent (a group whose smallest run never measured the adapter at the
 // given concurrency), the ratio is not computable and must say so rather than
