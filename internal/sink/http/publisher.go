@@ -202,9 +202,11 @@ func (p *Publisher) Name() string { return SinkName + ":" + p.safeURL }
 
 // Publish maps ev to the IDTA wire payload, encodes it, and POSTs it to the
 // configured endpoint. A 2xx response is success. A network error or a 429/5xx
-// response is retried with exponential backoff up to MaxAttempts; a non-429 4xx
-// and any redirect (3xx) are permanent errors and are not retried. A non-nil error means the event was
-// not accepted after all attempts — the eventing runner logs and drops it.
+// response is retried with exponential backoff, or after a longer Retry-After
+// capped at the backoff maximum, up to MaxAttempts; a non-429 4xx and any
+// redirect (3xx) are permanent errors and are not retried. A non-nil error
+// means the event was not accepted after all attempts — the eventing runner
+// logs and drops it.
 //
 // The payload's topic stays empty: the sink posts every event to one fixed,
 // deployment-configured endpoint, so there is no topic it was delivered to.
@@ -219,14 +221,16 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envel
 	}
 
 	var lastErr error
+	var retryAfter time.Duration
 	for attempt := 1; attempt <= p.maxAttempts; attempt++ {
 		if attempt > 1 {
-			if err := p.sleepBackoff(ctx, attempt); err != nil {
+			if err := p.sleepBackoff(ctx, attempt, retryAfter); err != nil {
 				return fmt.Errorf("http: publish to %q: %w", p.safeURL, err)
 			}
 		}
 
-		status, location, err := p.post(ctx, body)
+		status, hdr, err := p.post(ctx, body)
+		retryAfter = 0
 		if err != nil {
 			// A cancelled/expired context is terminal, not a transient failure.
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -241,6 +245,7 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envel
 			return nil
 		case status == http.StatusTooManyRequests || status >= 500:
 			lastErr = fmt.Errorf("retryable status %d", status)
+			retryAfter = parseRetryAfter(hdr.Get("Retry-After"), time.Now())
 			continue
 		case status == http.StatusRequestEntityTooLarge:
 			return fmt.Errorf("http: publish to %q: status 413: %w", p.safeURL, &mirror.EventTooLargeError{
@@ -248,7 +253,7 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envel
 				Hint: "the subscriber endpoint's request body limit",
 			})
 		case status >= 300 && status < 400:
-			return fmt.Errorf("http: publish to %q: redirect status %d to %q is not followed; configure the target URL", p.safeURL, status, location)
+			return fmt.Errorf("http: publish to %q: redirect status %d to %q is not followed; configure the target URL", p.safeURL, status, hdr.Get("Location"))
 		default:
 			return fmt.Errorf("http: publish to %q: non-retryable status %d", p.safeURL, status)
 		}
@@ -256,32 +261,56 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envel
 	return fmt.Errorf("http: publish to %q: exhausted %d attempts: %w", p.safeURL, p.maxAttempts, lastErr)
 }
 
-// post issues a single POST and returns the response status code and, for a
-// redirect, its Location. The response body is drained and closed so the
-// underlying connection can be reused.
-func (p *Publisher) post(ctx context.Context, body []byte) (int, string, error) {
+// post issues a single POST and returns the response status code and
+// headers. The response body is drained and closed so the underlying
+// connection can be reused.
+func (p *Publisher) post(ctx context.Context, body []byte) (int, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url, bytes.NewReader(body))
 	if err != nil {
-		return 0, "", err
+		return 0, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return 0, "", err
+		return 0, nil, err
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
-	return resp.StatusCode, resp.Header.Get("Location"), nil
+	return resp.StatusCode, resp.Header, nil
+}
+
+// parseRetryAfter reads a Retry-After value, either delay seconds or an HTTP
+// date, and returns the delay it asks for, or 0 when it is absent or invalid.
+func parseRetryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	if n, err := strconv.Atoi(v); err == nil {
+		if n <= 0 {
+			return 0
+		}
+		return time.Duration(n) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil && t.After(now) {
+		return t.Sub(now)
+	}
+	return 0
 }
 
 // sleepBackoff waits before retry attempt (>= 2), doubling the delay from
 // backoffBase up to backoffMax, and returns ctx.Err() if the context is
-// cancelled while waiting.
-func (p *Publisher) sleepBackoff(ctx context.Context, attempt int) error {
+// cancelled while waiting. A longer delay the endpoint asked for with
+// Retry-After is honoured up to backoffMax, so one endpoint cannot stall the
+// pipeline for longer than the sink's own backoff would.
+func (p *Publisher) sleepBackoff(ctx context.Context, attempt int, retryAfter time.Duration) error {
 	d := p.backoffBase << (attempt - 2)
 	if d <= 0 || d > p.backoffMax { // <= 0 guards the shift overflowing
 		d = p.backoffMax
+	}
+	if retryAfter > d {
+		d = min(retryAfter, p.backoffMax)
 	}
 	t := time.NewTimer(d)
 	defer t.Stop()

@@ -645,3 +645,54 @@ func TestCredentialsStayOutOfNameAndErrors(t *testing.T) {
 		t.Errorf("New error = %v, want an error without the password", err)
 	}
 }
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		in   string
+		want time.Duration
+	}{
+		{"", 0},
+		{"3", 3 * time.Second},
+		{"0", 0},
+		{"-1", 0},
+		{"soon", 0},
+		{now.Add(90 * time.Second).Format(http.TimeFormat), 90 * time.Second},
+		{now.Add(-time.Minute).Format(http.TimeFormat), 0},
+	} {
+		if got := parseRetryAfter(c.in, now); got != c.want {
+			t.Errorf("parseRetryAfter(%q) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
+
+// A Retry-After longer than the sink's own backoff is honoured, but only up to
+// the backoff maximum, so an endpoint cannot hold the pipeline for longer.
+func TestPublishHonoursRetryAfterUpToMaxBackoff(t *testing.T) {
+	var calls int32
+	var first, second time.Time
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch atomic.AddInt32(&calls, 1) {
+		case 1:
+			first = time.Now()
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			second = time.Now()
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	p := testPublisher(t, srv.URL, EncodingJSON, 2)
+	defer p.Close()
+	p.backoffBase = time.Millisecond
+	p.backoffMax = 300 * time.Millisecond
+
+	if err := p.Publish(context.Background(), sampleEvent(), event.Envelope{}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if d := second.Sub(first); d < 250*time.Millisecond || d > 2*time.Second {
+		t.Errorf("waited %v between attempts, want about the 300ms cap (not 1ms backoff, not 1h)", d)
+	}
+}
