@@ -158,7 +158,7 @@ The ordering and write-path runs kept no adapter logs, so for them this rests on
 
 ## S7 on PostgreSQL: no event since #239
 
-The 2026-11-16 matrix logs show S7 (NoOpWrite) emitting `SmeUpdated(Prop1)` on PostgreSQL, and the bridge routing it to R1 and R4.
+In the 2026-11-16 matrix logs S7 (NoOpWrite) passes on PostgreSQL against the expectation of that time: the adapter emits `SmeUpdated(Prop1)`, and the bridge routes it to R1 and R4.
 From #239 on, the PostgreSQL source compares every UPDATE with the replica's state before the commit and derives no event for unchanged content; both PostgreSQL cells expect no event for S7, as on MongoDB.
 No other matrix cell changes. The campaign matrix on 1.1.6 is the source for the paper.
 
