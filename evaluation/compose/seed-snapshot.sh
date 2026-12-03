@@ -265,7 +265,8 @@ postgres_verify() {
     fail=1
   fi
   unvalidated="$(psql_q "SELECT conrelid::regclass || ' ' || conname FROM pg_constraint
-                          WHERE contype = 'f' AND NOT convalidated AND connamespace = 'public'::regnamespace;")"     || die "cannot read the foreign keys' validation state"
+                          WHERE contype = 'f' AND NOT convalidated AND connamespace = 'public'::regnamespace;")" \
+    || die "cannot read the foreign keys' validation state"
   if [[ -n "$unvalidated" ]]; then
     info "FAIL foreign key(s) not validated:"
     printf '%s\n' "$unvalidated" | head -n 10 | sed 's/^/  /' >&2
@@ -282,8 +283,7 @@ postgres_verify() {
       fi
     done
     local fp n_fk
-    n_fk="$(printf '%s
-' "$have_fk" | sed '/^$/d' | wc -l | tr -d ' ')"
+    n_fk="$(printf '%s\n' "$have_fk" | sed '/^$/d' | wc -l | tr -d ' ')"
     if [[ "$n_fk" != "$(meta_value "$meta" fk_count)" ]]; then
       info "FAIL the database has $n_fk foreign keys, the sidecar records $(meta_value "$meta" fk_count)"; fail=1
     fi
@@ -317,7 +317,8 @@ postgres_write_meta() {
     [[ "$n" =~ ^[0-9]+$ ]] || die "count of $t is '$n', not a number"
     counts+=("count.$t=$n")
   done
-  fk="$(psql_q "SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND connamespace = 'public'::regnamespace;")"     || die "cannot count the foreign keys"
+  fk="$(psql_q "SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND connamespace = 'public'::regnamespace;")" \
+    || die "cannot count the foreign keys"
   [[ "$fk" =~ ^[0-9]+$ && "$fk" -gt 0 ]] || die "the database has '$fk' foreign keys — not a BaSyx Go schema, refusing to record it"
   fp="$(postgres_fingerprint)" || die "cannot compute the schema fingerprint"
   sha="$(sha256sum "$in" | cut -c1-64)" || die "cannot hash $in"
@@ -326,8 +327,7 @@ postgres_write_meta() {
     echo "# Written by seed-snapshot.sh. A restore of the dump must reproduce these."
     echo "schema_version=${marker%,*}"
     echo "schema_state=${marker#*,}"
-    printf '%s
-' "${counts[@]}"
+    printf '%s\n' "${counts[@]}"
     echo "fk_count=$fk"
     echo "schema_fingerprint=$fp"
     echo "dump_sha256=$sha"
