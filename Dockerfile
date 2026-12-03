@@ -8,7 +8,7 @@
 # default), "bridge" (BasicEventElement-driven routing) or "importer"
 # (broker→AAS IN-mirror). All images share this Dockerfile; the binary choice
 # is the flavour selector.
-FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 ARG BINARY=adapter

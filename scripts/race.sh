@@ -27,7 +27,7 @@ case "$(uname -s)" in
     ;;
 esac
 
-GO_VERSION="1.25.0"
+GO_VERSION="1.27.4"
 IMAGE="golang:${GO_VERSION}"
 
 # Cache volumes speed up repeated runs (Docker creates them on first use).

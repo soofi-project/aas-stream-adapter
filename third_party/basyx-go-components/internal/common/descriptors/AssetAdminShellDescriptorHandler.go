@@ -1,0 +1,678 @@
+/*******************************************************************************
+* Copyright (C) 2026 the Eclipse BaSyx Authors and Fraunhofer IESE
+*
+* Permission is hereby granted, free of charge, to any person obtaining
+* a copy of this software and associated documentation files (the
+* "Software"), to deal in the Software without restriction, including
+* without limitation the rights to use, copy, modify, merge, publish,
+* distribute, sublicense, and/or sell copies of the Software, and to
+* permit persons to whom the Software is furnished to do so, subject to
+* the following conditions:
+*
+* The above copyright notice and this permission notice shall be
+* included in all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+* NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+* LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+* OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+* WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+*
+* SPDX-License-Identifier: MIT
+******************************************************************************/
+
+// Package descriptors contains the data‑access helpers that read and write
+// Asset Administration Shell (AAS) and Submodel descriptor data to a
+// PostgreSQL database.
+//
+// The package focuses on:
+//   - Clear transaction boundaries for write operations (insert, replace, delete)
+//   - Efficient batched reads that assemble fully materialized descriptors
+//     (including semantic references, administrative information, display names,
+//     descriptions, endpoints, specific asset IDs, extensions and supplemental
+//     semantic IDs)
+//   - Concurrent fan‑out of dependent lookups using errgroup to reduce latency
+//   - Cursor‑based pagination for list operations where applicable
+//
+// Queries are built with goqu and executed via database/sql. Most read helpers
+// return plain model types from internal/common/model so callers can use the
+// results directly without further mapping.
+// Author: Martin Stemmer ( Fraunhofer IESE )
+package descriptors
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/FriedJannik/aas-go-sdk/stringification"
+	"github.com/doug-martin/goqu/v9"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/pagination"
+	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
+)
+
+// CanSkipCreateReadback reports whether create readback can be skipped.
+//
+// Route-level authorization has already run, so readback is only required when
+// the request context contains ABAC filters or restricted create formulas.
+//
+// Parameters:
+//   - ctx: Request context carrying the ABAC query filter.
+//
+// Returns:
+//   - bool: True when callers can trust the created descriptor without readback.
+func CanSkipCreateReadback(ctx context.Context) bool {
+	queryFilter := auth.GetQueryFilter(ctx)
+	if queryFilter == nil {
+		return true
+	}
+	if len(queryFilter.Filters) > 0 {
+		return false
+	}
+	if len(queryFilter.FormulasByRight) > 0 {
+		return auth.HasUnrestrictedFormulaForRight(ctx, grammar.RightsEnumCREATE)
+	}
+	if queryFilter.Formula == nil {
+		return true
+	}
+	return auth.HasUnrestrictedFormulaForRight(ctx, grammar.RightsEnumCREATE)
+}
+
+// CanSkipPostInsertReadback reports whether post-insert readback can be skipped.
+//
+// This helper keeps the AAS descriptor-specific name for callers that return
+// newly inserted descriptors.
+//
+// Parameters:
+//   - ctx: Request context carrying the ABAC query filter.
+//
+// Returns:
+//   - bool: True when post-insert readback can be skipped.
+func CanSkipPostInsertReadback(ctx context.Context) bool {
+	return CanSkipCreateReadback(ctx)
+}
+
+// CanSkipDeleteReadback reports whether deletion needs no descriptor read for
+// authorization. History callers must check mutation recording separately.
+func CanSkipDeleteReadback(ctx context.Context) bool {
+	queryFilter := auth.GetQueryFilter(ctx)
+	if queryFilter == nil {
+		return true
+	}
+	if len(queryFilter.Filters) > 0 {
+		return false
+	}
+	if len(queryFilter.FormulasByRight) > 0 {
+		return auth.HasUnrestrictedFormulaForRight(ctx, grammar.RightsEnumDELETE)
+	}
+	if queryFilter.Formula == nil {
+		return true
+	}
+	return auth.HasUnrestrictedFormulaForRight(ctx, grammar.RightsEnumDELETE)
+}
+
+// CanSkipUpdateReadback reports whether the request context has no restrictive
+// update formula or fragment filter that requires post-update authorization.
+func CanSkipUpdateReadback(ctx context.Context) bool {
+	queryFilter := auth.GetQueryFilter(ctx)
+	if queryFilter == nil {
+		return true
+	}
+	if len(queryFilter.Filters) > 0 {
+		return false
+	}
+	if len(queryFilter.FormulasByRight) > 0 {
+		return auth.HasUnrestrictedFormulaForRight(ctx, grammar.RightsEnumUPDATE)
+	}
+	if queryFilter.Formula == nil {
+		return true
+	}
+	return auth.HasUnrestrictedFormulaForRight(ctx, grammar.RightsEnumUPDATE)
+}
+
+// InsertAdministrationShellDescriptorTx performs the same insert as
+// InsertAdministrationShellDescriptor but uses the provided transaction. This allows
+// callers to compose multiple writes into a single atomic unit.
+//
+// The function inserts the base descriptor row first and then creates related
+// entities (display name/description/admin info/endpoints/specific IDs/extensions
+// and submodel descriptors). If any step fails, the error is returned and the
+// caller is responsible for rolling back the transaction.
+func InsertAdministrationShellDescriptorTx(ctx context.Context, tx *sql.Tx, aasd model.AssetAdministrationShellDescriptor) error {
+	return insertAdministrationShellDescriptorTx(ctx, tx, aasd)
+}
+
+func insertAdministrationShellDescriptorTx(ctx context.Context, tx *sql.Tx, aasd model.AssetAdministrationShellDescriptor) error {
+	aasd = fillAASDescriptorCreator(aasd, auth.ReBACCreatorReference(ctx))
+	d := goqu.Dialect(common.Dialect)
+
+	descTbl := goqu.T(common.TblDescriptor)
+
+	sqlStr, args, buildErr := d.
+		Insert(common.TblDescriptor).
+		Returning(descTbl.Col(common.ColID)).
+		ToSQL()
+	if buildErr != nil {
+		return buildErr
+	}
+	var descriptorID int64
+	if err := tx.QueryRow(sqlStr, args...).Scan(&descriptorID); err != nil {
+		return err
+	}
+	if err := insertAdministrationShellDescriptorDetailsTx(ctx, tx, descriptorID, aasd, true); err != nil {
+		return err
+	}
+	if err := auth.RecordReBACResourceCreated(ctx, tx, auth.SemanticResourceAASDesc, aasd.Id); err != nil {
+		return err
+	}
+	return touchCreatedResourcesTx(ctx, tx, auth.SemanticResourceAASDesc, aasd.Id)
+}
+
+func insertAdministrationShellDescriptorDetailsTx(ctx context.Context, tx *sql.Tx, descriptorID int64, aasd model.AssetAdministrationShellDescriptor, insertAASDescriptor bool) error {
+	d := goqu.Dialect(common.Dialect)
+
+	descriptionPayload, err := buildLangStringTextPayload(aasd.Description)
+	if err != nil {
+		return common.NewInternalServerError("AASDESC-INSERT-DESCRIPTIONPAYLOAD")
+	}
+	displayNamePayload, err := buildLangStringNamePayload(aasd.DisplayName)
+	if err != nil {
+		return common.NewInternalServerError("AASDESC-INSERT-DISPLAYNAMEPAYLOAD")
+	}
+	administrationPayload, err := buildAdministrativeInfoPayload(aasd.Administration)
+	if err != nil {
+		return common.NewInternalServerError("AASDESC-INSERT-ADMINPAYLOAD")
+	}
+	extensionsPayload, err := buildExtensionsPayload(aasd.Extensions)
+	if err != nil {
+		return common.NewInternalServerError("AASDESC-INSERT-EXTENSIONPAYLOAD")
+	}
+
+	sqlStr, args, buildErr := d.
+		Insert(common.TblDescriptorPayload).
+		Rows(goqu.Record{
+			common.ColDescriptorID:              descriptorID,
+			common.ColDescriptionPayload:        goqu.L("?::jsonb", string(descriptionPayload)),
+			common.ColDisplayNamePayload:        goqu.L("?::jsonb", string(displayNamePayload)),
+			common.ColAdministrativeInfoPayload: goqu.L("?::jsonb", string(administrationPayload)),
+			common.ColExtensionsPayload:         goqu.L("?::jsonb", string(extensionsPayload)),
+		}).
+		ToSQL()
+	if buildErr != nil {
+		return buildErr
+	}
+	if _, err = tx.Exec(sqlStr, args...); err != nil {
+		return err
+	}
+
+	if insertAASDescriptor {
+		sqlStr, args, buildErr = d.
+			Insert(common.TblAASDescriptor).
+			Rows(buildAASDescriptorInsertRecord(ctx, descriptorID, aasd)).
+			ToSQL()
+		if buildErr != nil {
+			return buildErr
+		}
+		if _, err = tx.Exec(sqlStr, args...); err != nil {
+			return err
+		}
+	}
+
+	if err = CreateEndpoints(tx, descriptorID, aasd.Endpoints); err != nil {
+		return err
+	}
+
+	var aasRef sql.NullInt64
+	if cfg, ok := common.ConfigFromContext(ctx); ok && cfg.General.DiscoveryIntegration {
+		ref, err := ensureIntegratedDiscoveryEntryTx(ctx, tx, aasd.Id)
+		if err != nil {
+			return err
+		}
+		aasRef = sql.NullInt64{Int64: ref, Valid: true}
+	}
+
+	specificAssetIds := specificAssetIDsWithGlobalAssetID(ctx, aasd)
+
+	if err = common.CreateSpecificAssetIDDescriptor(tx, descriptorID, aasRef, specificAssetIds); err != nil {
+		return err
+	}
+
+	return createSubModelDescriptors(tx, sql.NullInt64{Int64: descriptorID, Valid: true}, aasd.SubmodelDescriptors)
+}
+
+func lockAASDescriptorUpsertTx(ctx context.Context, tx *sql.Tx, aasID string) error {
+	sqlStr, args, err := buildAASDescriptorUpsertLockSQL(aasID)
+	if err != nil {
+		return common.NewInternalServerError("AASDESC-LOCKAASUPSERT-BUILDSQL " + err.Error())
+	}
+
+	if _, err = tx.ExecContext(ctx, sqlStr, args...); err != nil {
+		return common.NewInternalServerError("AASDESC-LOCKAASUPSERT-EXECSQL " + err.Error())
+	}
+	return nil
+}
+
+func buildAASDescriptorUpsertLockSQL(aasID string) (string, []any, error) {
+	return goqu.
+		Dialect(common.Dialect).
+		Select(goqu.Func("pg_advisory_xact_lock", goqu.Func("hashtextextended", "aas_descriptor:"+aasID, int64(0)))).
+		Prepared(true).
+		ToSQL()
+}
+
+func selectAASDescriptorIDForUpdateTx(ctx context.Context, tx *sql.Tx, aasID string) (int64, bool, error) {
+	d := goqu.Dialect(common.Dialect)
+	aasTbl := goqu.T(common.TblAASDescriptor)
+
+	sqlStr, args, buildErr := d.
+		From(aasTbl).
+		Select(aasTbl.Col(common.ColDescriptorID)).
+		Where(aasTbl.Col(common.ColAASID).Eq(aasID)).
+		ForUpdate(goqu.Wait).
+		ToSQL()
+	if buildErr != nil {
+		return 0, false, buildErr
+	}
+
+	var descriptorID int64
+	if err := tx.QueryRowContext(ctx, sqlStr, args...).Scan(&descriptorID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+
+	return descriptorID, true, nil
+}
+
+func updateAASDescriptorRowTx(ctx context.Context, tx *sql.Tx, descriptorID int64, aasd model.AssetAdministrationShellDescriptor) error {
+	d := goqu.Dialect(common.Dialect)
+	record := buildAASDescriptorUpdateRecord(ctx, descriptorID, aasd)
+
+	sqlStr, args, buildErr := d.
+		Update(common.TblAASDescriptor).
+		Set(record).
+		Where(goqu.C(common.ColDescriptorID).Eq(descriptorID)).
+		ToSQL()
+	if buildErr != nil {
+		return buildErr
+	}
+
+	_, err := tx.ExecContext(ctx, sqlStr, args...)
+	return err
+}
+
+// buildAASDescriptorInsertRecord accepts either a concrete descriptor id or a
+// Goqu sequence expression, because batch inserts reference ids before they are
+// scanned back as int64 values.
+func buildAASDescriptorInsertRecord(
+	ctx context.Context,
+	descriptorID any,
+	aasd model.AssetAdministrationShellDescriptor,
+) goqu.Record {
+	record := goqu.Record{
+		common.ColDescriptorID:  descriptorID,
+		common.ColAssetKind:     aasd.AssetKind,
+		common.ColAssetType:     aasd.AssetType,
+		common.ColGlobalAssetID: aasd.GlobalAssetId,
+		common.ColIDShort:       aasd.IdShort,
+		common.ColAASID:         aasd.Id,
+	}
+
+	if allowAASDescriptorCreatedAtOverrideFromContext(ctx) && aasd.CreatedAt != nil {
+		record[common.ColCreatedAt] = *aasd.CreatedAt
+	}
+
+	return record
+}
+
+func buildAASDescriptorUpdateRecord(
+	ctx context.Context,
+	descriptorID any,
+	aasd model.AssetAdministrationShellDescriptor,
+) goqu.Record {
+	record := buildAASDescriptorInsertRecord(ctx, descriptorID, aasd)
+	delete(record, common.ColDescriptorID)
+	delete(record, common.ColCreatedAt)
+	return record
+}
+
+// GetAssetAdministrationShellDescriptorByIDTx returns a fully materialized
+// AssetAdministrationShellDescriptor by its AAS Id string using the provided
+// transaction. It avoids concurrent queries, which are unsafe on *sql.Tx.
+func GetAssetAdministrationShellDescriptorByIDTx(
+	ctx context.Context, tx *sql.Tx, aasIdentifier string,
+) (model.AssetAdministrationShellDescriptor, error) {
+	result, _, err := listAssetAdministrationShellDescriptorsSingleStatement(ctx, tx, 1, "", "", "", aasIdentifier, time.Time{}, time.Time{})
+	if err != nil {
+		return model.AssetAdministrationShellDescriptor{}, err
+	}
+	if len(result) != 1 {
+		return model.AssetAdministrationShellDescriptor{}, common.NewErrNotFound("AAS Descriptor not found")
+	}
+	return result[0], nil
+}
+
+// DeleteAssetAdministrationShellDescriptorByIDTx deletes a descriptor by AAS id
+// using the provided transaction.
+func DeleteAssetAdministrationShellDescriptorByIDTx(ctx context.Context, tx *sql.Tx, aasIdentifier string) error {
+	return deleteAssetAdministrationShellDescriptorByIDTx(ctx, tx, aasIdentifier)
+}
+
+// DeleteAssetAdministrationShellDescriptorsByIDsTx deletes AAS descriptors by id.
+//
+// The function deletes AAS descriptor base rows and embedded submodel descriptor
+// rows in bounded chunks.
+//
+// Parameters:
+//   - ctx: Request context carrying configuration data.
+//   - tx: Transaction used for deletion.
+//   - aasIdentifiers: AAS descriptor identifiers to delete.
+//
+// Returns:
+//   - error: Error when SQL rendering or deletion fails.
+func DeleteAssetAdministrationShellDescriptorsByIDsTx(ctx context.Context, tx *sql.Tx, aasIdentifiers []string) error {
+	if len(aasIdentifiers) == 0 {
+		return nil
+	}
+	for _, identifier := range aasIdentifiers {
+		if err := auth.RecordReBACResourceDeleted(ctx, tx, auth.SemanticResourceAASDesc, identifier); err != nil {
+			return err
+		}
+	}
+	d := goqu.Dialect(common.Dialect)
+	batch := &common.PostgreSQLBatch{}
+	limit := common.BulkBatchLimitFromContext(ctx)
+	for start := 0; start < len(aasIdentifiers); start += limit {
+		end := min(start+limit, len(aasIdentifiers))
+		descriptorIDs := d.
+			From(common.TblAASDescriptor).
+			Select(common.ColDescriptorID).
+			Where(goqu.C(common.ColAASID).In(aasIdentifiers[start:end]))
+		childDescriptorIDs := d.
+			From(common.TblSubmodelDescriptor).
+			Select(common.ColDescriptorID).
+			Where(goqu.C(common.ColAASDescriptorID).In(descriptorIDs))
+		if err := batch.AppendDataset(
+			d.Delete(common.TblDescriptor).Where(goqu.C(common.ColID).In(childDescriptorIDs)),
+		); err != nil {
+			return common.NewInternalServerError("AASDESC-BULKDELETE-BUILDCHILDSQL " + err.Error())
+		}
+		if err := batch.AppendDataset(
+			d.Delete(common.TblDescriptor).Where(goqu.C(common.ColID).In(descriptorIDs)),
+		); err != nil {
+			return common.NewInternalServerError("AASDESC-BULKDELETE-BUILDPARENTSQL " + err.Error())
+		}
+	}
+	if err := recordAdministrationShellDescriptorsDeletedTx(ctx, tx, batch, aasIdentifiers...); err != nil {
+		return err
+	}
+	return common.ExecutePostgreSQLBatchInTransaction(ctx, tx, batch.Statements())
+}
+
+// DeleteAssetAdministrationShellDescriptorByIDTx deletes using the provided
+// transaction. It resolves the internal descriptor id and removes the base
+// descriptor row plus descriptor rows of linked submodel descriptors.
+// Dependent rows are removed via ON DELETE CASCADE.
+func deleteAssetAdministrationShellDescriptorByIDTx(ctx context.Context, tx *sql.Tx, aasIdentifier string) error {
+	if err := auth.RecordReBACResourceDeleted(ctx, tx, auth.SemanticResourceAASDesc, aasIdentifier); err != nil {
+		return err
+	}
+	d := goqu.Dialect(common.Dialect)
+	aas := goqu.T(common.TblAASDescriptor).As("aas")
+
+	sqlStr, args, buildErr := d.
+		From(aas).
+		Select(aas.Col(common.ColDescriptorID)).
+		Where(aas.Col(common.ColAASID).Eq(aasIdentifier)).
+		Limit(1).
+		ToSQL()
+	if buildErr != nil {
+		return buildErr
+	}
+
+	var descID int64
+	if scanErr := tx.QueryRowContext(ctx, sqlStr, args...).Scan(&descID); scanErr != nil {
+		if scanErr == sql.ErrNoRows {
+			return common.NewErrNotFound("AAS Descriptor not found")
+		}
+		return scanErr
+	}
+	childDescriptorIDs := d.
+		From(common.TblSubmodelDescriptor).
+		Select(common.ColDescriptorID).
+		Where(goqu.C(common.ColAASDescriptorID).Eq(descID))
+
+	batch := &common.PostgreSQLBatch{}
+	if err := batch.AppendDataset(d.Delete(common.TblDescriptor).Where(goqu.C(common.ColID).In(childDescriptorIDs))); err != nil {
+		return common.NewInternalServerError("AASDESC-DELETE-BUILDCHILDSQL " + err.Error())
+	}
+	if err := batch.AppendDataset(d.Delete(common.TblDescriptor).Where(goqu.C(common.ColID).Eq(descID))); err != nil {
+		return common.NewInternalServerError("AASDESC-DELETE-BUILDPARENTSQL " + err.Error())
+	}
+	if err := recordAdministrationShellDescriptorsDeletedTx(ctx, tx, batch, aasIdentifier); err != nil {
+		return err
+	}
+	return common.ExecutePostgreSQLBatchInTransaction(ctx, tx, batch.Statements())
+}
+
+func buildListAASDescriptorPageQuery(
+	ctx context.Context,
+	peekLimit int32,
+	cursor string,
+	assetKind model.AssetKind,
+	assetType string,
+	identifiable string,
+	createdFrom time.Time,
+	updatedFrom time.Time,
+	collector *grammar.ResolvedFieldPathCollector,
+) (*goqu.SelectDataset, error) {
+	if peekLimit < 0 {
+		return nil, common.NewErrBadRequest("Limit must not be negative")
+	}
+
+	d := goqu.Dialect(common.Dialect)
+	ds := d.From(common.TDescriptor).
+		InnerJoin(
+			common.TAASDescriptor,
+			goqu.On(common.TAASDescriptor.Col(common.ColDescriptorID).Eq(common.TDescriptor.Col(common.ColID))),
+		).
+		Select(
+			common.TDescriptor.Col(common.ColID).As("descriptor_id"),
+			common.TAASDescriptor.Col(common.ColAASID).As("sort_aas_id"),
+		)
+
+	ds, err := auth.AddFormulaQueryFromContext(ctx, ds, collector)
+	if err != nil {
+		return nil, err
+	}
+
+	if cursor != "" {
+		ds = ds.Where(common.TAASDescriptor.Col(common.ColAASID).Gte(cursor))
+	}
+
+	if assetType != "" {
+		ds = ds.Where(common.TAASDescriptor.Col(common.ColAssetType).Eq(assetType))
+	}
+
+	if assetKind != "" {
+		assetKindAsString := model.GetAssetKindString(assetKind)
+		convertedAssetKind, ok := stringification.AssetKindFromString(assetKindAsString)
+		if !ok {
+			return nil, errors.New("Invalid asset kind: " + assetKindAsString)
+		}
+		ds = ds.Where(common.TAASDescriptor.Col(common.ColAssetKind).Eq(convertedAssetKind))
+	}
+
+	if identifiable != "" {
+		ds = ds.Where(common.TAASDescriptor.Col(common.ColID).Eq(identifiable))
+	}
+	switch {
+	case !createdFrom.IsZero() && !updatedFrom.IsZero():
+		ds = ds.Where(goqu.Or(
+			common.TAASDescriptor.Col("administration_created_at").Gte(createdFrom.UTC()),
+			common.TAASDescriptor.Col("administration_updated_at").Gte(updatedFrom.UTC()),
+		))
+	case !createdFrom.IsZero():
+		ds = ds.Where(common.TAASDescriptor.Col("administration_created_at").Gte(createdFrom.UTC()))
+	case !updatedFrom.IsZero():
+		ds = ds.Where(common.TAASDescriptor.Col("administration_updated_at").Gte(updatedFrom.UTC()))
+	}
+
+	ds = ds.
+		Order(common.TAASDescriptor.Col(common.ColAASID).Asc()).
+		Limit(uint(peekLimit))
+
+	return ds, nil
+}
+
+// ListAssetAdministrationShellDescriptors lists AAS descriptors with optional
+// filtering by AssetKind and AssetType. Results are ordered by AAS Id
+// ascending and support cursor‑based pagination where the cursor is the AAS Id
+// of the first element to include (i.e. Id >= cursor).
+//
+// It returns the page of fully assembled descriptors and, when more results are
+// available, a next cursor value (the Id immediately after the page). When
+// limit <= 0, a default page size of 100 is applied.
+//
+//nolint:revive // Its only 31 instead of 30 - 1 is okay
+func ListAssetAdministrationShellDescriptors(
+	ctx context.Context,
+	db DBQueryer,
+	limit int32,
+	cursor string,
+	assetKind model.AssetKind,
+	assetType string,
+	identifiable string,
+	createdFrom time.Time,
+	updatedFrom time.Time,
+) ([]model.AssetAdministrationShellDescriptor, string, error) {
+	if debugEnabled(ctx) {
+		defer func(start time.Time) {
+			slog.DebugContext(ctx, "AAS descriptor list completed", "duration", time.Since(start))
+		}(time.Now())
+	}
+	if !hasAASDescriptorFilters(ctx) {
+		return listAssetAdministrationShellDescriptorsBatched(
+			ctx,
+			db,
+			limit,
+			cursor,
+			assetKind,
+			assetType,
+			identifiable,
+			createdFrom,
+			updatedFrom,
+		)
+	}
+	return listAssetAdministrationShellDescriptorsSingleStatement(
+		ctx,
+		db,
+		limit,
+		cursor,
+		assetKind,
+		assetType,
+		identifiable,
+		createdFrom,
+		updatedFrom,
+	)
+}
+
+// ListAssetAdministrationShellDescriptorIdentifiers lists the AAS identifiers
+// of the descriptors visible under the ABAC formula from ctx. It uses the same
+// order and cursor semantics as ListAssetAdministrationShellDescriptors without
+// assembling the descriptors.
+func ListAssetAdministrationShellDescriptorIdentifiers(
+	ctx context.Context,
+	db DBQueryer,
+	limit int32,
+	cursor string,
+) ([]string, string, error) {
+	db = withDescriptorDebugQueryer(ctx, db)
+	if limit <= 0 {
+		limit = common.DefaultPageLimit(ctx)
+	}
+	peekLimit := limit
+	if peekLimit < 1<<31-1 {
+		peekLimit++
+	}
+	collector, err := newAASDescriptorJSONCollector(common.TblAASDescriptor, common.ColDescriptorID, common.TblAASDescriptor)
+	if err != nil {
+		return nil, "", err
+	}
+	page, err := buildListAASDescriptorPageQuery(ctx, peekLimit, cursor, "", "", "", time.Time{}, time.Time{}, collector)
+	if err != nil {
+		return nil, "", err
+	}
+	page = requireAASDescriptorCursorExists(page, cursor)
+	sqlStr, args, err := page.Prepared(true).ToSQL()
+	if err != nil {
+		return nil, "", common.NewInternalServerError("AASREG-LISTAASIDS-BUILDQUERY " + err.Error())
+	}
+	rows, err := db.QueryContext(ctx, sqlStr, args...)
+	if err != nil {
+		return nil, "", common.NewInternalServerError("AASREG-LISTAASIDS-QUERYDB " + err.Error())
+	}
+	defer func() { _ = rows.Close() }()
+
+	identifiers := make([]string, 0, pagination.BufferCapacity(int(peekLimit)))
+	for rows.Next() {
+		var descriptorID int64
+		var identifier string
+		if scanErr := rows.Scan(&descriptorID, &identifier); scanErr != nil {
+			return nil, "", common.NewInternalServerError("AASREG-LISTAASIDS-SCANROW " + scanErr.Error())
+		}
+		identifiers = append(identifiers, identifier)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", common.NewInternalServerError("AASREG-LISTAASIDS-ITERATEROWS " + err.Error())
+	}
+
+	identifiers, nextCursor := applyCursorLimit(identifiers, limit, func(identifier string) string { return identifier })
+	return identifiers, nextCursor, nil
+}
+
+func requireAASDescriptorCursorExists(page *goqu.SelectDataset, cursor string) *goqu.SelectDataset {
+	if cursor == "" {
+		return page
+	}
+	cursorAAS := goqu.T(common.TblAASDescriptor).As("cursor_aas")
+	cursorExists := goqu.Dialect(common.Dialect).From(cursorAAS).
+		Select(goqu.L("1")).
+		Where(cursorAAS.Col(common.ColAASID).Eq(cursor)).
+		Limit(1)
+	return page.Where(goqu.Exists(cursorExists))
+}
+
+// ExistsAASByID performs a lightweight existence check for an AAS by its Id
+// string. It returns true when a descriptor exists, false when it does not.
+func ExistsAASByID(ctx context.Context, db *sql.DB, aasID string) (bool, error) {
+	return existsAASByID(ctx, db, aasID)
+}
+
+func existsAASByID(ctx context.Context, db DBQueryer, aasID string) (bool, error) {
+	d := goqu.Dialect(common.Dialect)
+	aas := goqu.T(common.TblAASDescriptor).As("aas")
+
+	ds := d.From(aas).Select(goqu.L("1")).Where(aas.Col(common.ColAASID).Eq(aasID)).Limit(1)
+	sqlStr, args, err := ds.Prepared(true).ToSQL()
+	if err != nil {
+		return false, err
+	}
+
+	var one int
+	if scanErr := db.QueryRowContext(ctx, sqlStr, args...).Scan(&one); scanErr != nil {
+		if errors.Is(scanErr, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, scanErr
+	}
+	return true, nil
+}
