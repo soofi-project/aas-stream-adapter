@@ -205,6 +205,9 @@ func TestLoadSinksFile_Errors(t *testing.T) {
 		{"padded value", head + sinkA + "    references:\n" + ref("ExternalReference", "GlobalReference", " nats://x "), "whitespace"},
 		{"encoding at top level", head + sinkA + "encoding: json\n", "field encoding not found in type config.sinksFile"},
 		{"same server and topic in other spelling", head + sinkA + "  - name: b\n    type: nats\n    url: NATS://A:4222/\n", "same nats server and topic"},
+		{"same nats server with default port", head + sinkA + "  - name: b\n    type: nats\n    url: nats://a\n", "same nats server and topic"},
+		{"same kafka broker with default port", "version: 1\ndefault: a\nsinks:\n  - name: a\n    type: kafka\n    url: k\n  - name: b\n    type: kafka\n    url: k:9092\n", "same kafka server and topic"},
+		{"same mqtt broker without scheme", "version: 1\ndefault: a\nsinks:\n  - name: a\n    type: mqtt\n    url: tcp://m:1883\n  - name: b\n    type: mqtt\n    url: m:1883\n", "same mqtt server and topic"},
 		{"same kafka brokers in other order", "version: 1\ndefault: a\nsinks:\n  - name: a\n    type: kafka\n    url: k1:9092,k2:9092\n  - name: b\n    type: kafka\n    url: k2:9092, k1:9092\n", "same kafka server and topic"},
 	}
 	for _, tc := range cases {
@@ -218,6 +221,31 @@ func TestLoadSinksFile_Errors(t *testing.T) {
 				t.Errorf("error = %v, want SINKS_FILE and %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// Two NATS users on one server may sit in different accounts, which are
+// separate subject namespaces, so they are two sinks, not one twice.
+func TestLoadSinksFile_DifferentUsersOnOneServerAreTwoSinks(t *testing.T) {
+	c, err := config.LoadSinksFile(writeSinks(t, `version: 1
+default: a
+sinks:
+  - name: a
+    type: nats
+    url: nats://alice:pw@n:4222
+  - name: b
+    type: nats
+    url: nats://bob:pw@n
+    references:
+      - type: ModelReference
+        keys:
+          - {type: Submodel, value: "urn:b"}
+`))
+	if err != nil {
+		t.Fatalf("LoadSinksFile = %v, want two sinks", err)
+	}
+	if len(c.Warnings) != 0 {
+		t.Errorf("Warnings = %q, want none", c.Warnings)
 	}
 }
 
