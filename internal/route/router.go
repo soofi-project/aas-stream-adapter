@@ -55,9 +55,10 @@ type BasicEventElementRouter struct {
 	// could still be in flight. nil preserves today's behavior (no barrier,
 	// Await is a no-op).
 	Barrier *Watermark
-	// BarrierTimeout bounds how long Await blocks on Barrier before
-	// proceeding anyway (logged as a barrier_timeout warning). Zero uses
-	// defaultBarrierTimeout.
+	// BarrierTimeout bounds how long Await blocks on Barrier. Then an event
+	// whose commit may change registrations fails with ErrBarrierTimeout, and
+	// every other event proceeds (logged as a barrier_timeout warning), see
+	// commitGate.await. Zero uses defaultBarrierTimeout.
 	BarrierTimeout time.Duration
 
 	// Routed, when set, is advanced (via ConfirmRouted) with the CommitID of
@@ -243,7 +244,10 @@ func submodelIDOf(sme *event.SubmodelEvent) string {
 // event routed before the Maintainer applied that commit (or an earlier one)
 // would miss the new registration and be dropped silently. Holding the marked
 // commit's element events closes that gap, and ordinary element writes never
-// wait (see commitGate.gates). The observable's state itself never depends
+// wait (see commitGate.gates). A timeout fails with ErrBarrierTimeout for a
+// commit that may change registrations, so mirror.Run stops and the restart
+// replays it against a fresh scan, and lets every other event proceed (see
+// commitGate.await). The observable's state itself never depends
 // on the Maintainer: it comes from the event's own post-image
 // (translateObservable).
 //
@@ -256,7 +260,7 @@ func submodelIDOf(sme *event.SubmodelEvent) string {
 // before this field existed.
 func (r *BasicEventElementRouter) Await(ctx context.Context, it mirror.StreamItem) error {
 	r.setup()
-	return r.gate.await(ctx, it.Event, it.CommitID, it.ChangesRegistrations)
+	return r.gate.await(ctx, it.Event, it.CommitID, it.ChangesRegistrations, it.MoreInCommit)
 }
 
 // ConfirmRouted implements mirror.RoutedConfirmer: it forwards commitID to
@@ -335,7 +339,10 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 		switch {
 		case isCreateOrUpdate && barrierTimedOut:
 			// Already warned about in Await (reason=barrier_timeout); do not
-			// double-log the same drop under a second reason.
+			// double-log the same drop under a second reason. Not reached
+			// since #290: a create or update declaring an active BEE fails
+			// in Await instead of proceeding. Kept so a later change to that
+			// rule cannot double-log.
 			log.DebugContext(ctx, "route: no subscription, dropping submodel event",
 				"submodel_id", submodelID, "change_type", sme.ChangeType(), "observed_path", changePath, "reason", "barrier_timeout")
 		case isCreateOrUpdate:

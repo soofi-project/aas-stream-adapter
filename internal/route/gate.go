@@ -3,12 +3,25 @@ package route
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"time"
 
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
+	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
+
+// ErrBarrierTimeout is returned by BasicEventElementRouter.Await when the
+// route index Maintainer has not applied a commit within the barrier bound
+// and the held event may depend on that commit's registrations (see
+// commitGate.mayChangeRegistrations). mirror.Run then stops before routing,
+// publishing or storing the item, so the restart replays it against an
+// index built from a fresh scan.
+var ErrBarrierTimeout = errors.New("route: registration index did not apply the commit in time")
 
 // defaultBarrierTimeout bounds how long BasicEventElementRouter.Await blocks
 // on the Barrier before giving up and letting the pipeline proceed, used
@@ -74,13 +87,61 @@ func (g *commitGate) gates(sme *event.SubmodelEvent, changesRegistrations bool) 
 	return false
 }
 
+// mayChangeRegistrations reports whether the registrations sme is routed
+// against may differ before and after its commit was applied: the source
+// marked the commit (changesRegistrations), or sme is a SmCreated or
+// SmUpdated whose document, or prior document (PriorSubmodel), declares an
+// active BasicEventElement, whatever it observes. The markers do not cover
+// whole-submodel events: MongoDB marks only a diff's element events, not an
+// insert or an update without a pre-image, and PostgreSQL marks only element
+// derivations. A BasicEventElement in X that observes Z must be in the index
+// before Z's next change is routed, and that change may not be held at all.
+// The rule errs on the side of stopping: an update of a submodel that keeps
+// its BasicEventElements unchanged also counts.
+//
+// A whole-submodel create or update that is not the last item of its commit
+// (moreInCommit) counts too: a later item of the same commit may add a
+// registration that observes this submodel (PostgreSQL writes one item per
+// submodel and marks none of them), and routing this item past a timeout
+// would store a checkpoint inside the commit, so the replay after the stop
+// would resume behind it. Element events of an unmarked multi-item commit
+// still proceed: the observable perspective holds every element event, and
+// a slow commit must not restart the bridge each time.
+func mayChangeRegistrations(sme *event.SubmodelEvent, changesRegistrations, moreInCommit bool) bool {
+	if changesRegistrations {
+		return true
+	}
+	if sme.Type != event.SmCreated && sme.Type != event.SmUpdated {
+		return false
+	}
+	return moreInCommit || declaresActiveBEE(sme.Submodel) || declaresActiveBEE(sme.PriorSubmodel)
+}
+
+// declaresActiveBEE reports whether sm declares an active BasicEventElement.
+func declaresActiveBEE(sm aastypes.ISubmodel) bool {
+	return sm != nil && slices.ContainsFunc(DiscoverFromSubmodel(sm), scanner.DiscoveredEventElement.Active)
+}
+
 // await blocks until it is safe to route ev of commitID. Only submodel events
 // can be held, see gates; changesRegistrations is the commit's source
-// marker. Without an applied watermark it never blocks. A timeout is not an
-// error: the wait is counted, logged and recorded for the
-// next consumeTimedOut, and routing proceeds. Cancellation of ctx is returned
-// so mirror.Run shuts down.
-func (g *commitGate) await(ctx context.Context, ev event.Event, commitID string, changesRegistrations bool) error {
+// marker, and moreInCommit tells that a later item of the same commit
+// follows. Without an applied watermark it never blocks.
+//
+// On timeout, an event whose commit may change registrations
+// (mayChangeRegistrations) fails with ErrBarrierTimeout: routing it against
+// an index without that commit could miss a registration, drop the event and
+// store the checkpoint past it, and later events would be routed against the
+// same stale index. mirror.Run stops before Route, the restart rescans, and
+// the replay routes the event against the fresh index. Every other held
+// event proceeds: the index gains registrations only through commits this
+// rule covers, the pipeline routes in order, and each earlier such commit was
+// applied or stopped the pipeline. A commit that only removes or deactivates
+// a registration without being marked (a MongoDB update without pre-image,
+// for example) may still proceed; the stale registration then over-delivers
+// until the Maintainer applies it, it does not drop an event. That timeout is counted, logged and recorded for the
+// next consumeTimedOut. Cancellation of ctx is returned so mirror.Run shuts
+// down.
+func (g *commitGate) await(ctx context.Context, ev event.Event, commitID string, changesRegistrations, moreInCommit bool) error {
 	if g.applied == nil {
 		return nil
 	}
@@ -98,6 +159,10 @@ func (g *commitGate) await(ctx context.Context, ev event.Event, commitID string,
 	}
 	if errors.Is(err, ErrWatermarkTimeout) {
 		atomic.AddInt64(&g.timeouts, 1)
+		if mayChangeRegistrations(sme, changesRegistrations, moreInCommit) {
+			return fmt.Errorf("%w: commit %s, submodel %s, after %v; a restart routes it against a fresh scan, raise ROUTE_INDEX_BARRIER_TIMEOUT if this repeats",
+				ErrBarrierTimeout, commitID, submodelIDOf(sme), timeout)
+		}
 		g.timedOut.Store(true)
 		log := g.log
 		if log == nil {

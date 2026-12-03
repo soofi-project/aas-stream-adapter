@@ -27,7 +27,9 @@ only in routing policy and direction:
   collection (`SOURCE_ENTITY=submodel`), maintains a live index of
   BasicEventElement registrations (initial scan + change stream), and persists
   the index maintainer's stream position to `INDEX_CHECKPOINT_PATH`
-  (default `data/route-index-checkpoint`). Currently MongoDB-only.
+  (default `data/route-index-checkpoint`). On a restart the index is rebuilt
+  from a fresh scan, and replayed changes the scan already holds are not
+  applied again. Runs on MongoDB and PostgreSQL.
 - **`cmd/importer`** — passthrough IN-mirror: consumes the change events an
   OUT adapter published to the broker and applies them to a **target** BaSyx
   AAS environment via its REST API, with idempotent apply (safe under
@@ -96,7 +98,7 @@ reads.
 | `EVENT_METRICS`     | no       | `off`         | Per-event timing spans: `off` or `log`. `log` emits one structured line per pipeline phase at level `info`; `off` costs nothing on the hot path. |
 | `LOG_LEVEL`         | no       | `info`        | Log verbosity: `debug`, `info`, `warn` or `error`. `EVENT_METRICS=log` needs this at `info` or lower, or the spans are recorded and then dropped by the handler. |
 | `READY_FILE`        | no       | unset         | `cmd/adapter` only: path of a marker file the adapter writes once its source is observing changes (PostgreSQL: the replica is resumed or seeded and its replication slot exists; MongoDB: change stream open) and removes at start and shutdown. Unset disables it. `adapter healthcheck` exits 0 while the file exists, for a container health check defined by the consumer. The marker means changes are no longer missed: PostgreSQL retains the WAL from slot creation, MongoDB opens the stream at "now" on a first start. A producer that writes before that point may not be observed, because there is no initial snapshot. On a read-only root filesystem point it at a tmpfs or volume. |
-| `ROUTE_INDEX_BARRIER_TIMEOUT` | no | `5` | `cmd/bridge` only: whole seconds an event held at the commit barrier (see [Event Perspectives](#event-perspectives-cmdbridge)) waits for the registration index; then it is routed against the index as it is, and a warning is logged. An invalid value is warned about and the default used. |
+| `ROUTE_INDEX_BARRIER_TIMEOUT` | no | `5` | `cmd/bridge` only: whole seconds an event held at the commit barrier (see [Event Perspectives](#event-perspectives-cmdbridge)) waits for the registration index. Then an event of a commit that may change registrations (the source marked it, or it creates or replaces a submodel whose document declares an active BasicEventElement) stops the bridge with an error, so the restart routes it against a fresh scan. Raise the value if that repeats. Any other held event is routed against the index as it is, and a warning is logged. An invalid value is warned about and the default used. |
 | `ROUTE_INDEX_DELETE_BARRIER_TIMEOUT` | no | `5` | `cmd/bridge` only: whole seconds the index keeps a deleted submodel's registrations until the pipeline has routed that commit; then they are removed anyway. An invalid value is warned about and the default used. |
 | `SINK_KAFKA_MAX_MESSAGE_BYTES` | no | `10485760` | Kafka sink only: largest message the producer sends, in bytes. Must not exceed the broker's `message.max.bytes`. See [Message size](#message-size). |
 

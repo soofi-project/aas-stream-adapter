@@ -58,24 +58,45 @@ type bridgeHarness struct {
 
 func newBridgeHarness(t *testing.T, ctx context.Context, elems ...scanner.DiscoveredEventElement) *bridgeHarness {
 	t.Helper()
+	return startBridge(t, ctx, bridgeConfig{elems: elems, seed: "100", barrier: raceTimeout, pipeSt: &memStore{}})
+}
+
+// bridgeConfig is what differs between the runs of startBridge: the scan
+// result and its seed, the create barrier's bound, and the checkpoint
+// stores, which a restart test hands from one run to the next.
+type bridgeConfig struct {
+	elems   []scanner.DiscoveredEventElement
+	seed    string
+	barrier time.Duration
+	pipeSt  *memStore
+	maintSt *memStore
+}
+
+// startBridge wires a fresh Index, Maintainer and Pipeline, as one start of
+// cmd/bridge does, and returns once the Maintainer is ready.
+func startBridge(t *testing.T, ctx context.Context, cfg bridgeConfig) *bridgeHarness {
+	t.Helper()
 	index := NewIndex()
 	applied := NewWatermark(numericCompare)
 	routed := NewWatermark(numericCompare)
+	if cfg.maintSt == nil {
+		cfg.maintSt = &memStore{}
+	}
 	h := &bridgeHarness{
 		index:    index,
 		maintSrc: newFakeSource(),
 		pipeSrc:  newFakeSource(),
 		pub:      &recordingPublisher{},
-		pipeSt:   &memStore{},
+		pipeSt:   cfg.pipeSt,
 		runErr:   make(chan error, 1),
 		router: &BasicEventElementRouter{
-			Index: index, Barrier: applied, BarrierTimeout: raceTimeout, Routed: routed,
+			Index: index, Barrier: applied, BarrierTimeout: cfg.barrier, Routed: routed,
 		},
 	}
 	m, err := NewMaintainer(MaintainerConfig{
-		Scanner:              &fakeScanner{token: []byte("scan-token"), elems: elems, seedCommitID: "100"},
+		Scanner:              &fakeScanner{token: []byte("scan-token"), elems: cfg.elems, seedCommitID: cfg.seed},
 		Source:               h.maintSrc,
-		Store:                &memStore{},
+		Store:                cfg.maintSt,
 		Index:                index,
 		Applied:              applied,
 		PipelineRouted:       routed,
@@ -517,5 +538,163 @@ func TestMaintainer_CancelWhileFlushOnCommitChangeWaits(t *testing.T) {
 	}
 	if err := h.applied.Await(context.Background(), "300", window); !errors.Is(err, ErrWatermarkTimeout) {
 		t.Errorf("Await(300) = %v, want ErrWatermarkTimeout: commit 300 was never applied", err)
+	}
+}
+
+// shortBarrier bounds the create barrier in the fail-stop tests, which
+// expect it to fire.
+const shortBarrier = 100 * time.Millisecond
+
+func commitItem(ev event.Event, cp, commitID string) mirror.StreamItem {
+	return mirror.StreamItem{Event: ev, Checkpoint: mirror.Checkpoint(cp), CommitID: commitID}
+}
+
+// awaitBarrierFailure waits for mirror.Run of h to return and checks that it
+// failed with ErrBarrierTimeout.
+func awaitBarrierFailure(t *testing.T, h *bridgeHarness) {
+	t.Helper()
+	select {
+	case err := <-h.runErr:
+		if !errors.Is(err, ErrBarrierTimeout) {
+			t.Fatalf("mirror.Run = %v, want ErrBarrierTimeout", err)
+		}
+	case <-time.After(raceTimeout):
+		t.Fatal("mirror.Run did not stop on the barrier timeout")
+	}
+}
+
+// Create direction, cross-submodel, slow Maintainer (#290): X is inserted
+// with a BEE that observes Z, and Z is updated afterwards. MongoDB does not
+// mark the insert as changing registrations. The Maintainer withholds the
+// insert beyond the barrier bound. Before the fix the Pipeline routed past
+// it and then routed Z's update against an index without X's BEE, so the
+// update reached no one. Now the Pipeline stops at the insert, before it
+// stores a checkpoint or publishes anything.
+func TestCommitBoundary_SlowMaintainerOnCrossInsertStopsPipeline(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := startBridge(t, ctx, bridgeConfig{seed: "100", barrier: shortBarrier, pipeSt: &memStore{}})
+
+	x := commitEvent(event.SmCreated, submodelWithCrossBEE("urn:sm:X", "urn:sm:Z", "", "tZ"))
+	z := commitEvent(event.SmUpdated, aastypes.NewSubmodel("urn:sm:Z"))
+	h.pipeSrc.items <- commitItem(x, "p-1", "200")
+	h.pipeSrc.items <- commitItem(z, "p-2", "300")
+
+	awaitBarrierFailure(t, h)
+	if got := h.pub.count(); got != 0 {
+		t.Errorf("published %d, want 0", got)
+	}
+	if got := h.pipeSt.storedLen(); got != 0 {
+		t.Errorf("Pipeline stored %d checkpoints, want 0 (the insert must be replayed)", got)
+	}
+}
+
+// The same with a whole-submodel update that adds the BEE to an existing X:
+// PostgreSQL emits it for a replaced submodel and MongoDB without a
+// pre-image, and neither marks it.
+func TestCommitBoundary_SlowMaintainerOnCrossUpdateStopsPipeline(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := startBridge(t, ctx, bridgeConfig{seed: "100", barrier: shortBarrier, pipeSt: &memStore{}})
+
+	x := commitEvent(event.SmUpdated, submodelWithCrossBEE("urn:sm:X", "urn:sm:Z", "", "tZ"))
+	z := commitEvent(event.SmUpdated, aastypes.NewSubmodel("urn:sm:Z"))
+	h.pipeSrc.items <- commitItem(x, "p-1", "200")
+	h.pipeSrc.items <- commitItem(z, "p-2", "300")
+
+	awaitBarrierFailure(t, h)
+	if got := h.pub.count(); got != 0 || h.pipeSt.storedLen() != 0 {
+		t.Errorf("published %d, stored %d checkpoints, want 0 and 0", got, h.pipeSt.storedLen())
+	}
+}
+
+// Restart after a barrier failure (#290): the first run stops at the insert
+// of X, whose BEE observes Z, with the Pipeline's checkpoint unchanged. The
+// restart scans an index that holds X's BEE, seeds Applied past the insert,
+// and replays from the Pipeline's old checkpoint: Z's update is delivered
+// exactly once and no barrier times out.
+func TestCommitBoundary_RestartAfterBarrierFailureDeliversOnce(t *testing.T) {
+	pipeSt := &memStore{cp: mirror.Checkpoint("p-0")}
+	x := commitEvent(event.SmCreated, submodelWithCrossBEE("urn:sm:X", "urn:sm:Z", "", "tZ"))
+	z := commitEvent(event.SmUpdated, aastypes.NewSubmodel("urn:sm:Z"))
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	first := startBridge(t, ctx1, bridgeConfig{seed: "100", barrier: shortBarrier, pipeSt: pipeSt})
+	first.pipeSrc.items <- commitItem(x, "p-1", "200")
+	awaitBarrierFailure(t, first)
+	cancel1()
+	if got := first.pub.count(); got != 0 {
+		t.Fatalf("first run published %d, want 0", got)
+	}
+	if got := pipeSt.storedLen(); got != 0 {
+		t.Fatalf("first run stored %d checkpoints, want 0", got)
+	}
+
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	second := startBridge(t, ctx2, bridgeConfig{
+		elems: []scanner.DiscoveredEventElement{crossElem("urn:sm:X", "urn:sm:Z", "", "tZ")},
+		seed:  "250", barrier: raceTimeout, pipeSt: pipeSt,
+	})
+	second.pipeSrc.items <- commitItem(x, "p-1", "200")
+	second.pipeSrc.items <- commitItem(z, "p-2", "300")
+	second.maintSrc.items <- commitItem(z, "m-1", "300")
+	second.finish(t)
+	if got := second.pipeSrc.starts; len(got) != 1 || string(got[0]) != "p-0" {
+		t.Errorf("restart resumed from %q, want the old checkpoint p-0", got)
+	}
+	if got := second.pub.count(); got != 1 {
+		t.Errorf("published %d, want 1 (the update of Z, matched by X's BEE)", got)
+	}
+}
+
+// Replay after a restart must not roll the index back (#290): the
+// Maintainer's persisted position lies before C0, which left A without its
+// BEE, while the scan already holds C1, which added it back. The barrier is
+// open for C1 through the scan seed, so if the Maintainer re-applied C0
+// before the Pipeline routed C1, the update would reach no one. Items at or
+// before the seed are already in the scan and must not be applied again.
+func TestCommitBoundary_ReplayBeforeScanSeedDoesNotRollBackIndex(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	maintSt := &memStore{cp: mirror.Checkpoint("m-0")}
+	h := startBridge(t, ctx, bridgeConfig{
+		elems:   []scanner.DiscoveredEventElement{mkElem("urn:sm:A", "Prop_A", "tA")},
+		seed:    "150",
+		barrier: raceTimeout, pipeSt: &memStore{}, maintSt: maintSt,
+	})
+	c0 := commitEvent(event.SmUpdated, aastypes.NewSubmodel("urn:sm:A"))
+	c1 := commitEvent(event.SmUpdated, submodelWithBEE("urn:sm:A", "Prop_A", "tA"))
+
+	h.maintSrc.items <- commitItem(c0, "m-1", "110")
+	waitUntil(t, "the Maintainer processed C0", func() bool { return maintSt.storedLen() == 1 })
+	h.pipeSrc.items <- commitItem(c1, "p-1", "120")
+	waitUntil(t, "the Pipeline processed C1", func() bool { return h.pipeSt.storedLen() == 1 })
+	h.maintSrc.items <- commitItem(c1, "m-2", "120")
+	h.finish(t)
+	if got := h.pub.count(); got != 1 {
+		t.Errorf("published %d, want 1 (C1 routed against the scanned index)", got)
+	}
+}
+
+// A two-item commit without any marker (#290 review): it creates A without a
+// BEE and B, whose BEE observes A. The Maintainer withholds the commit. The
+// Pipeline must stop at A, the first item, before it stores a checkpoint
+// inside the commit: had it published A against the stale index and stored
+// A's checkpoint, the replay after the restart would resume behind A, and
+// A's create would never reach B's BEE.
+func TestCommitBoundary_SlowMaintainerStopsAtFirstItemOfCommit(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := startBridge(t, ctx, bridgeConfig{seed: "100", barrier: shortBarrier, pipeSt: &memStore{}})
+
+	a := commitEvent(event.SmCreated, aastypes.NewSubmodel("urn:sm:A"))
+	b := commitEvent(event.SmCreated, submodelWithCrossBEE("urn:sm:B", "urn:sm:A", "", "tA"))
+	h.pipeSrc.items <- mirror.StreamItem{Event: a, Checkpoint: mirror.Checkpoint("p-1"), CommitID: "200", MoreInCommit: true}
+	h.pipeSrc.items <- mirror.StreamItem{Event: b, Checkpoint: mirror.Checkpoint("p-2"), CommitID: "200"}
+
+	awaitBarrierFailure(t, h)
+	if got := h.pub.count(); got != 0 || h.pipeSt.storedLen() != 0 {
+		t.Errorf("published %d, stored %d checkpoints, want 0 and 0", got, h.pipeSt.storedLen())
 	}
 }

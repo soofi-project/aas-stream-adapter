@@ -10,6 +10,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/readconcern"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
@@ -168,9 +169,10 @@ func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEleme
 	// effort — a deployment that does not report $clusterTime (e.g. no
 	// replication) just means LastScanCommitID stays "", so callers must
 	// not treat the watermark as seeded (see scanner.CommitIDCapturer).
-	if ts, ok := currentClusterTime(ctx, s.db); ok {
+	seed, seeded := currentClusterTime(ctx, s.db)
+	if seeded {
 		s.mu.Lock()
-		s.lastScanCommitID = cdc.CommitIDFromClusterTime(ts)
+		s.lastScanCommitID = cdc.CommitIDFromClusterTime(seed)
 		s.mu.Unlock()
 	} else {
 		s.log.Warn("mongo/scanner: could not capture $clusterTime, route index barrier will not have a scan seed")
@@ -214,15 +216,9 @@ func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEleme
 			{Key: "$ne", Value: bson.A{}},
 		},
 	}}
-	cur, err := s.coll.Find(ctx, filter)
+	docs, err := s.find(ctx, filter, seed, seeded)
 	if err != nil {
-		return nil, nil, fmt.Errorf("mongo/scanner: find submodels: %w", err)
-	}
-	defer cur.Close(ctx)
-
-	var docs []bson.Raw
-	if err := cur.All(ctx, &docs); err != nil {
-		return nil, nil, fmt.Errorf("mongo/scanner: decode submodel documents: %w", err)
+		return nil, nil, err
 	}
 
 	discovered := make([]scanner.DiscoveredEventElement, 0)
@@ -249,6 +245,43 @@ func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEleme
 	}
 
 	return discovered, token, nil
+}
+
+// find runs the scan query and reads every document. With a seed it reads
+// in a causally consistent session with majority read concern after the
+// seed's cluster time, so the result holds every write at or before the
+// seed. A cluster time is not a visibility guarantee on its own: it can
+// cover a write whose oplog slot is reserved but not yet visible (an oplog
+// hole), and a default read would miss it. The route index Maintainer skips
+// replayed changes at or before the seed, because the scan is expected to
+// hold them (#290), so such a write would otherwise lose its registration
+// until the next restart. The server waits until its majority-committed
+// snapshot reaches the seed. The cursor is drained inside the session, which
+// its getMore calls need.
+func (s *mongoScanner) find(ctx context.Context, filter any, seed bson.Timestamp, seeded bool) ([]bson.Raw, error) {
+	coll := s.coll
+	if seeded {
+		sess, err := s.coll.Database().Client().StartSession(options.Session().SetCausalConsistency(true))
+		if err != nil {
+			return nil, fmt.Errorf("mongo/scanner: start session: %w", err)
+		}
+		defer sess.EndSession(context.Background())
+		if err := sess.AdvanceOperationTime(&seed); err != nil {
+			return nil, fmt.Errorf("mongo/scanner: advance operation time: %w", err)
+		}
+		coll = s.coll.Database().Collection(s.coll.Name(), options.Collection().SetReadConcern(readconcern.Majority()))
+		ctx = mongo.NewSessionContext(ctx, sess)
+	}
+	cur, err := coll.Find(ctx, filter)
+	if err != nil {
+		return nil, fmt.Errorf("mongo/scanner: find submodels: %w", err)
+	}
+	defer cur.Close(ctx)
+	var docs []bson.Raw
+	if err := cur.All(ctx, &docs); err != nil {
+		return nil, fmt.Errorf("mongo/scanner: decode submodel documents: %w", err)
+	}
+	return docs, nil
 }
 
 // walkBasicEventElements traverses the SubmodelElement tree rooted at v and
