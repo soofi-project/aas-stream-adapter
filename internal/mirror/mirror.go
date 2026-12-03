@@ -27,6 +27,14 @@ import (
 // restarts the process from the last stored checkpoint.
 var ErrSourceTerminated = errors.New("source stream terminated unexpectedly")
 
+// ErrTopicRejected is the sentinel a sink wraps when its broker refuses a
+// routed topic that ValidateTopic accepted. Such a refusal depends on broker
+// state, so no check of the name alone can foresee it: Kafka, for one, treats
+// '.' and '_' as the same character in topic names and refuses a topic that
+// collides with an existing one. cmd/bridge skips that destination, as it skips
+// a topic ValidateTopic rejects, rather than stopping every pipeline.
+var ErrTopicRejected = errors.New("topic rejected by the broker")
+
 // ErrEventTooLarge is the sentinel a sink wraps (via *EventTooLargeError) when
 // the broker or the client library refuses a message for its size. A change
 // event carries the whole entity, so a large submodel can exceed a broker's

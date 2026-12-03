@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"testing"
 
@@ -142,5 +143,31 @@ func TestProvisioningPublisherRetriesFailedKafkaTopic(t *testing.T) {
 	}
 	if len(f.ensured) != 2 {
 		t.Errorf("ensure called %d times, want 2 (failure not memoized)", len(f.ensured))
+	}
+}
+
+// A destination the broker refuses for good (a Kafka topic colliding with an
+// existing one) is skipped with one warning instead of being published, so the
+// publish cannot stop the pipeline; other destinations keep flowing.
+func TestProvisioningPublisherSkipsRejectedTopic(t *testing.T) {
+	f := &fakeKafkaTopicPublisher{}
+	wrapped := wrapPublisher(f, slog.Default()).(mirror.TopicPublisher)
+	reject := fmt.Errorf("create routed topic: %w: collides", mirror.ErrTopicRejected)
+
+	f.ensureErr = reject
+	for range 3 {
+		if err := wrapped.PublishTo(context.Background(), "plant_line1", nil, event.Envelope{}); err != nil {
+			t.Fatalf("PublishTo(rejected): %v, want nil (skipped)", err)
+		}
+	}
+	f.ensureErr = nil
+	if err := wrapped.PublishTo(context.Background(), "plant.line1", nil, event.Envelope{}); err != nil {
+		t.Fatalf("PublishTo(good): %v", err)
+	}
+	if len(f.published) != 1 || f.published[0] != "plant.line1" {
+		t.Errorf("published = %v, want only [plant.line1]", f.published)
+	}
+	if len(f.ensured) != 2 {
+		t.Errorf("ensure called %d times, want 2 (a rejection is memoized)", len(f.ensured))
 	}
 }

@@ -376,6 +376,12 @@ func (p *Publisher) EnsureRoutedTopic(ctx context.Context, topic string) error {
 	ctx, cancel := context.WithTimeout(ctx, routedTopicTimeout)
 	defer cancel()
 	if err := p.createRoutedTopic(ctx, topic); err != nil && !errors.Is(err, kafkago.TopicAlreadyExists) {
+		// ValidateTopic has passed the name, so an invalid topic here is one
+		// the broker refuses for its own state: a name that collides with an
+		// existing topic once '.' and '_' are equated.
+		if errors.Is(err, kafkago.InvalidTopic) {
+			return fmt.Errorf("kafka: create routed topic %q: %w: %w", topic, mirror.ErrTopicRejected, err)
+		}
 		return fmt.Errorf("kafka: create routed topic %q: %w", topic, err)
 	}
 	if err := p.awaitLeader(ctx, topic); err != nil {
