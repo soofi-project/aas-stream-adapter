@@ -306,9 +306,21 @@ Starting the adapter **after** the restore is not optional: a restore through
 the normal write path produces exactly the change-stream/WAL flood the
 ordering note warns about.
 
-Snapshots land in `evaluation/compose/.snapshots/` and are gitignored. The
-name argument (`synthetic` above, default `writepath`) lets the synthetic and
-the 40k snapshots coexist.
+Snapshots land in `evaluation/compose/.snapshots/` (or `$SNAPSHOT_DIR`) and are
+gitignored. The name argument (`synthetic` above, default `writepath`) lets the
+synthetic and the 40k snapshots coexist.
+
+"Never in schema" holds only within one BaSyx Go version. A PostgreSQL dump
+carries BaSyx Go's schema marker, and `restore postgres` refuses a dump whose
+marker differs from the running database's, any `pg_restore` message, a
+result that lacks a foreign key of the dump (read from its table of contents)
+or holds one unvalidated, and a result whose row counts or schema fingerprint
+differ from the dump's sidecar (`<name>.postgres.meta`, written by
+`snapshot postgres`). `verify postgres <name>` runs the post-restore checks
+alone; `meta postgres <name>` writes a sidecar for an existing dump from the
+database it was just restored into. After a BaSyx Go
+upgrade, migrate the dump as described in
+`evaluation/docs/campaign-runbook.md` ("Migrating a PostgreSQL snapshot").
 
 A logical dump rather than a data-directory copy on purpose: it is insensitive
 to the configuration differences between the arms. Fallback if the restore
