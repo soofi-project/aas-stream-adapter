@@ -53,10 +53,17 @@ var bookkeepingColumns = map[string]bool{
 // events, for instance), so an unchanged change on one is only set aside
 // when the whole commit leaves content unchanged; otherwise it stays, and
 // the commit is classified as before.
+//
+// concept_description is not among them: its deriver classifies each row on
+// its own and reads no side table, so an unchanged concept description in a
+// commit that changes another (one preconfiguration file per transaction)
+// is simply dropped. An unchanged submodel or shell row in a commit that
+// changes something under another submodel or shell still yields that
+// root's event; such commits are rare and the event errs on the side of
+// delivery.
 var rootTables = map[string]bool{
-	"aas":                 true,
-	"submodel":            true,
-	"concept_description": true,
+	"aas":      true,
+	"submodel": true,
 }
 
 // Unchanged returns the indexes of the changes that leave their row's
@@ -200,9 +207,18 @@ func buildCompare(table string, m *tableMeta, ch cdc.Change) (sql string, params
 // withoutUnchanged returns tg without the changes Unchanged set aside, for
 // the derivers, and whether anything of the commit's content is left. A
 // root-table change stays unless nothing is left at all (see rootTables).
+//
+// A commit with a DELETE keeps every change: a delete always emits, and the
+// derivers may place a deleted row through another row of the same commit
+// (a key-only delete tuple names no owner).
 func withoutUnchanged(tg cdc.TxGroup, unchanged map[int]bool) (cdc.TxGroup, bool) {
 	if len(unchanged) == 0 {
 		return tg, true
+	}
+	for _, ch := range tg.Changes {
+		if ch.Type == cdc.Delete && !Excluded(ch.Table) {
+			return tg, true
+		}
 	}
 	left := 0
 	for i, ch := range tg.Changes {

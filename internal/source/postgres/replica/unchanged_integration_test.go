@@ -41,21 +41,31 @@ func TestUnchangedComparesWithTheReplica(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	pgc := itest.StartPostgres(ctx, t)
-	pool, err := pgxpool.New(ctx, pgc.QueryURI)
+	setup, err := pgxpool.New(ctx, pgc.QueryURI)
 	must(t, err)
-	t.Cleanup(pool.Close)
-	_, err = pool.Exec(ctx, `
+	_, err = setup.Exec(ctx, `
 CREATE TABLE probe_content (
   id bigint PRIMARY KEY,
   value_num numeric,
   value_text text,
   data jsonb,
+  value_float float8,
+  value_ts timestamptz,
+  value_bytes bytea,
   db_updated_at timestamptz,
   administration_updated_at timestamptz);
 INSERT INTO probe_content VALUES
-  (1, 87.5, 'a', '{"a": 1, "b": 2}', '2026-12-03 20:00:00+00', NULL),
-  (2, 1.0, NULL, NULL, '2026-12-03 20:00:00+00', NULL);`)
+  (1, 87.5, 'a', '{"a": 1, "b": 2}', 0.1234567890123456, '2026-12-03 20:00:00+00', '\x0102', '2026-12-03 20:00:00+00', NULL),
+  (2, 1.0, NULL, NULL, NULL, NULL, NULL, '2026-12-03 20:00:00+00', NULL);
+-- A role default that would render two different floats alike; the
+-- replica pool's own session setting must win over it.
+ALTER ROLE CURRENT_USER SET extra_float_digits = -15;`)
 	must(t, err)
+	setup.Close()
+	// The replica's own pool, with its session settings.
+	pool, err := OpenPool(ctx, pgc.QueryURI)
+	must(t, err)
+	t.Cleanup(pool.Close)
 
 	conn, err := pool.Acquire(ctx)
 	must(t, err)
@@ -102,6 +112,21 @@ INSERT INTO probe_content VALUES
 		{"a row the replica lacks counts as changed (Apply reports the divergence)", []cdc.Change{
 			upd("99", map[string]*string{"value_num": sp("1")}),
 		}, nil},
+		{"float8: the same value and NULL to NULL are unchanged", []cdc.Change{
+			upd("1", map[string]*string{"value_float": sp("0.1234567890123456")}),
+			upd("2", map[string]*string{"value_float": nil}),
+		}, []int{0, 1}},
+		{"float8: a change in the 16th digit is a change", []cdc.Change{
+			upd("1", map[string]*string{"value_float": sp("0.1234567890123457")}),
+		}, nil},
+		{"timestamptz: the same instant in another offset is unchanged, another instant is not", []cdc.Change{
+			upd("1", map[string]*string{"value_ts": sp("2026-12-03 21:00:00+01")}),
+			upd("2", map[string]*string{"value_ts": sp("2026-12-03 20:00:00+00")}),
+		}, []int{0}},
+		{"bytea: same bytes unchanged, other bytes a change", []cdc.Change{
+			upd("1", map[string]*string{"value_bytes": sp(`\x0102`)}),
+			upd("2", map[string]*string{"value_bytes": sp(`\x01`)}),
+		}, []int{0}},
 		{"inserts, deletes and excluded tables are never judged unchanged", []cdc.Change{
 			{Type: cdc.Insert, Table: "probe_content", Columns: map[string][]byte{"id": []byte("5")}, States: map[string]cdc.ColumnState{"id": cdc.ColumnValue}},
 			{Type: cdc.Delete, Table: "probe_content", Columns: map[string][]byte{"id": []byte("2")}, States: map[string]cdc.ColumnState{"id": cdc.ColumnValue}},

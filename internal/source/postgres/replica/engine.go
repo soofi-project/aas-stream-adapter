@@ -341,6 +341,7 @@ func (e *Engine) processCommit(ctx context.Context, c *pgx.Conn, read pgq.Querie
 		// past it, derive nothing (#239).
 		e.log.Debug("replica: commit leaves content unchanged, no events", "commit_id", r.commitID,
 			"changes", len(tg.Changes))
+		e.withoutTruncates(tg) // only for its warning about a TRUNCATE
 		if err := e.applier.Apply(ctx, c.PgConn(), tg.Changes); err != nil {
 			return r, fmt.Errorf("replica: apply %s: %w", r.commitID, err)
 		}

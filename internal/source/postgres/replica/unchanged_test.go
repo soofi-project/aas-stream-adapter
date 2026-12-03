@@ -118,6 +118,23 @@ func TestWithoutUnchanged(t *testing.T) {
 			t.Fatalf("changes = %+v, ok=%v; the submodel row must keep the commit submodel-level", got.Changes, ok)
 		}
 	})
+	t.Run("an unchanged concept description is dropped beside a changed one", func(t *testing.T) {
+		// One preconfiguration file per transaction: a re-import in which
+		// one concept description changed rewrites the others unchanged.
+		cdA := cdc.Change{Type: cdc.Update, Table: "concept_description", Columns: map[string][]byte{"id": []byte("a")}}
+		cdB := cdc.Change{Type: cdc.Update, Table: "concept_description", Columns: map[string][]byte{"id": []byte("b")}}
+		got, ok := withoutUnchanged(tgOf(cdA, cdB), map[int]bool{0: true})
+		if !ok || len(got.Changes) != 1 || string(got.Changes[0].Columns["id"]) != "b" {
+			t.Fatalf("changes = %+v, ok=%v; want the changed concept description only", got.Changes, ok)
+		}
+	})
+	t.Run("a commit with a delete keeps every change", func(t *testing.T) {
+		del := cdc.Change{Type: cdc.Delete, Table: "submodel_element_semantic_id_reference_key"}
+		got, ok := withoutUnchanged(tgOf(el2, del), map[int]bool{0: true})
+		if !ok || len(got.Changes) != 2 {
+			t.Fatalf("changes = %+v, ok=%v; a delete may be placed through the unchanged row", got.Changes, ok)
+		}
+	})
 	t.Run("the commit itself is untouched", func(t *testing.T) {
 		tg := tgOf(el, el2)
 		withoutUnchanged(tg, map[int]bool{0: true})

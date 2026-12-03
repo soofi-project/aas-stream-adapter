@@ -104,6 +104,11 @@ func OpenPool(ctx context.Context, uri string) (*pgxpool.Pool, error) {
 	// any DateStyle, and numeric values are NUMERIC, cast to text in SQL.
 	cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"
 	cfg.ConnConfig.RuntimeParams["intervalstyle"] = "postgres"
+	// The unchanged-content check compares values as text in this session
+	// (unchanged.go). With extra_float_digits <= 0 two different float values
+	// could render alike and a real change would be dropped; 3 renders every
+	// float exactly, whatever the server or role default is.
+	cfg.ConnConfig.RuntimeParams["extra_float_digits"] = "3"
 	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
 		return setReplicationRole(ctx, c)
 	}

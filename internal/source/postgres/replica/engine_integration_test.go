@@ -386,11 +386,19 @@ func TestEngineDerivesNothingForUnchangedContent(t *testing.T) {
 		must(t, st.API.PatchValue(sm, "Coll.a1", v))
 	}
 	r.maxBatch = 0
-	e, stop, stopped = r.start(ctx, Hooks{})
+	// Hold the first commit's transaction for a moment, so the rest of the
+	// queue is certain to be waiting when the next batch is taken.
+	var held atomic.Bool
+	e, stop, stopped = r.start(ctx, Hooks{AfterApply: func(pglogrepl.LSN) error {
+		if held.CompareAndSwap(false, true) {
+			time.Sleep(3 * time.Second)
+		}
+		return nil
+	}})
 	want = append(want, "z->q", "q->z")
 	waitFor(want)
 	if e.LargestBatch() < 2 {
-		t.Logf("the commits were not batched (largest batch %d); the in-batch case was not exercised", e.LargestBatch())
+		t.Fatalf("the commits were not batched (largest batch %d); the in-batch case was not exercised", e.LargestBatch())
 	}
 	if e.Applied() <= applied {
 		t.Fatalf("the replica did not advance past the unchanged commits")
@@ -405,7 +413,10 @@ func TestEngineDerivesNothingForUnchangedContent(t *testing.T) {
 	_, stop, stopped = r.start(ctx, Hooks{})
 	must(t, st.API.PatchValue(sm, "Coll.a1", "z"))
 	must(t, st.API.PatchValue(sm, "Coll.a1", "w"))
-	want = append(want, "w->w") // live: Resolve's "old" is read from the primary too
+	// "w->w", not "z->w": in live mode valueDeriver's Resolve reads the "old"
+	// value from the primary too, where the commit is already visible. That
+	// is the live mode's known defect, not part of this check.
+	want = append(want, "w->w")
 	waitFor(want)
 	stop()
 	<-stopped
