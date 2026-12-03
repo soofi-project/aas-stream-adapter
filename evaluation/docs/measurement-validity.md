@@ -204,6 +204,15 @@ The result sets above cannot be checked afterwards: their raw container logs wer
 A drop is unlikely there, since the default buffer of 16384 spans holds a whole repeat of a cell (about 500 commits at five to eight spans each), so the writer would have had to stall for most of a repeat.
 The campaign run records the count.
 
+## Write-path capture column rendered (#297)
+
+The paper's capture column (the adapter with pre-images against no eventing) had no delta table and was computed by hand from the per-arm medians.
+The report now renders it as `C2b-C0`.
+
+Every write-path figure still holds.
+Rendering `writepath-results/` reproduces the twelve hand-computed values exactly.
+`writepath-results.md` gains the table when the campaign regenerates it.
+
 ## Where each result set lives
 
 | Result set | Report | Raw results | Run constants |
