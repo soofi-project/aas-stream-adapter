@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -321,38 +320,60 @@ func writeMessages(ctx context.Context, w messageWriter, msgs ...kafkago.Message
 	}
 }
 
-// EnsureTopic provisions the event topic with a single partition and default
-// cleanup policy if it does not already exist. Call it once at startup before
-// the first Publish to avoid the timing race where AllowAutoTopicCreation
-// triggers broker-side creation but the first produce arrives before the
-// partition leader is elected.
+// EnsureTopic provisions the event topic with a single partition, the broker's
+// default replication factor and default cleanup policy if it does not already
+// exist, and warns if an existing topic has more than one partition. Call it
+// once at startup before the first Publish to avoid the timing race where
+// AllowAutoTopicCreation triggers broker-side creation but the first produce
+// arrives before the partition leader is elected.
 func (p *Publisher) EnsureTopic(ctx context.Context) error {
 	brokers := splitBrokers(p.url)
-	conn, err := dialAny(brokers, func(addr string) (*kafkago.Conn, error) {
-		return kafkago.DialContext(ctx, "tcp", addr)
-	})
-	if err != nil {
-		return fmt.Errorf("kafka: dial broker: %w", err)
-	}
-	defer conn.Close()
-
-	controller, err := conn.Controller()
-	if err != nil {
-		return fmt.Errorf("kafka: find controller: %w", err)
-	}
-	cc, err := kafkago.DialContext(ctx, "tcp", net.JoinHostPort(controller.Host, strconv.Itoa(controller.Port)))
-	if err != nil {
-		return fmt.Errorf("kafka: dial controller: %w", err)
-	}
-	defer cc.Close()
-
-	err = cc.CreateTopics(kafkago.TopicConfig{
+	err := createTopic(ctx, brokers, kafkago.TopicConfig{
 		Topic:             p.topic,
 		NumPartitions:     1,
-		ReplicationFactor: 1,
+		ReplicationFactor: -1,
 	})
 	if err != nil {
 		return fmt.Errorf("kafka: create event topic %q: %w", p.topic, err)
+	}
+	p.warnIfPartitioned(ctx, brokers)
+	return nil
+}
+
+// warnIfPartitioned warns when the event topic has more than one partition, as
+// a topic created before the adapter may. Events are keyed by
+// observableReference, so order holds per observable on any topic, but order
+// across observables (a container before its child, a submodel's element
+// events before its deletion) only on a single partition.
+func (p *Publisher) warnIfPartitioned(ctx context.Context, brokers []string) {
+	client := &kafkago.Client{Addr: kafkago.TCP(brokers...)}
+	res, err := client.Metadata(ctx, &kafkago.MetadataRequest{Topics: []string{p.topic}})
+	if err != nil {
+		p.log.Debug("kafka: could not read event topic metadata", "topic", p.topic, "error", err)
+		return
+	}
+	for _, t := range res.Topics {
+		if t.Name == p.topic && len(t.Partitions) > 1 {
+			p.log.Warn("kafka: event topic has more than one partition; order holds per observableReference only, not across observables",
+				"topic", p.topic, "partitions", len(t.Partitions))
+		}
+	}
+}
+
+// createTopic creates cfg through kafka-go's Client, which sends the request to
+// the cluster controller and negotiates CreateTopics v4 or later, so -1 for
+// partitions or replication factor selects the broker default
+// (num.partitions, default.replication.factor; Kafka 2.4+). Conn.CreateTopics
+// speaks only v0 to v2, where the broker rejects -1. A topic that already
+// exists counts as success; its configuration is left as it is.
+func createTopic(ctx context.Context, brokers []string, cfg kafkago.TopicConfig) error {
+	client := &kafkago.Client{Addr: kafkago.TCP(brokers...)}
+	res, err := client.CreateTopics(ctx, &kafkago.CreateTopicsRequest{Topics: []kafkago.TopicConfig{cfg}})
+	if err != nil {
+		return err
+	}
+	if err := res.Errors[cfg.Topic]; err != nil && !errors.Is(err, kafkago.TopicAlreadyExists) {
+		return err
 	}
 	return nil
 }
@@ -394,18 +415,11 @@ func (p *Publisher) EnsureRoutedTopic(ctx context.Context, topic string) error {
 // partitions and replication factor selects the broker defaults
 // (num.partitions, default.replication.factor; CreateTopics v4+, Kafka 2.4+).
 func (p *Publisher) createRoutedTopic(ctx context.Context, topic string) error {
-	client := &kafkago.Client{Addr: kafkago.TCP(splitBrokers(p.url)...)}
-	res, err := client.CreateTopics(ctx, &kafkago.CreateTopicsRequest{
-		Topics: []kafkago.TopicConfig{{
-			Topic:             topic,
-			NumPartitions:     -1,
-			ReplicationFactor: -1,
-		}},
+	return createTopic(ctx, splitBrokers(p.url), kafkago.TopicConfig{
+		Topic:             topic,
+		NumPartitions:     -1,
+		ReplicationFactor: -1,
 	})
-	if err != nil {
-		return err
-	}
-	return res.Errors[topic]
 }
 
 // awaitLeader polls until the leader of topic's partition 0 answers an

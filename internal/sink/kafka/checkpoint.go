@@ -21,8 +21,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
-	"strconv"
 
 	kafkago "github.com/segmentio/kafka-go"
 
@@ -259,7 +257,11 @@ func (pr *partitionReader) readAll(ctx context.Context) ([]kafkago.Message, erro
 		if len(msgs) == before {
 			// No progress although the high watermark is not yet reached:
 			// bail out rather than spin forever on a stuck partition.
-			return nil, fmt.Errorf("checkpoint read stalled at offset %d before high watermark %d", first, last)
+			at := first
+			if len(msgs) > 0 {
+				at = msgs[len(msgs)-1].Offset + 1
+			}
+			return nil, fmt.Errorf("checkpoint read stalled at offset %d before high watermark %d", at, last)
 		}
 	}
 	return msgs, nil
@@ -286,7 +288,8 @@ func dialAny(brokers []string, dial func(addr string) (*kafkago.Conn, error)) (*
 }
 
 // CreateCheckpointTopic provisions the checkpoint topic as a single-partition,
-// log-compacted topic (cleanup.policy=compact). It is idempotent: if the topic
+// log-compacted topic (cleanup.policy=compact) with the broker's default
+// replication factor. It is idempotent: if the topic
 // already exists it has no effect. Call it once at deploy time so production
 // brokers keep the topic compacted instead of relying on a broker's default,
 // non-compacted auto-creation.
@@ -298,30 +301,10 @@ func CreateCheckpointTopic(ctx context.Context, cfg CheckpointConfig) error {
 	if topic == "" {
 		topic = DefaultCheckpointTopic
 	}
-	brokers := splitBrokers(cfg.URL)
-
-	conn, err := dialAny(brokers, func(addr string) (*kafkago.Conn, error) {
-		return kafkago.DialContext(ctx, "tcp", addr)
-	})
-	if err != nil {
-		return fmt.Errorf("kafka: dial broker: %w", err)
-	}
-	defer conn.Close()
-
-	controller, err := conn.Controller()
-	if err != nil {
-		return fmt.Errorf("kafka: find controller: %w", err)
-	}
-	cc, err := kafkago.DialContext(ctx, "tcp", net.JoinHostPort(controller.Host, strconv.Itoa(controller.Port)))
-	if err != nil {
-		return fmt.Errorf("kafka: dial controller: %w", err)
-	}
-	defer cc.Close()
-
-	err = cc.CreateTopics(kafkago.TopicConfig{
+	err := createTopic(ctx, splitBrokers(cfg.URL), kafkago.TopicConfig{
 		Topic:             topic,
 		NumPartitions:     1,
-		ReplicationFactor: 1,
+		ReplicationFactor: -1,
 		ConfigEntries: []kafkago.ConfigEntry{
 			{ConfigName: "cleanup.policy", ConfigValue: "compact"},
 		},
