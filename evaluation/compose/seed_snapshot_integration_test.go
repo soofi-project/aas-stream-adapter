@@ -444,8 +444,14 @@ ALTER TABLE submodel DROP CONSTRAINT submodel_aas_id_fkey;`)
 		if err := os.WriteFile(bad.envFile, []byte("POSTGRES_USER="+ssUser+"\nPOSTGRES_DB=no_such_db\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := bad.run(t, "snapshot", "postgres", "nodb"); err == nil {
+		out, err := bad.run(t, "snapshot", "postgres", "nodb")
+		if err == nil {
 			t.Fatal("snapshot of a database that does not exist succeeded")
+		}
+		// It must be pg_dump that failed, after the redirect: a failure
+		// before it would leave no .partial and prove nothing.
+		if !strings.Contains(out, `database "no_such_db" does not exist`) {
+			t.Fatalf("snapshot failed before pg_dump ran:\n%s", out)
 		}
 		for _, f := range []string{"nodb.postgres.dump", "nodb.postgres.dump.partial", "nodb.postgres.meta.partial"} {
 			if _, err := os.Stat(filepath.Join(e.dir, f)); err == nil {
