@@ -30,7 +30,12 @@ func StartMQTT(ctx context.Context, t *testing.T) string {
 		// shell wrapper is the simplest portable way to inject the config.
 		Cmd: []string{"/bin/sh", "-c",
 			fmt.Sprintf("printf %q > /mosquitto/config/mosquitto.conf && exec mosquitto -c /mosquitto/config/mosquitto.conf", config)},
-		WaitingFor: wait.ForLog("running").WithStartupTimeout(20 * time.Second),
+		// The log line alone is not enough under load: the mapped port can
+		// still refuse connections right after it (seen with Rancher Desktop).
+		WaitingFor: wait.ForAll(
+			wait.ForLog("running"),
+			wait.ForListeningPort("1883/tcp"),
+		).WithDeadline(30 * time.Second),
 	}
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: req,
