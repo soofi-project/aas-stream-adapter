@@ -7,7 +7,7 @@ Run it from the commit tagged `eval-2026-11`; `source evaluation/compose/campaig
 
 - BaSyx Java `2.0.0-milestone-10` everywhere: compose (`deploy/compose/.env`), and the testcontainers harness (`internal/itest/basyx.go`, `evaluation/matrix/integration_harness_test.go`).
 - Docker VM 24 CPU / 31 GiB; ports 8081, 27017, 9093 free; `TESTCONTAINERS_RYUK_DISABLED=true`; `SEED_DIR` empty.
-- Rules for every run: `down -v` between arms; discard one sweep, then k=5; adapter started after the snapshot restore; MQTT at QoS 0 and never compared with Kafka; a failed sanity gate is a harness bug.
+- Rules for every run: `down -v` between arms; discard one sweep, then k=5; adapter started after the snapshot restore; MQTT at QoS 1 in both arms (BaSyx publishes at Paho's default of 1, the overlay pins the adapter to 1) and never compared with Kafka; a failed sanity gate is a harness bug.
 
 ## Run order
 

@@ -588,9 +588,12 @@ The sanity gate defaults to 1000 writes, not 100. At a defect rate around
 five consecutive gate runs passed over a live defect. `ORDERING_GATE_OPS` still
 overrides it for bring-up, where the question is only whether anything arrives.
 
-**MQTT figures are not comparable with Kafka ones.** The ordering overlay pins
-MQTT to QoS 0 to match what BaSyx Java publishes at, and QoS 0 returns on
-handoff rather than on ack. Compare arms within a transport, never across.
+**MQTT figures are not comparable with Kafka ones.** Both arms publish to MQTT
+at QoS 1 (BaSyx Java sets no QoS, so Paho's default of 1 applies, and the
+ordering overlay pins the adapter to 1), acknowledged once the broker holds the
+message; Kafka runs wait for `acks=all`. Compare arms within a transport, never
+across. On MQTT, BaSyx also fails to send some publishes under load and only
+logs it; the harness counts them per cell as `Rejected`.
 
 Render the report from the curated results:
 
@@ -618,7 +621,7 @@ finding.
 | Arm | Assertion |
 |-----|-----------|
 | BaSyx (Kafka) | a PATCH produces an `SME_UPDATED` on `submodel-events` |
-| BaSyx (MQTT) | a PATCH produces the bare element JSON on `sm-repository/sm-repo/submodels/<b64url(id)>/submodelElements/<path>/updated`, at QoS 0, not retained — the harness derives that topic from the probe; `ORDERING_BASYX_TOPIC` overrides |
+| BaSyx (MQTT) | a PATCH produces the bare element JSON on `sm-repository/sm-repo/submodels/<b64url(id)>/submodelElements/<path>/updated`, at QoS 1, not retained (check with `mosquitto_sub -q 1 -F '%q %t'`: without `-q` the subscription is QoS 0 and every message shows QoS 0) — the harness derives that topic from the probe; `ORDERING_BASYX_TOPIC` overrides |
 | Adapter | the same PATCH produces an `IDTAEventPayload` on `ordering-adapter` |
 | Ground truth | `db.getSiblingDB("aas-env").getCollectionInfos({name:"submodel-repo"})` shows `changeStreamPreAndPostImages.enabled: true` (the harness sets it) |
 

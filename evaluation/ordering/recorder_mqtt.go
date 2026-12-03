@@ -18,12 +18,15 @@ import (
 // for a publisher defect (see the note in the report).
 //
 // This only ever *caps* the delivery, though: MQTT delivers at
-// min(publish QoS, subscription QoS). BaSyx Java's MQTT repository feature
-// publishes at QoS 0 (observed live), so the BaSyx arm
-// is delivered at QoS 0 whatever is asked for here, and the ordering overlay
-// pins the adapter to QoS 0 as well rather than let the two arms differ in
-// their delivery guarantee. Subscribing at 1 costs nothing and keeps the
-// recorder correct for a publisher that does use it.
+// min(publish QoS, subscription QoS). Both arms publish at QoS 1: BaSyx Java's
+// MQTT repository feature sets no QoS, so Paho's default of 1 applies, and the
+// ordering overlay pins the adapter to 1. A subscriber at QoS 0 would see
+// every message at QoS 0, which is how an earlier check misread BaSyx' level.
+//
+// What BaSyx fails to publish never reaches the broker: its client rejects a
+// publish while its window of QoS 1 publishes in flight is full, and BaSyx
+// only logs the failure. The harness counts those from the BaSyx log
+// (RejectCounter), so they are not mistaken for a broker or recorder drop.
 //
 // Ordering comes from paho's ordered delivery (the default): the handler is
 // called from a single goroutine in the order messages arrived, so the recorded

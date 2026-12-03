@@ -167,6 +167,25 @@ The campaign runs one Kafka broker, whose default replication factor is 1, so th
 Every run starts with fresh containers, so no stream, bucket or topic exists before the adapter creates it, and no routed topic name collides.
 The HTTP changes (301/302/303 not followed, Retry-After, redacted URLs) touch no measured path: HTTP is tested for correctness only.
 
+## MQTT QoS of the ordering run, corrected before the campaign (#289)
+
+The MQTT ordering overlay ran the adapter at QoS 0, on the premise that BaSyx Java publishes at QoS 0.
+The premise was wrong.
+BaSyx sets no QoS, so Paho's default of 1 applies.
+The earlier check subscribed with `mosquitto_sub` without `-q`, at QoS 0, and MQTT delivers at the lower of the two levels.
+A subscription at QoS 1 shows every BaSyx message at QoS 1 (one sweep, 2026-12-03).
+The overlay now pins the adapter to QoS 1, so both arms have the same delivery guarantee again.
+
+The BaSyx events missing on MQTT are not broker drops.
+BaSyx's client rejects a publish while its window of QoS 1 publishes in flight is full, and BaSyx only logs `Could not send mqtt message`.
+In the check, 93 of 500 events were missing at N=50, and the log held exactly 93 failures.
+The harness now counts these per cell (`Rejected`, `ordering/rejected.go`).
+
+What this means for the earlier MQTT result sets:
+the BaSyx arm always ran at QoS 1, so its numbers stand, but its loss includes rejected publishes and is an upper bound of the re-read loss.
+The adapter arm's zero defects were measured at QoS 0, outside the guarantee the adapter is deployed with.
+The campaign regenerates `ordering-results.md` and `latency-results.md`, and the renders committed before it stay as they were measured.
+
 ## Where each result set lives
 
 | Result set | Report | Raw results | Run constants |
