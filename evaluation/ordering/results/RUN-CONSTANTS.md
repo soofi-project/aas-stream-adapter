@@ -115,7 +115,7 @@ Identical across both runs except for the transport and the topics it implies.
 | Settle | 15 s |
 | Topics (Kafka) | `submodel-events` (BaSyx), `ordering-adapter` (adapter), one partition each |
 | Topics (MQTT) | `sm-repository/sm-repo/submodels/dXJuOnN5bnRoZXRpYzp3cml0ZXBhdGg6c3VibW9kZWw6MDAwMDAwOjAw/submodelElements/OrderingProbe/updated` (BaSyx, derived from the probe), `ordering-adapter` (adapter) |
-| QoS (MQTT) | 0 on both arms — BaSyx publishes at 0 and that is not configurable from the outside, so the adapter is pinned to 0 via `SINK_MQTT_QOS` rather than being left at its default of 1. Unequal delivery guarantees over one broker would have let a drop hit one arm only |
+| QoS (MQTT) | Adapter pinned to 0 via `SINK_MQTT_QOS`, BaSyx at 1. The pin rested on the premise that BaSyx publishes at 0, which was a misreading: BaSyx sets no QoS, so Paho's default of 1 applies, and the check had subscribed at QoS 0. Corrected in #289: the overlay now pins the adapter to 1, and result sets from then on run both arms at 1 (`../../docs/measurement-validity.md`) |
 
 ## Protocol notes
 
@@ -133,5 +133,7 @@ Identical across both runs except for the transport and the topics it implies.
   adapter's checkpoint is retained by design — a surviving one would have made
   the adapter resume from the previous run's stream position.
 - MQTT delivered fewer events than commits in the two densest cells (486/500
-  at 20 sessions, 455/500 at 50). That is QoS 0, not the publisher; the
-  rendered report states how it bounds those cells' numbers.
+  at 20 sessions, 455/500 at 50). This was first read as QoS 0 drops. It is
+  BaSyx's own client rejecting publishes while its window of QoS 1 publishes
+  in flight is full, which BaSyx only logs (#289; these runs did not count
+  them). The rendered report states how it bounds those cells' numbers.

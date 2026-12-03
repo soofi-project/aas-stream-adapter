@@ -26,6 +26,27 @@ func TestRenderOrderingTable(t *testing.T) {
 	}
 }
 
+// An MQTT run that counted BaSyx' rejected publishes shows them in their own
+// column next to the loss, so the part of the loss that is not the re-read is
+// visible in the paper table.
+func TestRenderOrderingTableShowsRejectedPublishes(t *testing.T) {
+	mk := func(lost, rejected int) Result {
+		return Result{Config: "mongo-mqtt", Transport: TransportMQTT, Cells: []CellResult{{
+			Concurrency: 50, TruthEvents: 500,
+			Arms: []ArmResult{
+				{Arm: ArmBasyx, Defects: Defects{Lost: lost}, RejectedPublishes: &rejected},
+				{Arm: ArmAdapter},
+			},
+		}}}
+	}
+	got := RenderOrderingTable([]Result{mk(354, 93), mk(350, 90), mk(360, 95)})
+	for _, want := range []string{"| Baseline rejected |", "| 50 | 500 | 354 (350–360) | 93 (90–95) | 0; 0.000% | 0 |"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+}
+
 // TestRenderOrderingReport renders docs/ordering-results.md: the full
 // per-run report for each curated directory followed by the table the paper
 // quotes. Skips unless ORDERING_TABLE_IN (comma-separated curated directories,

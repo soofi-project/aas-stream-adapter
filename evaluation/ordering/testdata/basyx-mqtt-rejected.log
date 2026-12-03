@@ -1,0 +1,361 @@
+2026-12-03T12:51:26.666Z  INFO 1 --- [AAS Environment] [           main] o.e.d.b.a.c.AasEnvironmentComponent      : Starting AasEnvironmentComponent v2.0.0-milestone-10 using Java 17.0.18 with PID 1 (/application/basyxExecutable.jar started by nobody in /application)
+2026-12-03T12:51:26.668Z  INFO 1 --- [AAS Environment] [           main] o.e.d.b.a.c.AasEnvironmentComponent      : No active profile set, falling back to 1 default profile: "default"
+2026-12-03T12:51:29.581Z  INFO 1 --- [AAS Environment] [           main] faultConfiguringBeanFactoryPostProcessor : No bean named 'errorChannel' has been explicitly defined. Therefore, a default PublishSubscribeChannel will be created.
+2026-12-03T12:51:29.593Z  INFO 1 --- [AAS Environment] [           main] faultConfiguringBeanFactoryPostProcessor : No bean named 'integrationHeaderChannelRegistry' has been explicitly defined. Therefore, a default DefaultHeaderChannelRegistry will be created.
+2026-12-03T12:51:30.265Z  INFO 1 --- [AAS Environment] [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat initialized with port 8081 (http)
+2026-12-03T12:53:32.082Z ERROR 1 --- [AAS Environment] [io-8081-exec-29] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+	at org.eclipse.paho.client.mqttv3.internal.ClientState.send(ClientState.java:527) ~[org.eclipse.paho.client.mqttv3-1.2.5.jar!/:na]
+	at org.eclipse.paho.client.mqttv3.internal.ClientComms.internalSend(ClientComms.java:163) ~[org.eclipse.paho.client.mqttv3-1.2.5.jar!/:na]
+	at org.eclipse.paho.client.mqttv3.internal.ClientComms.sendNoWait(ClientComms.java:193) ~[org.eclipse.paho.client.mqttv3-1.2.5.jar!/:na]
+	at org.eclipse.paho.client.mqttv3.MqttAsyncClient.publish(MqttAsyncClient.java:1375) ~[org.eclipse.paho.client.mqttv3-1.2.5.jar!/:na]
+	at org.eclipse.paho.client.mqttv3.MqttClient.publish(MqttClient.java:570) ~[org.eclipse.paho.client.mqttv3-1.2.5.jar!/:na]
+	at org.eclipse.digitaltwin.basyx.submodelrepository.feature.mqtt.MqttSubmodelRepository.sendMqttMessage(MqttSubmodelRepository.java:259) ~[basyx.submodelrepository-feature-mqtt-2.0.0-milestone-10.jar!/:2.0.0-milestone-10]
+	at org.eclipse.digitaltwin.basyx.submodelrepository.feature.mqtt.MqttSubmodelRepository.submodelElementUpdated(MqttSubmodelRepository.java:227) ~[basyx.submodelrepository-feature-mqtt-2.0.0-milestone-10.jar!/:2.0.0-milestone-10]
+	at org.eclipse.digitaltwin.basyx.submodelrepository.feature.mqtt.MqttSubmodelRepository.setSubmodelElementValue(MqttSubmodelRepository.java:124) ~[basyx.submodelrepository-feature-mqtt-2.0.0-milestone-10.jar!/:2.0.0-milestone-10]
+	at org.eclipse.digitaltwin.basyx.submodelrepository.feature.operation.delegation.OperationDelegationSubmodelRepository.setSubmodelElementValue(OperationDelegationSubmodelRepository.java:116) ~[basyx.submodelrepository-feature-operation-delegation-2.0.0-milestone-10.jar!/:2.0.0-milestone-10]
+	at org.eclipse.digitaltwin.basyx.submodelrepository.http.SubmodelRepositoryApiHTTPController.handleSubmodelElementValueSetRequest(SubmodelRepositoryApiHTTPController.java:285) ~[basyx.submodelrepository-http-2.0.0-milestone-10.jar!/:2.0.0-milestone-10]
+	at org.eclipse.digitaltwin.basyx.submodelrepository.http.SubmodelRepositoryApiHTTPController.patchSubmodelElementByPathValueOnlySubmodelRepo(SubmodelRepositoryApiHTTPController.java:218) ~[basyx.submodelrepository-http-2.0.0-milestone-10.jar!/:2.0.0-milestone-10]
+	at jdk.internal.reflect.GeneratedMethodAccessor44.invoke(Unknown Source) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at org.springframework.aop.support.AopUtils.invokeJoinpointUsingReflection(AopUtils.java:360) ~[spring-aop-6.2.14.jar!/:6.2.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.invokeJoinpoint(ReflectiveMethodInvocation.java:196) ~[spring-aop-6.2.14.jar!/:6.2.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:163) ~[spring-aop-6.2.14.jar!/:6.2.14]
+	at org.springframework.validation.beanvalidation.MethodValidationInterceptor.invoke(MethodValidationInterceptor.java:172) ~[spring-context-6.2.14.jar!/:6.2.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:184) ~[spring-aop-6.2.14.jar!/:6.2.14]
+	at org.springframework.aop.framework.CglibAopProxy$DynamicAdvisedInterceptor.intercept(CglibAopProxy.java:728) ~[spring-aop-6.2.14.jar!/:6.2.14]
+	at org.eclipse.digitaltwin.basyx.submodelrepository.http.SubmodelRepositoryApiHTTPController$$SpringCGLIB$$0.patchSubmodelElementByPathValueOnlySubmodelRepo(<generated>) ~[basyx.submodelrepository-http-2.0.0-milestone-10.jar!/:2.0.0-milestone-10]
+	at jdk.internal.reflect.GeneratedMethodAccessor44.invoke(Unknown Source) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at org.springframework.web.method.support.InvocableHandlerMethod.doInvoke(InvocableHandlerMethod.java:258) ~[spring-web-6.2.14.jar!/:6.2.14]
+	at org.springframework.web.method.support.InvocableHandlerMethod.invokeForRequest(InvocableHandlerMethod.java:191) ~[spring-web-6.2.14.jar!/:6.2.14]
+	at org.springframework.web.servlet.mvc.method.annotation.ServletInvocableHandlerMethod.invokeAndHandle(ServletInvocableHandlerMethod.java:118) ~[spring-webmvc-6.2.14.jar!/:6.2.14]
+	at org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter.invokeHandlerMethod(RequestMappingHandlerAdapter.java:991) ~[spring-webmvc-6.2.14.jar!/:6.2.14]
+	at org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter.handleInternal(RequestMappingHandlerAdapter.java:896) ~[spring-webmvc-6.2.14.jar!/:6.2.14]
+	at org.springframework.web.servlet.mvc.method.AbstractHandlerMethodAdapter.handle(AbstractHandlerMethodAdapter.java:87) ~[spring-webmvc-6.2.14.jar!/:6.2.14]
+	at org.springframework.web.servlet.DispatcherServlet.doDispatch(DispatcherServlet.java:1089) ~[spring-webmvc-6.2.14.jar!/:6.2.14]
+	at org.springframework.web.servlet.DispatcherServlet.doService(DispatcherServlet.java:979) ~[spring-webmvc-6.2.14.jar!/:6.2.14]
+	at org.springframework.web.servlet.FrameworkServlet.processRequest(FrameworkServlet.java:1014) ~[spring-webmvc-6.2.14.jar!/:6.2.14]
+	at org.springframework.web.servlet.FrameworkServlet.service(FrameworkServlet.java:888) ~[spring-webmvc-6.2.14.jar!/:6.2.14]
+	at jakarta.servlet.http.HttpServlet.service(HttpServlet.java:658) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:193) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:138) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.tomcat.websocket.server.WsFilter.doFilter(WsFilter.java:51) ~[tomcat-embed-websocket-10.1.49.jar!/:na]
+	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:162) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:138) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.eclipse.digitaltwin.basyx.http.HttpBaSyxHeader.doFilterInternal(HttpBaSyxHeader.java:53) ~[basyx.http-2.0.0-milestone-10.jar!/:2.0.0-milestone-10]
+	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116) ~[spring-web-6.2.14.jar!/:6.2.14]
+	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:162) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:138) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.springframework.web.filter.RequestContextFilter.doFilterInternal(RequestContextFilter.java:100) ~[spring-web-6.2.14.jar!/:6.2.14]
+	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116) ~[spring-web-6.2.14.jar!/:6.2.14]
+	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:162) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:138) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.springframework.web.filter.FormContentFilter.doFilterInternal(FormContentFilter.java:93) ~[spring-web-6.2.14.jar!/:6.2.14]
+	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116) ~[spring-web-6.2.14.jar!/:6.2.14]
+	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:162) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:138) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.springframework.web.filter.ServerHttpObservationFilter.doFilterInternal(ServerHttpObservationFilter.java:110) ~[spring-web-6.2.14.jar!/:6.2.14]
+	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116) ~[spring-web-6.2.14.jar!/:6.2.14]
+	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:162) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:138) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.springframework.web.filter.CharacterEncodingFilter.doFilterInternal(CharacterEncodingFilter.java:201) ~[spring-web-6.2.14.jar!/:6.2.14]
+	at org.springframework.web.filter.OncePerRequestFilter.doFilter(OncePerRequestFilter.java:116) ~[spring-web-6.2.14.jar!/:6.2.14]
+	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:162) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:138) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.catalina.core.StandardWrapperValve.invoke(StandardWrapperValve.java:165) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.catalina.core.StandardContextValve.invoke(StandardContextValve.java:88) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.catalina.authenticator.AuthenticatorBase.invoke(AuthenticatorBase.java:482) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.catalina.core.StandardHostValve.invoke(StandardHostValve.java:113) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.catalina.valves.ErrorReportValve.invoke(ErrorReportValve.java:83) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.catalina.core.StandardEngineValve.invoke(StandardEngineValve.java:72) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.catalina.connector.CoyoteAdapter.service(CoyoteAdapter.java:342) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.coyote.http11.Http11Processor.service(Http11Processor.java:399) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.coyote.AbstractProcessorLight.process(AbstractProcessorLight.java:63) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.coyote.AbstractProtocol$ConnectionHandler.process(AbstractProtocol.java:903) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.tomcat.util.net.NioEndpoint$SocketProcessor.doRun(NioEndpoint.java:1774) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.tomcat.util.net.SocketProcessorBase.run(SocketProcessorBase.java:52) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.tomcat.util.threads.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:973) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.tomcat.util.threads.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:491) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at org.apache.tomcat.util.threads.TaskThread$WrappingRunnable.run(TaskThread.java:63) ~[tomcat-embed-core-10.1.49.jar!/:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-03T12:53:32.082Z ERROR 1 --- [AAS Environment] [io-8081-exec-37] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.187Z ERROR 1 --- [AAS Environment] [io-8081-exec-31] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.187Z ERROR 1 --- [AAS Environment] [nio-8081-exec-2] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.187Z ERROR 1 --- [AAS Environment] [io-8081-exec-34] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.190Z ERROR 1 --- [AAS Environment] [nio-8081-exec-7] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.190Z ERROR 1 --- [AAS Environment] [io-8081-exec-36] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.190Z ERROR 1 --- [AAS Environment] [io-8081-exec-40] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.190Z ERROR 1 --- [AAS Environment] [io-8081-exec-37] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.190Z ERROR 1 --- [AAS Environment] [io-8081-exec-43] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.190Z ERROR 1 --- [AAS Environment] [io-8081-exec-50] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.189Z ERROR 1 --- [AAS Environment] [io-8081-exec-10] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.189Z ERROR 1 --- [AAS Environment] [io-8081-exec-22] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.202Z ERROR 1 --- [AAS Environment] [io-8081-exec-30] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.188Z ERROR 1 --- [AAS Environment] [io-8081-exec-21] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.204Z ERROR 1 --- [AAS Environment] [io-8081-exec-23] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.203Z ERROR 1 --- [AAS Environment] [nio-8081-exec-8] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.203Z ERROR 1 --- [AAS Environment] [io-8081-exec-38] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.203Z ERROR 1 --- [AAS Environment] [io-8081-exec-28] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.202Z ERROR 1 --- [AAS Environment] [io-8081-exec-33] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.203Z ERROR 1 --- [AAS Environment] [io-8081-exec-29] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.202Z ERROR 1 --- [AAS Environment] [nio-8081-exec-3] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.202Z ERROR 1 --- [AAS Environment] [io-8081-exec-45] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.201Z ERROR 1 --- [AAS Environment] [nio-8081-exec-4] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.201Z ERROR 1 --- [AAS Environment] [io-8081-exec-35] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.197Z ERROR 1 --- [AAS Environment] [io-8081-exec-47] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.196Z ERROR 1 --- [AAS Environment] [io-8081-exec-13] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.196Z ERROR 1 --- [AAS Environment] [io-8081-exec-46] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.196Z ERROR 1 --- [AAS Environment] [io-8081-exec-17] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.192Z ERROR 1 --- [AAS Environment] [io-8081-exec-19] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.192Z ERROR 1 --- [AAS Environment] [io-8081-exec-39] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.192Z ERROR 1 --- [AAS Environment] [nio-8081-exec-6] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.191Z ERROR 1 --- [AAS Environment] [io-8081-exec-32] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.191Z ERROR 1 --- [AAS Environment] [io-8081-exec-15] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.190Z ERROR 1 --- [AAS Environment] [nio-8081-exec-5] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.190Z ERROR 1 --- [AAS Environment] [io-8081-exec-14] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.190Z ERROR 1 --- [AAS Environment] [nio-8081-exec-9] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.209Z ERROR 1 --- [AAS Environment] [nio-8081-exec-2] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.215Z ERROR 1 --- [AAS Environment] [io-8081-exec-40] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.210Z ERROR 1 --- [AAS Environment] [io-8081-exec-34] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.209Z ERROR 1 --- [AAS Environment] [io-8081-exec-31] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.388Z ERROR 1 --- [AAS Environment] [io-8081-exec-11] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.383Z ERROR 1 --- [AAS Environment] [io-8081-exec-46] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.401Z ERROR 1 --- [AAS Environment] [io-8081-exec-45] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.483Z ERROR 1 --- [AAS Environment] [io-8081-exec-35] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.483Z ERROR 1 --- [AAS Environment] [io-8081-exec-11] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.502Z ERROR 1 --- [AAS Environment] [nio-8081-exec-9] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.504Z ERROR 1 --- [AAS Environment] [nio-8081-exec-4] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.502Z ERROR 1 --- [AAS Environment] [nio-8081-exec-2] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.504Z ERROR 1 --- [AAS Environment] [io-8081-exec-32] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.504Z ERROR 1 --- [AAS Environment] [io-8081-exec-49] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.585Z ERROR 1 --- [AAS Environment] [nio-8081-exec-1] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.586Z ERROR 1 --- [AAS Environment] [io-8081-exec-25] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.585Z ERROR 1 --- [AAS Environment] [io-8081-exec-16] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.586Z ERROR 1 --- [AAS Environment] [io-8081-exec-39] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.585Z ERROR 1 --- [AAS Environment] [io-8081-exec-35] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.587Z ERROR 1 --- [AAS Environment] [io-8081-exec-14] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.585Z ERROR 1 --- [AAS Environment] [nio-8081-exec-5] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.586Z ERROR 1 --- [AAS Environment] [io-8081-exec-33] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.682Z ERROR 1 --- [AAS Environment] [io-8081-exec-36] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.683Z ERROR 1 --- [AAS Environment] [io-8081-exec-16] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.682Z ERROR 1 --- [AAS Environment] [io-8081-exec-46] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.685Z ERROR 1 --- [AAS Environment] [io-8081-exec-10] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.687Z ERROR 1 --- [AAS Environment] [io-8081-exec-11] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.685Z ERROR 1 --- [AAS Environment] [io-8081-exec-27] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.685Z ERROR 1 --- [AAS Environment] [io-8081-exec-49] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.685Z ERROR 1 --- [AAS Environment] [io-8081-exec-24] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.685Z ERROR 1 --- [AAS Environment] [io-8081-exec-17] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.685Z ERROR 1 --- [AAS Environment] [io-8081-exec-21] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.685Z ERROR 1 --- [AAS Environment] [io-8081-exec-31] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.684Z ERROR 1 --- [AAS Environment] [nio-8081-exec-7] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.684Z ERROR 1 --- [AAS Environment] [io-8081-exec-30] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.684Z ERROR 1 --- [AAS Environment] [io-8081-exec-26] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.684Z ERROR 1 --- [AAS Environment] [io-8081-exec-43] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.684Z ERROR 1 --- [AAS Environment] [nio-8081-exec-1] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.684Z ERROR 1 --- [AAS Environment] [io-8081-exec-13] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.684Z ERROR 1 --- [AAS Environment] [nio-8081-exec-2] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.683Z ERROR 1 --- [AAS Environment] [io-8081-exec-40] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.683Z ERROR 1 --- [AAS Environment] [io-8081-exec-22] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.683Z ERROR 1 --- [AAS Environment] [io-8081-exec-42] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.683Z ERROR 1 --- [AAS Environment] [io-8081-exec-19] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.687Z ERROR 1 --- [AAS Environment] [io-8081-exec-29] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.686Z ERROR 1 --- [AAS Environment] [io-8081-exec-41] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.686Z ERROR 1 --- [AAS Environment] [io-8081-exec-25] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.686Z ERROR 1 --- [AAS Environment] [nio-8081-exec-4] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.686Z ERROR 1 --- [AAS Environment] [nio-8081-exec-8] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.686Z ERROR 1 --- [AAS Environment] [nio-8081-exec-9] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.686Z ERROR 1 --- [AAS Environment] [io-8081-exec-15] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.686Z ERROR 1 --- [AAS Environment] [nio-8081-exec-6] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.686Z ERROR 1 --- [AAS Environment] [io-8081-exec-50] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.685Z ERROR 1 --- [AAS Environment] [io-8081-exec-37] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.686Z ERROR 1 --- [AAS Environment] [io-8081-exec-23] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress
+2026-12-03T12:53:32.802Z ERROR 1 --- [AAS Environment] [io-8081-exec-10] o.e.d.b.s.f.mqtt.MqttSubmodelRepository  : Could not send mqtt message
+
+org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress

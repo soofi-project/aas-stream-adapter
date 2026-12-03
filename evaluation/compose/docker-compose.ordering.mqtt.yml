@@ -16,7 +16,13 @@
 #     still overrides.
 #   * the bare serialised SubmodelElement as the body — no SM_*/SME_* envelope,
 #     hence the separate `basyx-mqtt` schema in ordering/extract.go.
-#   * QoS 0, not retained.
+#   * QoS 1 (Paho's default; BaSyx sets none), not retained. Checked on the
+#     wire with a QoS 1 subscription: a subscriber at QoS 0 (`mosquitto_sub`
+#     without -q) is delivered at QoS 0 whatever was published.
+#   * a publish that fails after the write committed is only logged ("Could
+#     not send mqtt message"); under load Paho rejects publishes while its
+#     window of QoS 1 publishes in flight is full. The harness counts these per
+#     cell from the aas-environment log (ordering/rejected.go).
 #
 # Layer on top of:
 #
@@ -50,10 +56,9 @@ services:
       # See the Kafka ordering overlay: the decomposition needs the adapter to
       # log its spans.
       EVENT_METRICS: ${ORDERING_EVENT_METRICS:-log}
-      # QoS 0 — not the adapter's default of 1, and lower than it would run in
-      # production. BaSyx publishes at QoS 0 and that is not ours to change, so
-      # leaving the adapter at 1 would give the two arms different delivery
-      # guarantees over the same broker: a drop under load could then hit the
-      # BaSyx arm only and be scored as publisher loss. The run compares *when*
-      # each side publishes, so everything else has to be equal, including this.
-      SINK_MQTT_QOS: "0"
+      # QoS 1, the adapter's default and the level BaSyx publishes at, pinned
+      # so the run does not move if either default changes. Both arms then
+      # have the same delivery guarantee over the same broker, and the harness
+      # subscribes at QoS 1 too (ordering/recorder_mqtt.go). The run compares
+      # *when* each side publishes, so everything else has to be equal.
+      SINK_MQTT_QOS: "1"

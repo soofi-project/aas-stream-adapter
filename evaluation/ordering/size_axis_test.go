@@ -134,8 +134,8 @@ func TestRenderSizeAxisSkipsIdentityWorkloads(t *testing.T) {
 	}
 }
 
-// A Kafka figure and an MQTT figure are not the same quantity (QoS-0 handoff
-// versus acked delivery), so a size axis that folded both transports into one
+// A Kafka figure and an MQTT figure are not the same quantity (an MQTT
+// PUBACK versus Kafka's acks=all), so a size axis that folded both transports into one
 // group would build a ratio base out of incomparable numbers — the same defect
 // the report's main table warns about. Groups must stay apart by transport.
 func TestRenderSizeAxisKeepsTransportsApart(t *testing.T) {

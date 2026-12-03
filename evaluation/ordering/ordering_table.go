@@ -13,8 +13,13 @@ import (
 // It is the single source of the paper's tab:ordering. Every figure is a
 // median over the repeats, with the min-max range in parentheses when the
 // repeats disagree, because the Kafka baseline is deterministic enough to
-// quote as one number and the MQTT baseline (QoS 0, so message counts vary)
-// is not.
+// quote as one number and the MQTT baseline (its client rejects publishes
+// under load, so message counts vary) is not.
+//
+// Runs that counted BaSyx' rejected publishes (MQTT) get a "Baseline rejected"
+// column: committed writes whose publish failed and was only logged, the part
+// of the baseline loss that is not the re-read. Runs without the count keep
+// the original columns.
 //
 // results must all carry the same Config; the caller groups them.
 func RenderOrderingTable(results []Result) string {
@@ -24,6 +29,7 @@ func RenderOrderingTable(results []Result) string {
 	loss := map[int][]int{}
 	inv := map[int][]int{}
 	rate := map[int][]float64{}
+	rejected := map[int][]int{}
 	pipelineWorst := map[int]int{}
 	commits := map[int]int{}
 	var levels []int
@@ -46,6 +52,9 @@ func RenderOrderingTable(results []Result) string {
 				loss[c.Concurrency] = append(loss[c.Concurrency], d.Lost)
 				inv[c.Concurrency] = append(inv[c.Concurrency], d.InvertedPairs)
 				rate[c.Concurrency] = append(rate[c.Concurrency], d.InversionRate*100)
+				if a.RejectedPublishes != nil {
+					rejected[c.Concurrency] = append(rejected[c.Concurrency], *a.RejectedPublishes)
+				}
 			}
 		}
 	}
@@ -53,10 +62,18 @@ func RenderOrderingTable(results []Result) string {
 
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Run label `%s`, %d repeats. Median over repeats, range in parentheses when the repeats differ.\n\n", results[0].Config, len(results))
-	sb.WriteString("| N | Commits | Baseline loss | Baseline inversions; rate | Pipeline arm: worst defect count |\n|---:|---:|---:|---:|---:|\n")
-	for _, n := range levels {
-		fmt.Fprintf(&sb, "| %d | %d | %s | %s; %s | %d |\n", n, commits[n],
-			spreadInts(loss[n]), spreadInts(inv[n]), spreadFloats(rate[n]), pipelineWorst[n])
+	if len(rejected) == 0 {
+		sb.WriteString("| N | Commits | Baseline loss | Baseline inversions; rate | Pipeline arm: worst defect count |\n|---:|---:|---:|---:|---:|\n")
+		for _, n := range levels {
+			fmt.Fprintf(&sb, "| %d | %d | %s | %s; %s | %d |\n", n, commits[n],
+				spreadInts(loss[n]), spreadInts(inv[n]), spreadFloats(rate[n]), pipelineWorst[n])
+		}
+	} else {
+		sb.WriteString("| N | Commits | Baseline loss | Baseline rejected | Baseline inversions; rate | Pipeline arm: worst defect count |\n|---:|---:|---:|---:|---:|---:|\n")
+		for _, n := range levels {
+			fmt.Fprintf(&sb, "| %d | %d | %s | %s | %s; %s | %d |\n", n, commits[n],
+				spreadInts(loss[n]), spreadInts(rejected[n]), spreadInts(inv[n]), spreadFloats(rate[n]), pipelineWorst[n])
+		}
 	}
 	sb.WriteString("\n")
 	return sb.String()

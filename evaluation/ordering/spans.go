@@ -528,11 +528,7 @@ func spanKey(s spanLog) string {
 // containerStart reads the container's start time, the marker that tells a
 // recreated container from the one the previous window was read against.
 func (c *SpanCollector) containerStart() (string, error) {
-	out, err := exec.Command("docker", "inspect", "-f", "{{.State.StartedAt}}", c.container).Output()
-	if err != nil {
-		return "", fmt.Errorf("ordering: docker inspect %s: %w", c.container, err)
-	}
-	return string(bytes.TrimSpace(out)), nil
+	return containerStartedAt(c.container)
 }
 
 // Err returns the first collection failure, if any.
