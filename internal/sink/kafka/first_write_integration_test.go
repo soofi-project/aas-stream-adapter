@@ -15,9 +15,11 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 )
 
-// freshTopics is how many new topics each test provisions. One produce right
-// after a create does not always hit the window before the partition leader
-// is elected; many in a row make a missing wait show.
+// freshTopics is how many new topics each test provisions. The window in
+// which a broker still reports a new topic unknown is milliseconds long, so
+// these tests exercise the first-write path against a real broker but do not
+// reliably fail without the retry; unknown_topic_test.go is the regression
+// test.
 const freshTopics = 20
 
 // The first Store must succeed right after EnsureTopic. kafka-go does not
@@ -25,7 +27,8 @@ const freshTopics = 20
 // stops the pipeline; the restart finds no checkpoint, starts live and skips
 // every change made in between.
 func TestCheckpointStore_Integration_StoreRightAfterEnsureTopic(t *testing.T) {
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
 	brokers := itest.StartKafka(ctx, t)
 
 	failed := 0
@@ -35,6 +38,7 @@ func TestCheckpointStore_Integration_StoreRightAfterEnsureTopic(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewCheckpointStore: %v", err)
 		}
+		t.Cleanup(func() { store.Close() })
 		if err := store.EnsureTopic(ctx); err != nil {
 			t.Fatalf("EnsureTopic %s: %v", topic, err)
 		}
@@ -42,7 +46,6 @@ func TestCheckpointStore_Integration_StoreRightAfterEnsureTopic(t *testing.T) {
 			failed++
 			t.Errorf("Store right after EnsureTopic on %s: %v", topic, err)
 		}
-		store.Close()
 	}
 	t.Logf("%d of %d first stores failed", failed, freshTopics)
 }
@@ -50,7 +53,8 @@ func TestCheckpointStore_Integration_StoreRightAfterEnsureTopic(t *testing.T) {
 // The same holds for the publisher's own topic: the first Publish follows
 // EnsureTopic without delay.
 func TestPublisher_Integration_PublishRightAfterEnsureTopic(t *testing.T) {
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
 	brokers := itest.StartKafka(ctx, t)
 
 	failed := 0
@@ -68,6 +72,7 @@ func TestPublisher_Integration_PublishRightAfterEnsureTopic(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
+		t.Cleanup(func() { p.Close() })
 		if err := p.EnsureTopic(ctx); err != nil {
 			t.Fatalf("EnsureTopic %s: %v", topic, err)
 		}
@@ -80,7 +85,6 @@ func TestPublisher_Integration_PublishRightAfterEnsureTopic(t *testing.T) {
 			failed++
 			t.Errorf("Publish right after EnsureTopic on %s: %v", topic, err)
 		}
-		p.Close()
 	}
 	t.Logf("%d of %d first publishes failed", failed, freshTopics)
 }

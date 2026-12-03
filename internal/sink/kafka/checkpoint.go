@@ -190,7 +190,7 @@ func (s *CheckpointStore) Load(ctx context.Context) (mirror.Checkpoint, error) {
 // was not durably stored; the caller must not treat the position as advanced.
 func (s *CheckpointStore) Store(ctx context.Context, cp mirror.Checkpoint) error {
 	msg := kafkago.Message{Key: []byte(s.source), Value: cp}
-	if err := s.w.WriteMessages(ctx, msg); err != nil {
+	if err := writeMessages(ctx, s.w, msg); err != nil {
 		return fmt.Errorf("kafka: store checkpoint for %q in topic %q: %w", s.source, s.topic, err)
 	}
 	return nil
@@ -328,10 +328,6 @@ func CreateCheckpointTopic(ctx context.Context, cfg CheckpointConfig) error {
 	})
 	if err != nil {
 		return fmt.Errorf("kafka: create checkpoint topic %q: %w", topic, err)
-	}
-	// Wait for the leader, else the first Store can fail (see awaitLeader).
-	if err := awaitLeader(ctx, brokers, topic); err != nil {
-		return fmt.Errorf("kafka: checkpoint topic %q has no leader: %w", topic, err)
 	}
 	return nil
 }

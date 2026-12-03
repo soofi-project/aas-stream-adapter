@@ -146,9 +146,9 @@ Every MQTT result set above still holds.
 The pipeline arm of `mongo-mqtt-c2b` has 0 defects in every repetition, so no event was lost in the measured path.
 Every arm starts fresh: `run-ordering.sh` and `run-arm.sh` run `down -v` first, which also drops a persisted checkpoint, and no step restarts the broker within a run.
 
-## Kafka topic leader wait after the 2026-11-16 reruns
+## Kafka first-write retry after the 2026-11-16 reruns
 
-`CreateCheckpointTopic` and the publisher's `EnsureTopic` now wait for the new topic's partition leader.
+Checkpoint and event writes now retry while the broker reports a topic unknown.
 Before, the first checkpoint write could fail within milliseconds of the topic's creation, and a restart after that failure would start live.
 
 Every Kafka result set above still holds.

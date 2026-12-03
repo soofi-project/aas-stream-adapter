@@ -246,7 +246,7 @@ func (p *Publisher) publish(ctx context.Context, topic string, ev event.Event, e
 		Key:   []byte(event.ObservableReferenceID(payload.ObservableReference)),
 		Value: value,
 	}
-	if err := p.w.WriteMessages(ctx, msg); err != nil {
+	if err := writeMessages(ctx, p.w, msg); err != nil {
 		if tooLarge(err) {
 			tl := &mirror.EventTooLargeError{
 				Sink: SinkName,
@@ -284,10 +284,48 @@ func tooLarge(err error) bool {
 	return false
 }
 
+// unknownTopicTimeout bounds how long writeMessages retries a write the
+// broker answers with "Unknown Topic Or Partition".
+const unknownTopicTimeout = 15 * time.Second
+
+// writeMessages writes msgs and retries, with backoff up to one second and for
+// at most unknownTopicTimeout, while the write fails with "Unknown Topic Or
+// Partition".
+//
+// A topic created a moment earlier is not yet known to every broker: until a
+// broker's metadata has caught up with the controller, it answers that error.
+// kafka-go's Writer asks for the partition count before its own retry loop and
+// returns the error at once (writer.go, partitions), so MaxAttempts does not
+// cover it. Waiting for the leader after a create narrows that window but does
+// not close it, as another broker may answer the Writer's metadata request. In
+// the pipeline a failed write ends the run; for a first checkpoint, the
+// restart then finds none and starts live. With AllowAutoTopicCreation set,
+// the Writer sends a fresh metadata request on each attempt for a topic its
+// cache does not know, so a retry sees the broker's current state.
+func writeMessages(ctx context.Context, w messageWriter, msgs ...kafkago.Message) error {
+	deadline := time.Now().Add(unknownTopicTimeout)
+	backoff := 50 * time.Millisecond
+	for {
+		err := w.WriteMessages(ctx, msgs...)
+		if err == nil || !errors.Is(err, kafkago.UnknownTopicOrPartition) || time.Now().Add(backoff).After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(backoff):
+		}
+		if backoff *= 2; backoff > time.Second {
+			backoff = time.Second
+		}
+	}
+}
+
 // EnsureTopic provisions the event topic with a single partition and default
-// cleanup policy if it does not already exist, and then waits until its
-// partition leader answers (see awaitLeader). Call it once at startup before
-// the first Publish.
+// cleanup policy if it does not already exist. Call it once at startup before
+// the first Publish to avoid the timing race where AllowAutoTopicCreation
+// triggers broker-side creation but the first produce arrives before the
+// partition leader is elected.
 func (p *Publisher) EnsureTopic(ctx context.Context) error {
 	brokers := splitBrokers(p.url)
 	conn, err := dialAny(brokers, func(addr string) (*kafkago.Conn, error) {
@@ -316,9 +354,6 @@ func (p *Publisher) EnsureTopic(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("kafka: create event topic %q: %w", p.topic, err)
 	}
-	if err := awaitLeader(ctx, brokers, p.topic); err != nil {
-		return fmt.Errorf("kafka: event topic %q has no leader: %w", p.topic, err)
-	}
 	return nil
 }
 
@@ -326,10 +361,6 @@ func (p *Publisher) EnsureTopic(ctx context.Context) error {
 // pipeline's long-lived context, so a leader that never answers must not
 // stall the pipeline.
 const routedTopicTimeout = 15 * time.Second
-
-// leaderTimeout bounds awaitLeader when the caller's context has no deadline
-// of its own, as at startup.
-const leaderTimeout = 15 * time.Second
 
 // EnsureRoutedTopic creates a routed topic (a BasicEventElement's
 // messageTopic) with the broker's default partition count and replication
@@ -347,7 +378,7 @@ func (p *Publisher) EnsureRoutedTopic(ctx context.Context, topic string) error {
 	if err := p.createRoutedTopic(ctx, topic); err != nil && !errors.Is(err, kafkago.TopicAlreadyExists) {
 		return fmt.Errorf("kafka: create routed topic %q: %w", topic, err)
 	}
-	if err := awaitLeader(ctx, splitBrokers(p.url), topic); err != nil {
+	if err := p.awaitLeader(ctx, topic); err != nil {
 		return fmt.Errorf("kafka: routed topic %q has no leader: %w", topic, err)
 	}
 	return nil
@@ -372,22 +403,9 @@ func (p *Publisher) createRoutedTopic(ctx context.Context, topic string) error {
 }
 
 // awaitLeader polls until the leader of topic's partition 0 answers an
-// offsets request, backing off up to one second, or until ctx ends (at most
-// leaderTimeout).
-//
-// A created topic is not yet usable: until the broker's own metadata has
-// caught up with the controller, a metadata request answers "Unknown Topic Or
-// Partition". kafka-go's Writer asks for the partition count before its retry
-// loop and returns that error at once (writer.go, partitions), so the first
-// produce to a topic created a moment earlier can fail without a retry. In the
-// pipeline that failure ends the run; for a first checkpoint, the restart then
-// finds none and starts live. Every create therefore waits here.
-func awaitLeader(ctx context.Context, brokers []string, topic string) error {
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, leaderTimeout)
-		defer cancel()
-	}
+// offsets request, backing off up to one second, or until ctx ends.
+func (p *Publisher) awaitLeader(ctx context.Context, topic string) error {
+	brokers := splitBrokers(p.url)
 	backoff := 50 * time.Millisecond
 	for {
 		conn, err := dialAny(brokers, func(addr string) (*kafkago.Conn, error) {

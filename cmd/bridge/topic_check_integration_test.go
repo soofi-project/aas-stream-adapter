@@ -111,10 +111,15 @@ func TestBridgeSkipsBEEWithTopicTheSinkRejects(t *testing.T) {
 
 	// Phase 1: the bad change is routed and skipped with a warning. The good
 	// update keeps the stream busy and creates the good subject's stream.
+	// One round per second at most, so the backlog stays small.
+	var lastRound time.Time
 	itest.Eventually(t, 90*time.Second, func() error {
-		for _, id := range []string{smBad, smGood} {
-			if err := bump(id); err != nil {
-				return err
+		if time.Since(lastRound) >= time.Second {
+			lastRound = time.Now()
+			for _, id := range []string{smBad, smGood} {
+				if err := bump(id); err != nil {
+					return err
+				}
 			}
 		}
 		if err := running(); err != nil {
@@ -127,12 +132,22 @@ func TestBridgeSkipsBEEWithTopicTheSinkRejects(t *testing.T) {
 	})
 
 	// Phase 2: after the skip, a new good change still arrives. The count is
-	// taken first, so a message from an earlier round cannot pass.
+	// taken once it has stopped growing, so phase-1 rounds still in flight
+	// cannot pass for the new change.
 	var before uint64
+	changed := time.Now()
 	itest.Eventually(t, 30*time.Second, func() error {
 		n, err := natsSubjectCount(ctx, natsURL, goodTopc)
-		before = n
-		return err
+		if err != nil {
+			return err
+		}
+		if n != before || n == 0 {
+			before, changed = n, time.Now()
+		}
+		if time.Since(changed) < 2*time.Second {
+			return fmt.Errorf("count %d changed within the last 2s", n)
+		}
+		return nil
 	})
 	if err := bump(smGood); err != nil {
 		t.Fatalf("update %s: %v", smGood, err)
