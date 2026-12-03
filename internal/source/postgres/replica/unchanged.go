@@ -59,7 +59,7 @@ var bookkeepingColumns = map[string]bool{
 // commit that changes another (one preconfiguration file per transaction)
 // is simply dropped. An unchanged submodel or shell row in a commit that
 // changes something under another submodel or shell still yields that
-// root's event; such commits are rare and the event errs on the side of
+// root's event (unmeasured how often); the event errs on the side of
 // delivery.
 var rootTables = map[string]bool{
 	"aas":      true,
