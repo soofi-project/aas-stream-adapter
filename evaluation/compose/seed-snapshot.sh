@@ -16,6 +16,8 @@
 # Usage:
 #   seed-snapshot.sh snapshot mongo|postgres [name]
 #   seed-snapshot.sh restore  mongo|postgres [name]
+#   seed-snapshot.sh verify   postgres [name]
+#   seed-snapshot.sh meta     postgres [name]
 #   seed-snapshot.sh wait     [url]
 #   seed-snapshot.sh list
 #
@@ -23,6 +25,23 @@
 # snapshot can coexist. Snapshots land in $SNAPSHOT_DIR (default
 # evaluation/compose/.snapshots/) and are machine-local — gitignored, never
 # committed.
+#
+# PostgreSQL restores fail closed. A dump is only valid for a database at the
+# same BaSyx Go schema version: `pg_restore --clean` into a database that a
+# newer BaSyx Go has already migrated yields a mixed schema — the dump's old
+# version marker, the newer tables, missing foreign keys — while the shell
+# count still looks right. So `restore postgres`
+#   * refuses before the restore if the target's schema marker differs from
+#     the dump's (migrate the dump with BaSyx Go's configuration service first);
+#   * refuses on any pg_restore error (a same-version restore prints none);
+#   * afterwards checks the marker, every foreign key the dump defines (present
+#     and validated) and, if the dump has a sidecar, the row counts and the
+#     schema fingerprint recorded in it.
+# `snapshot postgres` writes that sidecar, <name>.postgres.meta, next to the
+# dump. `verify postgres` runs the post-restore checks alone, against whatever
+# the database holds now. `meta postgres` writes the sidecar for an existing
+# dump from the database it was just restored into (and nothing else touched);
+# SNAPSHOT_PROVENANCE sets its provenance line.
 #
 # Order of operations per backend:
 #   1. Bring up the base arm WITHOUT adapter-submodel (otherwise the seed
@@ -122,21 +141,180 @@ postgres_snapshot() {
 }
 
 postgres_restore() {
-  local in="$1"
+  local in="$1" meta="$2"
   require_container "$POSTGRES_CONTAINER"
   local user db
   user="$(env_value POSTGRES_USER)"
   db="$(env_value POSTGRES_DB)"
+
+  # Before: the target must be at the dump's schema version. BaSyx Go creates
+  # and migrates its schema at startup, so the target already carries the
+  # running version's marker.
+  local want have
+  want="$(postgres_dump_marker "$in" "$meta")"
+  have="$(postgres_marker)"
+  [[ -n "$have" ]] || die "cannot read the schema marker (basyxsystem) of database '$db' — has BaSyx Go initialised it?"
+  if [[ "$want" != "$have" ]]; then
+    die "schema mismatch: the dump is at '$want', database '$db' is at '$have'. Restoring would mix two schema versions. Migrate the dump first: restore it into an empty database, run BaSyx Go's configuration service of the running version against it, check it and dump it again (see evaluation/docs/campaign-runbook.md)"
+  fi
+  info "schema marker matches: $have"
+
   info "restoring PostgreSQL database '$db' into $POSTGRES_CONTAINER"
-  # BaSyx Go creates its schema at startup, so the target is never empty:
-  # --clean --if-exists drops those objects first. pg_restore reports
-  # non-fatal errors on objects it cannot drop and exits non-zero even when
-  # the data landed, so --exit-on-error is deliberately NOT set and its exit
-  # status is deliberately not trusted. What confirms the restore is the row
-  # count checked afterwards by verify_restore.
+  # The target is never empty, so --clean --if-exists drops BaSyx Go's objects
+  # first. Into a database at the dump's own schema version this prints
+  # nothing and exits 0 (40k snapshot, BaSyx Go 1.1.6, 2026-12-03). Any error
+  # line therefore means an object of the dump did not land — the failure the
+  # old "exit status is not trusted" stance let through as a mixed schema.
+  local err rc=0
+  err="$(mktemp)"
   docker exec -i "$POSTGRES_CONTAINER" pg_restore \
     --username "$user" --dbname "$db" \
-    --clean --if-exists --no-owner --no-acl < "$in" || true
+    --clean --if-exists --no-owner --no-acl < "$in" 2> "$err" || rc=$?
+  if [[ "$rc" -ne 0 || -s "$err" ]]; then
+    local lines
+    lines="$(wc -l < "$err" | tr -d ' ')"
+    sed 's/^/  /' "$err" | head -n 20 >&2
+    rm -f "$err"
+    die "pg_restore failed (exit $rc, $lines message line(s), first 20 above) — the database now holds a partial restore; bring the arm down and up again before retrying"
+  fi
+  rm -f "$err"
+
+  postgres_verify "$in" "$meta" "$want"
+}
+
+# psql_q runs one query against the target database and prints the unaligned
+# result without carriage returns.
+psql_q() {
+  docker exec -i "$POSTGRES_CONTAINER" psql \
+    --username "$(env_value POSTGRES_USER)" --dbname "$(env_value POSTGRES_DB)" \
+    -v ON_ERROR_STOP=1 -tAc "$1" | tr -d '\r'
+}
+
+# postgres_marker prints BaSyx Go's schema marker of the target as
+# "<schema_version>,<state>", or nothing if there is none.
+postgres_marker() {
+  psql_q "SELECT schema_version || ',' || state FROM basyxsystem ORDER BY identifier DESC LIMIT 1;" 2>/dev/null || true
+}
+
+# postgres_dump_marker prints the schema marker the dump carries: from the
+# sidecar if there is one, otherwise from the dump's basyxsystem table data.
+postgres_dump_marker() {
+  local in="$1" meta="$2" marker=""
+  if [[ -f "$meta" ]]; then
+    marker="$(meta_value "$meta" schema_version),$(meta_value "$meta" schema_state)"
+  else
+    # COPY text format: identifier<TAB>schema_version<TAB>state, one row.
+    marker="$(docker exec -i "$POSTGRES_CONTAINER" pg_restore --data-only --table=basyxsystem -f - < "$in" \
+      | tr -d '\r' | awk -F'\t' '/^COPY /{c=1; next} c && /^\\\.$/{c=0} c && NF>=3 {m=$2 "," $3} END{print m}')" || true
+  fi
+  [[ -n "$marker" && "$marker" != "," ]] || die "cannot read the schema marker from the dump $in"
+  printf '%s' "$marker"
+}
+
+meta_value() {
+  local line
+  line="$(grep -E "^$2=" "$1" | head -n1)" || true
+  [[ -n "$line" ]] || die "sidecar $1 lacks '$2'"
+  printf '%s' "${line#*=}"
+}
+
+# Tables whose row counts the sidecar records and a restore must reproduce.
+readonly POSTGRES_COUNTED_TABLES=(aas submodel submodel_element property_element concept_description)
+
+# postgres_fingerprint hashes the public schema's columns (with types) and
+# foreign keys. A mixed schema differs from the dump's in both.
+postgres_fingerprint() {
+  psql_q "SELECT 'col ' || table_name || '.' || column_name || ':' || data_type
+            FROM information_schema.columns WHERE table_schema = 'public'
+          UNION ALL
+          SELECT 'fk ' || conrelid::regclass || ':' || conname
+            FROM pg_constraint WHERE contype = 'f' AND connamespace = 'public'::regnamespace
+          ORDER BY 1;" | sha256sum | cut -c1-64
+}
+
+# postgres_verify checks the database against the dump it should now hold.
+# It never trusts the shell count alone: the mixed schema had all 40k shells.
+postgres_verify() {
+  local in="$1" meta="$2" want="$3" fail=0
+
+  local have
+  have="$(postgres_marker)"
+  if [[ "$have" != "$want" ]]; then
+    info "FAIL schema marker is '$have', expected '$want'"; fail=1
+  fi
+
+  # Every foreign key the dump defines must exist and be validated. Absent
+  # constraints do not show up as unvalidated, so compare names, not flags.
+  local want_fk have_fk missing unvalidated
+  want_fk="$(docker exec -i "$POSTGRES_CONTAINER" pg_restore -l < "$in" | tr -d '\r' \
+    | awk '/ FK CONSTRAINT public /{print $(NF-2) " " $(NF-1)}' | sort)" \
+    || die "cannot list the foreign keys of the dump $in"
+  have_fk="$(psql_q "SELECT c.relname || ' ' || k.conname FROM pg_constraint k
+                       JOIN pg_class c ON c.oid = k.conrelid
+                      WHERE k.contype = 'f' AND k.connamespace = 'public'::regnamespace ORDER BY 1;" | sort)" \
+    || die "cannot read the foreign keys of the database"
+  missing="$(comm -23 <(printf '%s\n' "$want_fk") <(printf '%s\n' "$have_fk") | sed '/^$/d')"
+  if [[ -n "$missing" ]]; then
+    info "FAIL $(printf '%s\n' "$missing" | wc -l | tr -d ' ') foreign key(s) of the dump missing:"
+    printf '%s\n' "$missing" | head -n 10 | sed 's/^/  /' >&2
+    fail=1
+  fi
+  unvalidated="$(psql_q "SELECT conrelid::regclass || ' ' || conname FROM pg_constraint
+                          WHERE contype = 'f' AND NOT convalidated AND connamespace = 'public'::regnamespace;")"
+  if [[ -n "$unvalidated" ]]; then
+    info "FAIL foreign key(s) not validated:"
+    printf '%s\n' "$unvalidated" | head -n 10 | sed 's/^/  /' >&2
+    fail=1
+  fi
+
+  if [[ -f "$meta" ]]; then
+    local t n expected
+    for t in "${POSTGRES_COUNTED_TABLES[@]}"; do
+      expected="$(meta_value "$meta" "count.$t")"
+      n="$(psql_q "SELECT count(*) FROM $t;" 2>/dev/null || echo "?")"
+      if [[ "$n" != "$expected" ]]; then
+        info "FAIL $t has $n rows, the sidecar records $expected"; fail=1
+      fi
+    done
+    local fp
+    fp="$(postgres_fingerprint)"
+    if [[ "$fp" != "$(meta_value "$meta" schema_fingerprint)" ]]; then
+      info "FAIL schema fingerprint $fp differs from the sidecar's — columns or foreign keys are not the dump's"; fail=1
+    fi
+  else
+    info "no sidecar $meta — row counts and schema fingerprint not checked"
+  fi
+
+  [[ "$fail" -eq 0 ]] || die "restored database does not match the dump $in"
+  info "schema verified: marker $have, $(printf '%s\n' "$want_fk" | sed '/^$/d' | wc -l | tr -d ' ') foreign keys present and validated$([[ -f "$meta" ]] && echo ", row counts and fingerprint as recorded")"
+}
+
+# postgres_write_meta records what a restore of $in must reproduce, read from
+# the database the dump was taken from (or was just restored into).
+postgres_write_meta() {
+  local in="$1" meta="$2"
+  local marker unvalidated
+  marker="$(postgres_marker)"
+  [[ -n "$marker" ]] || die "cannot read the schema marker — not a BaSyx Go database?"
+  [[ "${marker#*,}" == "clean" ]] || die "schema marker is '$marker', not clean — refusing to record it"
+  unvalidated="$(psql_q "SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND NOT convalidated AND connamespace = 'public'::regnamespace;")"
+  [[ "$unvalidated" == "0" ]] || die "$unvalidated foreign key(s) not validated — refusing to record this database"
+  local tmp="${meta}.partial" t
+  {
+    echo "# Written by seed-snapshot.sh. A restore of the dump must reproduce these."
+    echo "schema_version=${marker%,*}"
+    echo "schema_state=${marker#*,}"
+    for t in "${POSTGRES_COUNTED_TABLES[@]}"; do
+      echo "count.$t=$(psql_q "SELECT count(*) FROM $t;")"
+    done
+    echo "fk_count=$(psql_q "SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND connamespace = 'public'::regnamespace;")"
+    echo "schema_fingerprint=$(postgres_fingerprint)"
+    echo "dump_sha256=$(sha256sum "$in" | cut -c1-64)"
+    echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "provenance=${SNAPSHOT_PROVENANCE:-pg_dump of database '$(env_value POSTGRES_DB)' in $POSTGRES_CONTAINER}"
+  } > "$tmp"
+  mv "$tmp" "$meta"
+  info "wrote $meta"
 }
 
 # postgres_count prints the number of restored shells.
@@ -224,8 +402,23 @@ PY
 # --- entry point -----------------------------------------------------------
 
 usage() {
-  sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 2
+}
+
+meta_path() { printf '%s/%s.postgres.meta' "$SNAPSHOT_DIR" "$1"; }
+
+# require_postgres_dump checks that the dump exists and, if it has a sidecar,
+# that the sidecar belongs to this very file — a sidecar left over from an
+# earlier dump of the same name would check against the wrong numbers.
+require_postgres_dump() {
+  local path="$1" meta="$2"
+  [[ -f "$path" ]] || die "no snapshot at $path"
+  if [[ -f "$meta" ]]; then
+    local sha
+    sha="$(sha256sum "$path" | cut -c1-64)"
+    [[ "$sha" == "$(meta_value "$meta" dump_sha256)" ]]       || die "sidecar $meta records a different dump (sha256 $(meta_value "$meta" dump_sha256), file has $sha)"
+  fi
 }
 
 main() {
@@ -250,11 +443,36 @@ main() {
         mv "$tmp" "$path"
         trap - EXIT
         info "wrote $path ($(du -h "$path" | cut -f1))"
+        if [[ "$backend" == "postgres" ]]; then
+          postgres_write_meta "$path" "$(meta_path "$name")"
+        fi
       else
         [[ -f "$path" ]] || die "no snapshot at $path — run 'snapshot $backend $name' first"
-        "${backend}_restore" "$path"
+        if [[ "$backend" == "postgres" ]]; then
+          local meta
+          meta="$(meta_path "$name")"
+          require_postgres_dump "$path" "$meta"
+          postgres_restore "$path" "$meta"
+        else
+          mongo_restore "$path"
+        fi
         verify_restore "$backend" "${EXPECTED_SHELLS:-}"
         info "restored $path"
+      fi
+      ;;
+    verify|meta)
+      local backend="${2:-}" name="${3:-writepath}"
+      [[ "$backend" == "postgres" ]] || die "$cmd supports only 'postgres', got '${backend:-<none>}'"
+      require_container "$POSTGRES_CONTAINER"
+      local path meta
+      path="$(snapshot_path postgres "$name")"
+      meta="$(meta_path "$name")"
+      if [[ "$cmd" == "verify" ]]; then
+        require_postgres_dump "$path" "$meta"
+        postgres_verify "$path" "$meta" "$(postgres_dump_marker "$path" "$meta")"
+      else
+        [[ -f "$path" ]] || die "no snapshot at $path"
+        postgres_write_meta "$path" "$meta"
       fi
       ;;
     wait)
