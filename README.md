@@ -58,11 +58,19 @@ and refuses any other at startup.
 | BaSyx Go | Schema   | Notes |
 |----------|----------|-------|
 | 1.1.6    | `v1.2.4` | Pinned (`BASYX_GO_VERSION`). Temporal values (`xs:date`, `xs:time`, `xs:dateTime`) are stored verbatim as text and arrive in events unchanged. |
-| 1.1.5    | `v1.2.3` | Supported. Temporal values sit in typed columns, so BaSyx itself drops `xs:time` offsets and converts `xs:dateTime` to UTC. |
+| 1.1.5    | `v1.2.3` | Supported. Temporal values sit in typed columns, so BaSyx itself drops the offsets of `xs:date` and `xs:time` and renders `xs:dateTime` in the PostgreSQL session time zone. |
 
 The reconstruction follows the schema version of the database it reads from.
-After a BaSyx Go upgrade, migrate the replica with the new version's
-configuration service and re-seed it (`SOURCE_REPLICA_RESEED=1`).
+To upgrade BaSyx Go:
+
+1. Stop the adapter **before** BaSyx Go's configuration service migrates the
+   primary. A schema migration is DDL and does not reach the replica through
+   the log, while the rows a patch rewrites do. An adapter running across the
+   upgrade would replay those rows into a replica of the old schema.
+2. Upgrade BaSyx Go, then migrate the replica with the new version's
+   configuration service.
+3. Start the adapter once with `SOURCE_REPLICA_RESEED=1` to re-seed the
+   replica.
 
 ## Supported Sinks
 

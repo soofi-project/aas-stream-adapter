@@ -77,8 +77,13 @@ const (
 // temporal columns of property_element and range_element (value_time,
 // value_date, value_datetime, min_/max_ likewise) after backfilling their
 // values into value_text, min_text and max_text, where 1.1.6 keeps xs:date,
-// xs:time and xs:dateTime verbatim. The decoder maps tuple columns by name
-// and the apply copies whatever columns a table has. Only the Property and
+// xs:time and xs:dateTime verbatim. The decoder maps tuple columns by name,
+// and the apply writes the columns a tuple carries, so a replica migrated to
+// v1.2.4 takes 1.1.6's rows unchanged. The DROP COLUMN itself does not
+// replicate: an adapter left running across the upgrade replays the
+// backfill into a replica that still has the typed columns, which keep their
+// stale values. Stop the adapter before the upgrade and re-seed (README,
+// "Supported BaSyx Go versions"). Only the Property and
 // Range reconstruction named the dropped columns, and it now selects its
 // columns by schema version (submodel.temporalStorageByVersion). The
 // integration suites pin 1.1.6 (itest.BasyxGoVersion). The temporal tests also

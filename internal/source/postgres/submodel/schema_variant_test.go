@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
@@ -147,27 +148,72 @@ func TestSchemaStorageReadsTheMarkerOnce(t *testing.T) {
 	}
 }
 
-// The production reader carries the storage read from the marker to the
-// Property reader: on v1.2.4 the value comes from value_text and the query
-// names no typed column.
-func TestDBReaderCarriesStorageToPropertyReader(t *testing.T) {
-	ctx := context.Background()
-	rules := append(markerRules("v1.2.4", nil), elementRules()...)
-	rules = append(rules,
-		pgqtest.Rule{Match: "FROM property_element WHERE id", Rows: [][]any{{xsdKnown, "10:00:00+02:00", nil, nil, nil, nil, nil}}},
-		pgqtest.Rule{Match: propertyValueID},
-	)
-	q := &pgqtest.Querier{T: t, Rules: rules}
-	r := NewDeriver(false, nil).reader(q).(dbReader)
-	ctx, err := r.withStorage(ctx)
-	if err != nil {
-		t.Fatalf("withStorage: %v", err)
-	}
-	elem := map[string]any{}
-	if err := fillPropertyElement(ctx, q, 7, elem); err != nil {
-		t.Fatalf("fillPropertyElement: %v", err)
-	}
-	if elem["value"] != "10:00:00+02:00" {
-		t.Errorf("value = %#v, want the text column verbatim", elem["value"])
+// recordingQuerier keeps the SQL of every query that reaches the scripted
+// querier.
+type recordingQuerier struct {
+	*pgqtest.Querier
+	sql []string
+}
+
+func (r *recordingQuerier) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	r.sql = append(r.sql, sql)
+	return r.Querier.Query(ctx, sql, args...)
+}
+
+func (r *recordingQuerier) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	r.sql = append(r.sql, sql)
+	return r.Querier.QueryRow(ctx, sql, args...)
+}
+
+// The production reader reads the schema marker and carries the storage to
+// the Property reader, so readElement works without a storage on the
+// caller's context. On v1.2.4 the value comes from value_text and no query
+// names a dropped column. On v1.2.3 the typed columns are read. Removing
+// withStorage from dbReader.readElement fails this test.
+func TestDBReaderReadElementFollowsSchemaVersion(t *testing.T) {
+	const value = "10:00:00+02:00"
+	for _, tc := range []struct {
+		version   string
+		wantTyped bool
+	}{
+		{"v1.2.4", false},
+		{"v1.2.3", true},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			rules := append(markerRules(tc.version, nil), elementRules()...)
+			rules = append(rules,
+				pgqtest.Rule{Match: "SELECT id_short, category, model_type FROM submodel_element WHERE id",
+					Rows: [][]any{{"T", nil, int(aastypes.ModelTypeProperty)}}},
+				pgqtest.Rule{Match: propertyDetail,
+					Rows: [][]any{{int(aastypes.DataTypeDefXSDTime), value, nil, nil, nil, nil, nil}}},
+				pgqtest.Rule{Match: propertyValueID},
+			)
+			q := &recordingQuerier{Querier: &pgqtest.Querier{T: t, Rules: rules}}
+			r := NewDeriver(false, nil).reader(q)
+
+			elem, err := r.readElement(context.Background(), "7")
+			if err != nil {
+				t.Fatalf("readElement: %v", err)
+			}
+			prop, ok := elem.(aastypes.IProperty)
+			if !ok || prop.Value() == nil || *prop.Value() != value {
+				t.Fatalf("element = %#v, want a Property with value %q", elem, value)
+			}
+
+			var propertySQL string
+			for _, sql := range q.sql {
+				if strings.Contains(sql, "FROM property_element WHERE") {
+					propertySQL = sql
+				}
+			}
+			if propertySQL == "" {
+				t.Fatal("no property_element query")
+			}
+			for _, c := range typedTemporalColumns[:3] {
+				if got := strings.Contains(propertySQL, c); got != tc.wantTyped {
+					t.Errorf("property query names %s = %v, want %v:\n%s", c, got, tc.wantTyped, propertySQL)
+				}
+			}
+		})
 	}
 }
