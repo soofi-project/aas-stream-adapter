@@ -128,3 +128,21 @@ func TestRunFailsWhenMarkerDirectoryIsMissing(t *testing.T) {
 		t.Fatalf("want a not-writable error, got %v", err)
 	}
 }
+
+// Settings only cmd/bridge reads are reported when set for the adapter.
+func TestBridgeOnlySettingsWarn(t *testing.T) {
+	env := map[string]string{"ROUTE_INDEX_BARRIER_TIMEOUT": "10", "ROUTE_INDEX_DELETE_BARRIER_TIMEOUT": "  ",
+		// Set by the Dockerfile in every image: must not warn.
+		"INDEX_CHECKPOINT_PATH": "/data/route-index-checkpoint"}
+	cfg := &config.Config{Perspective: config.PerspectiveObservable}
+	got := strings.Join(bridgeOnlySettings(cfg, func(k string) string { return env[k] }), "\n")
+	if !strings.Contains(got, "EVENT_PERSPECTIVE=observable") || !strings.Contains(got, "ROUTE_INDEX_BARRIER_TIMEOUT") {
+		t.Errorf("warnings = %q, want EVENT_PERSPECTIVE and ROUTE_INDEX_BARRIER_TIMEOUT", got)
+	}
+	if strings.Contains(got, "INDEX_CHECKPOINT_PATH") || strings.Contains(got, "DELETE_BARRIER") {
+		t.Errorf("warnings = %q, want none for the image default INDEX_CHECKPOINT_PATH or a blank value", got)
+	}
+	if w := bridgeOnlySettings(&config.Config{Perspective: config.PerspectiveChange}, func(string) string { return "" }); len(w) != 0 {
+		t.Errorf("warnings = %v for a plain adapter config, want none", w)
+	}
+}

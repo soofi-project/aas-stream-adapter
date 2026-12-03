@@ -622,3 +622,99 @@ func TestLoad_CollectionAliasNotAppliedForPostgres(t *testing.T) {
 		t.Errorf("CollectionFor(submodel) = %q, want empty", got)
 	}
 }
+
+// AAS_REPO_URL and SM_REPO_URL were never used; a deployment that still sets
+// them starts and is told so.
+func TestLoad_UnusedRepoURLsWarn(t *testing.T) {
+	setRequired(t)
+	t.Setenv("AAS_REPO_URL", "http://aas:8081")
+	t.Setenv("SM_REPO_URL", "   ")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "AAS_REPO_URL") {
+		t.Errorf("Warnings = %v, want one naming AAS_REPO_URL (blank SM_REPO_URL counts as unset)", cfg.Warnings)
+	}
+}
+
+// A setting the configured source type ignores is reported, not rejected: a
+// compose file may share one environment block between both source types.
+func TestLoad_InapplicableSourceSettingsWarn(t *testing.T) {
+	t.Run("postgres settings on mongodb", func(t *testing.T) {
+		setRequired(t)
+		t.Setenv("SOURCE_REPLICA_URI", "postgres://replica/db")
+		t.Setenv("SOURCE_CONTENT_READ", "live")
+		t.Setenv("SOURCE_REPLICA_RESEED", "")
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		got := strings.Join(cfg.Warnings, "\n")
+		if len(cfg.Warnings) != 2 || !strings.Contains(got, "SOURCE_REPLICA_URI") || !strings.Contains(got, "SOURCE_CONTENT_READ") {
+			t.Errorf("Warnings = %v, want SOURCE_REPLICA_URI and SOURCE_CONTENT_READ", cfg.Warnings)
+		}
+	})
+	t.Run("mongodb settings on postgresql", func(t *testing.T) {
+		setRequired(t)
+		t.Setenv("SOURCE_TYPE", "postgresql")
+		t.Setenv("SOURCE_URI", "postgres://primary/db")
+		t.Setenv("SOURCE_REPLICA_URI", "postgres://replica/db")
+		t.Setenv("SOURCE_SM_COLLECTION", "sm")
+		t.Setenv("EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES", "true")
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		got := strings.Join(cfg.Warnings, "\n")
+		if len(cfg.Warnings) != 2 || !strings.Contains(got, "SOURCE_SM_COLLECTION") || !strings.Contains(got, "EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES") {
+			t.Errorf("Warnings = %v, want SOURCE_SM_COLLECTION and EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES", cfg.Warnings)
+		}
+	})
+	t.Run("values of a setting the source ignores are not validated", func(t *testing.T) {
+		setRequired(t)
+		t.Setenv("SOURCE_CONTENT_READ", "Live2")
+		t.Setenv("SOURCE_REPLICA_RESEED", "yes")
+		if _, err := config.Load(); err != nil {
+			t.Errorf("Load on mongodb with invalid PostgreSQL-only values = %v, want only warnings", err)
+		}
+		setRequired(t)
+		t.Setenv("SOURCE_TYPE", "postgresql")
+		t.Setenv("SOURCE_REPLICA_URI", "postgres://replica/db")
+		t.Setenv("SOURCE_CONTENT_READ", "")
+		t.Setenv("SOURCE_REPLICA_RESEED", "")
+		t.Setenv("EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES", "maybe")
+		t.Setenv("SOURCE_DATABASE", "aas")
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatalf("Load on postgresql with an invalid MongoDB-only value = %v, want only warnings", err)
+		}
+		if !strings.Contains(strings.Join(cfg.Warnings, " "), "SOURCE_DATABASE") {
+			t.Errorf("Warnings = %v, want SOURCE_DATABASE among them", cfg.Warnings)
+		}
+	})
+	t.Run("matching settings stay quiet", func(t *testing.T) {
+		setRequired(t)
+		t.Setenv("SOURCE_SM_COLLECTION", "sm")
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if len(cfg.Warnings) != 0 {
+			t.Errorf("Warnings %v; want none", cfg.Warnings)
+		}
+	})
+}
+
+// READY_FILE is trimmed like every other setting.
+func TestLoad_ReadyFileTrimmed(t *testing.T) {
+	setRequired(t)
+	t.Setenv("READY_FILE", " /tmp/ready \t")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.ReadyFile != "/tmp/ready" {
+		t.Errorf("ReadyFile = %q, want /tmp/ready", cfg.ReadyFile)
+	}
+}

@@ -10,7 +10,7 @@
 # docker-compose.adapter.postgres-kafka.yml's adapter-submodel — same image,
 # same sink, same topic, same replica database — with the 2 CPU / 1 GiB
 # limit the evaluation puts on every adapter. What it deliberately drops is the
-# AAS_REPO_URL / SM_REPO_URL pair and the aas / conceptdescription adapters:
+# aas / conceptdescription adapters:
 # the workload patches submodels, so those would burn CPU observing tables that
 # receive no writes and muddy the attribution the resource limits exist to
 # protect.
