@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 )
 
 var updateCodecGolden = flag.Bool("update-codec-golden", false, "rewrite testdata/codec-golden.json")
@@ -222,5 +223,30 @@ func TestCodecRoundTripPriorSubmodel(t *testing.T) {
 	j2, _ := json.Marshal(p2)
 	if !bytes.Equal(j1, j2) {
 		t.Fatalf("PriorSubmodel changes the IDTA payload\nwith    %s\nwithout %s", j1, j2)
+	}
+}
+
+// A PostgreSQL delete carries its pre-commit state in PriorSubmodel next to an
+// id-only Submodel (#291). The outbox keeps both.
+func TestCodecRoundTripDeleteWithPriorSubmodel(t *testing.T) {
+	prior := fromJSON(t, `{"modelType": "Submodel", "id": "urn:codec:gone",
+		"submodelElements": [{"modelType": "Property", "idShort": "p", "valueType": "xs:string", "value": "old"}]}`,
+		jsonization.SubmodelFromJsonable)
+	ev := &SubmodelEvent{Type: SmDeleted, Submodel: aastypes.NewSubmodel("urn:codec:gone"), PriorSubmodel: prior,
+		Timestamp: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)}
+	b, err := Encode(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Decode(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back := got.(*SubmodelEvent)
+	if back.Type != SmDeleted || back.PriorSubmodel == nil || len(back.PriorSubmodel.SubmodelElements()) != 1 {
+		t.Fatalf("decoded %+v, want SmDeleted with its prior submodel", back)
+	}
+	if back.Submodel == nil || back.Submodel.ID() != "urn:codec:gone" || len(back.Submodel.SubmodelElements()) != 0 {
+		t.Fatalf("decoded Submodel %+v, want id-only", back.Submodel)
 	}
 }

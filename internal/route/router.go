@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
@@ -234,7 +236,8 @@ func submodelIDOf(sme *event.SubmodelEvent) string {
 // commit, closing the create/update
 // direction of the Maintainer/Pipeline race. SmDeleted is a no-op — that
 // direction is closed on the Maintainer side instead, see
-// MaintainerConfig.PipelineRouted.
+// MaintainerConfig.PipelineRouted, and by routing a delete from its prior
+// image (deleteRegistrations).
 //
 // SME-level events (SmeCreated/SmeUpdated/SmeDeleted) are held in the
 // observable perspective always, in the change perspective when the item's
@@ -307,10 +310,13 @@ func (r *BasicEventElementRouter) EvictSubmodelSnapshot(submodelID string) {
 // event via finishRouted.
 func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *event.SubmodelEvent, submodelID, changePath string, barrierTimedOut bool, log *slog.Logger) []routedEvent {
 	var regs []scanner.DiscoveredEventElement
-	if changePath == "" {
-		regs = r.Index.LookupSubmodel(submodelID)
-	} else {
+	switch {
+	case changePath != "":
 		regs = r.Index.Lookup(submodelID, changePath)
+	case sme.Type == event.SmDeleted:
+		regs = r.deleteRegistrations(sme, submodelID)
+	default:
+		regs = r.Index.LookupSubmodel(submodelID)
 	}
 	if len(regs) == 0 {
 		// A create/update with zero matches is a registration gap when its
@@ -371,6 +377,52 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 	}
 	kind := changeKindOf(sme.Type)
 	return r.disp.change(ctx, sme, submodelID, regs, log, kind, kind, sme.ElementIDShortPath)
+}
+
+// deleteRegistrations returns the registrations a whole-submodel delete of
+// submodelID is routed to (#291). With a prior image (deletedPriorImage), the
+// BasicEventElements inside the deleted submodel that observe it come from
+// the image, filtered as the index files them, and the index contributes
+// only registrations whose BasicEventElement lives in another submodel. The
+// Maintainer removes the deleted submodel's own registrations from the index,
+// at the latest when its delete barrier times out, so the index alone may
+// have lost them by now, or may still hold an older version of one with
+// another topic. Replacing rather than uniting keeps the delete from going to
+// such an outdated destination. Without an image the index is all there is.
+func (r *BasicEventElementRouter) deleteRegistrations(sme *event.SubmodelEvent, submodelID string) []scanner.DiscoveredEventElement {
+	regs := r.Index.LookupSubmodel(submodelID)
+	prior := deletedPriorImage(sme)
+	if prior == nil {
+		return regs
+	}
+	out := regs[:0]
+	for _, d := range regs {
+		if d.SubmodelID != submodelID {
+			out = append(out, d)
+		}
+	}
+	for _, d := range DiscoverFromSubmodel(prior) {
+		if filedUnderObservedSubmodel(d) && d.ObservedTargetID == submodelID {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// deletedPriorImage is the submodel a SmDeleted removed, when the source
+// attached it: PriorSubmodel (PostgreSQL), or else Submodel when it carries
+// elements (the MongoDB pre-image). An id-only Submodel is no image. A
+// submodel without elements declares no BasicEventElement either, so taking
+// the index for it loses nothing. An element-less PriorSubmodel is an image:
+// the index's own registrations of that submodel are then stale and dropped.
+func deletedPriorImage(sme *event.SubmodelEvent) aastypes.ISubmodel {
+	if sme.PriorSubmodel != nil {
+		return sme.PriorSubmodel
+	}
+	if sme.Submodel != nil && len(sme.Submodel.SubmodelElements()) > 0 {
+		return sme.Submodel
+	}
+	return nil
 }
 
 // declaresMissedRegistration reports whether d, a BasicEventElement declared

@@ -208,9 +208,10 @@ type SourceConfig struct {
 	AttachSubmodelPostImage bool
 	// AttachSubmodelPriorImage makes the PostgreSQL submodel source set the
 	// whole submodel as it was before the commit on the SmUpdated of a
-	// commit on the submodel row. It is not read from the environment:
-	// cmd/bridge sets it, whose SME expansion diffs such an update against
-	// it, and cmd/adapter never does. It is ignored with
+	// commit on the submodel row and on a SmDeleted. It is not read from the
+	// environment: cmd/bridge sets it, whose SME expansion diffs such an
+	// update against it and which routes a delete from the
+	// BasicEventElements it declared, and cmd/adapter never does. It is ignored with
 	// SOURCE_CONTENT_READ=live, where no pre-commit state is read, and by
 	// MongoDB, whose source diffs against its own pre-images.
 	AttachSubmodelPriorImage bool

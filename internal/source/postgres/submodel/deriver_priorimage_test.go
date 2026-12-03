@@ -89,23 +89,53 @@ func TestDerivePriorImageOnlyWhenRequested(t *testing.T) {
 	}
 }
 
-// Created and deleted submodels carry no prior state, and nothing is read
-// for them.
-func TestDerivePriorImageNotOnCreateOrDelete(t *testing.T) {
+// A created submodel carries no prior state, and nothing is read for it.
+func TestDerivePriorImageNotOnCreate(t *testing.T) {
 	pre, post := newState("pre"), newState("post")
 	post.sms["urn:new"] = submodelWith(prop("P"))
-	evs := deriveWith(t, context.Background(), priorDeriver(), pre, post,
-		smRow(cdc.Insert, "2", "urn:new"), smRow(cdc.Delete, "3", "urn:gone"))
-	if len(evs) != 2 {
-		t.Fatalf("events = %+v, want created and deleted", evs)
-	}
-	for _, ev := range evs {
-		if ev.PriorSubmodel != nil {
-			t.Errorf("%v carries a prior image", ev.Type)
-		}
+	ev := one(t, deriveWith(t, context.Background(), priorDeriver(), pre, post, smRow(cdc.Insert, "2", "urn:new")))
+	if ev.Type != event.SmCreated || ev.PriorSubmodel != nil {
+		t.Fatalf("event = %+v, want SmCreated without a prior state", ev)
 	}
 	if len(pre.reads) != 0 {
 		t.Errorf("pre-commit state read: %v", pre.reads)
+	}
+}
+
+// A deleted submodel carries its pre-commit state as PriorSubmodel, so the
+// bridge routes the delete from the BasicEventElements it declared (#291).
+// Submodel stays id-only: the wire payload of a delete does not change.
+func TestDerivePriorImageOnDelete(t *testing.T) {
+	pre, post := newState("pre"), newState("post")
+	gone := aastypes.NewSubmodel("urn:gone")
+	gone.SetSubmodelElements([]aastypes.ISubmodelElement{prop("P")})
+	pre.sms["urn:gone"] = gone
+	ev := one(t, deriveWith(t, context.Background(), priorDeriver(), pre, post, smRow(cdc.Delete, "3", "urn:gone")))
+	if ev.Type != event.SmDeleted || ev.PriorSubmodel != gone {
+		t.Fatalf("event = %+v, want SmDeleted with the pre-commit state", ev)
+	}
+	if ev.Submodel == nil || ev.Submodel.ID() != "urn:gone" || len(ev.Submodel.SubmodelElements()) != 0 {
+		t.Errorf("Submodel = %+v, want id-only urn:gone", ev.Submodel)
+	}
+}
+
+// A delete whose prior state cannot be read still goes out, id-only: the
+// bridge then routes it against its index.
+func TestDerivePriorImageOnDeleteMissingInReplica(t *testing.T) {
+	pre, post := newState("pre"), newState("post")
+	ev := one(t, deriveWith(t, context.Background(), priorDeriver(), pre, post, smRow(cdc.Delete, "3", "urn:gone")))
+	if ev.Type != event.SmDeleted || ev.PriorSubmodel != nil || ev.Submodel.ID() != "urn:gone" {
+		t.Fatalf("event = %+v, want an id-only SmDeleted", ev)
+	}
+}
+
+// Without the option no prior state is read for a delete either.
+func TestDerivePriorImageNotOnDeleteWithoutOption(t *testing.T) {
+	pre, post := newState("pre"), newState("post")
+	pre.sms["urn:gone"] = aastypes.NewSubmodel("urn:gone")
+	ev := one(t, deriveWith(t, context.Background(), NewDeriver(false, slog.Default()), pre, post, smRow(cdc.Delete, "3", "urn:gone")))
+	if ev.PriorSubmodel != nil || len(pre.reads) != 0 {
+		t.Fatalf("event = %+v, reads %v; want no prior state and no read", ev, pre.reads)
 	}
 }
 
