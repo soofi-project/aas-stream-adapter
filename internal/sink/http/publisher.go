@@ -170,7 +170,13 @@ func New(cfg Config) (*Publisher, error) {
 	}
 
 	return &Publisher{
-		client:      &http.Client{Timeout: timeout},
+		client: &http.Client{
+			Timeout: timeout,
+			// A 301/302/303 would be followed with a GET without body, and a
+			// 2xx to that GET would pass for delivery. Every redirect is
+			// therefore returned as is and fails the publish.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 		url:         cfg.URL,
 		enc:         enc,
 		maxAttempts: maxAttempts,
@@ -187,7 +193,7 @@ func (p *Publisher) Name() string { return SinkName + ":" + p.url }
 // Publish maps ev to the IDTA wire payload, encodes it, and POSTs it to the
 // configured endpoint. A 2xx response is success. A network error or a 429/5xx
 // response is retried with exponential backoff up to MaxAttempts; a non-429 4xx
-// is a permanent error and is not retried. A non-nil error means the event was
+// and any redirect (3xx) are permanent errors and are not retried. A non-nil error means the event was
 // not accepted after all attempts — the eventing runner logs and drops it.
 //
 // The payload's topic stays empty: the sink posts every event to one fixed,
@@ -210,7 +216,7 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envel
 			}
 		}
 
-		status, err := p.post(ctx, body)
+		status, location, err := p.post(ctx, body)
 		if err != nil {
 			// A cancelled/expired context is terminal, not a transient failure.
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -231,6 +237,8 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envel
 				Sink: SinkName, Size: len(body),
 				Hint: "the subscriber endpoint's request body limit",
 			})
+		case status >= 300 && status < 400:
+			return fmt.Errorf("http: publish to %q: redirect status %d to %q is not followed; configure the target URL", p.url, status, location)
 		default:
 			return fmt.Errorf("http: publish to %q: non-retryable status %d", p.url, status)
 		}
@@ -238,22 +246,23 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envel
 	return fmt.Errorf("http: publish to %q: exhausted %d attempts: %w", p.url, p.maxAttempts, lastErr)
 }
 
-// post issues a single POST and returns the response status code. The response
-// body is drained and closed so the underlying connection can be reused.
-func (p *Publisher) post(ctx context.Context, body []byte) (int, error) {
+// post issues a single POST and returns the response status code and, for a
+// redirect, its Location. The response body is drained and closed so the
+// underlying connection can be reused.
+func (p *Publisher) post(ctx context.Context, body []byte) (int, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url, bytes.NewReader(body))
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
-	return resp.StatusCode, nil
+	return resp.StatusCode, resp.Header.Get("Location"), nil
 }
 
 // sleepBackoff waits before retry attempt (>= 2), doubling the delay from
