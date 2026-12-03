@@ -2,11 +2,12 @@
 // Eclipse Paho client (github.com/eclipse/paho.mqtt.golang).
 //
 // Each observed change is mapped to the IDTA wire-format payload
-// (event.ToIDTAPayload), encoded (JSON or json+blob), and published to a
-// configurable topic. Publish blocks until the broker has acknowledged at the
-// configured QoS level (QoS 0 returns once the packet is handed to the
-// broker); a non-nil error means the event was not accepted and the caller
-// must not advance the checkpoint.
+// (event.ToIDTAPayload), encoded (one of the wire encodings of package wire),
+// and published to a configurable topic. With QoS 1 or 2, Publish returns nil
+// only after the broker has acknowledged the message; a non-nil error means
+// the event was not accepted and the caller must not advance the checkpoint.
+// QoS 0 is at-most-once: Publish returns once the packet is handed to the
+// connection, and a message in flight when the connection drops is lost.
 //
 // Topic = SINK_TOPIC config value (e.g. "aas/events"). Entity-type separation
 // is achieved by running one adapter instance per entity type, each with its
@@ -14,10 +15,12 @@
 // sinks. MQTT topics are created implicitly on first publish, so the publisher
 // implements no EnsureTopic/EnsureStream hook.
 //
-// AutoReconnect is enabled: Paho re-establishes the TCP session transparently
-// on connection loss. The mirror pipeline's sequential, checkpointed delivery
-// means a transient disconnect surfaces as a Publish error and the next
-// pipeline tick retries the same event after the client has reconnected.
+// Paho's AutoReconnect is off (see reconnect.go for why). After a connection
+// loss the publisher reconnects the same client itself and re-sends the
+// message it was waiting on, a few times with backoff. A short outage thus
+// costs at most a duplicate. An outage longer than the retry budget makes
+// Publish fail: the pipeline stops, and the bridge restarts from its last
+// checkpoint.
 package mqtt
 
 import (
@@ -117,6 +120,7 @@ type Config struct {
 type Publisher struct {
 	client paho.Client
 	pub    mqttPublisher
+	rc     *reconnector
 	topic  string
 	qos    byte
 	enc    encoder
@@ -126,8 +130,8 @@ type Publisher struct {
 
 // New validates cfg, connects to the broker, and returns a Publisher. The
 // connection is established eagerly so misconfigured URLs surface at startup
-// rather than on the first Publish. AutoReconnect is enabled so transient
-// connection loss is recovered transparently by Paho.
+// rather than on the first Publish. Paho's AutoReconnect is off; the publisher
+// reconnects itself (see reconnect.go).
 func New(cfg Config) (*Publisher, error) {
 	if cfg.URL == "" {
 		return nil, errors.New("mqtt: Config.URL is required")
@@ -162,22 +166,19 @@ func New(cfg Config) (*Publisher, error) {
 	// is no inbound queue to resume — the checkpoint store is the adapter's
 	// source of truth for stream position, not the broker session.
 	opts.SetCleanSession(true)
-	// AutoReconnect: Paho re-establishes the session in the background after a
-	// connection loss so the next Publish can succeed without restarting the
-	// adapter pod.
-	opts.SetAutoReconnect(true)
+	// AutoReconnect off: Paho's reconnect reports an unacknowledged message as
+	// delivered (see reconnect.go). With it off, a loss fails every waiting
+	// token, and publish reconnects and re-sends.
+	opts.SetAutoReconnect(false)
 	// ConnectRetry stays false (default): a broker that is unreachable at
 	// startup surfaces as a New() error so the orchestrator restarts the pod
 	// with backoff, rather than the adapter reporting healthy while Publish
 	// blocks indefinitely on a never-established session.
 	opts.SetConnectTimeout(30 * time.Second)
-	// On a reconnect Paho reuses the same ClientID; surface connection-loss
-	// in the adapter log so an operator notices flapping.
+	// A reconnect reuses the same ClientID; surface connection loss in the
+	// adapter log so an operator notices flapping.
 	opts.OnConnectionLost = func(_ paho.Client, err error) {
 		logger.Warn("mqtt: connection lost", "error", err)
-	}
-	opts.OnReconnecting = func(_ paho.Client, _ *paho.ClientOptions) {
-		logger.Info("mqtt: reconnecting")
 	}
 	opts.OnConnect = func(_ paho.Client) {
 		logger.Info("mqtt: connected", "url", cfg.URL, "client_id", clientID)
@@ -205,6 +206,7 @@ func New(cfg Config) (*Publisher, error) {
 	p := &Publisher{
 		client: client,
 		pub:    client,
+		rc:     newReconnector(client, "mqtt", logger),
 		topic:  cfg.Topic,
 		qos:    cfg.QoS,
 		enc:    enc,
@@ -220,8 +222,10 @@ func (p *Publisher) Name() string { return SinkName + ":" + p.topic }
 // Publish maps ev to the IDTA wire payload, encodes it, and publishes it to
 // the configured topic at the configured QoS. It blocks until the broker has
 // acknowledged (QoS >= 1) or until the packet has been handed off (QoS 0),
-// honoring ctx cancellation. A non-nil error means the event was not accepted
-// and the caller must not advance the checkpoint.
+// honoring ctx cancellation. After a connection loss it reconnects and
+// re-sends, so the broker may receive the event more than once. A non-nil
+// error means the event was not accepted and the caller must not advance the
+// checkpoint.
 func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envelope) error {
 	return p.publish(ctx, p.topic, ev, env)
 }
@@ -247,25 +251,22 @@ func (p *Publisher) publish(ctx context.Context, topic string, ev event.Event, e
 		return fmt.Errorf("mqtt: encode payload: %w", err)
 	}
 
-	tok := p.pub.Publish(topic, p.qos, false, data)
-	// Paho's Token has no context hook; wait on its Done channel and select
-	// on ctx so a shutdown signal aborts the wait. The token still completes
-	// later (on ack or on Disconnect), so no goroutine leaks past Close.
-	select {
-	case <-tok.Done():
-		if err := tok.Error(); err != nil {
-			return fmt.Errorf("mqtt: publish to topic %q: %w", topic, err)
-		}
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("mqtt: publish to topic %q: %w", topic, ctx.Err())
+	// The same message is re-sent on every attempt. The pipeline waits for
+	// this call before it sends the next event, so a re-send keeps the order.
+	// Paho's Token has no context hook; the reconnector selects on ctx so a
+	// shutdown signal aborts the wait. The token still completes later (on
+	// ack or on Disconnect), so no goroutine leaks past Close.
+	err = p.rc.publish(ctx, func() paho.Token { return p.pub.Publish(topic, p.qos, false, data) })
+	if err != nil {
+		return fmt.Errorf("mqtt: publish to topic %q: %w", topic, err)
 	}
+	return nil
 }
 
 // Close disconnects the client, waiting up to 250ms for in-flight packets to
 // flush (Paho's quiesce parameter).
 func (p *Publisher) Close() error {
-	p.client.Disconnect(250)
+	p.rc.close(func() { p.client.Disconnect(250) })
 	return nil
 }
 
@@ -295,4 +296,5 @@ var (
 var (
 	_ mirror.TopicPublisher = (*Publisher)(nil)
 	_ mqttPublisher         = (paho.Client)(nil)
+	_ connector             = (paho.Client)(nil)
 )

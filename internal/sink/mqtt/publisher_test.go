@@ -77,6 +77,7 @@ func (f *fakePublisher) Publish(topic string, qos byte, retained bool, payload a
 func testPublisher(pub mqttPublisher, enc encoder, qos byte) *Publisher {
 	return &Publisher{
 		pub:   pub,
+		rc:    testReconnector(&fakeConn{open: true}),
 		topic: "aas/events",
 		qos:   qos,
 		enc:   enc,
