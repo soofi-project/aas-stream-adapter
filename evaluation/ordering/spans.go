@@ -138,6 +138,11 @@ type SpanStats struct {
 	// unavailable, not empty — the distinction matters, and Err says why.
 	Collected bool   `json:"collected"`
 	Err       string `json:"error,omitempty"`
+	// SpansDropped is how many spans the process's span buffer dropped during
+	// the cell (measure.AsyncRecorder's "dropped" reports). Above zero the
+	// decomposition is not recorded: a commit's missing phase would count as
+	// zero time and lower its pipeline total (#294).
+	SpansDropped int64 `json:"spans_dropped,omitempty"`
 	// Commits is the number of ground-truth commits matched to at least one
 	// span; UnmatchedCommits the rest.
 	Commits          int `json:"commits"`
@@ -398,6 +403,50 @@ func DecomposeSpans(truth []TruthEntry, spans []spanLog) SpanStats {
 	return stats
 }
 
+// spanDropMessages are the lines measure.AsyncRecorder logs when its buffer
+// dropped spans: while running, and once more at Close. Both carry the
+// process's cumulative count in "dropped".
+var spanDropMessages = map[string]bool{
+	"event span buffer full, spans dropped":    true,
+	"event span recording finished with drops": true,
+}
+
+// parseSpanDrops returns the highest cumulative drop count the drop reports in
+// data carry, zero when there are none.
+func parseSpanDrops(data []byte) int64 {
+	var most int64
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		start := bytes.IndexByte(line, '{')
+		if start < 0 {
+			continue
+		}
+		var l struct {
+			Msg     string `json:"msg"`
+			Dropped int64  `json:"dropped"`
+		}
+		if json.Unmarshal(line[start:], &l) != nil || !spanDropMessages[l.Msg] {
+			continue
+		}
+		most = max(most, l.Dropped)
+	}
+	return most
+}
+
+// DecomposeSpansDropped is DecomposeSpans for a cell during which the process
+// dropped dropped spans. Any drop leaves the decomposition not recorded, with
+// the count: the join cannot tell a dropped span from a phase that took no
+// time.
+func DecomposeSpansDropped(truth []TruthEntry, spans []spanLog, dropped int64) SpanStats {
+	if dropped > 0 {
+		return SpanStats{
+			Err:          fmt.Sprintf("%d spans dropped by the span buffer during the cell; the decomposition would count them as zero time", dropped),
+			SpansDropped: dropped,
+			Phases:       map[Phase]PhaseStats{},
+		}
+	}
+	return DecomposeSpans(truth, spans)
+}
+
 // SpanCollector reads the adapter's span lines from its container log. It is
 // the ordering run's only contact with the Docker daemon: the adapter runs as a
 // compose service (see evaluation/compose), and its EVENT_METRICS=log lines
@@ -423,8 +472,16 @@ type SpanCollector struct {
 	// second-granular overlap of the next `--since` window can be cancelled
 	// against it instead of double-counting.
 	lastWindow map[string]int
-	err        error
+	// dropTotal is the highest cumulative drop count read from this
+	// container, lastDropped the increase the previous call to New saw.
+	dropTotal   int64
+	lastDropped int64
+	err         error
 }
+
+// Dropped returns how many spans the process dropped in the window the
+// previous call to New read (see parseSpanDrops).
+func (c *SpanCollector) Dropped() int64 { return c.lastDropped }
 
 // NewSpanCollector returns a collector reading the adapter container's log.
 func NewSpanCollector(container string) *SpanCollector {
@@ -459,6 +516,7 @@ func (c *SpanCollector) New() ([]spanLog, error) {
 		c.startedAt = started
 		c.since = time.Time{}
 		c.lastWindow = nil
+		c.dropTotal = 0
 	}
 
 	args := []string{"logs"}
@@ -474,6 +532,9 @@ func (c *SpanCollector) New() ([]spanLog, error) {
 		return nil, c.err
 	}
 	spans := parseSpanLines(out)
+	total := max(c.dropTotal, parseSpanDrops(out))
+	c.lastDropped = total - c.dropTotal
+	c.dropTotal = total
 	// Docker's --since resolves to whole seconds, so the window re-delivers up
 	// to a second of already-consumed lines. Cut them against the previous
 	// window before overwriting it with this one.

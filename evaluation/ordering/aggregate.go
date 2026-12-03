@@ -78,6 +78,8 @@ type SpanCell struct {
 	// collection of nothing, and reporting it as one would let an empty
 	// decomposition pass for a measured one.
 	Collected bool `json:"collected"`
+	// SpansDropped sums SpanStats.SpansDropped across repeats.
+	SpansDropped int64 `json:"spans_dropped,omitempty"`
 	// Repeats is how many repeats contributed span data.
 	Repeats int `json:"repeats"`
 	// Commits, UnmatchedCommits, OrphanSpans, DuplicateCommits and
@@ -282,6 +284,7 @@ func aggregateSpanCell(arms []ArmResult) SpanCell {
 		if s == nil {
 			continue
 		}
+		out.SpansDropped += s.SpansDropped
 		if !s.Collected {
 			failed = true
 			continue

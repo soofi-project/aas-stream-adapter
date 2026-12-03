@@ -260,3 +260,48 @@ func TestLogRecorderSinkAttributeOnlyWhenSet(t *testing.T) {
 		t.Errorf("sink-map line:\n got %s\nwant %s", got, want)
 	}
 }
+
+// The first drop is reported while the process still runs (#294): the
+// ordering harness reads the log during the run, so a report that waits for
+// 100 drops or for Close would leave a run with a few lost spans looking
+// complete, and a lost span counts as zero time in the decomposition.
+func TestAsyncRecorderReportsFirstDropWhileRunning(t *testing.T) {
+	inner := newBlockingRecorder(64)
+	var logs syncBuffer
+	r := NewAsyncRecorder(inner, 2, slog.New(slog.NewJSONHandler(&logs, nil)))
+	defer r.Close()
+
+	for range 5 {
+		r.RecordSpan(Span{Name: SpanStore})
+	}
+	if r.Dropped() == 0 || r.Dropped() >= dropReportEvery {
+		t.Fatalf("Dropped() = %d, want between 1 and %d for this test", r.Dropped(), dropReportEvery-1)
+	}
+	close(inner.release)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for !strings.Contains(logs.String(), "event span buffer full") {
+		if time.Now().After(deadline) {
+			t.Fatalf("no drop report before Close after %d drops:\n%s", r.Dropped(), logs.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe for the writer goroutine and the test.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}

@@ -457,7 +457,7 @@ func runCell(t *testing.T, cfg Config, workload Workload, cur *cursor, concurren
 			if spanErr := spanErrByArm[a.arm]; spanErr != nil {
 				arm.Spans = &SpanStats{Collected: false, Err: spanErr.Error(), Phases: map[Phase]PhaseStats{}}
 			} else {
-				stats := DecomposeSpans(own, newSpansByArm[a.arm])
+				stats := DecomposeSpansDropped(own, newSpansByArm[a.arm], cur.spans[a.arm].Dropped())
 				arm.Spans = &stats
 			}
 			reportSpanCoverage(t, concurrency, a.arm, arm.Spans)

@@ -186,6 +186,21 @@ the BaSyx arm always ran at QoS 1, so its numbers stand, but its loss includes r
 The adapter arm's zero defects were measured at QoS 0, outside the guarantee the adapter is deployed with.
 The campaign regenerates `ordering-results.md` and `latency-results.md`, and the renders committed before it stay as they were measured.
 
+## Dropped spans make a decomposition void (#294)
+
+The span recorder drops a span when its buffer is full, so that it never blocks the pipeline.
+The pipeline decomposition joins a commit as soon as one of its spans arrived, and a phase without a span counts as zero time.
+A dropped publish or store span therefore lowers that commit's pipeline total, which is the figure the paper prints as time inside the pipeline.
+Until #294 the recorder reported drops only every 100 and at shutdown, and the harness read neither report.
+
+Now the recorder reports the first drop at once, and the harness reads the reports per cell.
+A decomposition counts only with zero dropped spans; otherwise the report says "not recorded" and gives the count (`spans_dropped`).
+The delivery verdicts and the end-to-end latency of the cell do not depend on spans and stand either way.
+
+The result sets above cannot be checked afterwards: their raw container logs were not kept.
+A drop is unlikely there, since the default buffer of 16384 spans holds a whole repeat of a cell (about 500 commits at five to eight spans each), so the writer would have had to stall for most of a repeat.
+The campaign run records the count.
+
 ## Where each result set lives
 
 | Result set | Report | Raw results | Run constants |

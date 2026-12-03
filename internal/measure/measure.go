@@ -257,13 +257,15 @@ func (r *AsyncRecorder) Dropped() int64 { return r.dropped.Load() }
 // write drains the queue on its own goroutine. It reports drops as they
 // accumulate rather than only at Close, because the ordering harness reads the
 // log while the process is still running — a drop the harness never sees would
-// look like a phase that simply had fewer samples.
+// look like a phase that simply had fewer samples, and the harness counts a
+// commit's missing phase as zero time. The first drop is reported at once,
+// later ones every dropReportEvery (#294).
 func (r *AsyncRecorder) write() {
 	defer close(r.done)
 	var reported int64
 	record := func(s Span) {
 		r.inner.RecordSpan(s)
-		if d := r.dropped.Load(); d >= reported+dropReportEvery {
+		if d := r.dropped.Load(); d > reported && (reported == 0 || d >= reported+dropReportEvery) {
 			reported = d
 			r.log.Warn("event span buffer full, spans dropped",
 				"dropped", d, "buffer", cap(r.spans))
@@ -289,7 +291,8 @@ func (r *AsyncRecorder) write() {
 	}
 }
 
-// dropReportEvery is how many further drops it takes to log another report.
+// dropReportEvery is how many further drops it takes, after the first
+// report, to log another one.
 const dropReportEvery = 100
 
 // Close stops the writer and waits for the queued spans to be written. It is
