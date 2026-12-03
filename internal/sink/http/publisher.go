@@ -35,6 +35,7 @@ import (
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/redact"
 	"github.com/soofi-project/aas-stream-adapter/internal/sink/wire"
 )
 
@@ -124,8 +125,10 @@ type Config struct {
 // Publisher implements mirror.Publisher by POSTing events to an HTTP endpoint.
 // Use New to construct one; Close releases idle connections.
 type Publisher struct {
-	client      *http.Client
-	url         string
+	client *http.Client
+	url    string
+	// safeURL is url with its credentials redacted, for Name, errors and logs.
+	safeURL     string
 	enc         encoder
 	maxAttempts int
 	backoffBase time.Duration
@@ -146,7 +149,13 @@ func New(cfg Config) (*Publisher, error) {
 		return nil, errors.New("http: Config.URL is required")
 	}
 	if _, err := url.ParseRequestURI(cfg.URL); err != nil {
-		return nil, fmt.Errorf("http: invalid Config.URL %q: %w", cfg.URL, err)
+		// The parse error quotes the URL, credentials included, so only its
+		// reason is wrapped.
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			err = uerr.Err
+		}
+		return nil, fmt.Errorf("http: invalid Config.URL %q: %w", redact.URL(cfg.URL), err)
 	}
 	enc, err := encoderFor(cfg.Encoding)
 	if err != nil {
@@ -178,6 +187,7 @@ func New(cfg Config) (*Publisher, error) {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		url:         cfg.URL,
+		safeURL:     redact.URL(cfg.URL),
 		enc:         enc,
 		maxAttempts: maxAttempts,
 		backoffBase: defaultBackoffBase,
@@ -188,7 +198,7 @@ func New(cfg Config) (*Publisher, error) {
 }
 
 // Name implements mirror.Publisher.
-func (p *Publisher) Name() string { return SinkName + ":" + p.url }
+func (p *Publisher) Name() string { return SinkName + ":" + p.safeURL }
 
 // Publish maps ev to the IDTA wire payload, encodes it, and POSTs it to the
 // configured endpoint. A 2xx response is success. A network error or a 429/5xx
@@ -212,7 +222,7 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envel
 	for attempt := 1; attempt <= p.maxAttempts; attempt++ {
 		if attempt > 1 {
 			if err := p.sleepBackoff(ctx, attempt); err != nil {
-				return fmt.Errorf("http: publish to %q: %w", p.url, err)
+				return fmt.Errorf("http: publish to %q: %w", p.safeURL, err)
 			}
 		}
 
@@ -220,7 +230,7 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envel
 		if err != nil {
 			// A cancelled/expired context is terminal, not a transient failure.
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return fmt.Errorf("http: publish to %q: %w", p.url, ctxErr)
+				return fmt.Errorf("http: publish to %q: %w", p.safeURL, ctxErr)
 			}
 			lastErr = err // network-level error → retry
 			continue
@@ -233,17 +243,17 @@ func (p *Publisher) Publish(ctx context.Context, ev event.Event, env event.Envel
 			lastErr = fmt.Errorf("retryable status %d", status)
 			continue
 		case status == http.StatusRequestEntityTooLarge:
-			return fmt.Errorf("http: publish to %q: status 413: %w", p.url, &mirror.EventTooLargeError{
+			return fmt.Errorf("http: publish to %q: status 413: %w", p.safeURL, &mirror.EventTooLargeError{
 				Sink: SinkName, Size: len(body),
 				Hint: "the subscriber endpoint's request body limit",
 			})
 		case status >= 300 && status < 400:
-			return fmt.Errorf("http: publish to %q: redirect status %d to %q is not followed; configure the target URL", p.url, status, location)
+			return fmt.Errorf("http: publish to %q: redirect status %d to %q is not followed; configure the target URL", p.safeURL, status, location)
 		default:
-			return fmt.Errorf("http: publish to %q: non-retryable status %d", p.url, status)
+			return fmt.Errorf("http: publish to %q: non-retryable status %d", p.safeURL, status)
 		}
 	}
-	return fmt.Errorf("http: publish to %q: exhausted %d attempts: %w", p.url, p.maxAttempts, lastErr)
+	return fmt.Errorf("http: publish to %q: exhausted %d attempts: %w", p.safeURL, p.maxAttempts, lastErr)
 }
 
 // post issues a single POST and returns the response status code and, for a

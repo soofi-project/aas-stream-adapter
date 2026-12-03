@@ -614,3 +614,34 @@ func TestPublishDoesNotFollowRedirects(t *testing.T) {
 		})
 	}
 }
+
+// Credentials in the endpoint URL are sent as Basic auth but never appear in
+// the sink's name or its errors, which the adapter logs at startup and on
+// every dropped event.
+func TestCredentialsStayOutOfNameAndErrors(t *testing.T) {
+	var gotUser, gotPass string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUser, gotPass, _ = r.BasicAuth()
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	withCreds := strings.Replace(srv.URL, "http://", "http://alice:s3cret@", 1)
+
+	p := testPublisher(t, withCreds, EncodingJSON, 1)
+	defer p.Close()
+	if strings.Contains(p.Name(), "s3cret") {
+		t.Errorf("Name() = %q leaks the password", p.Name())
+	}
+	err := p.Publish(context.Background(), sampleEvent(), event.Envelope{})
+	if err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("Publish error = %v, want an error without the password", err)
+	}
+	if gotUser != "alice" || gotPass != "s3cret" {
+		t.Errorf("endpoint saw Basic auth %q/%q, want alice/s3cret", gotUser, gotPass)
+	}
+
+	_, err = New(Config{URL: "http://alice:s3cret@exa mple.com/", Semantics: testSem()})
+	if err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("New error = %v, want an error without the password", err)
+	}
+}

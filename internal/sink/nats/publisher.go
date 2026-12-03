@@ -27,6 +27,7 @@ import (
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/redact"
 	"github.com/soofi-project/aas-stream-adapter/internal/sink/wire"
 )
 
@@ -115,7 +116,7 @@ func New(cfg Config) (*Publisher, error) {
 
 	nc, err := nats.Connect(cfg.URL)
 	if err != nil {
-		return nil, fmt.Errorf("nats: connect to %q: %w", cfg.URL, err)
+		return nil, fmt.Errorf("nats: connect to %q: %w", redact.URL(cfg.URL), err)
 	}
 
 	js, err := jetstream.New(nc)

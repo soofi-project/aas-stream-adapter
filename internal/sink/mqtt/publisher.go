@@ -37,6 +37,7 @@ import (
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/redact"
 	"github.com/soofi-project/aas-stream-adapter/internal/sink/wire"
 )
 
@@ -181,7 +182,7 @@ func New(cfg Config) (*Publisher, error) {
 		logger.Warn("mqtt: connection lost", "error", err)
 	}
 	opts.OnConnect = func(_ paho.Client) {
-		logger.Info("mqtt: connected", "url", cfg.URL, "client_id", clientID)
+		logger.Info("mqtt: connected", "url", redact.URL(cfg.URL), "client_id", clientID)
 	}
 
 	client := paho.NewClient(opts)
@@ -192,7 +193,7 @@ func New(cfg Config) (*Publisher, error) {
 			// Paho's connection-attempt goroutine is cleaned up rather than
 			// left to time out on its own while the process reports the error.
 			client.Disconnect(0)
-			return nil, fmt.Errorf("mqtt: connect to %q: %w", cfg.URL, err)
+			return nil, fmt.Errorf("mqtt: connect to %q: %w", redact.URL(cfg.URL), err)
 		}
 	} else {
 		// Safety net: ConnectTimeout (30s) should always complete the token
@@ -200,7 +201,7 @@ func New(cfg Config) (*Publisher, error) {
 		// unreachable. Guard against a regression in Paho by still tearing
 		// down and surfacing a clear error rather than hanging forever.
 		client.Disconnect(250)
-		return nil, fmt.Errorf("mqtt: connect to %q timed out", cfg.URL)
+		return nil, fmt.Errorf("mqtt: connect to %q timed out", redact.URL(cfg.URL))
 	}
 
 	p := &Publisher{

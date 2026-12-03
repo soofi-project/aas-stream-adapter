@@ -20,6 +20,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
+	"github.com/soofi-project/aas-stream-adapter/internal/redact"
 )
 
 // DefaultCheckpointBucket is the KV bucket name used when CheckpointConfig.Bucket is empty.
@@ -95,7 +96,7 @@ func NewCheckpointStore(cfg CheckpointConfig) (*CheckpointStore, error) {
 
 	nc, err := nats.Connect(cfg.URL)
 	if err != nil {
-		return nil, fmt.Errorf("nats: connect to %q: %w", cfg.URL, err)
+		return nil, fmt.Errorf("nats: connect to %q: %w", redact.URL(cfg.URL), err)
 	}
 	js, err := jetstream.New(nc)
 	if err != nil {
