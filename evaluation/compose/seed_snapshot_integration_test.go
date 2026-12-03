@@ -396,6 +396,14 @@ ALTER TABLE submodel ADD CONSTRAINT submodel_aas_id_fkey FOREIGN KEY (aas_id) RE
 		}
 	})
 
+	t.Run("a dump without foreign keys is not checked against an empty list", func(t *testing.T) {
+		e.boot(t, "v1.2.4", fixtureData+`ALTER TABLE property_element DROP CONSTRAINT property_element_id_fkey;
+ALTER TABLE submodel_element DROP CONSTRAINT submodel_element_submodel_id_fkey;
+ALTER TABLE submodel DROP CONSTRAINT submodel_aas_id_fkey;`)
+		e.mustRun(t, "snapshot", "postgres", "nofk")
+		e.mustFail(t, "lists no foreign keys", "verify", "postgres", "nofk")
+	})
+
 	t.Run("snapshot refuses a dirty marker", func(t *testing.T) {
 		e.boot(t, "v1.2.4", fixtureData+"UPDATE basyxsystem SET state = 'dirty';")
 		e.mustFail(t, "not clean", "snapshot", "postgres", "dirty")

@@ -209,7 +209,7 @@ postgres_dump_marker() {
     marker="$(docker exec -i "$POSTGRES_CONTAINER" pg_restore --data-only --table=basyxsystem -f - < "$in" \
       | tr -d '\r' | awk -F'\t' '/^COPY /{c=1; next} c && /^\\\.$/{c=0} c && NF>=3 && (m=="" || $1+0>id) {id=$1+0; m=$2 "," $3} END{print m}')" || true
   fi
-  [[ -n "$marker" && "$marker" != "," ]] || die "cannot read the schema marker from the dump $in"
+  [[ "$marker" =~ ^[^,]+,[^,]+$ ]] || die "cannot read the schema marker from the dump $in"
   printf '%s' "$marker"
 }
 
@@ -251,6 +251,9 @@ postgres_verify() {
   want_fk="$(docker exec -i "$POSTGRES_CONTAINER" pg_restore -l < "$in" | tr -d '\r' \
     | awk '/ FK CONSTRAINT public /{print $(NF-2) " " $(NF-1)}' | sort)" \
     || die "cannot list the foreign keys of the dump $in"
+  # Every BaSyx Go schema has foreign keys; an empty list means the TOC was
+  # not read as expected, and comparing against it would accept anything.
+  [[ -n "$want_fk" ]] || die "the dump $in lists no foreign keys — refusing to check against an empty list"
   have_fk="$(psql_q "SELECT c.relname || ' ' || k.conname FROM pg_constraint k
                        JOIN pg_class c ON c.oid = k.conrelid
                       WHERE k.contype = 'f' AND k.connamespace = 'public'::regnamespace ORDER BY 1;" | sort)" \
