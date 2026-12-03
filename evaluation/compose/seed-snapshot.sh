@@ -198,7 +198,8 @@ postgres_marker() {
 }
 
 # postgres_dump_marker prints the schema marker the dump carries: from the
-# sidecar if there is one, otherwise from the dump's basyxsystem table data.
+# sidecar if there is one, otherwise from the dump's basyxsystem table data
+# (the row with the highest identifier, as postgres_marker reads it).
 postgres_dump_marker() {
   local in="$1" meta="$2" marker=""
   if [[ -f "$meta" ]]; then
@@ -206,7 +207,7 @@ postgres_dump_marker() {
   else
     # COPY text format: identifier<TAB>schema_version<TAB>state, one row.
     marker="$(docker exec -i "$POSTGRES_CONTAINER" pg_restore --data-only --table=basyxsystem -f - < "$in" \
-      | tr -d '\r' | awk -F'\t' '/^COPY /{c=1; next} c && /^\\\.$/{c=0} c && NF>=3 {m=$2 "," $3} END{print m}')" || true
+      | tr -d '\r' | awk -F'\t' '/^COPY /{c=1; next} c && /^\\\.$/{c=0} c && NF>=3 && (m=="" || $1+0>id) {id=$1+0; m=$2 "," $3} END{print m}')" || true
   fi
   [[ -n "$marker" && "$marker" != "," ]] || die "cannot read the schema marker from the dump $in"
   printf '%s' "$marker"
@@ -261,14 +262,14 @@ postgres_verify() {
     fail=1
   fi
   unvalidated="$(psql_q "SELECT conrelid::regclass || ' ' || conname FROM pg_constraint
-                          WHERE contype = 'f' AND NOT convalidated AND connamespace = 'public'::regnamespace;")"
+                          WHERE contype = 'f' AND NOT convalidated AND connamespace = 'public'::regnamespace;")"     || die "cannot read the foreign keys' validation state"
   if [[ -n "$unvalidated" ]]; then
     info "FAIL foreign key(s) not validated:"
     printf '%s\n' "$unvalidated" | head -n 10 | sed 's/^/  /' >&2
     fail=1
   fi
 
-  if [[ -f "$meta" ]]; then
+  if [[ -n "$meta" && -f "$meta" ]]; then
     local t n expected
     for t in "${POSTGRES_COUNTED_TABLES[@]}"; do
       expected="$(meta_value "$meta" "count.$t")"
@@ -277,17 +278,22 @@ postgres_verify() {
         info "FAIL $t has $n rows, the sidecar records $expected"; fail=1
       fi
     done
-    local fp
-    fp="$(postgres_fingerprint)"
+    local fp n_fk
+    n_fk="$(printf '%s
+' "$have_fk" | sed '/^$/d' | wc -l | tr -d ' ')"
+    if [[ "$n_fk" != "$(meta_value "$meta" fk_count)" ]]; then
+      info "FAIL the database has $n_fk foreign keys, the sidecar records $(meta_value "$meta" fk_count)"; fail=1
+    fi
+    fp="$(postgres_fingerprint)" || die "cannot compute the schema fingerprint"
     if [[ "$fp" != "$(meta_value "$meta" schema_fingerprint)" ]]; then
       info "FAIL schema fingerprint $fp differs from the sidecar's — columns or foreign keys are not the dump's"; fail=1
     fi
-  else
+  elif [[ -n "$meta" ]]; then
     info "no sidecar $meta — row counts and schema fingerprint not checked"
   fi
 
   [[ "$fail" -eq 0 ]] || die "restored database does not match the dump $in"
-  info "schema verified: marker $have, $(printf '%s\n' "$want_fk" | sed '/^$/d' | wc -l | tr -d ' ') foreign keys present and validated$([[ -f "$meta" ]] && echo ", row counts and fingerprint as recorded")"
+  info "schema verified: marker $have, $(printf '%s\n' "$want_fk" | sed '/^$/d' | wc -l | tr -d ' ') foreign keys present and validated$([[ -n "$meta" && -f "$meta" ]] && echo ", row counts and fingerprint as recorded")"
 }
 
 # postgres_write_meta records what a restore of $in must reproduce, read from
@@ -300,17 +306,27 @@ postgres_write_meta() {
   [[ "${marker#*,}" == "clean" ]] || die "schema marker is '$marker', not clean — refusing to record it"
   unvalidated="$(psql_q "SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND NOT convalidated AND connamespace = 'public'::regnamespace;")"
   [[ "$unvalidated" == "0" ]] || die "$unvalidated foreign key(s) not validated — refusing to record this database"
-  local tmp="${meta}.partial" t
+  # Every value is read before anything is written: a failed query must not
+  # leave an empty field that every later restore then fails against.
+  local t n fk fp sha counts=()
+  for t in "${POSTGRES_COUNTED_TABLES[@]}"; do
+    n="$(psql_q "SELECT count(*) FROM $t;")" || die "cannot count $t"
+    [[ "$n" =~ ^[0-9]+$ ]] || die "count of $t is '$n', not a number"
+    counts+=("count.$t=$n")
+  done
+  fk="$(psql_q "SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND connamespace = 'public'::regnamespace;")"     || die "cannot count the foreign keys"
+  fp="$(postgres_fingerprint)" || die "cannot compute the schema fingerprint"
+  sha="$(sha256sum "$in" | cut -c1-64)" || die "cannot hash $in"
+  local tmp="${meta}.partial"
   {
     echo "# Written by seed-snapshot.sh. A restore of the dump must reproduce these."
     echo "schema_version=${marker%,*}"
     echo "schema_state=${marker#*,}"
-    for t in "${POSTGRES_COUNTED_TABLES[@]}"; do
-      echo "count.$t=$(psql_q "SELECT count(*) FROM $t;")"
-    done
-    echo "fk_count=$(psql_q "SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND connamespace = 'public'::regnamespace;")"
-    echo "schema_fingerprint=$(postgres_fingerprint)"
-    echo "dump_sha256=$(sha256sum "$in" | cut -c1-64)"
+    printf '%s
+' "${counts[@]}"
+    echo "fk_count=$fk"
+    echo "schema_fingerprint=$fp"
+    echo "dump_sha256=$sha"
     echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "provenance=${SNAPSHOT_PROVENANCE:-pg_dump of database '$(env_value POSTGRES_DB)' in $POSTGRES_CONTAINER}"
   } > "$tmp"
@@ -438,12 +454,16 @@ main() {
         # runs, so a failed or interrupted dump would otherwise leave a short
         # file behind that `restore` cannot tell from a good one.
         local tmp="${path}.partial"
-        trap 'rm -f "$tmp"' EXIT
+        local meta_tmp
+        meta_tmp="$(meta_path "$name").partial"
+        trap 'rm -f "$tmp" "$meta_tmp"' EXIT
         "${backend}_snapshot" "$tmp"
         [[ -s "$tmp" ]] || die "snapshot produced an empty file — nothing was dumped"
         if [[ "$backend" == "postgres" ]]; then
           # The sidecar first: if the database is not fit to be recorded, no
-          # dump without a sidecar is left behind.
+          # dump without a sidecar is left behind. Its counts are read after
+          # the dump, so nothing may write in between: take snapshots only
+          # after `wait` and with no client or adapter writing.
           postgres_write_meta "$tmp" "$(meta_path "$name")"
         fi
         mv "$tmp" "$path"
@@ -472,9 +492,17 @@ main() {
       meta="$(meta_path "$name")"
       if [[ "$cmd" == "verify" ]]; then
         require_postgres_dump "$path" "$meta"
-        postgres_verify "$path" "$meta" "$(postgres_dump_marker "$path" "$meta")"
+        local want
+        want="$(postgres_dump_marker "$path" "$meta")"
+        postgres_verify "$path" "$meta" "$want"
       else
         [[ -f "$path" ]] || die "no snapshot at $path"
+        # The database is about to become the reference, so it has to hold
+        # the dump: same marker, every foreign key of the dump present and
+        # validated. A missing key never shows up as unvalidated.
+        local want
+        want="$(postgres_dump_marker "$path" "")"
+        postgres_verify "$path" "" "$want"
         postgres_write_meta "$path" "$meta"
       fi
       ;;

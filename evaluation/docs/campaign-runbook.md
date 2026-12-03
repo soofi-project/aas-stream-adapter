@@ -62,7 +62,7 @@ After a BaSyx Go upgrade, migrate the dump once with BaSyx Go's own configuratio
 2. Record the marker (`SELECT * FROM basyxsystem`), the counts of `aas`, `submodel`, `submodel_element`, `property_element`, `concept_description`, and the foreign keys (all `convalidated`).
 3. `docker compose ... up basyx-config-go`: exit code 0, and no `BASYXCFG-TEMPORAL-CONFLICT` in its log.
 4. Check: new marker and `clean`, counts unchanged, foreign keys all validated. Optionally compare columns and foreign keys with an empty database migrated by the same service (`createdb`, then `compose run --rm --no-deps -e POSTGRES_DBNAME=<it> basyx-config-go`). On 2026-12-03 they were identical.
-5. Dump before BaSyx Go touches the database (`pg_dump --format=custom --no-owner --no-acl`), then write the sidecar from a fresh restore of that dump: `SNAPSHOT_PROVENANCE="..." seed-snapshot.sh meta postgres <name>`.
+5. Dump before BaSyx Go touches the database: `SNAPSHOT_PROVENANCE="..." seed-snapshot.sh snapshot postgres <name>` writes the dump and its sidecar together. (On 2026-12-03 the dump was taken by hand with `pg_dump --format=custom --no-owner --no-acl` and the sidecar written afterwards with `seed-snapshot.sh meta postgres synthetic` from a fresh restore of it. `meta` checks that the database holds every foreign key of the dump before recording it.)
 6. Keep the old dump under a versioned name, and record both sha256 values in the manifest.
 
 ### Cells

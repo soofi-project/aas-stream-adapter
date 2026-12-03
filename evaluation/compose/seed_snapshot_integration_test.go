@@ -329,6 +329,73 @@ ALTER TABLE submodel ADD CONSTRAINT submodel_aas_id_fkey FOREIGN KEY (aas_id) RE
 		e.mustFail(t, "records a different dump", "restore", "postgres", "fixture")
 	})
 
+	t.Run("restore without a sidecar succeeds on the dump's own checks", func(t *testing.T) {
+		copyDump(t, e, "fixture", "bare")
+		e.boot(t, "v1.2.4", "")
+		out := e.mustRun(t, "restore", "postgres", "bare")
+		for _, want := range []string{"schema marker matches: v1.2.4,clean",
+			"no sidecar", "3 foreign keys present and validated", "restore verified: 3 shells"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("restore output lacks %q:\n%s", want, out)
+			}
+		}
+	})
+
+	t.Run("meta writes the sidecar a later restore checks", func(t *testing.T) {
+		copyDump(t, e, "fixture", "remeta")
+		e.boot(t, "v1.2.4", "")
+		e.mustRun(t, "restore", "postgres", "remeta")
+		e.mustRun(t, "meta", "postgres", "remeta")
+		got, err := os.ReadFile(filepath.Join(e.dir, "remeta.postgres.meta"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := os.ReadFile(filepath.Join(e.dir, "fixture.postgres.meta"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Same dump, same database content: everything but the time stamp agrees.
+		strip := func(b []byte) string {
+			var keep []string
+			for _, l := range strings.Split(string(b), "\n") {
+				if !strings.HasPrefix(l, "created=") {
+					keep = append(keep, l)
+				}
+			}
+			return strings.Join(keep, "\n")
+		}
+		if strip(got) != strip(want) {
+			t.Errorf("meta sidecar differs from the snapshot's:\n%s\n---\n%s", got, want)
+		}
+		e.boot(t, "v1.2.4", "")
+		out := e.mustRun(t, "restore", "postgres", "remeta")
+		if !strings.Contains(out, "row counts and fingerprint as recorded") {
+			t.Errorf("restore did not check the new sidecar:\n%s", out)
+		}
+	})
+
+	t.Run("meta refuses a database that lacks a foreign key of the dump", func(t *testing.T) {
+		copyDump(t, e, "fixture", "badmeta")
+		e.boot(t, "v1.2.4", "")
+		e.mustRun(t, "restore", "postgres", "badmeta")
+		e.psql(t, "ALTER TABLE submodel DROP CONSTRAINT submodel_aas_id_fkey;")
+		e.mustFail(t, "1 foreign key(s) of the dump missing", "meta", "postgres", "badmeta")
+		if _, err := os.Stat(filepath.Join(e.dir, "badmeta.postgres.meta")); err == nil {
+			t.Error("meta wrote a sidecar for a database that does not hold the dump")
+		}
+	})
+
+	t.Run("verify refuses a dump without a readable marker", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(e.dir, "junk.postgres.dump"), []byte("not a dump"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		e.boot(t, "v1.2.4", "")
+		_, err := e.run(t, "verify", "postgres", "junk")
+		if err == nil {
+			t.Fatal("verify passed on a file that is not a dump")
+		}
+	})
+
 	t.Run("snapshot refuses a dirty marker", func(t *testing.T) {
 		e.boot(t, "v1.2.4", fixtureData+"UPDATE basyxsystem SET state = 'dirty';")
 		e.mustFail(t, "not clean", "snapshot", "postgres", "dirty")
@@ -338,4 +405,17 @@ ALTER TABLE submodel ADD CONSTRAINT submodel_aas_id_fkey FOREIGN KEY (aas_id) RE
 			}
 		}
 	})
+}
+
+// copyDump copies the dump of snapshot from to snapshot to, without its
+// sidecar.
+func copyDump(t *testing.T, e *snapshotEnv, from, to string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(e.dir, from+".postgres.dump"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.dir, to+".postgres.dump"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }

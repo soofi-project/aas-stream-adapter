@@ -242,7 +242,8 @@ Its only check, the shell count, still read 40000, and the adapter's schema guar
 
 No stored result is affected.
 No PostgreSQL write-path, ordering or size-axis result was written after the pin left rc.6 on 2026-11-25. The mixed schema showed up in the smoke run for #299 on 2026-12-03, whose results were not kept.
-The #199 smoke on `eval-2026-12` (2026-11-20) ran on rc.6, the dump's own version.
+The #199 smoke on `eval-2026-12` (2026-11-20) restored this snapshot right after it was taken, on rc.6, the dump's own version.
+The result JSONs record only the commits `1aaa9ac` and `c1fbcc8`, both pinned to rc.6.
 
 The snapshot is now migrated once by BaSyx Go's configuration service 1.1.6 and dumped again (sha256 and provenance in `campaign-runbook.md`).
 Marker `v1.2.4, clean`, counts unchanged (40000 / 240000 / 14640000 / 14400000 / 0), 88 foreign keys validated. Columns, foreign keys and indexes are identical to an empty database migrated by the same service.

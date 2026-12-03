@@ -312,10 +312,13 @@ synthetic and the 40k snapshots coexist.
 
 "Never in schema" holds only within one BaSyx Go version. A PostgreSQL dump
 carries BaSyx Go's schema marker, and `restore postgres` refuses a dump whose
-marker differs from the running database's, any `pg_restore` message, and a
-result whose foreign keys, row counts or schema fingerprint differ from the
-dump's sidecar (`<name>.postgres.meta`, written by `snapshot postgres`).
-`verify postgres <name>` runs the post-restore checks alone. After a BaSyx Go
+marker differs from the running database's, any `pg_restore` message, a
+result that lacks a foreign key of the dump (read from its table of contents)
+or holds one unvalidated, and a result whose row counts or schema fingerprint
+differ from the dump's sidecar (`<name>.postgres.meta`, written by
+`snapshot postgres`). `verify postgres <name>` runs the post-restore checks
+alone; `meta postgres <name>` writes a sidecar for an existing dump from the
+database it was just restored into. After a BaSyx Go
 upgrade, migrate the dump as described in
 `evaluation/docs/campaign-runbook.md` ("Migrating a PostgreSQL snapshot").
 
