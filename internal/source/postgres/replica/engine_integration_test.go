@@ -4,8 +4,12 @@ package replica
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -87,6 +91,8 @@ type engineRig struct {
 	live pgq.Querier
 	// maxBatch is EngineConfig.MaxBatch.
 	maxBatch int
+	// deriver fills the "values" stream; valueDeriver when nil.
+	deriver Deriver
 }
 
 // start runs an engine from the replica's current position until the
@@ -104,9 +110,13 @@ func (r *engineRig) start(ctx context.Context, hooks Hooks) (*Engine, func(), <-
 		SlotName: r.slot, Publication: r.pub, Logger: testLogger(),
 	})
 	must(r.t, err)
+	var d Deriver = valueDeriver{}
+	if r.deriver != nil {
+		d = r.deriver
+	}
 	e := NewEngine(EngineConfig{
 		Streamer: streamer, DB: r.db, StartLSN: p.StartLSN,
-		Streams: []Stream{{Name: "values", Deriver: valueDeriver{}}},
+		Streams: []Stream{{Name: "values", Deriver: d}},
 		Logger:  testLogger(), Hooks: hooks, Live: r.live, MaxBatch: r.maxBatch,
 	})
 	ectx, cancel := context.WithCancel(ctx)
@@ -399,4 +409,99 @@ func TestEngineDerivesNothingForUnchangedContent(t *testing.T) {
 	waitFor(want)
 	stop()
 	<-stopped
+}
+
+// commitDeriver emits one event per commit it is handed, naming the commit's
+// tables: whatever reaches the derivers would become an event.
+type commitDeriver struct{}
+
+type commitDerivation struct{ tables string }
+
+func (commitDeriver) Resolve(_ context.Context, _ pgq.Querier, tg cdc.TxGroup) (Derivation, error) {
+	return commitDerivation{tables: fmt.Sprint(slices.Sorted(maps.Keys(tg.Tables)))}, nil
+}
+
+func (d commitDerivation) Derive(context.Context, pgq.Querier) ([]event.Event, error) {
+	return []event.Event{&event.SubmodelEvent{Type: event.SmUpdated, SubmodelID: d.tables}}, nil
+}
+
+// TestEngineIgnoresARepeatedPreload: BaSyx Go imports its preconfiguration
+// folder at every start. Over files it has already loaded it rewrites the
+// concept descriptions unchanged (a new db_updated_at, measured on 1.1.6).
+// No commit of that second import may reach the derivers (#239).
+func TestEngineIgnoresARepeatedPreload(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	st := itest.StartBasyxGoStack(ctx, t)
+	primary, err := pgxpool.New(ctx, st.Primary.QueryURI)
+	must(t, err)
+	t.Cleanup(primary.Close)
+	replicaPool, err := OpenPool(ctx, st.ReplicaURI)
+	must(t, err)
+	t.Cleanup(replicaPool.Close)
+	db := NewDB(replicaPool)
+	t.Cleanup(func() { _ = db.Close() })
+	r := &engineRig{t: t, st: st, primary: primary, replica: replicaPool, db: db,
+		slot: "itest_preload", pub: "itest_preload_pub", deriver: commitDeriver{}}
+
+	// One environment file as BaSyx Go's preconfiguration folder would hold
+	// it: a shell, its submodel and two concept descriptions.
+	cd := func(id, idShort string) map[string]any {
+		return map[string]any{"modelType": "ConceptDescription", "id": id, "idShort": idShort,
+			"description": []map[string]any{{"language": "en", "text": idShort + " capability"}}}
+	}
+	const preSM = "urn:itest:preload:sm"
+	env := map[string]any{
+		"assetAdministrationShells": []map[string]any{{
+			"modelType": "AssetAdministrationShell", "id": "urn:itest:preload:aas", "idShort": "PreloadShell",
+			"assetInformation": map[string]any{"assetKind": "Instance", "globalAssetId": "urn:itest:preload:asset"},
+			"submodels": []map[string]any{{"type": "ModelReference",
+				"keys": []map[string]any{{"type": "Submodel", "value": preSM}}}},
+		}},
+		"submodels":           []map[string]any{itest.GoSubmodelWithCollection(preSM, "Coll", "c1")},
+		"conceptDescriptions": []map[string]any{cd("urn:itest:preload:cd:a", "CdA"), cd("urn:itest:preload:cd:b", "CdB")},
+	}
+	envJSON, err := json.Marshal(env)
+	must(t, err)
+	files := map[string][]byte{"environment.json": envJSON}
+
+	e, stop, stopped := r.start(ctx, Hooks{})
+	defer func() { stop(); <-stopped }()
+
+	// settle writes a marker commit after everything so far and waits until
+	// the engine has applied it, so every earlier commit has been processed.
+	const marker = "urn:itest:preload:marker"
+	settle := func(write func() error) {
+		t.Helper()
+		var before string
+		must(t, primary.QueryRow(ctx, `SELECT pg_current_wal_lsn()::text`).Scan(&before))
+		lsn, err := pglogrepl.ParseLSN(before)
+		must(t, err)
+		must(t, write())
+		itest.Eventually(t, 60*time.Second, func() error {
+			if e.Applied() <= lsn {
+				return fmt.Errorf("engine at %s, waiting past %s", e.Applied(), lsn)
+			}
+			return nil
+		})
+	}
+
+	st.Preload(ctx, t, files)
+	settle(func() error { return st.API.CreateSubmodel(itest.GoSubmodelWithCollection(marker, "Coll", "a1")) })
+	first := r.outboxValues(ctx)
+	hasCD := false
+	for _, v := range first {
+		hasCD = hasCD || strings.Contains(v, "concept_description")
+	}
+	if !hasCD {
+		t.Fatalf("the first import wrote no concept description: %v; the test would prove nothing", first)
+	}
+
+	st.Preload(ctx, t, files)
+	settle(func() error { return st.API.PatchValue(marker, "Coll.a1", "after-reimport") })
+	if got := r.outboxValues(ctx); len(got) != len(first)+1 {
+		t.Fatalf("outbox holds %d rows after the re-import, want %d (the marker only); new: %v",
+			len(got), len(first)+1, got[len(first):])
+	}
 }
