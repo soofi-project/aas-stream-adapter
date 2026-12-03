@@ -194,7 +194,11 @@ func renderSpanCell(cell LatencyCell) string {
 	sp := cell.Spans
 	if !sp.Collected || sp.Repeats == 0 {
 		sb.WriteString(fmt.Sprintf("%s pipeline decomposition for N=%d: **not recorded** — the %s's ", label, cell.Concurrency, strings.ToLower(label)))
-		sb.WriteString("span stream was not readable (container log or EVENT_METRICS).\n\n")
+		if sp.SpansDropped > 0 {
+			sb.WriteString(fmt.Sprintf("span buffer dropped %d spans, which the join would count as zero time.\n\n", sp.SpansDropped))
+		} else {
+			sb.WriteString("span stream was not readable (container log or EVENT_METRICS).\n\n")
+		}
 		return sb.String()
 	}
 	fmt.Fprintf(&sb, "%s pipeline decomposition for N=%d (%d repeat(s)). Spans joined to commits by the backend's own commit id where it has one, by the commit instant otherwise.\n\n",

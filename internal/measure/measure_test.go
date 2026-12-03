@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -259,4 +260,80 @@ func TestLogRecorderSinkAttributeOnlyWhenSet(t *testing.T) {
 	if got := spanLine(t, s); got != want {
 		t.Errorf("sink-map line:\n got %s\nwant %s", got, want)
 	}
+}
+
+// The first drop is reported while the process still runs (#294): the
+// ordering harness reads the log during the run, so a report that waits for
+// 100 drops or for Close would leave a run with a few lost spans looking
+// complete, and a lost span counts as zero time in the decomposition.
+func TestAsyncRecorderReportsFirstDropWhileRunning(t *testing.T) {
+	inner := newBlockingRecorder(64)
+	var logs syncBuffer
+	r := NewAsyncRecorder(inner, 2, slog.New(slog.NewJSONHandler(&logs, nil)))
+	defer r.Close()
+
+	for range 5 {
+		r.RecordSpan(Span{Name: SpanStore})
+	}
+	if r.Dropped() == 0 || r.Dropped() >= dropReportEvery {
+		t.Fatalf("Dropped() = %d, want between 1 and %d for this test", r.Dropped(), dropReportEvery-1)
+	}
+	close(inner.release)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for !strings.Contains(logs.String(), "event span buffer full") {
+		if time.Now().After(deadline) {
+			t.Fatalf("no drop report before Close after %d drops:\n%s", r.Dropped(), logs.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe for the writer goroutine and the test.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// Drops after the first report are reported within dropReportInterval even
+// when fewer than dropReportEvery follow (#294 review): a later cell with a
+// few drops must not read as clean.
+func TestAsyncRecorderReportsLaterFewDrops(t *testing.T) {
+	inner := newBlockingRecorder(64)
+	var logs syncBuffer
+	r := NewAsyncRecorder(inner, 1, slog.New(slog.NewJSONHandler(&logs, nil)))
+	defer r.Close()
+	for range 3 {
+		r.RecordSpan(Span{Name: SpanStore})
+	}
+	first := r.Dropped()
+	close(inner.release)
+	waitFor := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * dropReportInterval)
+		for !strings.Contains(logs.String(), want) {
+			if time.Now().After(deadline) {
+				t.Fatalf("no report with %s:\n%s", want, logs.String())
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	waitFor(`"dropped":` + strconv.FormatInt(first, 10))
+
+	// Fill the buffer again behind a writer that keeps up, so drops need a
+	// burst: record faster than one buffered slot can drain.
+	r.dropped.Add(2) // two further drops, as a full buffer would count them
+	waitFor(`"dropped":` + strconv.FormatInt(first+2, 10))
 }

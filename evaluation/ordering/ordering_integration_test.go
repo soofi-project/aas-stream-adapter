@@ -457,7 +457,7 @@ func runCell(t *testing.T, cfg Config, workload Workload, cur *cursor, concurren
 			if spanErr := spanErrByArm[a.arm]; spanErr != nil {
 				arm.Spans = &SpanStats{Collected: false, Err: spanErr.Error(), Phases: map[Phase]PhaseStats{}}
 			} else {
-				stats := DecomposeSpans(own, newSpansByArm[a.arm])
+				stats := DecomposeSpansDropped(own, newSpansByArm[a.arm], cur.spans[a.arm].Dropped())
 				arm.Spans = &stats
 			}
 			reportSpanCoverage(t, concurrency, a.arm, arm.Spans)
@@ -473,7 +473,11 @@ func runCell(t *testing.T, cfg Config, workload Workload, cur *cursor, concurren
 func reportSpanCoverage(t *testing.T, concurrency int, arm Arm, stats *SpanStats) {
 	t.Helper()
 	if stats == nil || !stats.Collected {
-		t.Logf("%-6s N=%-3d %s span decomposition unavailable", "spans", concurrency, arm)
+		reason := ""
+		if stats != nil {
+			reason = stats.Err
+		}
+		t.Logf("%-6s N=%-3d %s span decomposition unavailable: %s", "spans", concurrency, arm, reason)
 		return
 	}
 	t.Logf("%-6s N=%-3d %s span commits=%d unmatched=%d orphans=%d duplicates=%d",
