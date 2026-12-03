@@ -42,7 +42,7 @@ func main() {
 
 	logger = wiring.NewLogger(cfg.LogLevel)
 	slog.SetDefault(logger)
-	for _, w := range cfg.Warnings {
+	for _, w := range append(cfg.Warnings, bridgeOnlySettings(cfg, os.Getenv)...) {
 		logger.Warn("configuration warning", "warning", w)
 	}
 

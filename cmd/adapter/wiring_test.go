@@ -128,3 +128,19 @@ func TestRunFailsWhenMarkerDirectoryIsMissing(t *testing.T) {
 		t.Fatalf("want a not-writable error, got %v", err)
 	}
 }
+
+// Settings only cmd/bridge reads are reported when set for the adapter.
+func TestBridgeOnlySettingsWarn(t *testing.T) {
+	env := map[string]string{"ROUTE_INDEX_BARRIER_TIMEOUT": "10", "INDEX_CHECKPOINT_PATH": "  "}
+	cfg := &config.Config{Perspective: config.PerspectiveObservable}
+	got := strings.Join(bridgeOnlySettings(cfg, func(k string) string { return env[k] }), "\n")
+	if !strings.Contains(got, "EVENT_PERSPECTIVE=observable") || !strings.Contains(got, "ROUTE_INDEX_BARRIER_TIMEOUT") {
+		t.Errorf("warnings = %q, want EVENT_PERSPECTIVE and ROUTE_INDEX_BARRIER_TIMEOUT", got)
+	}
+	if strings.Contains(got, "INDEX_CHECKPOINT_PATH") {
+		t.Errorf("warnings = %q, blank INDEX_CHECKPOINT_PATH must count as unset", got)
+	}
+	if w := bridgeOnlySettings(&config.Config{Perspective: config.PerspectiveChange}, func(string) string { return "" }); len(w) != 0 {
+		t.Errorf("warnings = %v for a plain adapter config, want none", w)
+	}
+}

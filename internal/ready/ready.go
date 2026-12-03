@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -112,7 +113,8 @@ func Exists(path string) bool {
 // process exit code for the marker path taken from the environment (via getenv).
 // 0 means ready; 1 means not ready or not configured.
 func Healthcheck(getenv func(string) string) int {
-	path := getenv(EnvVar)
+	// Trimmed as config.Load trims it, so both name the same file.
+	path := strings.TrimSpace(getenv(EnvVar))
 	if path == "" || !Exists(path) {
 		return 1
 	}

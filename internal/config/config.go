@@ -140,19 +140,9 @@ type Config struct {
 
 	// Warnings lists settings Load accepted but ignores, for the binary to log
 	// once its logger is configured: an obsolete variable an existing
-	// deployment may still set must neither stop it nor pass silently.
+	// deployment may still set, or one that does not apply to the configured
+	// source, must neither stop it nor pass silently.
 	Warnings []string
-
-	// AASRepoURL is the reachable URL of the AAS repository (BaSyx
-	// aas-environment). Used by downstream consumers of adapter events (e.g. the
-	// Neo4j knowledge-graph mirror) to resolve AAS API calls. Optional — the
-	// adapter does not consume this field itself.
-	AASRepoURL string
-	// SMRepoURL is the reachable URL of the Submodel repository (BaSyx
-	// submodel-service). Used by downstream consumers of adapter events (e.g.
-	// the Neo4j knowledge-graph mirror) to resolve Submodel API calls. Optional
-	// — the adapter does not consume this field itself.
-	SMRepoURL string
 }
 
 // SourceConfig configures the database change-stream source.
@@ -287,9 +277,14 @@ func Load() (*Config, error) {
 		Perspective: Perspective(enumDefault("EVENT_PERSPECTIVE", string(PerspectiveChange))),
 
 		Metrics: Metrics(enumDefault("EVENT_METRICS", string(MetricsOff))),
+	}
 
-		AASRepoURL: trimmed("AAS_REPO_URL"),
-		SMRepoURL:  trimmed("SM_REPO_URL"),
+	// AAS_REPO_URL and SM_REPO_URL were read but never used: no value ever
+	// left the adapter. A deployment that still sets them is told so.
+	for _, k := range []string{"AAS_REPO_URL", "SM_REPO_URL"} {
+		if trimmed(k) != "" {
+			cfg.Warnings = append(cfg.Warnings, k+" is not used by the adapter and is ignored; remove it")
+		}
 	}
 
 	// EVENT_PERSPECTIVE_CACHE switched the observable perspective's
@@ -334,11 +329,12 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	cfg.LogLevel = level
-	cfg.ReadyFile = os.Getenv("READY_FILE")
+	cfg.ReadyFile = trimmed("READY_FILE")
 
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
+	cfg.Warnings = append(cfg.Warnings, inapplicableSourceSettings(cfg.Source.Type)...)
 	// PostgreSQL reads fixed tables and ignores all collection settings, so a
 	// conflicting pair there is harmless and must not block the start.
 	if cfg.Source.Type == SourceMongoDB {
@@ -387,6 +383,32 @@ func (s *SourceConfig) applyCollectionAlias(alias string) error {
 	}
 	*field = alias
 	return nil
+}
+
+// postgresOnly and mongoOnly list settings that one source type reads and the
+// other ignores.
+var (
+	postgresOnly = []string{"SOURCE_REPLICA_URI", "SOURCE_REPLICA_RESEED", "SOURCE_CONTENT_READ"}
+	mongoOnly    = []string{"SOURCE_COLLECTION", "SOURCE_AAS_COLLECTION", "SOURCE_SM_COLLECTION",
+		"SOURCE_CD_COLLECTION", "EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES", "SOURCE_MONGO_PRE_IMAGES"}
+)
+
+// inapplicableSourceSettings returns a warning for each setting that is set
+// (not blank) but ignored by source type t. They are warnings, not errors: a
+// compose file may share one environment block between a MongoDB and a
+// PostgreSQL service.
+func inapplicableSourceSettings(t SourceType) []string {
+	ignored, other := postgresOnly, SourcePostgreSQL
+	if t == SourcePostgreSQL {
+		ignored, other = mongoOnly, SourceMongoDB
+	}
+	var warnings []string
+	for _, k := range ignored {
+		if trimmed(k) != "" {
+			warnings = append(warnings, fmt.Sprintf("%s applies to SOURCE_TYPE=%s only and is ignored with SOURCE_TYPE=%s", k, other, t))
+		}
+	}
+	return warnings
 }
 
 // validatePostgres checks the PostgreSQL sources' replica settings.
@@ -538,17 +560,6 @@ func parseLogLevel(s string) (slog.Level, error) {
 // collection names, broker topics).
 func trimmed(key string) string {
 	return strings.TrimSpace(os.Getenv(key))
-}
-
-// trimmedDefault is trimmed but falls back to def when the env var is unset or
-// blank. Used for path-like settings whose in-binary default is relative (so a
-// local run writes beside the binary) and whose container default is absolute
-// (so it lands on the mounted volume) — see the Dockerfile.
-func trimmedDefault(key, def string) string {
-	if v := trimmed(key); v != "" {
-		return v
-	}
-	return def
 }
 
 // enum returns the env var normalized for case-insensitive enum matching:

@@ -58,6 +58,11 @@ func TestHealthcheck(t *testing.T) {
 	if got := Healthcheck(env(path)); got != 0 {
 		t.Errorf("marker present: exit %d, want 0", got)
 	}
+	// config.Load trims READY_FILE, so the health check must find the same
+	// file for a value with surrounding whitespace.
+	if got := Healthcheck(env(" " + path + "	")); got != 0 {
+		t.Errorf("marker present, READY_FILE with whitespace: exit %d, want 0", got)
+	}
 }
 
 func TestNotifierSignalAfterRegistration(t *testing.T) {

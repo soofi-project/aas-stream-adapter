@@ -24,8 +24,6 @@ services:
       SINK_TOPIC: aas-events
       PAYLOAD_ENCODING: json
       LOG_LEVEL: info
-      AAS_REPO_URL: ${AAS_REPO_URL}
-      SM_REPO_URL: ${SM_REPO_URL}
     depends_on:
       mongo:
         condition: service_healthy
@@ -47,8 +45,6 @@ services:
       SINK_TOPIC: submodel-events
       PAYLOAD_ENCODING: json
       LOG_LEVEL: info
-      AAS_REPO_URL: ${AAS_REPO_URL}
-      SM_REPO_URL: ${SM_REPO_URL}
     depends_on:
       mongo:
         condition: service_healthy
@@ -70,8 +66,6 @@ services:
       SINK_TOPIC: conceptdescription-events
       PAYLOAD_ENCODING: json
       LOG_LEVEL: info
-      AAS_REPO_URL: ${AAS_REPO_URL}
-      SM_REPO_URL: ${SM_REPO_URL}
     depends_on:
       mongo:
         condition: service_healthy

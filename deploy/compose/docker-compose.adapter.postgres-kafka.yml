@@ -6,10 +6,6 @@
 # (adapter-aas) + two image-only services: one binary differs only by
 # SOURCE_ENTITY/SINK_TOPIC. No MongoDB pre-image requirement — Postgres has no
 # change-stream pre-image concept.
-# AAS_REPO_URL / SM_REPO_URL point at the BaSyx Go environment (port 8082 in the
-# container network) so downstream consumers (e.g. the Neo4j Kafka Connect
-# knowledge-graph mirror) can resolve AAS API calls. The .env defaults target
-# the Java services; this overlay overrides them locally for the Go side.
 # depends_on aas-environment-go (service_started; the distroless image has no
 # probe binary, so no healthcheck is available) only narrows the race against
 # basyx-config-go's schema migration; CreatePublication still hard-fails and
@@ -34,8 +30,6 @@ services:
       SINK_TOPIC: aas-events
       PAYLOAD_ENCODING: json
       LOG_LEVEL: info
-      AAS_REPO_URL: http://aas-environment-go:8082
-      SM_REPO_URL: http://aas-environment-go:8082
     depends_on:
       basyx-config-go-replica-aas:
         condition: service_completed_successfully
@@ -62,8 +56,6 @@ services:
       SINK_TOPIC: submodel-events
       PAYLOAD_ENCODING: json
       LOG_LEVEL: info
-      AAS_REPO_URL: http://aas-environment-go:8082
-      SM_REPO_URL: http://aas-environment-go:8082
     depends_on:
       basyx-config-go-replica-submodel:
         condition: service_completed_successfully
@@ -90,8 +82,6 @@ services:
       SINK_TOPIC: conceptdescription-events
       PAYLOAD_ENCODING: json
       LOG_LEVEL: info
-      AAS_REPO_URL: http://aas-environment-go:8082
-      SM_REPO_URL: http://aas-environment-go:8082
     depends_on:
       basyx-config-go-replica-conceptdescription:
         condition: service_completed_successfully
