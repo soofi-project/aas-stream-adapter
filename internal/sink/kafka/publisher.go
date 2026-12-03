@@ -246,7 +246,7 @@ func (p *Publisher) publish(ctx context.Context, topic string, ev event.Event, e
 		Key:   []byte(event.ObservableReferenceID(payload.ObservableReference)),
 		Value: value,
 	}
-	if err := p.w.WriteMessages(ctx, msg); err != nil {
+	if err := writeMessages(ctx, p.w, msg); err != nil {
 		if tooLarge(err) {
 			tl := &mirror.EventTooLargeError{
 				Sink: SinkName,
@@ -282,6 +282,43 @@ func tooLarge(err error) bool {
 		}
 	}
 	return false
+}
+
+// unknownTopicTimeout bounds how long writeMessages retries a write the
+// broker answers with "Unknown Topic Or Partition".
+const unknownTopicTimeout = 15 * time.Second
+
+// writeMessages writes msgs and retries, with backoff up to one second and for
+// at most unknownTopicTimeout, while the write fails with "Unknown Topic Or
+// Partition".
+//
+// A topic created a moment earlier is not yet known to every broker: until a
+// broker's metadata has caught up with the controller, it answers that error.
+// kafka-go's Writer asks for the partition count before its own retry loop and
+// returns the error at once (writer.go, partitions), so MaxAttempts does not
+// cover it. Waiting for the leader after a create narrows that window but does
+// not close it, as another broker may answer the Writer's metadata request. In
+// the pipeline a failed write ends the run; for a first checkpoint, the
+// restart then finds none and starts live. With AllowAutoTopicCreation set,
+// the Writer sends a fresh metadata request on each attempt for a topic its
+// cache does not know, so a retry sees the broker's current state.
+func writeMessages(ctx context.Context, w messageWriter, msgs ...kafkago.Message) error {
+	deadline := time.Now().Add(unknownTopicTimeout)
+	backoff := 50 * time.Millisecond
+	for {
+		err := w.WriteMessages(ctx, msgs...)
+		if err == nil || !errors.Is(err, kafkago.UnknownTopicOrPartition) || time.Now().Add(backoff).After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(backoff):
+		}
+		if backoff *= 2; backoff > time.Second {
+			backoff = time.Second
+		}
+	}
 }
 
 // EnsureTopic provisions the event topic with a single partition and default
