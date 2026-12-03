@@ -253,3 +253,14 @@ func TestBridgeSourceConfigAttachesPriorImageInBothPerspectives(t *testing.T) {
 		}
 	}
 }
+
+// READY_FILE is an adapter setting; the bridge reports it instead of leaving a
+// health check waiting for a marker that never appears.
+func TestAdapterOnlySettingsWarn(t *testing.T) {
+	if w := adapterOnlySettings(&config.Config{ReadyFile: "/tmp/ready"}); len(w) != 1 || !strings.Contains(w[0], "READY_FILE") {
+		t.Errorf("warnings = %v, want one naming READY_FILE", w)
+	}
+	if w := adapterOnlySettings(&config.Config{}); len(w) != 0 {
+		t.Errorf("warnings = %v without READY_FILE, want none", w)
+	}
+}

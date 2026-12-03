@@ -41,6 +41,17 @@ func loadIndexCheckpointPath() string {
 	return defaultIndexCheckpointPath
 }
 
+// adapterOnlySettings returns a warning for each cmd/adapter setting that is
+// set for the bridge, which ignores it. The bridge writes no readiness marker,
+// and it rejects the HTTP sink, so a container health check waiting for
+// READY_FILE would never turn healthy.
+func adapterOnlySettings(cfg *config.Config) []string {
+	if cfg.ReadyFile != "" {
+		return []string{"READY_FILE applies to cmd/adapter only: the bridge writes no readiness marker"}
+	}
+	return nil
+}
+
 // loadBarrierTimeout reads ROUTE_INDEX_BARRIER_TIMEOUT (whole seconds).
 // Zero (unset, blank, or invalid) lets route.BasicEventElementRouter apply
 // its own default rather than duplicating that constant here.

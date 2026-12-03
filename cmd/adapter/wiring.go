@@ -17,12 +17,14 @@ import (
 // bridgeOnlySettings returns a warning for each cmd/bridge setting that is set
 // for the adapter, which ignores it: the adapter routes every event to its
 // one sink and has no registration index. A blank value counts as unset.
+// INDEX_CHECKPOINT_PATH is not checked: the Dockerfile sets it in every image,
+// so it would warn on every containerised start.
 func bridgeOnlySettings(cfg *config.Config, getenv func(string) string) []string {
 	var warnings []string
 	if cfg.Perspective != config.PerspectiveChange {
 		warnings = append(warnings, fmt.Sprintf("EVENT_PERSPECTIVE=%s applies to cmd/bridge only; the adapter delivers every change as it is", cfg.Perspective))
 	}
-	for _, k := range []string{"ROUTE_INDEX_BARRIER_TIMEOUT", "ROUTE_INDEX_DELETE_BARRIER_TIMEOUT", "INDEX_CHECKPOINT_PATH"} {
+	for _, k := range []string{"ROUTE_INDEX_BARRIER_TIMEOUT", "ROUTE_INDEX_DELETE_BARRIER_TIMEOUT"} {
 		if strings.TrimSpace(getenv(k)) != "" {
 			warnings = append(warnings, k+" applies to cmd/bridge only and is ignored by the adapter")
 		}

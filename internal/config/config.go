@@ -389,14 +389,15 @@ func (s *SourceConfig) applyCollectionAlias(alias string) error {
 // other ignores.
 var (
 	postgresOnly = []string{"SOURCE_REPLICA_URI", "SOURCE_REPLICA_RESEED", "SOURCE_CONTENT_READ"}
-	mongoOnly    = []string{"SOURCE_COLLECTION", "SOURCE_AAS_COLLECTION", "SOURCE_SM_COLLECTION",
+	mongoOnly    = []string{"SOURCE_DATABASE", "SOURCE_COLLECTION", "SOURCE_AAS_COLLECTION", "SOURCE_SM_COLLECTION",
 		"SOURCE_CD_COLLECTION", "EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES", "SOURCE_MONGO_PRE_IMAGES"}
 )
 
 // inapplicableSourceSettings returns a warning for each setting that is set
 // (not blank) but ignored by source type t. They are warnings, not errors: a
 // compose file may share one environment block between a MongoDB and a
-// PostgreSQL service.
+// PostgreSQL service. For the same reason their values are validated only for
+// the source type that reads them.
 func inapplicableSourceSettings(t SourceType) []string {
 	ignored, other := postgresOnly, SourcePostgreSQL
 	if t == SourcePostgreSQL {
@@ -423,6 +424,9 @@ func (s SourceConfig) validatePostgres() error {
 				"The measurement-only contrast mode is SOURCE_CONTENT_READ=live", k)
 		}
 	}
+	if s.Type != SourcePostgreSQL {
+		return nil // the settings below are PostgreSQL-only (inapplicableSourceSettings)
+	}
 	switch s.ContentRead {
 	case ContentReadReplica, ContentReadLive:
 	default:
@@ -433,7 +437,7 @@ func (s SourceConfig) validatePostgres() error {
 	default:
 		return fmt.Errorf("config: invalid SOURCE_REPLICA_RESEED %q (want 1 to permit a re-seed)", trimmed("SOURCE_REPLICA_RESEED"))
 	}
-	if s.Type == SourcePostgreSQL && s.ReplicaURI == "" {
+	if s.ReplicaURI == "" {
 		return fmt.Errorf("config: SOURCE_REPLICA_URI is required for SOURCE_TYPE=postgresql: the PostgreSQL " +
 			"sources build every event from a log-fed replica database (migrated by BaSyx' configuration service " +
 			"at the primary's version)")
@@ -463,6 +467,9 @@ func (c *Config) validate() error {
 	switch enum("EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES") {
 	case "", "true", "false":
 	default:
+		if c.Source.Type != SourceMongoDB {
+			break // MongoDB-only (inapplicableSourceSettings)
+		}
 		return fmt.Errorf("config: invalid EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES %q (want true or false)", trimmed("EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES"))
 	}
 	if err := c.Source.validatePostgres(); err != nil {

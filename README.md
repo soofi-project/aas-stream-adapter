@@ -65,8 +65,11 @@ default sink, or on several selected by a BasicEventElement's `messageBroker`
 The adapter is configured through environment variables (12-factor style). The
 one file is the bridge's optional [sink map](#sink-map-cmdbridge). All settings
 are read once at startup, validated, and the process refuses to start on an
-invalid configuration. A setting that does not apply (a PostgreSQL setting on a
-MongoDB source, a bridge setting on `cmd/adapter`) is reported with a warning.
+invalid configuration. Some settings that do not apply are reported with a
+warning: a source setting the configured source ignores (a PostgreSQL setting on
+a MongoDB source, and the reverse), a bridge setting on `cmd/adapter`,
+`READY_FILE` on `cmd/bridge`, and `AAS_REPO_URL`/`SM_REPO_URL`, which no binary
+reads.
 
 | Variable            | Required | Default       | Description                                                                 |
 |---------------------|----------|---------------|-----------------------------------------------------------------------------|
@@ -79,8 +82,8 @@ MongoDB source, a bridge setting on `cmd/adapter`) is reported with a warning.
 | `SOURCE_REPLICA_URI` | PostgreSQL | —            | DSN of the replica database the PostgreSQL source applies every commit to and reads event content from. Each adapter or bridge process needs a database of its own, never the primary's (the seed empties it); a process holds its replica exclusively (a session-level advisory lock, so connect directly or through a session-mode pooler, not a transaction-mode one) and a second one is refused at the start, `SOURCE_REPLICA_RESEED` included. If the hold is lost, the process stops. It must be migrated by BaSyx' configuration service at the primary's version; its role needs ownership of the replica's tables and `GRANT SET ON PARAMETER session_replication_role` (PostgreSQL 15+). Ignored with MongoDB. |
 | `SOURCE_REPLICA_RESEED` | no    | unset         | PostgreSQL only: `1` permits re-seeding a replica that cannot resume from its slot (slot dropped or invalidated, replica lost, restored from an older copy or seeded from another cluster). Changes committed between the replica's last position and the new seed produce no events, so the adapter never re-seeds on its own. |
 | `SOURCE_CONTENT_READ` | no      | `replica`     | PostgreSQL only: `replica` reads event content from the replica as the commit left it. `live` reads the primary at processing time and publishes the state of now; it exists for measurements and must not be used in a deployment. |
-| `SINK_TYPE`         | yes      | —             | Sink: `nats`, `mqtt`, `kafka`, or `http` (`cmd/adapter` only; the bridge rejects it). Must stay unset with `SINKS_FILE`. |
-| `SINK_URL`          | yes      | —             | Broker connection URL (e.g. `nats://host:4222`), or for `http` the endpoint every event is POSTed to. Credentials in the URL are redacted in logs. |
+| `SINK_TYPE`         | yes, unless `SINKS_FILE` | —             | Sink: `nats`, `mqtt`, `kafka`, or `http` (`cmd/adapter` only; the bridge rejects it). Must stay unset with `SINKS_FILE`. |
+| `SINK_URL`          | yes, unless `SINKS_FILE` | —             | Broker connection URL (e.g. `nats://host:4222`), or for `http` the endpoint every event is POSTed to. Credentials in the URL are redacted in logs. |
 | `SINK_TOPIC`        | no       | sink default  | Subject/topic/stream to publish to. Empty: the sink's default. Ignored by `http`. |
 | `SINKS_FILE`        | no       | unset         | `cmd/bridge` only: path of the [sink map](#sink-map-cmdbridge). Replaces `SINK_TYPE`, `SINK_URL` and `SINK_TOPIC`. |
 | `SINK_MQTT_QOS`     | no       | `1`           | MQTT sink only: QoS `0`, `1` or `2`. `0` is at-most-once. |

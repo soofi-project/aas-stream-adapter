@@ -671,12 +671,37 @@ func TestLoad_InapplicableSourceSettingsWarn(t *testing.T) {
 			t.Errorf("Warnings = %v, want SOURCE_SM_COLLECTION and EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES", cfg.Warnings)
 		}
 	})
+	t.Run("values of a setting the source ignores are not validated", func(t *testing.T) {
+		setRequired(t)
+		t.Setenv("SOURCE_CONTENT_READ", "Live2")
+		t.Setenv("SOURCE_REPLICA_RESEED", "yes")
+		if _, err := config.Load(); err != nil {
+			t.Errorf("Load on mongodb with invalid PostgreSQL-only values = %v, want only warnings", err)
+		}
+		setRequired(t)
+		t.Setenv("SOURCE_TYPE", "postgresql")
+		t.Setenv("SOURCE_REPLICA_URI", "postgres://replica/db")
+		t.Setenv("SOURCE_CONTENT_READ", "")
+		t.Setenv("SOURCE_REPLICA_RESEED", "")
+		t.Setenv("EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES", "maybe")
+		t.Setenv("SOURCE_DATABASE", "aas")
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatalf("Load on postgresql with an invalid MongoDB-only value = %v, want only warnings", err)
+		}
+		if !strings.Contains(strings.Join(cfg.Warnings, " "), "SOURCE_DATABASE") {
+			t.Errorf("Warnings = %v, want SOURCE_DATABASE among them", cfg.Warnings)
+		}
+	})
 	t.Run("matching settings stay quiet", func(t *testing.T) {
 		setRequired(t)
 		t.Setenv("SOURCE_SM_COLLECTION", "sm")
 		cfg, err := config.Load()
-		if err != nil || len(cfg.Warnings) != 0 {
-			t.Errorf("err %v, Warnings %v; want none", err, cfg.Warnings)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if len(cfg.Warnings) != 0 {
+			t.Errorf("Warnings %v; want none", cfg.Warnings)
 		}
 	})
 }
