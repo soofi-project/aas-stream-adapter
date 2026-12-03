@@ -318,6 +318,7 @@ postgres_write_meta() {
     counts+=("count.$t=$n")
   done
   fk="$(psql_q "SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND connamespace = 'public'::regnamespace;")"     || die "cannot count the foreign keys"
+  [[ "$fk" =~ ^[0-9]+$ && "$fk" -gt 0 ]] || die "the database has '$fk' foreign keys — not a BaSyx Go schema, refusing to record it"
   fp="$(postgres_fingerprint)" || die "cannot compute the schema fingerprint"
   sha="$(sha256sum "$in" | cut -c1-64)" || die "cannot hash $in"
   local tmp="${meta}.partial"

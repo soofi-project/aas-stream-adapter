@@ -396,12 +396,38 @@ ALTER TABLE submodel ADD CONSTRAINT submodel_aas_id_fkey FOREIGN KEY (aas_id) RE
 		}
 	})
 
-	t.Run("a dump without foreign keys is not checked against an empty list", func(t *testing.T) {
+	t.Run("a database without foreign keys is neither recorded nor checked against", func(t *testing.T) {
 		e.boot(t, "v1.2.4", fixtureData+`ALTER TABLE property_element DROP CONSTRAINT property_element_id_fkey;
 ALTER TABLE submodel_element DROP CONSTRAINT submodel_element_submodel_id_fkey;
 ALTER TABLE submodel DROP CONSTRAINT submodel_aas_id_fkey;`)
-		e.mustRun(t, "snapshot", "postgres", "nofk")
+		e.mustFail(t, "foreign keys — not a BaSyx Go schema", "snapshot", "postgres", "nofk")
+		// A dump taken by hand, without a sidecar: verify must not compare
+		// against the empty list its table of contents yields.
+		cmd := exec.Command("docker", "exec", "-i", e.container, "pg_dump", "-U", ssUser, "-d", ssDB,
+			"--format=custom", "--no-owner", "--no-acl")
+		dump, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("pg_dump: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(e.dir, "nofk.postgres.dump"), dump, 0o644); err != nil {
+			t.Fatal(err)
+		}
 		e.mustFail(t, "lists no foreign keys", "verify", "postgres", "nofk")
+	})
+
+	t.Run("a sidecar with a blank marker half is refused", func(t *testing.T) {
+		copyDump(t, e, "fixture", "blank")
+		orig, err := os.ReadFile(filepath.Join(e.dir, "fixture.postgres.meta"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		blank := strings.Replace(string(orig), "schema_state=clean", "schema_state=", 1)
+		if err := os.WriteFile(filepath.Join(e.dir, "blank.postgres.meta"), []byte(blank), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// The sidecar must belong to the dump, or the sha check fires first.
+		e.boot(t, "v1.2.4", "")
+		e.mustFail(t, "cannot read the schema marker", "verify", "postgres", "blank")
 	})
 
 	t.Run("snapshot refuses a dirty marker", func(t *testing.T) {
