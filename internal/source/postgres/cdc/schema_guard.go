@@ -71,14 +71,30 @@ const (
 // concept description reconciles in place instead of deleting and
 // re-inserting, and a rename through the element endpoint keeps the row ids
 // and rewrites the descendants' idshort_path. The mapping reads those columns
-// already; the integration suites pin 1.1.5 (itest.BasyxGoVersion).
+// already.
+//
+// v1.2.4 is BaSyx Go 1.1.6 (patch 1_2_4 only). It drops the nine typed
+// temporal columns of property_element and range_element (value_time,
+// value_date, value_datetime, min_/max_ likewise) after backfilling their
+// values into value_text, min_text and max_text, where 1.1.6 keeps xs:date,
+// xs:time and xs:dateTime verbatim. The decoder maps tuple columns by name,
+// and the apply writes the columns a tuple carries, so a replica migrated to
+// v1.2.4 takes 1.1.6's rows unchanged. The DROP COLUMN itself does not
+// replicate: an adapter left running across the upgrade replays the
+// backfill into a replica that still has the typed columns, which keep their
+// stale values. Stop the adapter before the upgrade and re-seed (README,
+// "Supported BaSyx Go versions"). Only the Property and
+// Range reconstruction named the dropped columns, and it now selects its
+// columns by schema version (submodel.temporalStorageByVersion). The
+// integration suites pin 1.1.6 (itest.BasyxGoVersion). The temporal tests also
+// run on 1.1.5.
 //
 // A schema migration is DDL and does not reach the replica through the log,
 // while the rows a patch backfills do, and a column added with a volatile
 // default (auth_uuid) gets different values on each side. After a BaSyx Go upgrade the replica is
 // therefore re-seeded (SOURCE_REPLICA_RESEED=1) rather than migrated in place
 // and resumed.
-var SupportedSchemaVersions = []string{"v1.1.4", "v1.1.11", "v1.2.3"}
+var SupportedSchemaVersions = []string{"v1.1.4", "v1.1.11", "v1.2.3", "v1.2.4"}
 
 // ErrUnsupportedSchema is returned when the database's schema version is not
 // one the mapping was verified against.

@@ -67,7 +67,7 @@ numbers depend on the run rather than on the mechanism.
 | Constant | Value | Source |
 |----------|-------|--------|
 | BaSyx Java | `2.0.0-milestone-10` | `BASYX_VERSION` in `../../deploy/compose/.env` |
-| BaSyx Go | `1.1.5` | `BASYX_GO_VERSION` |
+| BaSyx Go | `1.1.6` | `BASYX_GO_VERSION` |
 | MongoDB | `8.0.9` | `MONGODB_VERSION` |
 | PostgreSQL | `16` | `POSTGRESQL_VERSION` |
 | Kafka | `7.9.1` (Confluent cp-kafka, KRaft single-node) | `KAFKA_VERSION` |

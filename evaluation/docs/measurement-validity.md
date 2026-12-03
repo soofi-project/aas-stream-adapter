@@ -223,6 +223,15 @@ Every write-path figure still holds.
 Rendering `writepath-results/` reproduces the twelve hand-computed values exactly.
 `writepath-results.md` gains the table when the campaign regenerates it.
 
+## BaSyx Go pin moves to 1.1.6 for the campaign (#249)
+
+The 2026-11-16 reruns above ran on BaSyx Go 1.1.5, and their rows keep that version.
+The #214 campaign and the paper move to 1.1.6 (schema v1.2.4).
+Its only schema change stores `xs:date`, `xs:time` and `xs:dateTime` values of Property and Range as text and drops the typed columns.
+No evaluation scenario writes a temporal value, so the change does not touch any measured quantity.
+PostgreSQL figures are valid for the paper only once the campaign has rerun them on 1.1.6.
+The report renderers now default to 1.1.6. To re-render an older result set, set `WRITEPATH_REPORT_BASYX_GO` or `ORDERING_REPORT_BASYX_GO` to its version.
+
 ## Where each result set lives
 
 | Result set | Report | Raw results | Run constants |

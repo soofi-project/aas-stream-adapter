@@ -46,6 +46,7 @@ func TestReconstruct_NumericLexicalForm(t *testing.T) {
 	}
 	defer pool.Close()
 	seedNullableRows(ctx, t, pool)
+	ctx = storageContext(ctx, t, pool, 0)
 
 	// value_type 7 is what the nullable-schema fixture already uses for its
 	// Properties; the lexical defect is independent of which numeric type it is.

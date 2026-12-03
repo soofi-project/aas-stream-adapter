@@ -27,11 +27,14 @@ import (
 // one, is the reference. The test pool pins the session to UTC, as
 // replica.OpenPool does in production, so a PGTZ in the environment cannot
 // shift the offsets.
+//
+// The typed columns exist up to schema v1.2.3, so the test runs on BaSyx Go
+// 1.1.5. TestReconstruct_TemporalTextStorage covers v1.2.4.
 func TestReconstruct_TemporalLexicalForm(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	cfg, err := pgxpool.ParseConfig(itest.StartBasyxGoSchema(ctx, t))
+	cfg, err := pgxpool.ParseConfig(itest.StartBasyxGoSchemaVersion(ctx, t, temporalTypedRelease))
 	if err != nil {
 		t.Fatalf("parse DSN: %v", err)
 	}
@@ -42,6 +45,7 @@ func TestReconstruct_TemporalLexicalForm(t *testing.T) {
 	}
 	defer pool.Close()
 	seedNullableRows(ctx, t, pool)
+	ctx = storageContext(ctx, t, pool, temporalTyped)
 
 	xsTime, xsDate, xsDateTime := int(aastypes.DataTypeDefXSDTime), int(aastypes.DataTypeDefXSDDate), int(aastypes.DataTypeDefXSDDateTime)
 	insertElement := func(id int64, name string, modelType int) {

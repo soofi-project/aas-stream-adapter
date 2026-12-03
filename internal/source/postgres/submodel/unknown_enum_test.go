@@ -124,7 +124,7 @@ func TestUnknownEnumInElementDetailIsAnError(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			q := withRules(t, append(elementRules(), tc.detail...))
-			_, err := buildElementMap(context.Background(), q, 7, tc.mt, "e", "")
+			_, err := buildElementMap(withTemporalStorage(context.Background(), temporalTyped), q, 7, tc.mt, "e", "")
 			wantUnknownEnum(t, err, tc.want)
 		})
 	}
@@ -149,7 +149,7 @@ func TestKnownEnumInElementDetail(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			q := withRules(t, append(elementRules(), tc.detail...))
-			if _, err := buildElementMap(context.Background(), q, 7, tc.mt, "e", ""); err != nil {
+			if _, err := buildElementMap(withTemporalStorage(context.Background(), temporalTyped), q, 7, tc.mt, "e", ""); err != nil {
 				t.Fatalf("buildElementMap: %v", err)
 			}
 		})

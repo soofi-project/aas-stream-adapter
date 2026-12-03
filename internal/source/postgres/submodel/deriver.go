@@ -111,7 +111,10 @@ func NewDeriver(wholeEntity bool, log *slog.Logger) *Deriver {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Deriver{WholeEntity: wholeEntity, log: log, reader: newDBReader}
+	schema := &schemaStorage{}
+	return &Deriver{WholeEntity: wholeEntity, log: log, reader: func(q pgq.Querier) stateReader {
+		return dbReader{q: q, schema: schema}
+	}}
 }
 
 var _ replica.Deriver = (*Deriver)(nil)
@@ -136,9 +139,22 @@ type stateReader interface {
 	submodelSurrogates(ctx context.Context, smeIDs []string) (map[string]string, error)
 }
 
-type dbReader struct{ q pgq.Querier }
+// dbReader reads one state through q. schema is shared by every dbReader of
+// one Deriver, so the schema marker is read once, not per commit.
+type dbReader struct {
+	q      pgq.Querier
+	schema *schemaStorage
+}
 
-func newDBReader(q pgq.Querier) stateReader { return dbReader{q: q} }
+// withStorage puts the schema's temporal storage on ctx for the Property and
+// Range readers (temporalStorageFrom).
+func (r dbReader) withStorage(ctx context.Context) (context.Context, error) {
+	s, err := r.schema.get(ctx, r.q)
+	if err != nil {
+		return nil, err
+	}
+	return withTemporalStorage(ctx, s), nil
+}
 
 func (r dbReader) smeOwner(ctx context.Context, smeID string) (string, string, bool, error) {
 	smID, rootID, err := querySMEOwner(ctx, r.q, smeID)
@@ -214,10 +230,18 @@ func (r dbReader) submodelSurrogates(ctx context.Context, smeIDs []string) (map[
 }
 
 func (r dbReader) readElement(ctx context.Context, rootID string) (aastypes.ISubmodelElement, error) {
+	ctx, err := r.withStorage(ctx)
+	if err != nil {
+		return nil, err
+	}
 	return readSubmodelElement(ctx, r.q, rootID)
 }
 
 func (r dbReader) readSubmodel(ctx context.Context, smID string) (aastypes.ISubmodel, error) {
+	ctx, err := r.withStorage(ctx)
+	if err != nil {
+		return nil, err
+	}
 	return readFullSubmodel(ctx, r.q, smID)
 }
 

@@ -37,7 +37,7 @@ func TestRenderCuratedReport(t *testing.T) {
 		HostCPUs:        envOr("WRITEPATH_REPORT_HOST_CPUS", "24 CPUs / 31 GiB in the Docker VM; stack capped at ~12 CPUs, load generator runs on the host"),
 		ContainerLimits: envOr("WRITEPATH_REPORT_LIMITS", "BaSyx 4 CPU / 4 GiB, database 4 CPU / 8 GiB, Kafka 2 CPU / 2 GiB, adapter 2 CPU / 1 GiB"),
 		BasyxJava:       envOr("WRITEPATH_REPORT_BASYX_JAVA", "2.0.0-milestone-10"),
-		BasyxGo:         envOr("WRITEPATH_REPORT_BASYX_GO", "1.1.5"),
+		BasyxGo:         envOr("WRITEPATH_REPORT_BASYX_GO", "1.1.6"),
 		PreImageTTL:     envOr("WRITEPATH_REPORT_PREIMAGE_TTL", "expireAfterSeconds = 3600"),
 		AdapterCommit:   os.Getenv("WRITEPATH_REPORT_ADAPTER_COMMIT"),
 		Notes:           os.Getenv("WRITEPATH_REPORT_NOTES"),

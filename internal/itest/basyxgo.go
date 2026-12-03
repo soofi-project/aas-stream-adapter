@@ -29,7 +29,7 @@ import (
 // schema nobody deploys. The replica's schema is created by the
 // configuration service of this same version, which is the invariant the
 // adapter's schema guard enforces in production.
-const BasyxGoVersion = "1.1.5"
+const BasyxGoVersion = "1.1.6"
 
 const (
 	basyxGoPGUser     = "postgres"
@@ -66,6 +66,9 @@ type BasyxGoStack struct {
 	// API drives the AAS environment.
 	API *BasyxGoAPI
 
+	// Version is the BaSyx Go release of every container in the stack.
+	Version string
+
 	nw     *testcontainers.DockerNetwork
 	keyPEM []byte
 }
@@ -86,7 +89,7 @@ func (st BasyxGoStack) NewReplicaDatabase(ctx context.Context, t *testing.T, nam
 	}
 	env := basyxGoPGEnv(basyxGoReplicaAlias)
 	env["POSTGRES_DBNAME"] = name
-	runBasyxGoConfigServiceEnv(ctx, t, st.nw, env, st.keyPEM)
+	runBasyxGoConfigServiceEnv(ctx, t, st.nw, st.Version, env, st.keyPEM)
 	u, err := url.Parse(st.ReplicaURI)
 	if err != nil {
 		t.Fatalf("itest: parse replica URI: %v", err)
@@ -123,6 +126,19 @@ func StartBasyxGoStack(ctx context.Context, t *testing.T) BasyxGoStack {
 // ALTER SYSTEM, so a test cannot change them later.
 func StartBasyxGoStackWith(ctx context.Context, t *testing.T, primarySettings map[string]string) BasyxGoStack {
 	t.Helper()
+	return startBasyxGoStack(ctx, t, BasyxGoVersion, primarySettings)
+}
+
+// StartBasyxGoStackVersion is StartBasyxGoStack on another BaSyx Go release,
+// for the few tests that cover a schema the adapter still supports besides
+// the pinned one (cdc.SupportedSchemaVersions).
+func StartBasyxGoStackVersion(ctx context.Context, t *testing.T, version string) BasyxGoStack {
+	t.Helper()
+	return startBasyxGoStack(ctx, t, version, nil)
+}
+
+func startBasyxGoStack(ctx context.Context, t *testing.T, version string, primarySettings map[string]string) BasyxGoStack {
+	t.Helper()
 
 	nw := StartNetwork(ctx, t)
 	keyPEM := devRSAKeyPEM(t)
@@ -130,10 +146,10 @@ func StartBasyxGoStackWith(ctx context.Context, t *testing.T, primarySettings ma
 	primaryURI := startBasyxGoPostgres(ctx, t, nw, basyxGoPrimaryAlias, true, primarySettings)
 	replicaURI := startBasyxGoPostgres(ctx, t, nw, basyxGoReplicaAlias, false, nil)
 
-	runBasyxGoConfigService(ctx, t, nw, basyxGoPrimaryAlias, keyPEM)
-	runBasyxGoConfigService(ctx, t, nw, basyxGoReplicaAlias, keyPEM)
+	runBasyxGoConfigService(ctx, t, nw, version, basyxGoPrimaryAlias, keyPEM)
+	runBasyxGoConfigService(ctx, t, nw, version, basyxGoReplicaAlias, keyPEM)
 
-	baseURL := startBasyxGoEnvironment(ctx, t, nw, keyPEM)
+	baseURL := startBasyxGoEnvironment(ctx, t, nw, version, keyPEM)
 
 	return BasyxGoStack{
 		Primary: PostgresConnStrings{
@@ -143,6 +159,7 @@ func StartBasyxGoStackWith(ctx context.Context, t *testing.T, primarySettings ma
 		ReplicaURI: replicaURI,
 		BasyxURL:   baseURL,
 		API:        NewBasyxGoAPI(baseURL),
+		Version:    version,
 		nw:         nw,
 		keyPEM:     keyPEM,
 	}
@@ -161,9 +178,16 @@ func StartBasyxGoStackWith(ctx context.Context, t *testing.T, primarySettings ma
 // Everything is torn down via t.Cleanup.
 func StartBasyxGoSchema(ctx context.Context, t *testing.T) (queryURI string) {
 	t.Helper()
+	return StartBasyxGoSchemaVersion(ctx, t, BasyxGoVersion)
+}
+
+// StartBasyxGoSchemaVersion is StartBasyxGoSchema migrated by the
+// configuration service of another BaSyx Go release.
+func StartBasyxGoSchemaVersion(ctx context.Context, t *testing.T, version string) (queryURI string) {
+	t.Helper()
 	nw := StartNetwork(ctx, t)
 	uri := startBasyxGoPostgres(ctx, t, nw, basyxGoPrimaryAlias, false, nil)
-	runBasyxGoConfigService(ctx, t, nw, basyxGoPrimaryAlias, devRSAKeyPEM(t))
+	runBasyxGoConfigService(ctx, t, nw, version, basyxGoPrimaryAlias, devRSAKeyPEM(t))
 	return uri
 }
 
@@ -250,17 +274,17 @@ func basyxGoPGEnv(alias string) map[string]string {
 
 // runBasyxGoConfigService runs the schema migration against the database at
 // alias and fails the test unless it exits 0.
-func runBasyxGoConfigService(ctx context.Context, t *testing.T, nw *testcontainers.DockerNetwork, alias string, keyPEM []byte) {
+func runBasyxGoConfigService(ctx context.Context, t *testing.T, nw *testcontainers.DockerNetwork, version, alias string, keyPEM []byte) {
 	t.Helper()
-	runBasyxGoConfigServiceEnv(ctx, t, nw, basyxGoPGEnv(alias), keyPEM)
+	runBasyxGoConfigServiceEnv(ctx, t, nw, version, basyxGoPGEnv(alias), keyPEM)
 }
 
-func runBasyxGoConfigServiceEnv(ctx context.Context, t *testing.T, nw *testcontainers.DockerNetwork, env map[string]string, keyPEM []byte) {
+func runBasyxGoConfigServiceEnv(ctx context.Context, t *testing.T, nw *testcontainers.DockerNetwork, version string, env map[string]string, keyPEM []byte) {
 	t.Helper()
 	alias := env["POSTGRES_HOST"] + "/" + env["POSTGRES_DBNAME"]
 
 	c, err := testcontainers.Run(ctx,
-		"eclipsebasyx/basyxconfigurationservice-go:"+BasyxGoVersion,
+		"eclipsebasyx/basyxconfigurationservice-go:"+version,
 		network.WithNetwork(nil, nw),
 		testcontainers.WithEnv(env),
 		testcontainers.WithFiles(keyFile(keyPEM)),
@@ -287,7 +311,7 @@ func runBasyxGoConfigServiceEnv(ctx context.Context, t *testing.T, nw *testconta
 
 // startBasyxGoEnvironment boots aasenvironment-go against the primary and
 // returns its host base URL.
-func startBasyxGoEnvironment(ctx context.Context, t *testing.T, nw *testcontainers.DockerNetwork, keyPEM []byte) string {
+func startBasyxGoEnvironment(ctx context.Context, t *testing.T, nw *testcontainers.DockerNetwork, version string, keyPEM []byte) string {
 	t.Helper()
 
 	env := basyxGoPGEnv(basyxGoPrimaryAlias)
@@ -303,7 +327,7 @@ func startBasyxGoEnvironment(ctx context.Context, t *testing.T, nw *testcontaine
 	}
 
 	c, err := testcontainers.Run(ctx,
-		"eclipsebasyx/aasenvironment-go:"+BasyxGoVersion,
+		"eclipsebasyx/aasenvironment-go:"+version,
 		testcontainers.WithExposedPorts(basyxGoEnvPort),
 		network.WithNetwork(nil, nw),
 		testcontainers.WithCmd("/app/aasenvironmentservice"),

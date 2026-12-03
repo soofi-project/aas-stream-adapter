@@ -20,10 +20,11 @@ func TestSupportedSchemaVersionsIsNotEmpty(t *testing.T) {
 // mapping in internal/source/postgres was actually checked against. v1.1.4 is
 // the original verification; v1.1.11 is what the current BaSyx Go build's
 // configuration service migrates a fresh database to (the official Helm
-// chart); v1.2.3 is BaSyx Go 1.1.5, the version the evaluation runs on. All
+// chart); v1.2.3 is BaSyx Go 1.1.5; v1.2.4 is BaSyx Go 1.1.6, the version the
+// evaluation runs on. All
 // must stay in the list — dropping any of them is a deliberate decision, not a line lost in a diff.
 func TestSupportedSchemaVersionsCoversTheVerifiedReleases(t *testing.T) {
-	for _, verified := range []string{"v1.1.4", "v1.1.11", "v1.2.3"} {
+	for _, verified := range []string{"v1.1.4", "v1.1.11", "v1.2.3", "v1.2.4"} {
 		if !slices.Contains(SupportedSchemaVersions, verified) {
 			t.Errorf("SupportedSchemaVersions = %v, missing the verified release %q",
 				SupportedSchemaVersions, verified)
@@ -41,9 +42,10 @@ func TestCheckSchemaVersion(t *testing.T) {
 		mention              string
 	}{
 		{"supported and clean", "v1.2.3", "clean", true, ""},
+		{"v1.2.4 (BaSyx Go 1.1.6) supported", "v1.2.4", "clean", true, ""},
 		{"missing marker", "", "", false, schemaVersionTable},
 		{"mid-migration", "v1.2.3", "dirty", false, "mid-migration"},
-		{"unsupported", "v1.2.4", "clean", false, "v1.2.4"},
+		{"unsupported", "v1.2.5", "clean", false, "v1.2.5"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

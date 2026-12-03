@@ -51,7 +51,7 @@ Aliases are accepted by `--source` for convenience.
 
 ### Notes on the preview profiles
 
-- **`aas-go-postgres`** uses BaSyx Go Components 1.1.5 (`BASYX_GO_VERSION`).
+- **`aas-go-postgres`** uses BaSyx Go Components 1.1.6 (`BASYX_GO_VERSION`).
   The profile is functionally complete (PostgreSQL, schema bootstrap via
   `basyxconfigurationservice-go`, single `aasenvironment-go` service with
   integrated registries/discovery).
