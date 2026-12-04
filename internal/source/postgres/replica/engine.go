@@ -344,12 +344,20 @@ func (e *Engine) processCommit(ctx context.Context, tx *Tx, tg cdc.TxGroup, out 
 
 	r.applyBegin = time.Now()
 	derivations := make([]Derivation, len(e.cfg.Streams))
-	// Judged against the replica itself (c), never against read: in
+	// Judged against the replica transaction itself, before the apply and
+	// before Resolve consumes the filtered group, never against read: in
 	// SOURCE_CONTENT_READ=live mode read is the primary, where the commit is
 	// already visible and every update would look unchanged.
-	unchanged, err := e.applier.Unchanged(ctx, c.PgConn(), tg.Changes)
-	if err != nil {
-		return r, fmt.Errorf("replica: compare %s: %w", r.commitID, err)
+	var unchanged map[int]bool
+	if err := tx.Raw(func(c *pgx.Conn) error {
+		var err error
+		unchanged, err = e.applier.Unchanged(ctx, c.PgConn(), tg.Changes)
+		if err != nil {
+			return fmt.Errorf("replica: compare %s: %w", r.commitID, err)
+		}
+		return nil
+	}); err != nil {
+		return r, err
 	}
 	ctg, changed := withoutUnchanged(tg, unchanged)
 	if !changed {
@@ -358,8 +366,13 @@ func (e *Engine) processCommit(ctx context.Context, tx *Tx, tg cdc.TxGroup, out 
 		e.log.Debug("replica: commit leaves content unchanged, no events", "commit_id", r.commitID,
 			"changes", len(tg.Changes))
 		e.withoutTruncates(tg) // only for its warning about a TRUNCATE
-		if err := e.applier.Apply(ctx, c.PgConn(), tg.Changes); err != nil {
-			return r, fmt.Errorf("replica: apply %s: %w", r.commitID, err)
+		if err := tx.Raw(func(c *pgx.Conn) error {
+			if err := e.applier.Apply(ctx, c.PgConn(), tg.Changes); err != nil {
+				return fmt.Errorf("replica: apply %s: %w", r.commitID, err)
+			}
+			return nil
+		}); err != nil {
+			return r, err
 		}
 		r.applyEnd = time.Now()
 		if h := e.cfg.Hooks.AfterApply; h != nil {

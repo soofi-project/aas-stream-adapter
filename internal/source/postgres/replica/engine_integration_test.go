@@ -4,6 +4,7 @@ package replica
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/jackc/pglogrepl"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/itest"
@@ -88,7 +90,7 @@ type engineRig struct {
 	slot    string
 	pub     string
 	// live, when set, is EngineConfig.Live (SOURCE_CONTENT_READ=live).
-	live pgq.Querier
+	live *sql.DB
 	// maxBatch is EngineConfig.MaxBatch.
 	maxBatch int
 	// deriver fills the "values" stream; valueDeriver when nil.
@@ -409,7 +411,8 @@ func TestEngineDerivesNothingForUnchangedContent(t *testing.T) {
 	// 3. Live mode reads the primary, where the commit is already visible.
 	// The comparison must still use the replica, or every update would look
 	// unchanged and nothing would be emitted.
-	r.live = primary
+	r.live = stdlib.OpenDBFromPool(primary)
+	t.Cleanup(func() { _ = r.live.Close() })
 	_, stop, stopped = r.start(ctx, Hooks{})
 	must(t, st.API.PatchValue(sm, "Coll.a1", "z"))
 	must(t, st.API.PatchValue(sm, "Coll.a1", "w"))
