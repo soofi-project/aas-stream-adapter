@@ -12,7 +12,7 @@ event-pipeline latency.
 The harness that drives these, the amplification counters and the
 run itself sit on top of these overlays.
 
-## The six configurations
+## The configurations
 
 ### MongoDB / BaSyx Java
 
@@ -28,27 +28,31 @@ run itself sit on top of these overlays.
 | ID | Setup | Overlays on top of the base |
 |----|-------|------------------------------|
 | C0 | `wal_level=replica`, no adapter | limits, `postgres-c0` |
+| C1 | `wal_level=replica`, BaSyx Go's own transactional outbox + Kafka sink, no adapter | limits, `postgres-c1` |
 | C2 | `wal_level=logical` + slot + adapter | limits, `postgres-c2` |
 
-**No C1 for PostgreSQL** — BaSyx Go ships no event mechanism to compare
-against. That absence is itself a finding for the paper. **No C2a/C2b split**
-either: pre-images are a MongoDB mechanism, and the PostgreSQL adapter runs
-`REPLICA IDENTITY DEFAULT` with an SQL re-query, so there is no amplification
-knob to toggle.
+**C1 is BaSyx Go's own eventing** (since release 1.1.0, off by default). Each
+write enqueues a CloudEvent in `event_outbox` inside its transaction, and a
+dispatcher delivers it to Kafka. C1 differs from C0 in the eventing settings
+only. Its events name the changed entity but carry a value only for PCN
+records, so C1 measures the writer's cost of the outbox, not an equivalent of
+the adapter's events. **No C2a/C2b split**: pre-images are a MongoDB
+mechanism.
 
 ## Files
 
 | File | Applies to | Purpose |
 |------|-----------|---------|
-| `docker-compose.writepath.limits.yml` | all six | Per-container CPU/memory limits |
+| `docker-compose.writepath.limits.yml` | all seven | Per-container CPU/memory limits |
 | `docker-compose.writepath.preimage-retention.yml` | all Mongo arms | Fixes `expireAfterSeconds=3600` |
 | `docker-compose.writepath.mongo-c1.yml` | mongo-C1 | Turns on BaSyx's own Kafka eventing |
 | `docker-compose.writepath.mongo-adapter.yml` | mongo-C2a, mongo-C2b | Adapter shaping shared by both C2 arms |
 | `docker-compose.writepath.mongo-c2a.yml` | mongo-C2a | `EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES=true` |
 | `docker-compose.writepath.mongo-c2b.yml` | mongo-C2b | no override (pre-images required) |
 | `docker-compose.writepath.postgres-c0.yml` | postgres-C0 | `wal_level=replica` |
+| `docker-compose.writepath.postgres-c1.yml` | postgres-C1 | `wal_level=replica` + BaSyx Go eventing with outbox and Kafka sink |
 | `docker-compose.writepath.postgres-c2.yml` | postgres-C2 | Introduces the PostgreSQL adapter service |
-| `docker-compose.writepath.dataset.yml` | all six, opt-in | Mounts `${WRITEPATH_DATASET_DIR}` as the AASX seed |
+| `docker-compose.writepath.dataset.yml` | all seven, opt-in | Mounts `${WRITEPATH_DATASET_DIR}` as the AASX seed |
 | `docker-compose.ordering.kafka.yml` | ordering run | BaSyx Kafka eventing **and** the adapter, on separate topics |
 | `docker-compose.ordering.mqtt.yml` | ordering run | The same over MQTT |
 | `docker-compose.ordering.postgres-noindex.yml` | ordering run, degraded | `SOURCE_CONTENT_READ=live` — content and identity read from the primary at processing time, the deliberately broken half of the PostgreSQL pair (name kept for label continuity) |
@@ -193,6 +197,18 @@ docker compose \
 
 `kafka` is up in both PostgreSQL arms (and in mongo-C0) even though nothing
 publishes to it, so the host footprint is identical across arms.
+
+### postgres-C1 — BaSyx Go's own outbox, Kafka sink
+
+```bash
+docker compose \
+  -f deploy/compose/docker-compose.yml \
+  -f evaluation/compose/docker-compose.writepath.limits.yml \
+  -f evaluation/compose/docker-compose.writepath.postgres-c1.yml \
+  --env-file deploy/compose/.env \
+  --profile aas-go-postgres --profile kafka \
+  up -d postgresql aas-environment-go kafka
+```
 
 ### postgres-C2 — wal_level=logical + slot + adapter
 
@@ -689,6 +705,7 @@ here — each arm has to be brought up and observed.
 | mongo-C2a | `submodel-events` receives an adapter IDTA event; `db.getSiblingDB("config").system.preimages.countDocuments()` stays **0** |
 | mongo-C2b | same, but the pre-image count **grows**; `getClusterParameter` reports `expireAfterSeconds: 3600` |
 | postgres-C0 | `SHOW wal_level;` → `replica`; `SELECT * FROM pg_replication_slots` empty |
+| postgres-C1 | `SHOW wal_level;` → `replica`; no slot; `submodel-events` receives a CloudEvent (`specversion` `1.0`, header `content-type: application/cloudevents+json`) for the write; `event_outbox` drains back to 0 rows; no adapter container |
 | postgres-C2 | `SHOW wal_level;` → `logical`; a slot exists and events reach Kafka |
 
 ### mongo-C1 was the gate, and it passes

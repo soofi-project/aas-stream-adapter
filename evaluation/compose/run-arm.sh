@@ -29,7 +29,7 @@
 #   run-arm.sh <arm> <targets-file>
 #
 #   <arm>           mongo-c0 | mongo-c1 | mongo-c2a | mongo-c2b
-#                   postgres-c0 | postgres-c2
+#                   postgres-c0 | postgres-c1 | postgres-c2
 #   <targets-file>  JSON working set, see ../dataset (WriteTargets). Discovery
 #                   is not usable at evaluation scale on MongoDB.
 #
@@ -134,6 +134,8 @@ case "$arm" in
                     -f evaluation/compose/docker-compose.writepath.mongo-c2b.yml "${dataset[@]}") ;;
   postgres-c0) files=("${base[@]}" "${limits[@]}"
                     -f evaluation/compose/docker-compose.writepath.postgres-c0.yml "${dataset[@]}") ;;
+  postgres-c1) files=("${base[@]}" "${limits[@]}"
+                    -f evaluation/compose/docker-compose.writepath.postgres-c1.yml "${dataset[@]}") ;;
   postgres-c2) files=("${base[@]}" "${limits[@]}"
                     -f evaluation/compose/docker-compose.writepath.postgres-c2.yml "${dataset[@]}") ;;
 esac
@@ -233,5 +235,20 @@ for ((i = 1; i <= REPEATS; i++)); do
     die "repeat ${i}/${REPEATS} of ${arm} failed; the ${arm} results so far are in ${run_out} and are NOT a complete set"
   fi
 done
+
+if [[ "$arm" == postgres-c1 ]]; then
+  # BaSyx Go's outbox must still deliver at the end of the run: if Kafka had
+  # stopped taking its events, the rows would pile up and the arm would have
+  # measured an outbox that never empties. Allow the dispatcher to catch up.
+  step "checking that BaSyx Go's outbox drained"
+  deadline=$((SECONDS + ${OUTBOX_DRAIN_TIMEOUT:-300}))
+  while :; do
+    pending="$(docker exec aas-postgresql psql -U "$(env_value POSTGRES_USER)" -d "$(env_value POSTGRES_DB)" -Atc 'SELECT count(*) FROM event_outbox')" \
+      || die "could not read event_outbox; the ${arm} results in ${run_out} are NOT verified"
+    [[ "$pending" == 0 ]] && break
+    (( SECONDS > deadline )) && die "event_outbox still holds ${pending} rows after ${OUTBOX_DRAIN_TIMEOUT:-300}s: the outbox stopped delivering, the ${arm} results in ${run_out} are NOT valid"
+    sleep 5
+  done
+fi
 
 step "done — ${REPEATS} measured sweep(s) in ${run_out}"

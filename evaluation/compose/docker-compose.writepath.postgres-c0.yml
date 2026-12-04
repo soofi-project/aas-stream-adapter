@@ -6,10 +6,9 @@
 # REPLICA IDENTITY DEFAULT with an SQL re-query, not REPLICA IDENTITY FULL), so
 # the C2a/C2b split is a MongoDB-only concern.
 #
-# There is also no C1: BaSyx Go ships no event mechanism at all. That absence is
-# itself a finding for the paper — the adapter gives the Go components eventing
-# without touching their code — but it means this backend has nothing to
-# compare in-band publishing against.
+# C1 (postgres-c1.yml) is BaSyx Go's own transactional outbox, added in
+# release 1.1.0 and off by default. It keeps wal_level=replica and differs
+# from this file in the eventing settings only.
 #
 # The base file's `command:` is a LIST, and Compose replaces sequences rather
 # than merging them, so the whole `postgres -c ...` invocation has to be
