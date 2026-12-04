@@ -56,7 +56,7 @@ CREATE TABLE probe_content (
   administration_updated_at timestamptz);
 INSERT INTO probe_content VALUES
   (1, 87.5, 'a', '{"a": 1, "b": 2}', 0.1234567890123456, '2026-12-03 20:00:00+00', '\x0102', '2026-12-03 20:00:00+00', NULL),
-  (2, 1.0, NULL, NULL, NULL, NULL, NULL, '2026-12-03 20:00:00+00', NULL);
+  (2, 1.0, NULL, NULL, NULL, '2026-12-01 00:00:00+00', '\x0203', '2026-12-03 20:00:00+00', NULL);
 -- A role default that would render two different floats alike; the
 -- replica pool's own session setting must win over it.
 ALTER ROLE CURRENT_USER SET extra_float_digits = -15;`)
