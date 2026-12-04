@@ -18,10 +18,11 @@ import (
 )
 
 // TestReadAPIIgnoresBookkeepingColumns: the embedded read path never puts
-// BaSyx' row bookkeeping (db_created_at, db_updated_at) into the model. The
+// BaSyx' row bookkeeping (db_created_at, db_updated_at,
+// administration_created_at, administration_updated_at) into the model. The
 // replica's unchanged-row check relies on it: a commit that only touches
 // those columns cannot change an event's content. The test reads every
-// fixture, rewrites both columns in every table that has them, reads again
+// fixture, rewrites these columns in every table that has them, reads again
 // in the same transaction, and requires identical results.
 func TestReadAPIIgnoresBookkeepingColumns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
@@ -75,7 +76,8 @@ func TestReadAPIIgnoresBookkeepingColumns(t *testing.T) {
 
 	rows, err := tx.QueryContext(ctx, `SELECT table_name, string_agg(column_name, ',')
 		FROM information_schema.columns
-		WHERE table_schema = 'public' AND column_name IN ('db_created_at', 'db_updated_at')
+		WHERE table_schema = 'public' AND column_name IN ('db_created_at', 'db_updated_at',
+			'administration_created_at', 'administration_updated_at')
 		GROUP BY table_name ORDER BY table_name`)
 	must(t, err)
 	type target struct{ table, cols string }
@@ -88,6 +90,13 @@ func TestReadAPIIgnoresBookkeepingColumns(t *testing.T) {
 	must(t, rows.Err())
 	if len(targets) == 0 {
 		t.Fatal("no table has db_created_at or db_updated_at: the schema moved, the test checks nothing")
+	}
+	hasAdmin := false
+	for _, tg := range targets {
+		hasAdmin = hasAdmin || strings.Contains(tg.cols, "administration_updated_at")
+	}
+	if !hasAdmin {
+		t.Fatal("no table has administration_updated_at: the schema moved, the replica's bookkeeping list is stale")
 	}
 
 	touched := map[string]int64{}
@@ -115,7 +124,7 @@ func TestReadAPIIgnoresBookkeepingColumns(t *testing.T) {
 	if !reflect.DeepEqual(before, after) {
 		for k, v := range before {
 			if after[k] != v {
-				t.Errorf("%s changed with only db_created_at/db_updated_at rewritten:\n  before %s\n  after  %s", k, v, after[k])
+				t.Errorf("%s changed with only bookkeeping columns rewritten:\n  before %s\n  after  %s", k, v, after[k])
 			}
 		}
 	}
