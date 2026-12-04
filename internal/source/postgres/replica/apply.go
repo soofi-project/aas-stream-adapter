@@ -38,6 +38,9 @@ func NewApplier() *Applier {
 type tableMeta struct {
 	pk   []string
 	cols map[string]bool
+	// types holds each column's SQL type as format_type renders it, for
+	// casting a WAL value the way the column would store it (unchanged.go).
+	types map[string]string
 }
 
 // Apply writes changes to the replica in order.
@@ -226,7 +229,7 @@ func (a *Applier) tableMeta(ctx context.Context, conn *pgconn.PgConn, table stri
 		return m, nil
 	}
 	res := conn.ExecParams(ctx, `
-		SELECT a.attname,
+		SELECT a.attname, format_type(a.atttypid, a.atttypmod),
 		       COALESCE((SELECT k.ord
 		                 FROM pg_index i, unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
 		                 WHERE i.indrelid = a.attrelid AND i.indisprimary AND k.attnum = a.attnum), 0)
@@ -241,13 +244,14 @@ func (a *Applier) tableMeta(ctx context.Context, conn *pgconn.PgConn, table stri
 		return nil, fmt.Errorf("replica: table %s is in the WAL but not in the replica — "+
 			"the replica's schema is not the primary's", table)
 	}
-	m = &tableMeta{cols: make(map[string]bool, len(res.Rows))}
+	m = &tableMeta{cols: make(map[string]bool, len(res.Rows)), types: make(map[string]string, len(res.Rows))}
 	pkPos := map[int]string{}
 	for _, r := range res.Rows {
 		name := string(r[0])
 		m.cols[name] = true
+		m.types[name] = string(r[1])
 		var pos int
-		fmt.Sscan(string(r[1]), &pos)
+		fmt.Sscan(string(r[2]), &pos)
 		if pos > 0 {
 			pkPos[pos] = name
 		}

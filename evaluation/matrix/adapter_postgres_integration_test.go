@@ -98,12 +98,12 @@ func TestAdapterPostgresConceptDescriptionSmoke(t *testing.T) {
 // ancestor the same way MongoDB's document-shape diff does, just via a
 // different mechanism (WAL row resolution vs. pre-image diffing).
 //
-// S7 (NoOpWrite) was hypothesized as a divergence:
-// PostgreSQLPropertyHandler.UpdateValueOnly issues an unconditional UPDATE
-// with no value-equality guard, so PostgreSQL emits SmeUpdated(Prop1) even
-// for a byte-identical write, unlike MongoDB (no oplog entry for an
-// identical document write). This hypothesis was CONFIRMED empirically
-// (S7 passes as written below).
+// S7 (NoOpWrite): BaSyx Go's UpdateValueOnly issues an unconditional UPDATE
+// (it only stamps db_updated_at anew), so the WAL carries the write. The
+// adapter compares every UPDATE with the replica's state before the commit
+// and derives no event when the content stays the same (#239), so S7 emits
+// nothing, as on MongoDB, where an identical document write leaves no oplog
+// entry at all.
 //
 // S8 (NonElementChange): CreateSubmodel's upsert-via-PUT is a DELETE of the
 // submodel row plus an INSERT of a new row with the same business identifier
@@ -168,7 +168,7 @@ var adapterPostgresExpectations = map[string]adapterExpectation{
 	"S4": {changeType: "Updated", keySuffix: "/Container", elementIDShort: "Container"},
 	"S5": {changeType: "Created", keySuffix: ""},
 	"S6": {changeType: "Updated", keySuffix: "/Container", elementIDShort: "Container"},
-	"S7": {changeType: "Updated", keySuffix: "/Prop1", elementIDShort: "Prop1"},
+	"S7": {noEvent: true},
 	// S8: a PUT is DELETE+INSERT of the root row in one transaction; the net
 	// effect per business identifier is an update.
 	"S8": {changeType: "Updated", keySuffix: ""},
@@ -177,10 +177,8 @@ var adapterPostgresExpectations = map[string]adapterExpectation{
 
 // runAdapterPostgresScenario drives one scenario through the PostgreSQL cell.
 // The per-scenario work lives in the shared runAdapterScenario; this wrapper
-// only binds the cell's expectation table and id namespace. The noEvent branch
-// of the shared runner is dormant here — every PostgreSQL scenario
-// (including S7, per the hypothesis documented on
-// adapterPostgresExpectations) is expected to produce an event.
+// only binds the cell's expectation table and id namespace. S7 takes the
+// shared runner's noEvent branch (#239).
 func runAdapterPostgresScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p *adapterProc, in pgInfra, eventTopic string, sc MatrixScenario) {
 	t.Helper()
 	runAdapterScenario(ctx, t, api, p, in.brokers, eventTopic, "matrix-pg", adapterPostgresExpectations, sc)

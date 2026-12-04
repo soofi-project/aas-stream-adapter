@@ -36,8 +36,9 @@ func regs(r1, r2, r3, r4, r5 ExpectedEvent) []RegistrationExpectation {
 // are what the unit tests and scenario-table guards pin.
 //
 // The integration cells do NOT assert straight against this table. Backends
-// settle granularity and presence empirically — e.g. the PostgreSQL bridge
-// emits on S7 (NoOpWrite) while this catalogue predicts silence — so each cell
+// settle granularity and presence empirically — e.g. the PostgreSQL cells
+// emitted on S7 (NoOpWrite) until #239, where this catalogue predicts silence —
+// so each cell
 // carries its own expectation table (adapterMongoExpectations,
 // adapterPostgresExpectations, bridgeMongoExpectations,
 // bridgePostgresExpectations, bridgeObservableExpectations) and documents

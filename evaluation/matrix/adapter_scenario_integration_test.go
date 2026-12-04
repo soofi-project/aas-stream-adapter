@@ -24,10 +24,9 @@ import (
 // Two branches are backend-dependent and settle out of the expectation table
 // rather than the catalogue:
 //
-//   - noEvent (MongoDB's S7): prove the no-op was processed by writing a
-//     barrier submodel and asserting the mutated submodel's key count did not
-//     grow. PostgreSQL has no noEvent row today, but the branch is there so a
-//     cell that gains one does not have to re-invent the barrier.
+//   - noEvent (S7 on both backends): prove the no-op was processed by
+//     writing a barrier submodel and asserting the mutated submodel's key
+//     count did not grow.
 //
 //   - changeType == "Deleted" (PostgreSQL's S8): SmDeleted events carry no
 //     payload body — the adapter never re-queries a deleted row.

@@ -49,7 +49,7 @@ func TestBridgePostgresMatrix(t *testing.T) {
 // receive a routed event on the PostgreSQL cell.
 //
 // The headline result is GRANULARITY EQUIVALENCE with MongoDB: every row
-// except S7 matches bridgeMongoExpectations. This CONTRADICTS the premise in
+// matches bridgeMongoExpectations. This CONTRADICTS the premise in
 // this cell's original premise ("the WAL source emits natively deep element
 // paths, so exact-match cases fire more often than on MongoDB"). The adapter
 // cell already showed why: the PostgreSQL source collapses a commit's
@@ -61,13 +61,11 @@ func TestBridgePostgresMatrix(t *testing.T) {
 // index: S2/S3/S4/S6 deliver to R2 (descendant match on the collapsed
 // container event) and R3/R4, not to a hypothetical exact R2 match.
 //
-// S7 (NoOpWrite) is the one divergence, and this cell shows it reaching an
-// actual subscriber rather than merely being emitted:
-// PostgreSQLPropertyHandler.UpdateValueOnly issues an UPDATE with no
-// value-equality guard, so a byte-identical PATCH still produces a WAL record
-// and hence SmeUpdated(Prop1). On
-// MongoDB the identical write produces no oplog entry at all, so nothing is
-// routed and bridgeMongoExpectations["S7"] is empty.
+// S7 (NoOpWrite) routes nothing, as on MongoDB. BaSyx Go still writes the
+// identical value (a WAL record with a new db_updated_at), but the source
+// compares it with the replica's state before the commit and derives no
+// event for unchanged content (#239). Until then this row was the one
+// divergence between the backends.
 //
 // S8 (NonElementChange) expects no routed events, matching MongoDB, but for a
 // different reason: the mutate's PUT upsert is a DELETE+INSERT of the submodel
@@ -84,7 +82,7 @@ var bridgePostgresExpectations = map[string]map[RegistrationLevel]bool{
 	"S4": {R2DeepPath: true, R3ParentContainer: true, R4WholeSubmodel: true},
 	"S5": {},
 	"S6": {R2DeepPath: true, R3ParentContainer: true, R4WholeSubmodel: true},
-	"S7": {R1ExactElement: true, R4WholeSubmodel: true},
+	"S7": {},
 	"S8": {},
 	"S9": {},
 }

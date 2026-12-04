@@ -156,6 +156,12 @@ The adapter starts after the seed restore, and its first checkpoint write follow
 The 2026-11-16 matrix logs contain no `Unknown Topic Or Partition` and no adapter restart.
 The ordering and write-path runs kept no adapter logs, so for them this rests on the timing alone.
 
+## S7 on PostgreSQL: no event since #239
+
+In the 2026-11-16 matrix logs S7 (NoOpWrite) passes on PostgreSQL against the expectation of that time: the adapter emits `SmeUpdated(Prop1)`, and the bridge routes it to R1 and R4.
+From #239 on, the PostgreSQL source compares every UPDATE with the replica's state before the commit and derives no event for unchanged content; both PostgreSQL cells expect no event for S7, as on MongoDB.
+No other matrix cell changes. The campaign matrix on 1.1.6 is the source for the paper.
+
 ## Sink review fixes after the 2026-11-16 reruns
 
 The Kafka sink now creates the event and checkpoint topics with the broker's default replication factor, still with one partition, and warns when an existing event topic has more than one partition.
