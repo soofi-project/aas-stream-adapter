@@ -79,7 +79,10 @@ func TestMixedCommitEmitsBothSubmodels(t *testing.T) {
 	}{
 		{"value-only detail row", `UPDATE property_element SET value_text = 'mixed' WHERE id = ` + fmt.Sprintf(elementOfB, "top"), "top", false},
 		{"submodel_element tuple", `UPDATE submodel_element SET category = 'PARAMETER' WHERE id = ` + fmt.Sprintf(elementOfB, "top"), "top", false},
-		{"BasicEventElement row", `UPDATE basic_event_element SET state = 0 WHERE id = ` + fmt.Sprintf(elementOfB, "Evt"), "Evt", true},
+		// The BEE is created on (StateOfEventOn = 0). Writing the state it
+		// holds would leave the content unchanged, and the replica check
+		// (#239) would rightly derive no event for B.
+		{"BasicEventElement row", `UPDATE basic_event_element SET state = 1 WHERE id = ` + fmt.Sprintf(elementOfB, "Evt"), "Evt", true},
 	}
 	for i, c := range commits {
 		tx, err := primary.Begin(ctx)
@@ -93,14 +96,29 @@ func TestMixedCommitEmitsBothSubmodels(t *testing.T) {
 		}
 		must(t, tx.Commit(ctx))
 	}
+	// A fourth mixed commit whose part in B writes the state the BEE now
+	// holds: only A's events remain, and nothing marks the commit as
+	// changing registrations (#239).
+	tx, err := primary.Begin(ctx)
+	must(t, err)
+	_, err = tx.Exec(ctx, `UPDATE submodel SET id_short = 'renamedAnoop' WHERE submodel_identifier = $1`, smA)
+	must(t, err)
+	_, err = tx.Exec(ctx, `UPDATE basic_event_element SET state = 1 WHERE id = `+fmt.Sprintf(elementOfB, "Evt"))
+	must(t, err)
+	must(t, tx.Commit(ctx))
 
-	items := collectItems(ctx, t, p, "submodel", 2*len(commits))
-	if len(items) != 2*len(commits) {
+	items := collectItems(ctx, t, p, "submodel", 2*len(commits)+1)
+	if len(items) != 2*len(commits)+1 {
 		var got []string
 		for _, it := range items {
 			got = append(got, describe(t, it.Event))
 		}
-		t.Fatalf("submodel stream: %d items, want %d: %v", len(items), 2*len(commits), got)
+		t.Fatalf("submodel stream: %d items, want %d: %v", len(items), 2*len(commits)+1, got)
+	}
+	if last := items[len(items)-1]; last.Event.(*event.SubmodelEvent).Type != event.SmUpdated ||
+		last.Event.(*event.SubmodelEvent).Submodel.ID() != smA || last.ChangesRegistrations {
+		t.Errorf("unchanged BEE state: last event %s (ChangesRegistrations %v), want only SM_UPDATED of %s, unmarked",
+			describe(t, last.Event), last.ChangesRegistrations, smA)
 	}
 	for i, c := range commits {
 		sm, el := items[2*i].Event.(*event.SubmodelEvent), items[2*i+1].Event.(*event.SubmodelEvent)
@@ -120,9 +138,12 @@ func TestMixedCommitEmitsBothSubmodels(t *testing.T) {
 		}
 	}
 
-	maint := collectItems(ctx, t, p, "maintainer", 2*len(commits))
-	if len(maint) != 2*len(commits) {
-		t.Fatalf("maintainer stream: %d items, want %d", len(maint), 2*len(commits))
+	maint := collectItems(ctx, t, p, "maintainer", 2*len(commits)+1)
+	if len(maint) != 2*len(commits)+1 {
+		t.Fatalf("maintainer stream: %d items, want %d", len(maint), 2*len(commits)+1)
+	}
+	if ev := maint[len(maint)-1].Event.(*event.SubmodelEvent); ev.Type != event.SmUpdated || ev.Submodel.ID() != smA {
+		t.Errorf("unchanged BEE state: last maintainer event %s, want SM_UPDATED of %s only", describe(t, ev), smA)
 	}
 	for i, c := range commits {
 		for j, want := range []string{smA, smB} {
