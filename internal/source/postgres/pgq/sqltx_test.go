@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strconv"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -58,9 +60,13 @@ func (r *fakeRows) Next(dest []driver.Value) error {
 	return nil
 }
 
+// fakeDrivers numbers the registrations: sql.Register panics on a reused
+// name, and -count=N reruns each test in the same process.
+var fakeDrivers atomic.Int64
+
 func fakeTxFor(t *testing.T, results map[string]fakeResult) SQLTx {
 	t.Helper()
-	name := "pgq-fake-" + t.Name()
+	name := "pgq-fake-" + t.Name() + "-" + strconv.FormatInt(fakeDrivers.Add(1), 10)
 	sql.Register(name, fakeDriver{results: results})
 	db, err := sql.Open(name, "")
 	if err != nil {
@@ -113,7 +119,7 @@ func TestSQLTxRowsScanErrorIsSticky(t *testing.T) {
 	if rows.Next() {
 		t.Error("Next after a failed Scan = true, want false")
 	}
-	if !errors.Is(rows.Err(), scanErr) && rows.Err() != scanErr {
+	if !errors.Is(rows.Err(), scanErr) {
 		t.Errorf("Err = %v, want the Scan error %v", rows.Err(), scanErr)
 	}
 }
