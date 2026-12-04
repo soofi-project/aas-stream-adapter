@@ -521,7 +521,7 @@ func (d *Deriver) priorSubmodels(ctx context.Context, pre stateReader, roots []c
 		sm, err := pre.readSubmodel(ctx, r.ID)
 		if err != nil {
 			reason := "unreadable"
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, readapi.ErrNotFound) || errors.Is(err, pgx.ErrNoRows) {
 				reason = "missing in the replica"
 			}
 			msg := "postgres: submodel update without a prior state; the bridge diffs it against its own snapshot"

@@ -1,9 +1,11 @@
 package submodel
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
@@ -181,5 +183,22 @@ func TestDerivePriorImageReadFailure(t *testing.T) {
 	ev := one(t, deriveWith(t, context.Background(), priorDeriver(), pre, post, changes...))
 	if ev.Type != event.SmUpdated || ev.PriorSubmodel != nil || ev.Submodel != post.sms["urn:sm"] {
 		t.Fatalf("event = %+v, want SmUpdated with the post state and no prior", ev)
+	}
+}
+
+// A submodel that the replica lacks before the commit is logged as missing,
+// not as unreadable: BaSyx' read path reports it as readapi.ErrNotFound.
+func TestDerivePriorImageMissingIsLoggedAsMissing(t *testing.T) {
+	pre, post, changes := putStates()
+	delete(pre.sms, "urn:sm")
+	var logged bytes.Buffer
+	d := NewDeriver(false, slog.New(slog.NewTextHandler(&logged, nil)))
+	d.AttachPriorImage = true
+	ev := one(t, deriveWith(t, replica.WithCommitMemo(context.Background()), d, pre, post, changes...))
+	if ev.PriorSubmodel != nil {
+		t.Fatalf("PriorSubmodel = %v, want none", ev.PriorSubmodel)
+	}
+	if !strings.Contains(logged.String(), `reason="missing in the replica"`) {
+		t.Fatalf("log = %s, want reason \"missing in the replica\"", logged.String())
 	}
 }

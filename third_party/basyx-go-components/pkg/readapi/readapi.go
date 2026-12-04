@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 
 	"github.com/FriedJannik/aas-go-sdk/types"
 
@@ -63,18 +64,34 @@ func (r *Reader) ctx(ctx context.Context) context.Context {
 	return common.ContextWithConfig(ctx, r.cfg)
 }
 
+// ErrNotFound reports that the submodel, element or shell does not exist in
+// the state the transaction reads. BaSyx Go signals that with its own
+// "404 Not Found" error; the reads wrap it so a caller can test for it with
+// errors.Is.
+var ErrNotFound = errors.New("readapi: not found")
+
+func notFound(err error) error {
+	if err != nil && common.IsErrNotFound(err) {
+		return fmt.Errorf("%w: %v", ErrNotFound, err)
+	}
+	return err
+}
+
 // ReadSubmodel returns the whole submodel, Blob values included.
 func (r *Reader) ReadSubmodel(ctx context.Context, tx *sql.Tx, id string) (types.ISubmodel, error) {
-	return r.submodels.GetSubmodelByIDInTransaction(r.ctx(ctx), tx, id, "", false, true)
+	sm, err := r.submodels.GetSubmodelByIDInTransaction(r.ctx(ctx), tx, id, "", false, true)
+	return sm, notFound(err)
 }
 
 // ReadElement returns the element at idShortPath with its subtree, Blob
 // values included.
 func (r *Reader) ReadElement(ctx context.Context, tx *sql.Tx, submodelID, idShortPath string) (types.ISubmodelElement, error) {
-	return smelements.GetSubmodelElementByIDShortOrPathTx(r.ctx(ctx), tx, submodelID, idShortPath, true, "")
+	el, err := smelements.GetSubmodelElementByIDShortOrPathTx(r.ctx(ctx), tx, submodelID, idShortPath, true, "")
+	return el, notFound(err)
 }
 
 // ReadShell returns the whole shell.
 func (r *Reader) ReadShell(ctx context.Context, tx *sql.Tx, id string) (types.IAssetAdministrationShell, error) {
-	return r.shells.GetAssetAdministrationShellByIDInTransaction(r.ctx(ctx), tx, id)
+	sh, err := r.shells.GetAssetAdministrationShellByIDInTransaction(r.ctx(ctx), tx, id)
+	return sh, notFound(err)
 }

@@ -466,7 +466,7 @@ func (s *sideDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.Eve
 	events := make([]event.Event, 0, len(s.ids))
 	for _, id := range s.ids {
 		shell, err := post.readShell(ctx, id)
-		if err != nil && s.d.ReadsLive && errors.Is(err, pgx.ErrNoRows) {
+		if err != nil && s.d.ReadsLive && (errors.Is(err, readapi.ErrNotFound) || errors.Is(err, pgx.ErrNoRows)) {
 			// On the primary as it is now, a later commit may have deleted
 			// the shell that Resolve found.
 			s.d.log.WarnContext(ctx, "postgres/aas: shell not on the primary any more (SOURCE_CONTENT_READ=live), skipping", "aas_id", id)

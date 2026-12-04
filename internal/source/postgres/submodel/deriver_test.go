@@ -11,7 +11,8 @@ import (
 	"time"
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
-	"github.com/jackc/pgx/v5"
+
+	"github.com/eclipse-basyx/basyx-go-components/pkg/readapi"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
@@ -97,8 +98,8 @@ func (f *fakeState) readSubmodel(_ context.Context, smID string) (aastypes.ISubm
 	}
 	sm, ok := f.sms[smID]
 	if !ok {
-		// The reconstruction reports a missing submodel row as pgx.ErrNoRows.
-		return nil, fmt.Errorf("%s state has no submodel %s: %w", f.name, smID, pgx.ErrNoRows)
+		// BaSyx' read path reports a missing submodel as readapi.ErrNotFound.
+		return nil, fmt.Errorf("%s state has no submodel %s: %w", f.name, smID, readapi.ErrNotFound)
 	}
 	return sm, nil
 }

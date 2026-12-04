@@ -182,7 +182,7 @@ func Seed(ctx context.Context, cfg SeedConfig) (SeedResult, error) {
 // column list. Everything else BaSyx creates (trigram GIN indexes for
 // searching, idShort and admin-timestamp indexes for listing and filtering) serves
 // queries the replica never answers, and the largest of them alone is several
-// gigabytes at 40k shells. The replica is read only by reconstruction and the
+// gigabytes at 40k shells. The replica is read only by BaSyx Go's embedded read path and the
 // identity lookups, which go by primary key, by parent, by root, by submodel
 // and by identifier.
 //

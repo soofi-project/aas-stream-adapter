@@ -21,7 +21,10 @@
 #      those directories' non-test files, plus go.mod, go.sum and LICENSE
 #   4. applies scripts/vendor-basyx/patches/*.patch in name order: fixes to
 #      upstream read-path bugs the adapter cannot leave in, each with its
-#      own test inside the embedded module
+#      own test inside the embedded module, and runs those tests (upstream's
+#      own tests are not copied, so they are the module's only tests). The
+#      root `go test ./...` does not reach a nested module: re-run them with
+#      `cd third_party/basyx-go-components && go test ./...`
 #   5. writes VERSION (tag, commit and the patches applied)
 # A BaSyx Go update is a re-run with the new tag, then `go mod tidy` in the
 # repository root and a review of the dependency jumps it reports. A patch
@@ -91,6 +94,10 @@ for p in "$root"/scripts/vendor-basyx/patches/*.patch; do
   git -C "$root" apply --whitespace=nowarn "$p" || { echo "vendor-basyx: $(basename "$p") does not apply to $tag" >&2; exit 1; }
   patches+=("$(basename "$p")")
 done
+if (( ${#patches[@]} > 0 )); then
+  (cd "$dest" && go test ./... >/dev/null) \
+    || { echo "vendor-basyx: a patch test fails on $tag; run go test ./... in $dest" >&2; exit 1; }
+fi
 
 printf 'tag=%s\ncommit=%s\nupstream=%s\npackages=%s\nfiles=%s\npatches=%s\n' \
   "$tag" "$commit" "$upstream" "$(printf '%s\n' "$pkgs" | wc -l | tr -d ' ')" "$n" \
