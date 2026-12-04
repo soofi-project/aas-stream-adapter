@@ -12,7 +12,7 @@ event-pipeline latency.
 The harness that drives these, the amplification counters and the
 run itself sit on top of these overlays.
 
-## The six configurations
+## The configurations
 
 ### MongoDB / BaSyx Java
 

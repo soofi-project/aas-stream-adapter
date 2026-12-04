@@ -236,4 +236,19 @@ for ((i = 1; i <= REPEATS; i++)); do
   fi
 done
 
+if [[ "$arm" == postgres-c1 ]]; then
+  # BaSyx Go's outbox must still deliver at the end of the run: if Kafka had
+  # stopped taking its events, the rows would pile up and the arm would have
+  # measured an outbox that never empties. Allow the dispatcher to catch up.
+  step "checking that BaSyx Go's outbox drained"
+  deadline=$((SECONDS + ${OUTBOX_DRAIN_TIMEOUT:-300}))
+  while :; do
+    pending="$(docker exec aas-postgresql psql -U "$(env_value POSTGRES_USER)" -d "$(env_value POSTGRES_DB)" -Atc 'SELECT count(*) FROM event_outbox')" \
+      || die "could not read event_outbox; the ${arm} results in ${run_out} are NOT verified"
+    [[ "$pending" == 0 ]] && break
+    (( SECONDS > deadline )) && die "event_outbox still holds ${pending} rows after ${OUTBOX_DRAIN_TIMEOUT:-300}s: the outbox stopped delivering, the ${arm} results in ${run_out} are NOT valid"
+    sleep 5
+  done
+fi
+
 step "done — ${REPEATS} measured sweep(s) in ${run_out}"

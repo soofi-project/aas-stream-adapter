@@ -32,7 +32,7 @@
 # (it is `deploy.replicas` and friends that need Swarm). Verified via
 # `docker inspect` rather than trusted — see the README's verification section.
 #
-# Applies to all six configurations.
+# Applies to every configuration.
 
 name: aas-stream-adapter
 

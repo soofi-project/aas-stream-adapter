@@ -130,7 +130,7 @@ func findDeltaSpec(specs []deltaSpec, name string) (deltaSpec, bool) {
 // (mustDeltaSpec): "Outbox" is postgres-c1. There is no C2a/C2b split, because
 // pre-images are a MongoDB mechanism.
 var PostgresDeltaSpecs = []deltaSpec{
-	{"Outbox-C0", "postgres-c1", "postgres-c0", "cost of BaSyx Go's own transactional outbox, paid inside every write (its events carry no value)"},
+	{"Outbox-C0", "postgres-c1", "postgres-c0", "cost of BaSyx Go's own transactional outbox, paid inside every write (its events carry no value, except for PCN records)"},
 	{"C2-C0", "postgres-c2", "postgres-c0", "cost of logical decoding plus the adapter"},
 	{"C2-Outbox", "postgres-c2", "postgres-c1", "adapter capture vs. BaSyx Go's outbox, as paid by the writer"},
 }
@@ -211,7 +211,7 @@ func RenderReport(results []Result, constants RunConstants) string {
 	var sb strings.Builder
 
 	sb.WriteString("# Write-path benchmark results\n\n")
-	sb.WriteString("Client-observed AAS REST write latency across the six configurations of ")
+	sb.WriteString("Client-observed AAS REST write latency across the configurations of ")
 	sb.WriteString("the write-path evaluation. Measured with `evaluation/writepath/` against the compose arms ")
 	sb.WriteString("of `evaluation/compose/`. This measures the **client's** write latency, ")
 	sb.WriteString("not event-pipeline latency.\n\n")

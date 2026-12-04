@@ -35,7 +35,8 @@ Before its first measured sweep, confirm that its events reach the broker. A wri
 3. PATCH one value, e.g. `BatteryLevel` of `urn:submodel:mir100:001:operationaldata` via `/submodels/{id}/submodel-elements/BatteryLevel/$value`.
 4. `docker exec aas-kafka kafka-console-consumer --bootstrap-server localhost:9092 --topic submodel-events --from-beginning --timeout-ms 8000 --property print.headers=true` shows a record with header `content-type:application/cloudevents+json` and `type` `io.admin-shell.submodel.updated.v1` for that submodel.
 
-Observed on 2026-12-03 (BaSyx Go 1.1.6): the PATCH produced exactly that record. Its `data` holds `submodelId` and `globalAssetIds` only, no value. The write-path table's caption says so.
+Observed on 2026-12-03 (BaSyx Go 1.1.6): the PATCH produced exactly that record. Its `data` holds `submodelId` and `globalAssetIds` only, no value. The report's Outbox-C0 description says so. The paper's table caption still has to (paper-side follow-up list).
+After every measured `postgres-c1` run, `run-arm.sh` waits for `event_outbox` to drain and fails the arm otherwise.
 
 Smoke on 2026-12-03 (adapter `0a38c34`, `REPEATS=1`, `postgres-c0`, `-c1`, `-c2` on the synthetic targets): every arm exited 0 with no write errors, and after `postgres-c1` the check of step 2 gave `replica`, `0`, `0`, so the outbox had drained.
 The rendered report holds all three PostgreSQL deltas (Outbox-C0, C2-C0, C2-Outbox).
