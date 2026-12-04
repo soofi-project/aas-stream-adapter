@@ -265,8 +265,12 @@ type BasicEventElementValueRow struct {
 	MaxInterval string `json:"max_interval"`
 	// Observed contains reference data to the observed element as JSON data
 	Observed json.RawMessage `json:"observed"`
-	// Observed contains reference data to the observed element as JSON data
-	MessageBroker sql.NullString `json:"message_broker"`
+	// MessageBroker contains the message broker reference as JSON data.
+	// aas-stream-adapter patch: upstream 1.1.6 declares sql.NullString, but
+	// the read queries build this field from the jsonb column as a JSON
+	// object, which encoding/json drops without an error. json.RawMessage
+	// keeps it (see third_party/basyx-go-components/VERSION).
+	MessageBroker json.RawMessage `json:"message_broker"`
 }
 
 // SubmodelElementListRow represents a data row for a SubmodelElementList entity in the database.

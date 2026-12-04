@@ -19,9 +19,14 @@
 #   2. adds the shim from scripts/vendor-basyx/readapi.go.tmpl
 #   3. lists the packages the shim needs (go list -deps), and copies exactly
 #      those directories' non-test files, plus go.mod, go.sum and LICENSE
-#   4. writes VERSION (tag and commit)
+#   4. applies scripts/vendor-basyx/patches/*.patch in name order: fixes to
+#      upstream read-path bugs the adapter cannot leave in, each with its
+#      own test inside the embedded module
+#   5. writes VERSION (tag, commit and the patches applied)
 # A BaSyx Go update is a re-run with the new tag, then `go mod tidy` in the
-# repository root and a review of the dependency jumps it reports.
+# repository root and a review of the dependency jumps it reports. A patch
+# that no longer applies fails the run: drop it if upstream fixed the bug,
+# otherwise rebase it on the new tag.
 
 set -euo pipefail
 
@@ -78,7 +83,17 @@ while read -r p; do
   done
 done <<< "$pkgs"
 cp "$work/tree/go.mod" "$work/tree/go.sum" "$work/tree/LICENSE" "$dest/"
-printf 'tag=%s\ncommit=%s\nupstream=%s\npackages=%s\nfiles=%s\n' \
-  "$tag" "$commit" "$upstream" "$(printf '%s\n' "$pkgs" | wc -l | tr -d ' ')" "$n" > "$dest/VERSION"
+
+# Patches are diffs against the repository root (a/third_party/...).
+patches=()
+for p in "$root"/scripts/vendor-basyx/patches/*.patch; do
+  [[ -f "$p" ]] || continue
+  git -C "$root" apply --whitespace=nowarn "$p" || { echo "vendor-basyx: $(basename "$p") does not apply to $tag" >&2; exit 1; }
+  patches+=("$(basename "$p")")
+done
+
+printf 'tag=%s\ncommit=%s\nupstream=%s\npackages=%s\nfiles=%s\npatches=%s\n' \
+  "$tag" "$commit" "$upstream" "$(printf '%s\n' "$pkgs" | wc -l | tr -d ' ')" "$n" \
+  "$(IFS=,; echo "${patches[*]:-}")" > "$dest/VERSION"
 
 echo "vendor-basyx: $tag ($commit), $(printf '%s\n' "$pkgs" | wc -l | tr -d ' ') packages, $n files in third_party/basyx-go-components"
