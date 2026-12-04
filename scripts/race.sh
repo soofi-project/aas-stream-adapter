@@ -63,7 +63,10 @@ if [ "$INTEGRATION" = true ]; then
     -e TESTCONTAINERS_RYUK_DISABLED=true
     -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal
   )
-  GO_TEST_ARGS+=(-tags=integration)
+  # The race detector slows the integration packages by about a third, and
+  # internal/source/postgres/pgsource already needs about 9 minutes without
+  # it: go test's default 10m package timeout would cut it off.
+  GO_TEST_ARGS+=(-tags=integration -timeout=60m)
 fi
 
 # ---- Run ----
