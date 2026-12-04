@@ -37,6 +37,10 @@ Before its first measured sweep, confirm that its events reach the broker. A wri
 
 Observed on 2026-12-03 (BaSyx Go 1.1.6): the PATCH produced exactly that record. Its `data` holds `submodelId` and `globalAssetIds` only, no value. The write-path table's caption says so.
 
+Smoke on 2026-12-03 (adapter `0a38c34`, `REPEATS=1`, `postgres-c0`, `-c1`, `-c2` on the synthetic targets): every arm exited 0 with no write errors, and after `postgres-c1` the check of step 2 gave `replica`, `0`, `0`, so the outbox had drained.
+The rendered report holds all three PostgreSQL deltas (Outbox-C0, C2-C0, C2-Outbox).
+Other Docker stacks were running at the same time, so the smoke shows only that the arms work. Its numbers are not measurements and do not go into `docs/writepath-results/`.
+
 The observed-state cache and its latency benchmark no longer exist: the observable perspective reads the observable from each event's post-image instead, so there is nothing to cache and nothing to benchmark.
 
 ## Size axis
