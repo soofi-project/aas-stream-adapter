@@ -50,6 +50,9 @@ func collectItems(ctx context.Context, t *testing.T, p *Process, stream string, 
 // tuple), and the BasicEventElement row (which marks the commit as changing
 // registrations). Each yields A's submodel event and B's element event in
 // the submodel stream, and both submodels whole in the maintainer stream.
+// A fourth commit writes the BEE state it already holds: since #239 only A's
+// events remain. A fifth commit, touching only A, stands where a leaked B
+// event would, so both streams prove that B's event is absent.
 func TestMixedCommitEmitsBothSubmodels(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -79,7 +82,10 @@ func TestMixedCommitEmitsBothSubmodels(t *testing.T) {
 	}{
 		{"value-only detail row", `UPDATE property_element SET value_text = 'mixed' WHERE id = ` + fmt.Sprintf(elementOfB, "top"), "top", false},
 		{"submodel_element tuple", `UPDATE submodel_element SET category = 'PARAMETER' WHERE id = ` + fmt.Sprintf(elementOfB, "top"), "top", false},
-		{"BasicEventElement row", `UPDATE basic_event_element SET state = 0 WHERE id = ` + fmt.Sprintf(elementOfB, "Evt"), "Evt", true},
+		// The BEE is created on (StateOfEventOn = 0). Writing the state it
+		// holds would leave the content unchanged, and the replica check
+		// (#239) would rightly derive no event for B.
+		{"BasicEventElement row", `UPDATE basic_event_element SET state = 1 WHERE id = ` + fmt.Sprintf(elementOfB, "Evt"), "Evt", true},
 	}
 	for i, c := range commits {
 		tx, err := primary.Begin(ctx)
@@ -93,14 +99,33 @@ func TestMixedCommitEmitsBothSubmodels(t *testing.T) {
 		}
 		must(t, tx.Commit(ctx))
 	}
+	// A fourth mixed commit whose part in B writes the state the BEE now
+	// holds: only A's events remain, and nothing marks the commit as
+	// changing registrations (#239).
+	tx, err := primary.Begin(ctx)
+	must(t, err)
+	_, err = tx.Exec(ctx, `UPDATE submodel SET id_short = 'renamedAnoop' WHERE submodel_identifier = $1`, smA)
+	must(t, err)
+	_, err = tx.Exec(ctx, `UPDATE basic_event_element SET state = 1 WHERE id = `+fmt.Sprintf(elementOfB, "Evt"))
+	must(t, err)
+	must(t, tx.Commit(ctx))
+	_, err = primary.Exec(ctx, `UPDATE submodel SET id_short = 'renamedAsentinel' WHERE submodel_identifier = $1`, smA)
+	must(t, err)
+	const tail = 2 // the no-op commit's event and the sentinel's
 
-	items := collectItems(ctx, t, p, "submodel", 2*len(commits))
-	if len(items) != 2*len(commits) {
+	items := collectItems(ctx, t, p, "submodel", 2*len(commits)+tail)
+	if len(items) != 2*len(commits)+tail {
 		var got []string
 		for _, it := range items {
 			got = append(got, describe(t, it.Event))
 		}
-		t.Fatalf("submodel stream: %d items, want %d: %v", len(items), 2*len(commits), got)
+		t.Fatalf("submodel stream: %d items, want %d: %v", len(items), 2*len(commits)+tail, got)
+	}
+	for _, it := range items[2*len(commits):] {
+		if ev := it.Event.(*event.SubmodelEvent); ev.Type != event.SmUpdated || ev.Submodel.ID() != smA || it.ChangesRegistrations {
+			t.Errorf("unchanged BEE state, then sentinel: event %s (ChangesRegistrations %v), want only SM_UPDATED of %s, unmarked",
+				describe(t, ev), it.ChangesRegistrations, smA)
+		}
 	}
 	for i, c := range commits {
 		sm, el := items[2*i].Event.(*event.SubmodelEvent), items[2*i+1].Event.(*event.SubmodelEvent)
@@ -120,9 +145,14 @@ func TestMixedCommitEmitsBothSubmodels(t *testing.T) {
 		}
 	}
 
-	maint := collectItems(ctx, t, p, "maintainer", 2*len(commits))
-	if len(maint) != 2*len(commits) {
-		t.Fatalf("maintainer stream: %d items, want %d", len(maint), 2*len(commits))
+	maint := collectItems(ctx, t, p, "maintainer", 2*len(commits)+tail)
+	if len(maint) != 2*len(commits)+tail {
+		t.Fatalf("maintainer stream: %d items, want %d", len(maint), 2*len(commits)+tail)
+	}
+	for _, it := range maint[2*len(commits):] {
+		if ev := it.Event.(*event.SubmodelEvent); ev.Type != event.SmUpdated || ev.Submodel.ID() != smA {
+			t.Errorf("unchanged BEE state, then sentinel: maintainer event %s, want SM_UPDATED of %s only", describe(t, ev), smA)
+		}
 	}
 	for i, c := range commits {
 		for j, want := range []string{smA, smB} {
