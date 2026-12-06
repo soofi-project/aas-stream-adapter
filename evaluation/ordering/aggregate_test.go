@@ -357,8 +357,33 @@ func TestAggregateLatencyCountsUnrecordedStackStartsAsUnknown(t *testing.T) {
 	if agg.SharesStackStarts() {
 		t.Error("SharesStackStarts = true although only one repeat recorded its start")
 	}
-	if report := RenderLatencyReport(results, LatencyConstants{}); !strings.Contains(report, "2 repeat(s) did not record their stack start.") {
+	report := RenderLatencyReport(results, LatencyConstants{})
+	if !strings.Contains(report, "2 repeat(s) did not record their stack start.") {
 		t.Errorf("the report does not name the unrecorded starts:\n%s", report)
+	}
+	if !strings.Contains(report, "3 repeat(s); median") {
+		t.Errorf("the header counts starts although two repeats recorded none:\n%s", report)
+	}
+}
+
+// TestRenderLatencyReportNamesSharedAndUnrecordedStartsTogether: old files
+// beside new ones that shared a start need both notes, not only the first.
+func TestRenderLatencyReportNamesSharedAndUnrecordedStartsTogether(t *testing.T) {
+	results := []Result{
+		pgRun("", 11*time.Millisecond),
+		pgRun("", 12*time.Millisecond),
+		pgRun("20261206T101500Z/1", 13*time.Millisecond),
+		pgRun("20261206T101500Z/1", 14*time.Millisecond),
+	}
+	report := RenderLatencyReport(results, LatencyConstants{})
+	for _, want := range []string{
+		"4 repeat(s); median",
+		"2 repeat(s) on 1 stack start(s).**",
+		"2 repeat(s) did not record their stack start.",
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("report lacks %q:\n%s", want, report)
+		}
 	}
 }
 

@@ -401,7 +401,7 @@ for ((i = 1; i <= REPEATS; i++)); do
   fi
   wal_before=""
   if [[ "$backend" == postgres ]]; then
-    wal_before="$(replica_psql "$wal_query")"
+    wal_before="$(replica_psql "$wal_query")" || die "cannot read pg_stat_wal on the replica before repeat ${i}"
   fi
   step "measured run ${i}/${REPEATS}"
   # As in run-arm.sh: `|| true` covers the grep so a non-matching repeat does
@@ -415,7 +415,10 @@ for ((i = 1; i <= REPEATS; i++)); do
     die "repeat ${i}/${REPEATS} of ${label} failed; the ${arm} results so far are in ${run_out} and are NOT a complete set"
   fi
   if [[ "$backend" == postgres ]]; then
-    write_wal_delta "$wal_before" "$(replica_psql "$wal_query")" "${run_out}/wal-${i}.txt"
+    # Assigned first: inside the call's arguments a failed psql would not trip set -e
+    # and would write negative deltas.
+    wal_after="$(replica_psql "$wal_query")" || die "cannot read pg_stat_wal on the replica after repeat ${i}"
+    write_wal_delta "$wal_before" "$wal_after" "${run_out}/wal-${i}.txt"
   fi
 done
 
