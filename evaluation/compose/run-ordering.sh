@@ -24,13 +24,19 @@
 #   run-ordering.sh <arm> [submodel-id]
 #
 #   <arm>          mongo-kafka-c2a | mongo-kafka-c2b | mongo-mqtt-c2b
-#                  postgres-kafka | postgres-kafka-noindex
+#                  postgres-kafka | postgres-kafka-noindex | postgres-kafka-outbox
 #
 #                  The arms come in pairs whose difference is a correctness
 #                  mechanism, and only the pair means anything:
 #
 #                    postgres-kafka       content from the replica (correct)
 #                    postgres-kafka-noindex  content read live     (degraded)
+#
+#                  postgres-kafka-outbox is not half of a pair: it adds BaSyx
+#                  Go's own outbox (topic basyx-outbox-events) as a second arm
+#                  next to the adapter, under the PCN workload (L-on, #302).
+#                  Its baseline is postgres-kafka with ORDERING_WORKLOAD=pcn
+#                  (L-off): the adapter alone on the same workload.
 #                    mongo-kafka-c2b      pre-images on       (correct)
 #                    mongo-kafka-c2a      pre-images off      (degraded)
 #
@@ -174,7 +180,7 @@ case "$arm" in
     files=("${base[@]}" "${adapter_base[@]}" "${bridge_base[@]}" "${limits[@]}" "${preimg[@]}"
            "${mongo_adapter[@]}" ${preimage_file} "${ordering_file[@]}" "${dataset[@]}")
     ;;
-  postgres-kafka|postgres-kafka-noindex)
+  postgres-kafka|postgres-kafka-noindex|postgres-kafka-outbox)
     backend=postgres
     transport=kafka
     # BaSyx Go publishes 8082 on host port 8091, not 8081.
@@ -188,6 +194,14 @@ case "$arm" in
     # Appended last so its SOURCE_CONTENT_READ wins over the base overlay.
     if [[ "$arm" == postgres-kafka-noindex ]]; then
       files+=(-f evaluation/compose/docker-compose.ordering.postgres-noindex.yml)
+    fi
+    # The outbox only emits a value for PCN records, so this arm runs the PCN
+    # workload and nothing else.
+    if [[ "$arm" == postgres-kafka-outbox ]]; then
+      files+=(-f evaluation/compose/docker-compose.postgres-outbox.yml)
+      ORDERING_WORKLOAD="${ORDERING_WORKLOAD:-pcn}"
+      [[ "$ORDERING_WORKLOAD" == pcn ]] || die "postgres-kafka-outbox runs only ORDERING_WORKLOAD=pcn, got '$ORDERING_WORKLOAD'"
+      include_outbox=1
     fi
     ;;
   *) die "unknown arm '$arm'" ;;
@@ -342,6 +356,7 @@ common=(
 # that was just restored.
 [[ -n "${SIZE_BYTES:-}" ]] && common+=(ORDERING_SUBMODEL_BYTES="$SIZE_BYTES")
 [[ "${INCLUDE_BRIDGE:-0}" == "1" ]] && common+=(ORDERING_INCLUDE_BRIDGE=1 ORDERING_BRIDGE_CONTAINER=aas-bridge-submodel)
+[[ "${include_outbox:-0}" == 1 ]] && common+=(ORDERING_INCLUDE_OUTBOX=1)
 
 case "$backend" in
   mongo)
@@ -419,6 +434,18 @@ for ((i = 1; i <= REPEATS; i++)); do
     # and would write negative deltas.
     wal_after="$(replica_psql "$wal_query")" || die "cannot read pg_stat_wal on the replica after repeat ${i}"
     write_wal_delta "$wal_before" "$wal_after" "${run_out}/wal-${i}.txt"
+  fi
+  # The outbox must have delivered everything the repeat enqueued: an outbox
+  # that stopped delivering would leave its arm short of events for a reason
+  # the scores cannot tell apart from loss.
+  if [[ "${include_outbox:-0}" == 1 ]]; then
+    deadline=$((SECONDS + ${OUTBOX_DRAIN_TIMEOUT:-300}))
+    while :; do
+      pending="$(docker exec aas-postgresql psql -U "$(env_value POSTGRES_USER)" -d "$(env_value POSTGRES_DB)" -Atc 'SELECT count(*) FROM event_outbox')"         || die "could not read event_outbox after repeat ${i}; the results in ${run_out} are NOT verified"
+      [[ "$pending" == 0 ]] && break
+      (( SECONDS > deadline )) && die "event_outbox still holds ${pending} rows ${OUTBOX_DRAIN_TIMEOUT:-300}s after repeat ${i}; the results in ${run_out} are NOT valid"
+      sleep 5
+    done
   fi
 done
 

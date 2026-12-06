@@ -347,6 +347,24 @@ func TestRenderReportPostgresOutboxDeltas(t *testing.T) {
 	}
 }
 
+// C3 (outbox and adapter together, #302) adds two delta tables when present.
+func TestRenderReportPostgresC3Deltas(t *testing.T) {
+	results := []Result{
+		{Config: "postgres-c0", Cells: []CellResult{cell(1, 4*time.Millisecond, 6*time.Millisecond, 8*time.Millisecond, 200)}},
+		{Config: "postgres-c2", Cells: []CellResult{cell(1, 5*time.Millisecond, 7*time.Millisecond, 9*time.Millisecond, 190)}},
+		{Config: "postgres-c3", Cells: []CellResult{cell(1, 7*time.Millisecond, 10*time.Millisecond, 13*time.Millisecond, 150)}},
+	}
+	out := RenderReport(results, RunConstants{})
+	for _, want := range []string{"C3-C2", "C3-C0", "postgres-c3"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q", want)
+		}
+	}
+	if !strings.Contains(out, "**C2-Outbox** (") || !strings.Contains(out, "not computable") {
+		t.Error("report does not mark C2-Outbox as not computable without postgres-c1")
+	}
+}
+
 func TestRenderReportContainsTablesDeltasAndConstants(t *testing.T) {
 	results := fixture()
 	results[3].Amplification = map[string]any{

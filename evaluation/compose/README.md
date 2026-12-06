@@ -52,6 +52,7 @@ mechanism.
 | `docker-compose.writepath.postgres-c0.yml` | postgres-C0 | `wal_level=replica` |
 | `docker-compose.writepath.postgres-c1.yml` | postgres-C1 | `wal_level=replica` + BaSyx Go eventing with outbox and Kafka sink |
 | `docker-compose.writepath.postgres-c2.yml` | postgres-C2 | Introduces the PostgreSQL adapter service |
+| `docker-compose.postgres-outbox.yml` | postgres-C3, `postgres-kafka-outbox` | BaSyx Go's outbox with a Kafka sink on its own topic, next to the adapter (#302); keeps `wal_level=logical` |
 | `docker-compose.writepath.dataset.yml` | all seven, opt-in | Mounts `${WRITEPATH_DATASET_DIR}` as the AASX seed |
 | `docker-compose.ordering.kafka.yml` | ordering run | BaSyx Kafka eventing **and** the adapter, on separate topics |
 | `docker-compose.ordering.mqtt.yml` | ordering run | The same over MQTT |
