@@ -25,6 +25,12 @@ const (
 	// the RoutedConfirmer/delete-barrier synchronization. Only
 	// present when Config.IncludeBridge is set — see there.
 	ArmBridge Arm = "bridge"
+	// ArmBasyxOutbox is BaSyx Go's own event outbox: the PCN it writes into
+	// event_outbox inside the write transaction, delivered to Kafka by its
+	// polling workers. Not ArmBasyx — that is BaSyx Java's in-request
+	// publisher, with another format and another delivery mechanism. Only
+	// present when Config.IncludeOutbox is set, on the pcn workload.
+	ArmBasyxOutbox Arm = "basyx-outbox"
 )
 
 // isPipelineArm reports whether arm runs the CDC pipeline whose span timing
@@ -54,6 +60,26 @@ func (d Defects) Clean() bool {
 		d.Misaddressed == 0
 }
 
+// GateClean is the sanity gate's criterion for this arm.
+//
+// For every arm but the outbox it is Defects.Clean(). BaSyx Go's outbox orders
+// per ordering key — one per submodel — and its workers claim the heads of
+// different keys concurrently, so events of two submodels can swap even at one
+// session: a global inversion is information about the mechanism there, not a
+// harness fault. The outbox arm is gated on loss, staleness, unexpected values,
+// misaddressing and the order within each submodel instead. An outbox arm
+// without the per-submodel tally cannot pass: the comparison was not made.
+func (r ArmResult) GateClean() bool {
+	if r.Arm != ArmBasyxOutbox {
+		return r.Defects.Clean()
+	}
+	d := r.Defects
+	if d.Lost != 0 || d.Stale != 0 || d.Unexpected != 0 || d.Misaddressed != 0 {
+		return false
+	}
+	return r.Attribution != nil && r.Attribution.SubmodelInvertedPairs == 0
+}
+
 // ArmResult is one publisher's verdict for one cell.
 type ArmResult struct {
 	Arm    Arm    `json:"arm"`
@@ -79,6 +105,11 @@ type ArmResult struct {
 	// count is missing when reading the log failed.
 	RejectedPublishes *int   `json:"rejected_publishes,omitempty"`
 	RejectedErr       string `json:"rejected_err,omitempty"`
+	// Attribution is how the arm's events were turned into deliveries, set
+	// only for attributed arms (the outbox, and the CDC arms on the pcn
+	// workload — see AttributionModeFor). On those arms ObservedEvents counts
+	// deliveries, not messages.
+	Attribution *Attribution `json:"attribution,omitempty"`
 }
 
 // CellResult is one concurrency level, measured once and scored per arm
@@ -298,6 +329,7 @@ func RenderReport(results []Result) string {
 			r.ElementPath, r.SubmodelID, r.Timestamp.UTC().Format(time.RFC3339))
 		sb.WriteString(renderGate(r.Gate))
 		sb.WriteString(renderCells(r.Cells))
+		sb.WriteString(renderAttribution(append([]CellResult{r.Gate}, r.Cells...)))
 		sb.WriteString(renderLatency(append([]CellResult{r.Gate}, r.Cells...)))
 	}
 	return sb.String()
@@ -456,18 +488,70 @@ func renderGate(gate CellResult) string {
 	var sb strings.Builder
 	sb.WriteString("### Sanity gate (concurrency 1)\n\n")
 	failed := false
+	outbox := false
 	for _, arm := range gate.Arms {
-		if !arm.Defects.Clean() {
+		if !arm.GateClean() {
 			failed = true
+		}
+		if arm.Arm == ArmBasyxOutbox {
+			outbox = true
 		}
 	}
 	if failed {
 		sb.WriteString("**FAILED** — with one session there is no race to lose, so a non-zero counter here ")
 		sb.WriteString("means the measurement is defective. Every number below is void.\n\n")
+	} else if outbox {
+		sb.WriteString("Passed: every arm met its gate criterion without concurrency.\n\n")
 	} else {
 		sb.WriteString("Passed: both arms reported zero of every defect class without concurrency.\n\n")
 	}
+	if outbox {
+		fmt.Fprintf(&sb, "The `%s` arm is gated on loss, staleness, unexpected values and the order within each submodel. "+
+			"Its global inversions are information only: BaSyx Go's outbox orders per submodel, not across submodels.\n\n",
+			ArmBasyxOutbox)
+	}
 	sb.WriteString(defectTable([]CellResult{gate}))
+	return sb.String()
+}
+
+// renderAttribution renders how the attributed arms' events became
+// deliveries, and the order within each submodel. Empty when no arm of the run
+// was attributed, so every other report keeps its shape.
+func renderAttribution(cells []CellResult) string {
+	attributed := false
+	for _, c := range cells {
+		for _, arm := range c.Arms {
+			if arm.Attribution != nil {
+				attributed = true
+			}
+		}
+	}
+	if !attributed {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("### Attribution\n\n")
+	sb.WriteString("An `identity` arm delivers one value per event, and a repeated value is a duplicate. ")
+	sb.WriteString("A `snapshot` arm's event carries the whole Records collection, so a value counts as delivered ")
+	sb.WriteString("by the first event that carries it. `Redundant` events delivered no new value, `Coalesced` ")
+	sb.WriteString("events more than one. `Carried over` values belong to an earlier cell, and `Foreign` events ")
+	sb.WriteString("concern submodels outside the run (the stack's seed). Both are excluded from scoring. ")
+	sb.WriteString("`Per-submodel inversions` compare the order within each submodel only.\n\n")
+	sb.WriteString("| N | Arm | Mode | Events | Deliveries | Redundant | Coalesced | Carried over | Foreign | Submodels | Per-submodel inversions |\n")
+	sb.WriteString("|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|\n")
+	for _, c := range cells {
+		for _, arm := range c.Arms {
+			a := arm.Attribution
+			if a == nil {
+				continue
+			}
+			fmt.Fprintf(&sb, "| %d | %s | %s | %d | %d | %d | %d | %d | %d | %d | %d/%d |\n",
+				c.Concurrency, arm.Arm, a.Mode, a.Carriers, arm.Defects.ObservedEvents,
+				a.Redundant, a.Coalesced, a.CarriedOver, a.ForeignSubmodel, a.Submodels,
+				a.SubmodelInvertedPairs, a.SubmodelComparablePairs)
+		}
+	}
+	sb.WriteString("\n")
 	return sb.String()
 }
 

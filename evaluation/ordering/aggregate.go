@@ -223,7 +223,7 @@ func aggregateLatencyLabel(label string, runs []Result) LatencyAggregate {
 			starts[r.StackStart] = true
 		}
 		for _, arm := range r.Gate.Arms {
-			if !arm.Defects.Clean() {
+			if !arm.GateClean() {
 				agg.GateClean = false
 			}
 		}

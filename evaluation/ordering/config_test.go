@@ -1,6 +1,7 @@
 package ordering
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -437,5 +438,92 @@ func TestLoadConfig_RecordsTheStackStart(t *testing.T) {
 	}
 	if cfg.StackStart != "" {
 		t.Errorf("StackStart = %q without ORDERING_STACK_START, want empty", cfg.StackStart)
+	}
+}
+
+// outboxEnv is the configuration of a run with the BaSyx Go outbox arm:
+// PostgreSQL, Kafka, the pcn workload.
+func outboxEnv(extra map[string]string) map[string]string {
+	kv := map[string]string{
+		"ORDERING_CONFIG":         "postgres-kafka-outbox",
+		"ORDERING_PG_QUERY_URI":   "postgres://u@h/db?sslmode=disable",
+		"ORDERING_PG_REPL_URI":    "postgres://u@h/db?sslmode=disable&replication=database",
+		"ORDERING_WORKLOAD":       "pcn",
+		"ORDERING_INCLUDE_OUTBOX": "1",
+	}
+	for k, v := range extra {
+		kv[k] = v
+	}
+	return kv
+}
+
+func TestLoadConfig_OutboxIsOffByDefault(t *testing.T) {
+	kv := outboxEnv(nil)
+	delete(kv, "ORDERING_INCLUDE_OUTBOX")
+	cfg, err := LoadConfig(env(kv))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.IncludeOutbox {
+		t.Error("IncludeOutbox set without ORDERING_INCLUDE_OUTBOX")
+	}
+	if got := cfg.Arms(); len(got) != 1 || got[0] != ArmAdapter {
+		t.Errorf("Arms() = %v, want [%s]", got, ArmAdapter)
+	}
+}
+
+func TestLoadConfig_OutboxAddsItsArmAndTopic(t *testing.T) {
+	cfg, err := LoadConfig(env(outboxEnv(nil)))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if !cfg.IncludeOutbox || cfg.OutboxTopic != DefaultOutboxTopic || DefaultOutboxTopic != "basyx-outbox-events" {
+		t.Errorf("IncludeOutbox=%v OutboxTopic=%q", cfg.IncludeOutbox, cfg.OutboxTopic)
+	}
+	if got := cfg.Arms(); len(got) != 2 || got[0] != ArmAdapter || got[1] != ArmBasyxOutbox {
+		t.Errorf("Arms() = %v, want [%s %s]", got, ArmAdapter, ArmBasyxOutbox)
+	}
+
+	cfg, err = LoadConfig(env(outboxEnv(map[string]string{
+		"ORDERING_OUTBOX_TOPIC":   "custom-outbox",
+		"ORDERING_INCLUDE_BRIDGE": "1",
+	})))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.OutboxTopic != "custom-outbox" {
+		t.Errorf("OutboxTopic = %q, want the override", cfg.OutboxTopic)
+	}
+	if got := cfg.Arms(); len(got) != 3 || got[1] != ArmBridge || got[2] != ArmBasyxOutbox {
+		t.Errorf("Arms() = %v, want [adapter bridge basyx-outbox]", got)
+	}
+}
+
+func TestLoadConfig_OutboxTopicMustBeDistinct(t *testing.T) {
+	for name, extra := range map[string]map[string]string{
+		"adapter": {"ORDERING_OUTBOX_TOPIC": DefaultAdapterTopic},
+		"bridge":  {"ORDERING_OUTBOX_TOPIC": "b", "ORDERING_BRIDGE_TOPIC": "b", "ORDERING_INCLUDE_BRIDGE": "1"},
+		"basyx":   {"ORDERING_OUTBOX_TOPIC": DefaultBasyxKafkaTopic},
+	} {
+		if _, err := LoadConfig(env(outboxEnv(extra))); err == nil || !strings.Contains(err.Error(), "ORDERING_OUTBOX_TOPIC") {
+			t.Errorf("%s: err = %v, want a topic collision naming ORDERING_OUTBOX_TOPIC", name, err)
+		}
+	}
+}
+
+func TestLoadConfig_OutboxNeedsPostgresKafkaAndPCN(t *testing.T) {
+	mongo := outboxEnv(nil)
+	delete(mongo, "ORDERING_PG_QUERY_URI")
+	delete(mongo, "ORDERING_PG_REPL_URI")
+	sweep := outboxEnv(nil)
+	delete(sweep, "ORDERING_WORKLOAD")
+	for name, kv := range map[string]map[string]string{
+		"mongodb":     mongo,
+		"mqtt":        outboxEnv(map[string]string{"ORDERING_TRANSPORT": "mqtt"}),
+		"value sweep": sweep,
+	} {
+		if _, err := LoadConfig(env(kv)); err == nil || !strings.Contains(err.Error(), "ORDERING_INCLUDE_OUTBOX") {
+			t.Errorf("%s: err = %v, want the outbox arm rejected", name, err)
+		}
 	}
 }

@@ -1,0 +1,52 @@
+{
+ "key": "urn:smoke:pcn:001/Records",
+ "value": {
+  "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Updated",
+  "observableReference": {
+   "keys": [
+    {
+     "type": "Submodel",
+     "value": "urn:smoke:pcn:001"
+    },
+    {
+     "type": "SubmodelElementCollection",
+     "value": "Records"
+    }
+   ],
+   "type": "ModelReference"
+  },
+  "topic": "ordering-adapter",
+  "commitId": "1FAB148",
+  "timestamp": "2026-12-06T17:51:37.801476Z",
+  "payload": {
+   "idShort": "Records",
+   "modelType": "SubmodelElementCollection",
+   "value": [
+    {
+     "idShort": "R1001",
+     "modelType": "SubmodelElementCollection",
+     "value": [
+      {
+       "idShort": "ManufacturerChangeID",
+       "modelType": "Property",
+       "value": "1001",
+       "valueType": "xs:string"
+      }
+     ]
+    },
+    {
+     "idShort": "R1002",
+     "modelType": "SubmodelElementCollection",
+     "value": [
+      {
+       "idShort": "ManufacturerChangeID",
+       "modelType": "Property",
+       "value": "1002",
+       "valueType": "xs:string"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

@@ -74,6 +74,9 @@ func TestOrderingRun(t *testing.T) {
 	t.Logf("backend: %s, arms: %v", cfg.Backend, cfg.Arms())
 	t.Logf("probe element: %s / %s", cfg.SubmodelID, cfg.ElementPath)
 	t.Logf("topics: basyx=%s adapter=%s", cfg.BasyxTopic, cfg.AdapterTopic)
+	if cfg.IncludeOutbox {
+		t.Logf("topics: basyx-outbox=%s", cfg.OutboxTopic)
+	}
 
 	// The ground truth first: its stream must be open before any load runs, or
 	// commits would be missing from the yardstick rather than from an arm.
@@ -136,6 +139,16 @@ func TestOrderingRun(t *testing.T) {
 	// here, on the same drain the truth and arms get.
 	cursor.drainSpans(t)
 	cursor.drainRejects(t)
+	// The attributed arms see the drain too: a value a drained event already
+	// carried must not be credited to the gate as a new delivery.
+	for i, a := range cursor.arms {
+		if a.attributor == nil {
+			continue
+		}
+		if _, err := a.attributor.Attribute(strayArms[i]); err != nil {
+			t.Fatalf("attribute pre-gate %s events: %v", a.arm, err)
+		}
+	}
 	if len(strayTruth) > 0 || strayEvents > 0 {
 		t.Logf("drained %d pre-measurement truth commits and %d arm events before the gate",
 			len(strayTruth), strayEvents)
@@ -149,7 +162,12 @@ func TestOrderingRun(t *testing.T) {
 	logCell(t, "gate", result.Gate)
 	assertCellSound(t, result.Gate, cursor)
 	for _, arm := range result.Gate.Arms {
-		if !arm.Defects.Clean() {
+		if !arm.GateClean() && arm.Attribution != nil {
+			// An attributed arm's gate also turns on its per-submodel order,
+			// which Defects does not show.
+			t.Logf("gate: arm %q attribution %+v", arm.Arm, *arm.Attribution)
+		}
+		if !arm.GateClean() {
 			// Two readings, and they are not equally likely for the two arms.
 			// For the in-request publisher there is genuinely no race at one
 			// session, so anything non-zero is a harness fault. For the CDC
@@ -256,10 +274,15 @@ func startTruth(t *testing.T, ctx context.Context, cfg Config) TruthReader {
 
 // armRecorder pairs a recorder with the schema its topic carries. The two arms
 // publish different formats, so the reader cannot be shared.
+//
+// attributor is set for the arms whose events are not one-message-one-value
+// (see AttributionModeFor) and nil for every other arm, which keeps the
+// classic scoring path.
 type armRecorder struct {
-	arm      Arm
-	schema   Schema
-	recorder Recorder
+	arm        Arm
+	schema     Schema
+	recorder   Recorder
+	attributor *Attributor
 }
 
 // startRecorders opens one recorder per arm the backend has.
@@ -281,6 +304,9 @@ func startRecorders(t *testing.T, ctx context.Context, cfg Config) []armRecorder
 		// creates a routed topic before the first publish and leaves the
 		// payload alone, so no new extraction logic is needed here.
 		ArmBridge: {SchemaIDTA, cfg.BridgeTopic},
+		// BaSyx Go's outbox publishes structured CloudEvents; only its PCNs
+		// carry a record's value.
+		ArmBasyxOutbox: {SchemaGoCloudEvents, cfg.OutboxTopic},
 	}
 	type armSpec struct {
 		arm    Arm
@@ -306,7 +332,13 @@ func startRecorders(t *testing.T, ctx context.Context, cfg Config) []armRecorder
 				t.Logf("close %s recorder: %v", spec.arm, cerr)
 			}
 		})
-		arms = append(arms, armRecorder{arm: spec.arm, schema: spec.schema, recorder: rec})
+		ar := armRecorder{arm: spec.arm, schema: spec.schema, recorder: rec}
+		if mode := AttributionModeFor(spec.arm, cfg.Workload); mode != "" {
+			if ar.attributor, err = NewAttributor(spec.schema, cfg.ElementPath, mode, cfg.SubmodelIDs); err != nil {
+				t.Fatalf("build %s attributor: %v", spec.arm, err)
+			}
+		}
+		arms = append(arms, ar)
 	}
 	return arms
 }
@@ -436,6 +468,28 @@ func runCell(t *testing.T, cfg Config, workload Workload, cur *cursor, concurren
 		ReaderLag:      MeasureReaderLag(own),
 	}
 	for i, a := range cur.arms {
+		if a.attributor != nil {
+			a.attributor.Issue(phase.Issued)
+			delta, err := a.attributor.Attribute(armDeltas[i])
+			if err != nil {
+				t.Fatalf("arm %s N=%d: %v", a.arm, concurrency, err)
+			}
+			defects, latency, stats := a.attributor.Score(own, domain, delta)
+			cell.Arms = append(cell.Arms, ArmResult{
+				Arm:         a.arm,
+				Topic:       a.recorder.Topic(),
+				Schema:      a.schema,
+				Skipped:     delta.Skipped,
+				Defects:     defects,
+				Latency:     latency,
+				Attribution: &stats,
+			})
+			// Pipeline arms on the pcn workload keep their span
+			// decomposition: the spans join on the commits, not on how the
+			// events were attributed.
+			attachSpans(t, concurrency, cur, &cell.Arms[len(cell.Arms)-1], own, newSpansByArm, spanErrByArm)
+			continue
+		}
 		values, skipped, err := ExtractSequence(a.schema, cfg.ElementPath, messageData(armDeltas[i]))
 		if err != nil {
 			t.Fatalf("arm %s N=%d: %v", a.arm, concurrency, err)
@@ -460,18 +514,28 @@ func runCell(t *testing.T, cfg Config, workload Workload, cur *cursor, concurren
 				arm.RejectedPublishes = &n
 			}
 		}
-		if isPipelineArm(a.arm) {
-			if spanErr := spanErrByArm[a.arm]; spanErr != nil {
-				arm.Spans = &SpanStats{Collected: false, Err: spanErr.Error(), Phases: map[Phase]PhaseStats{}}
-			} else {
-				stats := DecomposeSpansDropped(own, newSpansByArm[a.arm], cur.spans[a.arm].Dropped())
-				arm.Spans = &stats
-			}
-			reportSpanCoverage(t, concurrency, a.arm, arm.Spans)
-		}
+		attachSpans(t, concurrency, cur, &arm, own, newSpansByArm, spanErrByArm)
 		cell.Arms = append(cell.Arms, arm)
 	}
 	return cell
+}
+
+// attachSpans sets a pipeline arm's span decomposition for the cell, joined to
+// the cell's own commits, and logs the join's health. Non-pipeline arms are
+// left alone.
+func attachSpans(t *testing.T, concurrency int, cur *cursor, arm *ArmResult, own []TruthEntry,
+	newSpansByArm map[Arm][]spanLog, spanErrByArm map[Arm]error) {
+	t.Helper()
+	if !isPipelineArm(arm.Arm) {
+		return
+	}
+	if spanErr := spanErrByArm[arm.Arm]; spanErr != nil {
+		arm.Spans = &SpanStats{Collected: false, Err: spanErr.Error(), Phases: map[Phase]PhaseStats{}}
+	} else {
+		stats := DecomposeSpansDropped(own, newSpansByArm[arm.Arm], cur.spans[arm.Arm].Dropped())
+		arm.Spans = &stats
+	}
+	reportSpanCoverage(t, concurrency, arm.Arm, arm.Spans)
 }
 
 // reportSpanCoverage logs the join's health on the same line the delivery
@@ -584,6 +648,12 @@ func logCell(t *testing.T, label string, cell CellResult) {
 				verdict = "INCONSISTENT: events+rejected != commits, something besides the publisher dropped messages"
 			}
 			t.Logf("%-6s N=%-3d %-8s rejected publishes=%d (%s)", label, cell.Concurrency, arm.Arm, r, verdict)
+		}
+		if at := arm.Attribution; at != nil {
+			t.Logf("%-6s N=%-3d %-8s attribution mode=%s events=%d redundant=%d coalesced=%d carried_over=%d foreign=%d "+
+				"per-submodel inversions=%d/%d over %d submodels gate=%v",
+				label, cell.Concurrency, arm.Arm, at.Mode, at.Carriers, at.Redundant, at.Coalesced, at.CarriedOver,
+				at.ForeignSubmodel, at.SubmodelInvertedPairs, at.SubmodelComparablePairs, at.Submodels, arm.GateClean())
 		}
 		t.Logf("%-6s N=%-3d %-8s addressing misaddressed=%-5d checked=%-5d unverifiable=%d",
 			label, cell.Concurrency, arm.Arm, d.Misaddressed, d.AddressChecked, d.AddressUnverifiable)
