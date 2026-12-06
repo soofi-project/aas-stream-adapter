@@ -220,6 +220,10 @@ func startTruth(t *testing.T, ctx context.Context, cfg Config) TruthReader {
 			QueryURI:    cfg.PGQueryURI,
 			SubmodelID:  cfg.SubmodelID,
 			ElementPath: cfg.ElementPath,
+			// The PCN workload inserts a new record per op, so its truth is
+			// the INSERT of each record's leaf across all PCN submodels.
+			RecordInserts: cfg.Workload == WorkloadPCN,
+			SubmodelIDs:   cfg.SubmodelIDs,
 		})
 		if err != nil {
 			t.Fatalf("connect PostgreSQL ground truth: %v", err)

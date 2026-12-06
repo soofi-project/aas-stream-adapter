@@ -48,6 +48,7 @@ var (
 	_ Workload  = (*RenameWorkload)(nil)
 	_ Workload  = (*DeleteWorkload)(nil)
 	_ Workload  = (*NestedWorkload)(nil)
+	_ Workload  = (*PCNWorkload)(nil)
 	_ CellAware = (*RenameWorkload)(nil)
 	_ CellAware = (*DeleteWorkload)(nil)
 )
@@ -97,6 +98,9 @@ const (
 	// dataset's own Payload container, so the changed element's *root* is the
 	// container whose subtree is the whole submodel.
 	WorkloadNested WorkloadKind = "nested"
+	// WorkloadPCN POSTs a new record into PCN submodels, the write BaSyx Go
+	// turns into a Product Change Notification on its own outbox.
+	WorkloadPCN WorkloadKind = "pcn"
 )
 
 // ParseWorkload maps a configuration string onto a WorkloadKind.
@@ -110,9 +114,11 @@ func ParseWorkload(s string) (WorkloadKind, error) {
 		return WorkloadDelete, nil
 	case WorkloadNested:
 		return WorkloadNested, nil
+	case WorkloadPCN:
+		return WorkloadPCN, nil
 	default:
-		return "", fmt.Errorf("ordering: unknown workload %q (want %q, %q, %q or %q)",
-			s, WorkloadValueSweep, WorkloadRename, WorkloadDelete, WorkloadNested)
+		return "", fmt.Errorf("ordering: unknown workload %q (want %q, %q, %q, %q or %q)",
+			s, WorkloadValueSweep, WorkloadRename, WorkloadDelete, WorkloadNested, WorkloadPCN)
 	}
 }
 
@@ -134,6 +140,8 @@ func NewWorkload(kind WorkloadKind, api *matrix.BasyxAPI, cfg *Config) (Workload
 		w = NewDeleteWorkload(api, DeleteSubmodelID)
 	case WorkloadNested:
 		w = NewNestedWorkload(api, cfg.SubmodelID)
+	case WorkloadPCN:
+		w = NewPCNWorkload(api, cfg.PCNSubmodels)
 	default:
 		w = NewWriter(api, cfg.SubmodelID, cfg.ElementPath)
 	}

@@ -3,6 +3,7 @@ package ordering
 import (
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -186,6 +187,14 @@ type Config struct {
 	// part of preparing themselves, so SubmodelID and ElementPath above are
 	// what the run started from, not necessarily what it ended up writing to.
 	Workload WorkloadKind
+	// PCNSubmodels is K, the number of PCN submodels each cell of the pcn
+	// workload writes to (ORDERING_PCN_SUBMODELS). Defaults to the highest
+	// concurrency level and may not be below it: every session needs
+	// submodels of its own — see PCNWorkload. Zero for other workloads.
+	PCNSubmodels int
+	// SubmodelIDs lists every submodel the workload writes to, set by a
+	// workload that spreads over several (pcn). Empty means SubmodelID alone.
+	SubmodelIDs []string
 	// SubmodelBytes is the dataset's target size in bytes for one submodel
 	// (ORDERING_SUBMODEL_BYTES). It is the axis the submodel-size stage of the
 	// commit-to-broker measurement varies; recorded so the aggregated report
@@ -360,6 +369,18 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("ordering: ORDERING_CONCURRENCY=%q: levels must be >= 1", raw)
 		}
 		cfg.Concurrency = append(cfg.Concurrency, n)
+	}
+	if cfg.Workload == WorkloadPCN {
+		maxC := slices.Max(cfg.Concurrency)
+		if cfg.PCNSubmodels, err = envInt(getenv, "ORDERING_PCN_SUBMODELS", maxC, 1); err != nil {
+			return Config{}, err
+		}
+		// Checked here, not only when the cell runs: the gate and the lower
+		// levels would otherwise be measured before the run fails.
+		if cfg.PCNSubmodels < maxC {
+			return Config{}, fmt.Errorf("ordering: ORDERING_PCN_SUBMODELS=%d is below the highest concurrency level %d — "+
+				"sessions would share a PCN submodel, and BaSyx Go can then duplicate a PCN", cfg.PCNSubmodels, maxC)
+		}
 	}
 	return cfg, nil
 }
