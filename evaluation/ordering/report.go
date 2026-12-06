@@ -132,6 +132,13 @@ type Result struct {
 	// seeded at one size. Omitted for files written before the size stage
 	// recorded it.
 	SubmodelBytes int `json:"submodel_bytes,omitempty"`
+	// StackStart names the stack start the run was measured on
+	// (ORDERING_STACK_START, set by run-ordering.sh as "<invocation>/<i>").
+	// Repeats on one stack share it, and the aggregate counts distinct values:
+	// on PostgreSQL the latency varies per stack start (the replica's COMMIT),
+	// so k repeats on one start are not k replicates. Empty in files written
+	// before it was recorded, which then count as unknown.
+	StackStart string `json:"stack_start,omitempty"`
 	// Gate is the single-session run that must show no defect at all before
 	// any sweep number is worth reading.
 	Gate  CellResult   `json:"gate"`

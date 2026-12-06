@@ -415,3 +415,27 @@ func TestBackendArms_MongoDBHasBothPublishers(t *testing.T) {
 		t.Errorf("Arms() = %v, want [%s %s]", got, ArmBasyx, ArmAdapter)
 	}
 }
+
+// TestLoadConfig_RecordsTheStackStart: run-ordering.sh names the stack start
+// each repeat runs on, and the result file must carry it for the aggregate to
+// count starts rather than repeats.
+func TestLoadConfig_RecordsTheStackStart(t *testing.T) {
+	cfg, err := LoadConfig(env(map[string]string{
+		"ORDERING_CONFIG":      "postgres-kafka",
+		"ORDERING_STACK_START": " 20261206T101500Z/2 ",
+	}))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.StackStart != "20261206T101500Z/2" {
+		t.Errorf("StackStart = %q, want the trimmed value", cfg.StackStart)
+	}
+
+	cfg, err = LoadConfig(env(map[string]string{"ORDERING_CONFIG": "postgres-kafka"}))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.StackStart != "" {
+		t.Errorf("StackStart = %q without ORDERING_STACK_START, want empty", cfg.StackStart)
+	}
+}

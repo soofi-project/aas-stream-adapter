@@ -147,7 +147,21 @@ func renderLatencyAggregate(agg LatencyAggregate) string {
 		backend = BackendMongo
 	}
 	fmt.Fprintf(&sb, "## %s (%s, %s)\n\n", agg.Config, backend, agg.Transport)
-	fmt.Fprintf(&sb, "%d repeat(s); median with min–max range across them.\n\n", agg.Repeats)
+	// The header names the starts only when every repeat recorded one, so
+	// its two counts always refer to the same files.
+	if agg.Backend == BackendPostgres && agg.StackStarts > 0 && agg.UnknownStackStarts == 0 {
+		fmt.Fprintf(&sb, "%d repeat(s) on %d stack start(s); median with min–max range across them.\n\n", agg.Repeats, agg.StackStarts)
+	} else {
+		fmt.Fprintf(&sb, "%d repeat(s); median with min–max range across them.\n\n", agg.Repeats)
+	}
+	if agg.SharesStackStarts() {
+		fmt.Fprintf(&sb, "> **%d repeat(s) on %d stack start(s).** Repeats on one stack share its start-to-start variance, ",
+			agg.Repeats-agg.UnknownStackStarts, agg.StackStarts)
+		sb.WriteString("so the range below understates the dispersion. Measure one repeat per stack start.\n\n")
+	}
+	if agg.Backend == BackendPostgres && agg.UnknownStackStarts > 0 {
+		fmt.Fprintf(&sb, "%d repeat(s) did not record their stack start.\n\n", agg.UnknownStackStarts)
+	}
 
 	if !agg.GateClean {
 		sb.WriteString("> **The sanity gate failed in at least one repeat.** With a single session ")

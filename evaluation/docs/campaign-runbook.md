@@ -7,7 +7,8 @@ Run it from the commit tagged `eval-2026-11`; `source evaluation/compose/campaig
 
 - BaSyx Java `2.0.0-milestone-10` everywhere: compose (`deploy/compose/.env`), and the testcontainers harness (`internal/itest/basyx.go`, `evaluation/matrix/integration_harness_test.go`).
 - Docker VM 24 CPU / 31 GiB; ports 8081, 27017, 9093 free; `TESTCONTAINERS_RYUK_DISABLED=true`; `SEED_DIR` empty.
-- Rules for every run: `down -v` between arms; discard one sweep, then k=5; adapter started after the snapshot restore; MQTT at QoS 1 in both arms (BaSyx publishes at Paho's default of 1, the overlay pins the adapter to 1) and never compared with Kafka; a failed sanity gate is a harness bug.
+- Rules for every run: `down -v` between arms; discard one sweep, then k=5 (write path); adapter started after the snapshot restore; MQTT at QoS 1 in both arms (BaSyx publishes at Paho's default of 1, the overlay pins the adapter to 1) and never compared with Kafka; a failed sanity gate is a harness bug.
+- PostgreSQL latency cells: the stack start is the replication unit. Their latency varies per stack start (the replica's COMMIT and its fsync time per sync), so repeats on one stack are pseudo-replicates. `run-ordering.sh` therefore restarts the stack (down -v, restore, adapter start) before every repeat, records the start in each result file (`stack_start`), and writes the replica's `pg_stat_wal` delta per repeat beside it (`wal-<i>.txt`, with `track_wal_io_timing` switched on at runtime). The latency report flags a PostgreSQL label whose repeats shared a start. MongoDB arms keep one stack per invocation.
 
 ## Run order
 
@@ -22,7 +23,7 @@ Each step names where the curated output goes.
 | 4 | Semantics divergence | `go test ./matrix/ -tags=integration -run TestSemanticsDivergence` | `docs/semantics-divergence-generated.md`; Java version in `-measured.md` |
 | 5 | Write-path, 7 arms (`mongo-c0`, `-c1`, `-c2a`, `-c2b`, `postgres-c0`, `-c1`, `-c2`) | `compose/run-arm.sh <arm> <targets>`, `REPEATS=5`; before `postgres-c1`, the bring-up check below | `docs/writepath-results/`, `TestRenderCuratedReport` |
 | 6 | Dual-write loss and ordering | `ORDERING_CONCURRENCY=1,2,5,10,20,50 ORDERING_OPS=500 REPEATS=5 compose/run-ordering.sh <arm> <probe>` for `mongo-kafka-c2b`, `mongo-kafka-c2a`, `mongo-mqtt-c2b` | `ordering/results/`; paper table: `ORDERING_TABLE_IN=results/<kafka-set>,results/<mqtt-set> go test ./ordering -run TestRenderOrderingReport` writes `docs/ordering-results.md` (paths relative to `evaluation/ordering/`) |
-| 7 | Commit-to-broker latency incl. bridge | `compose/run-ordering.sh`, `REPEATS=5` (default concurrency 1,10) | `docs/latency-results/`, `TestRenderLatencyReport` |
+| 7 | Commit-to-broker latency incl. bridge | `compose/run-ordering.sh`, `REPEATS=5` (default concurrency 1,10). PostgreSQL arms: 5 stack starts per cell, one repeat each (`STACK_PER_REPEAT=1`, default there), ~10 min per start | `docs/latency-results/`, `TestRenderLatencyReport` |
 | 8 | Size axis | below | `docs/latency-results/`, same renderer |
 
 ### PostgreSQL C1 bring-up check
@@ -104,6 +105,7 @@ Each curated cell directory must hold one run set only (the earlier directory he
 - Adapter commit / tag: `<short sha>` / `eval-2026-11`
 - Image versions (`deploy/compose/.env`): MongoDB 8.0.9, PostgreSQL 16, Kafka 7.9.1, Mosquitto `<exact tag>`, BaSyx Java 2.0.0-milestone-10, BaSyx Go 1.1.6
 - Host: Docker VM 24 CPU / 31 GiB
+- Replica timing, once at the start of the campaign on a fresh `postgres-kafka` stack, before any measurement (in Git Bash prefix `MSYS_NO_PATHCONV=1`, or the container path is rewritten: `docker exec aas-postgresql-replica pg_test_timing -d 3` and `docker exec aas-postgresql-replica pg_test_fsync -s 2 -f /var/lib/postgresql/data/pg_test_fsync.tmp`): clock overhead `<ns per loop>`, `track_wal_io_timing` on, fsync `<ops/s for open_datasync / fdatasync / fsync>`. The PostgreSQL latency of a cell follows the fsync cost of its stack start. Compare each start's `sync_ms_per_sync` in `wal-<i>.txt` with this baseline.
 - Write-path snapshots (machine-local, `SNAPSHOT_DIR=<workdir>/eval-snapshots`):
   - `synthetic.postgres.dump`: sha256 `d0a216f2ea56bab0faa443297466e7eba8fa6df7cf901db32fd931ca248d8b79`, schema `v1.2.4`, 40000 shells. Migrated on 2026-12-03 from the 2026-11-20 rc.6 dump (schema `v1.1.4`, sha256 `f6c85e6700b7e3f3130d591a8370ba29ce242e26969a33fdc7f1edd4c4eefce1`, kept as `synthetic-v1.1.4.postgres.dump`) by BaSyx Go's configuration service 1.1.6, and dumped before any other BaSyx Go service started. Counts, foreign keys and schema fingerprint are in the sidecar `synthetic.postgres.meta`. Every restore checks them (see "Migrating a PostgreSQL snapshot" above).
   - `synthetic.mongo.archive.gz`: sha256 `de8c4b1b38989f6799e13493d7174beffee7e992b03d5a1c7e566a0cb29dc829`, 2026-11-20, unchanged.

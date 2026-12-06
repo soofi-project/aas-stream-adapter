@@ -155,6 +155,13 @@ type LatencyAggregate struct {
 	// size axis renders only aggregates that carry it.
 	SubmodelBytes int
 	Repeats       int
+	// StackStarts is how many distinct stack starts the repeats were measured
+	// on, counted over the repeats that recorded one. UnknownStackStarts is
+	// how many repeats did not (files written before the field existed).
+	// StackStarts < Repeats with no unknowns means some repeats shared a stack
+	// and are not independent replicates — see SharesStackStarts.
+	StackStarts        int
+	UnknownStackStarts int
 	// GateClean is false if the single-session sanity gate of *any* repeat
 	// reported a defect. It is carried here because it decides whether the
 	// latency figures may be read at all: a harness that cannot get concurrency
@@ -192,6 +199,7 @@ type cellKey struct {
 
 func aggregateLatencyLabel(label string, runs []Result) LatencyAggregate {
 	agg := LatencyAggregate{Config: label, Repeats: len(runs), GateClean: true}
+	starts := map[string]bool{}
 
 	var order []cellKey
 	byCell := map[cellKey][]ArmResult{}
@@ -208,6 +216,11 @@ func aggregateLatencyLabel(label string, runs []Result) LatencyAggregate {
 		}
 		if agg.SubmodelBytes == 0 {
 			agg.SubmodelBytes = r.SubmodelBytes
+		}
+		if r.StackStart == "" {
+			agg.UnknownStackStarts++
+		} else {
+			starts[r.StackStart] = true
 		}
 		for _, arm := range r.Gate.Arms {
 			if !arm.Defects.Clean() {
@@ -232,10 +245,22 @@ func aggregateLatencyLabel(label string, runs []Result) LatencyAggregate {
 		return strings.Compare(string(a.arm), string(b.arm))
 	})
 
+	agg.StackStarts = len(starts)
+
 	for _, key := range order {
 		agg.Cells = append(agg.Cells, aggregateLatencyCell(key, byCell[key], lagByCell[key]))
 	}
 	return agg
+}
+
+// SharesStackStarts reports whether repeats of a PostgreSQL label are known to
+// have shared a stack start: fewer distinct starts than repeats that recorded
+// one. The median is then taken over pseudo-replicates, and the per-start
+// variance of the replica's COMMIT is invisible to the range. Only PostgreSQL
+// is checked: that is where the per-start variance was found (#225), and
+// run-ordering.sh gives each repeat its own start only there.
+func (a LatencyAggregate) SharesStackStarts() bool {
+	return a.Backend == BackendPostgres && a.StackStarts < a.Repeats-a.UnknownStackStarts
 }
 
 func aggregateLatencyCell(key cellKey, arms []ArmResult, lags []ReaderLag) LatencyCell {

@@ -489,6 +489,10 @@ instead of from the replica; the name is historical and kept so labels stay
 comparable with earlier result sets). `REPEATS` defaults to 5 and the report gives
 the median with a min–max range; a single run cannot separate a tail effect from
 run-to-run noise.
+On the PostgreSQL arms every repeat gets its own stack start (`STACK_PER_REPEAT=1`,
+the default there): their latency varies per start in the replica's COMMIT, so
+repeats on one stack would be one replicate. Each repeat also writes the replica's
+`pg_stat_wal` delta beside its result (`wal-<i>.txt`).
 
 ### Addressing: workloads, the degraded arms, and what they are for
 
