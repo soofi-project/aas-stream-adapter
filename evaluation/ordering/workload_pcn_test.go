@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/soofi-project/aas-stream-adapter/evaluation/matrix"
 )
@@ -305,6 +306,18 @@ func TestPCNWorkload_PrepareSetsConfig(t *testing.T) {
 			t.Fatalf("submodel id %s used twice", id)
 		}
 		ids[id] = true
+	}
+}
+
+// Two workloads created within one tick of the wall clock still get distinct
+// prefixes: the clock alone repeats on Windows, whose resolution is 100 ns.
+func TestPCNIDPrefix_DistinctWithinOneClockTick(t *testing.T) {
+	now := time.Date(2026, 12, 6, 21, 0, 0, 0, time.UTC)
+	if a, b := pcnIDPrefix(now, 1), pcnIDPrefix(now, 2); a == b {
+		t.Errorf("same prefix %q for two workloads at one instant", a)
+	}
+	if a, b := pcnIDPrefix(now, 1), pcnIDPrefix(now.Add(time.Nanosecond), 1); a == b {
+		t.Errorf("same prefix %q for two processes at different instants", a)
 	}
 }
 

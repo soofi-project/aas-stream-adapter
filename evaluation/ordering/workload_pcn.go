@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/soofi-project/aas-stream-adapter/evaluation/matrix"
@@ -58,19 +59,30 @@ type PCNWorkload struct {
 	// cell is the index of the block the next Run writes to.
 	cell int
 	// idPrefix makes the submodel ids unique per run, so a run never writes
-	// into a previous run's records.
+	// into a previous run's records. It is the wall clock plus a process-wide
+	// sequence: the clock alone repeats for two workloads created within one
+	// tick of it (100 ns on Windows), and the sequence alone repeats across
+	// processes.
 	idPrefix string
 
 	nextSession int
 }
+
+// pcnWorkloadSeq numbers the PCN workloads of this process (see idPrefix).
+var pcnWorkloadSeq atomic.Uint64
 
 // NewPCNWorkload returns a PCN workload writing to perCell submodels per cell.
 func NewPCNWorkload(api pcnAPI, perCell int) *PCNWorkload {
 	return &PCNWorkload{
 		api:      api,
 		perCell:  perCell,
-		idPrefix: fmt.Sprintf("urn:aas-stream-adapter:ordering:pcn:%d", time.Now().UnixNano()),
+		idPrefix: pcnIDPrefix(time.Now(), pcnWorkloadSeq.Add(1)),
 	}
+}
+
+// pcnIDPrefix is the submodel id prefix of one workload: clock and sequence.
+func pcnIDPrefix(now time.Time, seq uint64) string {
+	return fmt.Sprintf("urn:aas-stream-adapter:ordering:pcn:%d-%d", now.UnixNano(), seq)
 }
 
 func (w *PCNWorkload) Name() string { return string(WorkloadPCN) }
