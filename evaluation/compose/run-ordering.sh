@@ -437,7 +437,13 @@ for ((i = 1; i <= REPEATS; i++)); do
   fi
   # The outbox must have delivered everything the repeat enqueued: an outbox
   # that stopped delivering would leave its arm short of events for a reason
-  # the scores cannot tell apart from loss.
+  # the scores cannot tell apart from loss. The check catches an outbox that
+  # stopped, not one that stalled: a stall longer than the settle window
+  # (ORDERING_SETTLE) that recovers before this check still ends the cell
+  # early, and its late PCNs score as Lost in that cell (and as CarriedOver in
+  # the next). Such a repeat is not clean and shows as outbox loss in the
+  # result, so read outbox Lost > 0 next to the drain log before calling it
+  # loss.
   if [[ "${include_outbox:-0}" == 1 ]]; then
     deadline=$((SECONDS + ${OUTBOX_DRAIN_TIMEOUT:-300}))
     while :; do

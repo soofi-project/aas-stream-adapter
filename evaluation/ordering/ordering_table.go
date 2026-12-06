@@ -32,6 +32,7 @@ func RenderOrderingTable(results []Result) string {
 	rejected := map[int][]int{}
 	pipelineWorst := map[int]int{}
 	commits := map[int]int{}
+	outboxLeftOut := false
 	var levels []int
 	for _, r := range results {
 		for _, c := range r.Cells {
@@ -42,6 +43,16 @@ func RenderOrderingTable(results []Result) string {
 			commits[c.Concurrency] = c.TruthEvents
 			for _, a := range c.Arms {
 				d := a.Defects
+				if a.Arm == ArmBasyxOutbox {
+					// BaSyx Go's outbox is no dual-write baseline: it promises
+					// order per submodel only, so its global inversions are
+					// information, not defects (see GateClean). Its loss and
+					// per-submodel order are in the run report and its timing
+					// in the latency report, so it is left out here rather
+					// than miscounted as a baseline.
+					outboxLeftOut = true
+					continue
+				}
 				if isPipelineArm(a.Arm) {
 					worst := d.Lost + d.Stale + d.InvertedPairs + d.Misaddressed + d.Unexpected
 					if worst > pipelineWorst[c.Concurrency] {
@@ -76,6 +87,9 @@ func RenderOrderingTable(results []Result) string {
 		}
 	}
 	sb.WriteString("\n")
+	if outboxLeftOut {
+		sb.WriteString("BaSyx Go's outbox arm is not a baseline and is left out of this table: see the run report for its per-submodel order and the latency report for its timing.\n\n")
+	}
 	return sb.String()
 }
 
