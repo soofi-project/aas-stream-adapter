@@ -107,6 +107,9 @@ func TestOrderingRun(t *testing.T) {
 		// Which stack start the run was measured on, so the aggregate can
 		// count starts rather than repeats.
 		StackStart: cfg.StackStart,
+		// The fixed write rates, so the aggregate never folds a closed-loop
+		// run and a fixed-rate run into one distribution.
+		Rates: cfg.Rates,
 	}
 	cursor := newCursor(truth, arms, spans)
 	// On MQTT, BaSyx' publishes that fail after the commit are only logged.
@@ -466,6 +469,7 @@ func runCell(t *testing.T, cfg Config, workload Workload, cur *cursor, concurren
 		ForeignCommits: foreign,
 		Duration:       phase.Duration,
 		ReaderLag:      MeasureReaderLag(own),
+		Write:          NewWriteStats(phase),
 	}
 	for i, a := range cur.arms {
 		if a.attributor != nil {
@@ -633,6 +637,14 @@ func assertCellSound(t *testing.T, cell CellResult, cur *cursor) {
 
 func logCell(t *testing.T, label string, cell CellResult) {
 	t.Helper()
+	if w := cell.Write; w != nil {
+		verdict := "rate held"
+		if !w.RateHeld {
+			verdict = "RATE NOT HELD: the cell ran at another rate than its label states"
+		}
+		t.Logf("%-6s N=%-3d write    posts=%d p50=%.1f ms p95=%.1f ms p99=%.1f ms target=%.1f/s achieved=%.1f/s late=%d (%s)",
+			label, cell.Concurrency, w.Samples, w.P50Ms, w.P95Ms, w.P99Ms, w.TargetRate, w.AchievedRate, w.Late, verdict)
+	}
 	for _, arm := range cell.Arms {
 		d := arm.Defects
 		t.Logf("%-6s N=%-3d %-8s commits=%-5d events=%-5d inversions=%d/%d (%.4f%%) lost=%d stale=%d unexpected=%d skipped=%d",

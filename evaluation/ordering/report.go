@@ -129,8 +129,12 @@ type CellResult struct {
 	// ReaderLag bounds how far every latency in this cell under-reports. It is
 	// a property of the ground truth, so it is recorded once for the cell
 	// rather than repeated per arm.
-	ReaderLag ReaderLag   `json:"reader_lag"`
-	Arms      []ArmResult `json:"arms"`
+	ReaderLag ReaderLag `json:"reader_lag"`
+	// Write is the client side of the cell: each write's response time and
+	// whether the cell ran at its target rate. Nil for workloads that do not
+	// time their writes, so their result files keep their shape.
+	Write *WriteStats `json:"write,omitempty"`
+	Arms  []ArmResult `json:"arms"`
 }
 
 // Result is one harness run: one transport, both arms, the sanity gate and the
@@ -170,6 +174,11 @@ type Result struct {
 	// so k repeats on one start are not k replicates. Empty in files written
 	// before it was recorded, which then count as unknown.
 	StackStart string `json:"stack_start,omitempty"`
+	// Rates is the fixed write rate per concurrency level in writes per
+	// second (ORDERING_RATE), in the order of the levels; one value applies to
+	// all. Empty for closed loop. The aggregate keys on it beside the label, so
+	// a closed-loop run and a fixed-rate run never fold into one distribution.
+	Rates []float64 `json:"rates,omitempty"`
 	// Gate is the single-session run that must show no defect at all before
 	// any sweep number is worth reading.
 	Gate  CellResult   `json:"gate"`

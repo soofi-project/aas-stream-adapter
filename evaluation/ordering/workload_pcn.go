@@ -66,7 +66,19 @@ type PCNWorkload struct {
 	idPrefix string
 
 	nextSession int
+
+	// rateFor returns the fixed total write rate for a cell of the given
+	// session count, zero for closed loop. Nil means closed loop throughout.
+	rateFor func(sessions int) float64
+	// now and sleepUntil are the clock the pacing runs on, injectable so the
+	// tests do not depend on how precisely the host sleeps.
+	now        func() time.Time
+	sleepUntil func(time.Time)
 }
+
+// SetRate makes the workload pace its writes: rateFor(sessions) is the total
+// write rate of a cell with that many sessions, zero for closed loop.
+func (w *PCNWorkload) SetRate(rateFor func(sessions int) float64) { w.rateFor = rateFor }
 
 // pcnWorkloadSeq numbers the PCN workloads of this process (see idPrefix).
 var pcnWorkloadSeq atomic.Uint64
@@ -74,9 +86,11 @@ var pcnWorkloadSeq atomic.Uint64
 // NewPCNWorkload returns a PCN workload writing to perCell submodels per cell.
 func NewPCNWorkload(api pcnAPI, perCell int) *PCNWorkload {
 	return &PCNWorkload{
-		api:      api,
-		perCell:  perCell,
-		idPrefix: pcnIDPrefix(time.Now(), pcnWorkloadSeq.Add(1)),
+		api:        api,
+		perCell:    perCell,
+		idPrefix:   pcnIDPrefix(time.Now(), pcnWorkloadSeq.Add(1)),
+		now:        time.Now,
+		sleepUntil: func(t time.Time) { time.Sleep(time.Until(t)) },
 	}
 }
 
@@ -167,8 +181,18 @@ func pcnOwned(session, sessions, perCell int) []int {
 
 // Run drives ops record POSTs over the given sessions against the next cell's
 // block. Each session round-robins over the submodels it owns and waits only
-// for the HTTP response — never for a broker — so the write rate is the same
-// whichever arm is measured.
+// for the HTTP response, never for a broker.
+//
+// In closed loop (no rate) a session sends its next POST as soon as the
+// previous one returned, so the write rate depends on how long the server
+// takes per POST, and BaSyx Go with its outbox on takes longer than without:
+// two cells of the same level then run at different rates. With a rate, POST j
+// of the cell has the slot start + j/rate and goes to session j mod sessions;
+// a session waits for its slot, or sends at once and counts the POST as late
+// when its previous POST returned after the slot. The rate is then the same
+// whichever arms run, as long as few POSTs are late (see WriteStats).
+//
+// Every POST is timed from sending to the server's answer.
 //
 // Error handling is Writer.Run's: a failed POST ends its session, the others
 // finish, and the phase returns the error with no result.
@@ -198,13 +222,20 @@ func (w *PCNWorkload) Run(sessions, ops int) (PhaseResult, error) {
 	base := w.nextSession
 	w.nextSession += sessions
 
+	var rate float64
+	if w.rateFor != nil {
+		rate = w.rateFor(sessions)
+	}
+
 	var (
 		wg       sync.WaitGroup
 		mu       sync.Mutex
 		issued   = make([]int64, 0, ops)
+		requests = make([]time.Duration, 0, ops)
+		late     int
 		firstErr error
 	)
-	start := time.Now()
+	start := w.now()
 	for i := 0; i < sessions; i++ {
 		count := ops / sessions
 		if i < ops%sessions {
@@ -212,29 +243,47 @@ func (w *PCNWorkload) Run(sessions, ops int) (PhaseResult, error) {
 		}
 		owned := pcnOwned(i, sessions, len(block))
 		wg.Add(1)
-		go func(session, count int, owned []int) {
+		go func(slot0, session, count int, owned []int) {
 			defer wg.Done()
 			local := make([]int64, 0, count)
+			times := make([]time.Duration, 0, count)
+			lateLocal := 0
 			var err error
 			for seq := 1; seq <= count; seq++ {
+				if rate > 0 {
+					slot := slot0 + (seq-1)*sessions
+					due := start.Add(time.Duration(float64(slot) / rate * float64(time.Second)))
+					if w.now().After(due) {
+						lateLocal++
+					} else {
+						w.sleepUntil(due)
+					}
+				}
 				v := EncodeValue(session, seq)
 				target := block[owned[(seq-1)%len(owned)]]
+				sent := w.now()
 				if err = w.api.CreateElement(target, pcnRecord(v), PCNRecordsIDShort); err != nil {
 					break
 				}
+				times = append(times, w.now().Sub(sent))
 				local = append(local, v)
 			}
 			mu.Lock()
 			issued = append(issued, local...)
+			requests = append(requests, times...)
+			late += lateLocal
 			if err != nil && firstErr == nil {
 				firstErr = fmt.Errorf("ordering: session %d: %w", session, err)
 			}
 			mu.Unlock()
-		}(base+i, count, owned)
+		}(i, base+i, count, owned)
 	}
 	wg.Wait()
 	if firstErr != nil {
 		return PhaseResult{}, firstErr
 	}
-	return PhaseResult{Sessions: sessions, Ops: ops, Issued: issued, Duration: time.Since(start)}, nil
+	return PhaseResult{
+		Sessions: sessions, Ops: ops, Issued: issued, Duration: w.now().Sub(start),
+		Requests: requests, TargetRate: rate, Late: late,
+	}, nil
 }

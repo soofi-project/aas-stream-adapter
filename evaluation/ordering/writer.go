@@ -47,6 +47,14 @@ type PhaseResult struct {
 	Issued []int64
 	// Duration is the wall-clock time the phase took.
 	Duration time.Duration
+	// Requests holds each write's time from sending it to the server's
+	// answer, for workloads that time their writes (pcn). Nil otherwise.
+	Requests []time.Duration
+	// TargetRate is the phase's fixed write rate in writes per second, zero
+	// for closed loop.
+	TargetRate float64
+	// Late counts writes that started after their slot (see WriteStats).
+	Late int
 }
 
 // Writer drives concurrent PATCHes at a single submodel element.

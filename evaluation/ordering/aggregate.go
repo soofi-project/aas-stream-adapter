@@ -3,6 +3,7 @@ package ordering
 import (
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -168,6 +169,32 @@ type LatencyAggregate struct {
 	// 1 right is timing its own faults.
 	GateClean bool
 	Cells     []LatencyCell
+	// Rates is the fixed write rate per level every run of the aggregate ran
+	// at (Result.Rates), empty for closed loop. It is part of the aggregate's
+	// key: two runs under one label at different rates are two aggregates.
+	Rates []float64
+	// Writes is the client side per concurrency level, for workloads that
+	// time their writes (pcn); empty otherwise.
+	Writes []WriteCell
+	// RateNotHeld counts cells over all repeats, gate included, that missed
+	// their target rate (WriteStats.RateHeld). Non-zero means some cell ran
+	// at another rate than the aggregate states.
+	RateNotHeld int
+}
+
+// WriteCell is one concurrency level's client-side write time over the
+// repeats: the median of the repeats' percentiles with their range, and the
+// achieved write rate.
+type WriteCell struct {
+	Concurrency  int
+	Repeats      int
+	Samples      int
+	TargetRate   float64
+	P50          Spread
+	P95          Spread
+	P99          Spread
+	AchievedRate []float64
+	Late         int
 }
 
 // AggregateLatency groups results by configuration label and folds each label's
@@ -177,15 +204,19 @@ type LatencyAggregate struct {
 // it is the precondition for reading one — so it contributes its verdict and
 // not its numbers.
 func AggregateLatency(results []Result) []LatencyAggregate {
-	byLabel := map[string][]Result{}
+	byKey := map[string][]Result{}
 	for _, r := range results {
-		byLabel[r.Config] = append(byLabel[r.Config], r)
+		k := aggregateKey(r)
+		byKey[k] = append(byKey[k], r)
 	}
-	labels := slices.Sorted(maps.Keys(byLabel))
+	keys := slices.Sorted(maps.Keys(byKey))
 
-	aggs := make([]LatencyAggregate, 0, len(labels))
-	for _, label := range labels {
-		aggs = append(aggs, aggregateLatencyLabel(label, byLabel[label]))
+	aggs := make([]LatencyAggregate, 0, len(keys))
+	for _, k := range keys {
+		runs := byKey[k]
+		agg := aggregateLatencyLabel(runs[0].Config, runs)
+		agg.Rates = runs[0].Rates
+		aggs = append(aggs, agg)
 	}
 	return aggs
 }
@@ -250,6 +281,7 @@ func aggregateLatencyLabel(label string, runs []Result) LatencyAggregate {
 	for _, key := range order {
 		agg.Cells = append(agg.Cells, aggregateLatencyCell(key, byCell[key], lagByCell[key]))
 	}
+	agg.Writes, agg.RateNotHeld = aggregateWrites(runs)
 	return agg
 }
 
@@ -339,4 +371,69 @@ func aggregateSpanCell(arms []ArmResult) SpanCell {
 		out.Phases[phase] = pc
 	}
 	return out
+}
+
+// aggregateKey is the label plus the fixed write rates. run-ordering.sh puts
+// the rates on the label too; keying on them here as well keeps a mislabelled
+// directory from folding a closed-loop run into a fixed-rate one.
+func aggregateKey(r Result) string {
+	if len(r.Rates) == 0 {
+		return r.Config
+	}
+	parts := make([]string, len(r.Rates))
+	for i, v := range r.Rates {
+		parts[i] = strconv.FormatFloat(v, 'g', -1, 64)
+	}
+	return r.Config + "@rate=" + strings.Join(parts, ",")
+}
+
+// aggregateWrites folds the cells' WriteStats per concurrency level and counts
+// the cells, gate included, that missed their rate.
+func aggregateWrites(runs []Result) (cells []WriteCell, notHeld int) {
+	byLevel := map[int][]*WriteStats{}
+	var levels []int
+	for _, r := range runs {
+		if w := r.Gate.Write; w != nil && !w.RateHeld {
+			notHeld++
+		}
+		for _, c := range r.Cells {
+			if c.Write == nil {
+				continue
+			}
+			if !c.Write.RateHeld {
+				notHeld++
+			}
+			if _, seen := byLevel[c.Concurrency]; !seen {
+				levels = append(levels, c.Concurrency)
+			}
+			byLevel[c.Concurrency] = append(byLevel[c.Concurrency], c.Write)
+		}
+	}
+	slices.Sort(levels)
+	for _, n := range levels {
+		ws := byLevel[n]
+		wc := WriteCell{Concurrency: n, Repeats: len(ws), TargetRate: ws[0].TargetRate}
+		p50s := make([]time.Duration, 0, len(ws))
+		p95s := make([]time.Duration, 0, len(ws))
+		p99s := make([]time.Duration, 0, len(ws))
+		for _, w := range ws {
+			wc.Samples += w.Samples
+			wc.Late += w.Late
+			wc.AchievedRate = append(wc.AchievedRate, w.AchievedRate)
+			p50s, p95s, p99s = append(p50s, w.P50), append(p95s, w.P95), append(p99s, w.P99)
+		}
+		wc.P50, wc.P95, wc.P99 = spread(p50s), spread(p95s), spread(p99s)
+		cells = append(cells, wc)
+	}
+	return cells, notHeld
+}
+
+// hasArm reports whether any cell of the aggregate belongs to arm.
+func (a LatencyAggregate) hasArm(arm Arm) bool {
+	for _, c := range a.Cells {
+		if c.Arm == arm {
+			return true
+		}
+	}
+	return false
 }
