@@ -369,3 +369,16 @@ func TestAggregateLatencyDoesNotFlagSharedStartsOnMongoDB(t *testing.T) {
 		t.Error("SharesStackStarts = true on MongoDB")
 	}
 }
+
+// TestRenderLatencyReportNamesNoStackStartsOnMongoDB: MongoDB result files
+// never recorded a start and keep one stack per invocation, so a re-rendered
+// report must not gain a stack-start line on them.
+func TestRenderLatencyReportNamesNoStackStartsOnMongoDB(t *testing.T) {
+	results := []Result{
+		run("mongo-kafka", 1, true, map[Arm]time.Duration{ArmAdapter: 10 * time.Millisecond}),
+		run("mongo-kafka", 1, true, map[Arm]time.Duration{ArmAdapter: 11 * time.Millisecond}),
+	}
+	if report := RenderLatencyReport(results, LatencyConstants{}); strings.Contains(report, "stack start") {
+		t.Errorf("the MongoDB report mentions stack starts:\n%s", report)
+	}
+}

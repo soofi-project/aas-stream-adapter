@@ -153,7 +153,7 @@ func renderLatencyAggregate(agg LatencyAggregate) string {
 		fmt.Fprintf(&sb, "> **%d repeat(s) on %d stack start(s).** Repeats on one stack share its start-to-start variance, ",
 			agg.Repeats-agg.UnknownStackStarts, agg.StackStarts)
 		sb.WriteString("so the range below understates the dispersion. Measure one repeat per stack start.\n\n")
-	case agg.UnknownStackStarts > 0:
+	case agg.Backend == BackendPostgres && agg.UnknownStackStarts > 0:
 		fmt.Fprintf(&sb, "%d repeat(s) did not record their stack start.\n\n", agg.UnknownStackStarts)
 	}
 

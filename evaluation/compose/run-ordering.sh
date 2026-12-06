@@ -293,7 +293,7 @@ enable_wal_timing() {
 # difference and the fsync time per sync.
 write_wal_delta() {
   {
-    echo "# replica pg_stat_wal over one repeat: records|fpi|bytes|write|sync|write_ms|sync_ms"
+    echo "# replica pg_stat_wal over one repeat (its sanity gate plus its cells): records|fpi|bytes|write|sync|write_ms|sync_ms"
     echo "before $1"
     echo "after  $2"
     awk -v b="$1" -v a="$2" 'BEGIN {
