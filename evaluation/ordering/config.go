@@ -192,6 +192,10 @@ type Config struct {
 	// can lay a size sweep out against the probe placement. Zero when the run
 	// does not state one.
 	SubmodelBytes int
+	// StackStart names the stack start this run is measured on
+	// (ORDERING_STACK_START), recorded in the result file. Empty when the
+	// caller does not state one.
+	StackStart string
 	// Concurrency is the sweep's session counts (ORDERING_CONCURRENCY,
 	// comma-separated).
 	Concurrency []int
@@ -329,6 +333,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if cfg.SubmodelBytes, err = envInt(getenv, "ORDERING_SUBMODEL_BYTES", 0, 0); err != nil {
 		return Config{}, err
 	}
+	cfg.StackStart = strings.TrimSpace(getenv("ORDERING_STACK_START"))
 	if err := cfg.checkTopicsDistinct(); err != nil {
 		return Config{}, err
 	}

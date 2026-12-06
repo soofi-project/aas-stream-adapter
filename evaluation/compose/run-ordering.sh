@@ -45,6 +45,14 @@
 # Sequence: down -v, bring the arm up without the adapter, restore the seed
 # snapshot, start the adapter, then measure REPEATS runs.
 #
+# On PostgreSQL every repeat gets its own stack start (STACK_PER_REPEAT=1, the
+# default there): the whole sequence above runs once per repeat. The latency
+# of the PostgreSQL arms varies per stack start, in the replica's COMMIT and
+# its fsync time (#225 diagnosis). Repeats on one stack share that start, so
+# k repeats on one stack are one replicate and their range cannot show it.
+# Each result file records its start (ORDERING_STACK_START), and the
+# aggregated report flags a PostgreSQL label whose repeats shared one.
+#
 # Submodel-size axis (Stage 2 of the commit-to-broker measurement): the run is
 # seeded once per dataset size and the stack rebuilt from that size's snapshot,
 # so a size sweep is one invocation of this script per size, each with its own
@@ -53,6 +61,14 @@
 #
 # Environment:
 #   REPEATS         measured runs per arm (default 5)
+#   STACK_PER_REPEAT  1 = a fresh stack start (down -v, restore, adapter start)
+#                   before every repeat, 0 = all repeats on one stack. Default
+#                   1 on PostgreSQL, 0 on MongoDB. With 1, WARMUP=1 is rejected:
+#                   a discarded sweep per start would double the cost, and the
+#                   sanity gate already takes the first load of every start.
+#                   On PostgreSQL every repeat also writes the replica's
+#                   pg_stat_wal delta over its run beside the result
+#                   (wal-<i>.txt), with track_wal_io_timing switched on.
 #   SNAPSHOT_NAME   snapshot to restore (default "synthetic")
 #   SEED_DIR        host folder mounted as the AASX seed (default: an empty dir)
 #   WARMUP          set to 1 to run one discarded sweep first
@@ -177,6 +193,15 @@ case "$arm" in
   *) die "unknown arm '$arm'" ;;
 esac
 
+if [[ -z "${STACK_PER_REPEAT:-}" ]]; then
+  STACK_PER_REPEAT=0
+  [[ "$backend" == postgres ]] && STACK_PER_REPEAT=1
+fi
+[[ "$STACK_PER_REPEAT" == 0 || "$STACK_PER_REPEAT" == 1 ]] || die "STACK_PER_REPEAT must be 0 or 1, got '$STACK_PER_REPEAT'"
+if [[ "$STACK_PER_REPEAT" == 1 && "${WARMUP:-0}" == "1" ]]; then
+  die "WARMUP=1 with STACK_PER_REPEAT=1 is not defined: the sanity gate already takes the first load of every stack start"
+fi
+
 cd "$repo_root"
 export ADAPTER_IMAGE_VERSION="${ADAPTER_IMAGE_VERSION:-$(git rev-parse --short HEAD)}"
 export WRITEPATH_DATASET_DIR="$SEED_DIR"
@@ -199,49 +224,100 @@ wait_for_replica() {
   done
 }
 
-step "down -v (mandatory between arms: stale broker topics, leftover pre-image flags, retained checkpoints)"
-compose down -v --remove-orphans >/dev/null 2>&1 || true
+# bring_up_stack runs one stack start: down -v, the arm without the adapter,
+# the snapshot restore, then the adapter (and bridge) once the data is in place.
+bring_up_stack() {
+  cd "$repo_root"
+  step "down -v (mandatory between arms: stale broker topics, leftover pre-image flags, retained checkpoints)"
+  compose down -v --remove-orphans >/dev/null 2>&1 || true
 
-step "up without the adapter"
-compose up -d "${services[@]}" >/dev/null
+  step "up without the adapter"
+  compose up -d "${services[@]}" >/dev/null
 
-step "waiting for the API at $url"
-until curl -sf -o /dev/null "${url}/shells?limit=1" 2>/dev/null; do sleep 5; done
+  step "waiting for the API at $url"
+  until curl -sf -o /dev/null "${url}/shells?limit=1" 2>/dev/null; do sleep 5; done
 
-step "restoring the '$SNAPSHOT_NAME' snapshot"
-"${compose_dir}/seed-snapshot.sh" restore "$backend" "$SNAPSHOT_NAME"
+  step "restoring the '$SNAPSHOT_NAME' snapshot"
+  "${compose_dir}/seed-snapshot.sh" restore "$backend" "$SNAPSHOT_NAME"
 
-start_services=("${services[@]}" adapter-submodel)
-step_desc="starting the adapter (only now — after the data is in place)"
-if [[ "${INCLUDE_BRIDGE:-0}" == "1" ]]; then
-  start_services+=(bridge-submodel)
-  step_desc="starting the adapter and bridge (only now — after the data is in place)"
-fi
-step "$step_desc"
-compose up -d --build "${start_services[@]}" >/dev/null
-if [[ "$backend" == postgres ]]; then
-  # The adapter seeds its replica before it streams — minutes at 40k shells,
-  # so no fixed sleep fits. "replica ready" is logged once the slot exists and
-  # the copy is in place: from then on no commit can be missed.
-  wait_for_replica aas-adapter-submodel
-else
-  sleep 15
-fi
-# The bridge does a full-repository BasicEventElement scan before its index
-# maintainer is ready and pipelines start streaming — against this harness's
-# large synthetic dataset that can take much longer than the adapter's fixed
-# 15s settle above. Poll its container log for internal/route/maintainer.go's
-# "route: index built from scan" line (emitted once, right when Ready()
-# closes) instead of guessing a longer fixed sleep.
-if [[ "${INCLUDE_BRIDGE:-0}" == "1" ]]; then
-  step "waiting for the bridge's initial BasicEventElement scan to complete"
-  bridge_ready_deadline=$((SECONDS + 600))
-  until docker logs aas-bridge-submodel 2>&1 | grep -q "route: index built from scan"; do
-    if (( SECONDS > bridge_ready_deadline )); then
-      die "bridge did not log 'route: index built from scan' within 600s — check 'docker logs aas-bridge-submodel'"
-    fi
-    sleep 5
-  done
+  start_services=("${services[@]}" adapter-submodel)
+  step_desc="starting the adapter (only now — after the data is in place)"
+  if [[ "${INCLUDE_BRIDGE:-0}" == "1" ]]; then
+    start_services+=(bridge-submodel)
+    step_desc="starting the adapter and bridge (only now — after the data is in place)"
+  fi
+  step "$step_desc"
+  compose up -d --build "${start_services[@]}" >/dev/null
+  if [[ "$backend" == postgres ]]; then
+    # The adapter seeds its replica before it streams — minutes at 40k shells,
+    # so no fixed sleep fits. "replica ready" is logged once the slot exists and
+    # the copy is in place: from then on no commit can be missed.
+    wait_for_replica aas-adapter-submodel
+  else
+    sleep 15
+  fi
+  # The bridge does a full-repository BasicEventElement scan before its index
+  # maintainer is ready and pipelines start streaming — against this harness's
+  # large synthetic dataset that can take much longer than the adapter's fixed
+  # 15s settle above. Poll its container log for internal/route/maintainer.go's
+  # "route: index built from scan" line (emitted once, right when Ready()
+  # closes) instead of guessing a longer fixed sleep.
+  if [[ "${INCLUDE_BRIDGE:-0}" == "1" ]]; then
+    step "waiting for the bridge's initial BasicEventElement scan to complete"
+    bridge_ready_deadline=$((SECONDS + 600))
+    until docker logs aas-bridge-submodel 2>&1 | grep -q "route: index built from scan"; do
+      if (( SECONDS > bridge_ready_deadline )); then
+        die "bridge did not log 'route: index built from scan' within 600s — check 'docker logs aas-bridge-submodel'"
+      fi
+      sleep 5
+    done
+  fi
+}
+
+# Replica WAL counters around one repeat (PostgreSQL only). pg_stat_wal is
+# cumulative since the replica started and includes the cold-start seed, so a
+# repeat's share is the difference of two snapshots, not either one alone. A
+# slow start can then be told apart by its fsync time per sync.
+wal_query="select wal_records, wal_fpi, wal_bytes, wal_write, wal_sync, round(wal_write_time::numeric,1), round(wal_sync_time::numeric,1) from pg_stat_wal"
+replica_psql() {
+  docker exec aas-postgresql-replica psql -U "$(env_value POSTGRES_USER)" -d postgres -At -F '|' -c "$1"
+}
+# enable_wal_timing switches track_wal_io_timing on, without which the two
+# *_time columns stay 0. The setting is superuser-settable at runtime, so it
+# needs no override of the replica's command line.
+enable_wal_timing() {
+  replica_psql "ALTER SYSTEM SET track_wal_io_timing = on" >/dev/null
+  replica_psql "SELECT pg_reload_conf()" >/dev/null
+}
+# write_wal_delta <before> <after> <file> writes both snapshots, their
+# difference and the fsync time per sync.
+write_wal_delta() {
+  {
+    echo "# replica pg_stat_wal over one repeat: records|fpi|bytes|write|sync|write_ms|sync_ms"
+    echo "before $1"
+    echo "after  $2"
+    awk -v b="$1" -v a="$2" 'BEGIN {
+      n = split(b, x, "|"); split(a, y, "|"); line = "delta "
+      for (i = 1; i <= n; i++) line = line (i > 1 ? "|" : "") (y[i] - x[i])
+      print line
+      if (y[5] - x[5] > 0) printf "sync_ms_per_sync %.3f\n", (y[7] - x[7]) / (y[5] - x[5])
+    }'
+  } > "$3"
+}
+
+# start_stack brings one stack up and, on PostgreSQL, readies the WAL timing.
+start_stack() {
+  bring_up_stack
+  if [[ "$backend" == postgres ]]; then
+    enable_wal_timing
+  fi
+}
+
+# One stack for all repeats unless every repeat gets its own (STACK_PER_REPEAT).
+# The shared stack comes up here, before the optional warmup sweep.
+if [[ "$STACK_PER_REPEAT" == 0 ]]; then
+  step "stack start 1/1 (shared by all ${REPEATS} repeat(s))"
+  start_stack
 fi
 
 cd "${repo_root}/evaluation"
@@ -316,15 +392,30 @@ run_out="${ORDERING_OUT:-${repo_root}/evaluation/ordering/results/${label}_${run
 mkdir -p "$run_out"
 
 for ((i = 1; i <= REPEATS; i++)); do
+  start_no=1
+  if [[ "$STACK_PER_REPEAT" == 1 ]]; then
+    start_no=$i
+    step "stack start ${i}/${REPEATS}"
+    start_stack
+    cd "${repo_root}/evaluation"
+  fi
+  wal_before=""
+  if [[ "$backend" == postgres ]]; then
+    wal_before="$(replica_psql "$wal_query")"
+  fi
   step "measured run ${i}/${REPEATS}"
   # As in run-arm.sh: `|| true` covers the grep so a non-matching repeat does
   # not trip pipefail, and running the pipeline as an `if` condition lets a
   # failed repeat reach the die below with a usable message instead of aborting
   # silently — while still stopping the arm rather than quietly lowering k.
   if ! env "${common[@]}" ORDERING_CONFIG="$label" ORDERING_OUT="$run_out" \
+    ORDERING_STACK_START="${run_id}/${start_no}" \
     go test ./ordering/ -count=1 -tags=integration -run TestOrderingRun -v -timeout 0 \
     | { grep -E "N=|gate|latency|result written|FAIL|^ok" || true; }; then
     die "repeat ${i}/${REPEATS} of ${label} failed; the ${arm} results so far are in ${run_out} and are NOT a complete set"
+  fi
+  if [[ "$backend" == postgres ]]; then
+    write_wal_delta "$wal_before" "$(replica_psql "$wal_query")" "${run_out}/wal-${i}.txt"
   fi
 done
 

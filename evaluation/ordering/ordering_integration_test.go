@@ -101,6 +101,9 @@ func TestOrderingRun(t *testing.T) {
 		// The dataset size the run was seeded at, so the aggregated report can
 		// lay the size sweep out. Zero for runs that do not state one.
 		SubmodelBytes: cfg.SubmodelBytes,
+		// Which stack start the run was measured on, so the aggregate can
+		// count starts rather than repeats.
+		StackStart: cfg.StackStart,
 	}
 	cursor := newCursor(truth, arms, spans)
 	// On MQTT, BaSyx' publishes that fail after the commit are only logged.

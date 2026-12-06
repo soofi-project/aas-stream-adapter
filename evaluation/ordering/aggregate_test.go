@@ -284,3 +284,88 @@ func TestAggregateSpanCellCarriesTheJoinHealth(t *testing.T) {
 		t.Errorf("Pipeline spread = %+v, want 20ms–30ms", cell.Pipeline)
 	}
 }
+
+// pgRun is run() on the PostgreSQL backend, measured on the given stack start
+// ("" = a file written before the start was recorded).
+func pgRun(start string, p50 time.Duration) Result {
+	r := run("postgres-kafka", 1, true, map[Arm]time.Duration{ArmAdapter: p50})
+	r.Backend = BackendPostgres
+	r.StackStart = start
+	return r
+}
+
+// TestAggregateLatencyCountsStackStarts: on PostgreSQL the latency varies per
+// stack start (the replica's COMMIT, #225), so the unit of replication is the
+// start. One repeat per start gives as many starts as repeats, and the report
+// carries no warning.
+func TestAggregateLatencyCountsStackStarts(t *testing.T) {
+	results := []Result{
+		pgRun("20261206T101500Z/1", 11*time.Millisecond),
+		pgRun("20261206T101500Z/2", 15*time.Millisecond),
+	}
+	agg := AggregateLatency(results)[0]
+	if agg.Repeats != 2 || agg.StackStarts != 2 || agg.UnknownStackStarts != 0 {
+		t.Fatalf("repeats/starts/unknown = %d/%d/%d, want 2/2/0", agg.Repeats, agg.StackStarts, agg.UnknownStackStarts)
+	}
+	if agg.SharesStackStarts() {
+		t.Error("SharesStackStarts = true with one repeat per start")
+	}
+	if report := RenderLatencyReport(results, LatencyConstants{}); strings.Contains(report, "stack start(s).**") {
+		t.Error("the report warns about shared stack starts although every repeat had its own")
+	}
+}
+
+// TestAggregateLatencyFlagsRepeatsSharingAStackStart is the #225 gate: three
+// repeats on one stack look like k=3 but are one replicate, and the range
+// cannot show the start-to-start variance.
+func TestAggregateLatencyFlagsRepeatsSharingAStackStart(t *testing.T) {
+	results := []Result{
+		pgRun("20261204T074100Z/1", 19*time.Millisecond),
+		pgRun("20261204T074100Z/1", 20*time.Millisecond),
+		pgRun("20261204T074100Z/1", 18*time.Millisecond),
+	}
+	agg := AggregateLatency(results)[0]
+	if agg.StackStarts != 1 {
+		t.Fatalf("StackStarts = %d, want 1", agg.StackStarts)
+	}
+	if !agg.SharesStackStarts() {
+		t.Error("SharesStackStarts = false for three repeats on one start")
+	}
+	report := RenderLatencyReport(results, LatencyConstants{})
+	if !strings.Contains(report, "3 repeat(s) on 1 stack start(s).") {
+		t.Errorf("the report does not flag the shared stack start:\n%s", report)
+	}
+}
+
+// TestAggregateLatencyCountsUnrecordedStackStartsAsUnknown: files written
+// before the field existed must neither pass as distinct starts nor be
+// reported as sharing one.
+func TestAggregateLatencyCountsUnrecordedStackStartsAsUnknown(t *testing.T) {
+	results := []Result{
+		pgRun("", 11*time.Millisecond),
+		pgRun("", 12*time.Millisecond),
+		pgRun("20261206T101500Z/1", 13*time.Millisecond),
+	}
+	agg := AggregateLatency(results)[0]
+	if agg.StackStarts != 1 || agg.UnknownStackStarts != 2 {
+		t.Fatalf("starts/unknown = %d/%d, want 1/2", agg.StackStarts, agg.UnknownStackStarts)
+	}
+	if agg.SharesStackStarts() {
+		t.Error("SharesStackStarts = true although only one repeat recorded its start")
+	}
+	if report := RenderLatencyReport(results, LatencyConstants{}); !strings.Contains(report, "2 repeat(s) did not record their stack start.") {
+		t.Errorf("the report does not name the unrecorded starts:\n%s", report)
+	}
+}
+
+// TestAggregateLatencyDoesNotFlagSharedStartsOnMongoDB: the per-start variance
+// was found on PostgreSQL, and run-ordering.sh keeps one stack per invocation
+// on MongoDB. Its labels are not flagged.
+func TestAggregateLatencyDoesNotFlagSharedStartsOnMongoDB(t *testing.T) {
+	r1 := run("mongo-kafka", 1, true, map[Arm]time.Duration{ArmAdapter: 10 * time.Millisecond})
+	r2 := run("mongo-kafka", 1, true, map[Arm]time.Duration{ArmAdapter: 11 * time.Millisecond})
+	r1.StackStart, r2.StackStart = "x/1", "x/1"
+	if AggregateLatency([]Result{r1, r2})[0].SharesStackStarts() {
+		t.Error("SharesStackStarts = true on MongoDB")
+	}
+}
