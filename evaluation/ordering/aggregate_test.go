@@ -117,6 +117,29 @@ func TestAggregateLatencyFlagsAFailedGateInAnyRepeat(t *testing.T) {
 	}
 }
 
+// TestAggregateLatencyIgnoresTheGateLatency: the gate runs on a fresh
+// replication stream, whose start-up burst can give the CDC arm a negative
+// sample (see Latency.Negative). The aggregate must take its figures from the
+// measured cells alone, so neither the gate's samples nor its negatives may
+// reach a cell.
+func TestAggregateLatencyIgnoresTheGateLatency(t *testing.T) {
+	r := run("postgres-kafka-pcn", 1, true, map[Arm]time.Duration{ArmAdapter: 30 * time.Millisecond})
+	r.Gate.Arms[0].Latency = Latency{Samples: 1000, Negative: 1, Min: -20 * time.Millisecond, P50: 9 * time.Second}
+
+	agg := AggregateLatency([]Result{r})[0]
+	if !agg.GateClean {
+		t.Fatal("GateClean = false, want true: a negative sample is not a gate defect")
+	}
+	if len(agg.Cells) != 1 {
+		t.Fatalf("got %d cells, want 1 (the gate is no cell)", len(agg.Cells))
+	}
+	cell := agg.Cells[0]
+	if cell.Samples != 100 || cell.Negative != 0 || cell.P50.Median != 30*time.Millisecond {
+		t.Errorf("cell samples=%d negative=%d p50=%v, want 100, 0, 30ms from the measured cell only",
+			cell.Samples, cell.Negative, cell.P50.Median)
+	}
+}
+
 // TestAggregateLatencyDoesNotMixLabels: two configurations in one directory are
 // two runs, and folding them together would state a median no stack produced.
 func TestAggregateLatencyDoesNotMixLabels(t *testing.T) {

@@ -3,6 +3,7 @@ package ordering
 import (
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -91,6 +92,10 @@ const DefaultElementPath = "OrderingProbe"
 const (
 	DefaultBasyxKafkaTopic = "submodel-events"
 	DefaultAdapterTopic    = "ordering-adapter"
+	// DefaultOutboxTopic is where the ordering stack points BaSyx Go's outbox
+	// (BASYX_EVENTING_KAFKA_TOPIC); BaSyx Go's own default, basyx.events, is
+	// not used so the topic names the run's purpose like the others do.
+	DefaultOutboxTopic = "basyx-outbox-events"
 
 	// BasyxMQTTTopicRoot and BasyxMQTTRepositoryID are the first two levels of
 	// the MQTT feature's topic hierarchy. `sm-repo` is the submodel
@@ -186,6 +191,14 @@ type Config struct {
 	// part of preparing themselves, so SubmodelID and ElementPath above are
 	// what the run started from, not necessarily what it ended up writing to.
 	Workload WorkloadKind
+	// PCNSubmodels is K, the number of PCN submodels each cell of the pcn
+	// workload writes to (ORDERING_PCN_SUBMODELS). Defaults to the highest
+	// concurrency level and may not be below it: every session needs
+	// submodels of its own — see PCNWorkload. Zero for other workloads.
+	PCNSubmodels int
+	// SubmodelIDs lists every submodel the workload writes to, set by a
+	// workload that spreads over several (pcn). Empty means SubmodelID alone.
+	SubmodelIDs []string
 	// SubmodelBytes is the dataset's target size in bytes for one submodel
 	// (ORDERING_SUBMODEL_BYTES). It is the axis the submodel-size stage of the
 	// commit-to-broker measurement varies; recorded so the aggregated report
@@ -241,6 +254,16 @@ type Config struct {
 	// on MQTT runs to count the publishes BaSyx rejected and only logged
 	// (ORDERING_BASYX_CONTAINER, see RejectCounter).
 	BasyxContainer string
+	// IncludeOutbox opts a run into the BaSyx Go outbox arm
+	// (ORDERING_INCLUDE_OUTBOX): the PCNs BaSyx Go writes into its own outbox
+	// and delivers to Kafka, measured on the same commits as the adapter. Only
+	// valid on PostgreSQL over Kafka with the pcn workload — BaSyx Go's outbox
+	// publishes nothing else, and an arm that can never see an event would
+	// only abort the run after the gate.
+	IncludeOutbox bool
+	// OutboxTopic carries BaSyx Go's outbox CloudEvents
+	// (ORDERING_OUTBOX_TOPIC), distinct from every other arm's topic.
+	OutboxTopic string
 }
 
 // Arms lists the arms this run actually measures: Backend.Arms() plus
@@ -251,6 +274,9 @@ func (c Config) Arms() []Arm {
 	arms := c.Backend.Arms()
 	if c.IncludeBridge {
 		arms = append(arms, ArmBridge)
+	}
+	if c.IncludeOutbox {
+		arms = append(arms, ArmBasyxOutbox)
 	}
 	return arms
 }
@@ -323,6 +349,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		BridgeTopic:      envString(getenv, "ORDERING_BRIDGE_TOPIC", "ordering-bridge"),
 		BridgeContainer:  envString(getenv, "ORDERING_BRIDGE_CONTAINER", "aas-bridge-submodel"),
 		BasyxContainer:   envString(getenv, "ORDERING_BASYX_CONTAINER", "aas-environment"),
+		IncludeOutbox:    getenv("ORDERING_INCLUDE_OUTBOX") != "",
+		OutboxTopic:      envString(getenv, "ORDERING_OUTBOX_TOPIC", DefaultOutboxTopic),
 	}
 	if cfg.Backend, err = resolveBackend(cfg.PGQueryURI, cfg.PGReplURI); err != nil {
 		return Config{}, err
@@ -334,6 +362,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	cfg.StackStart = strings.TrimSpace(getenv("ORDERING_STACK_START"))
+	if err := cfg.checkOutbox(); err != nil {
+		return Config{}, err
+	}
 	if err := cfg.checkTopicsDistinct(); err != nil {
 		return Config{}, err
 	}
@@ -361,6 +392,18 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		}
 		cfg.Concurrency = append(cfg.Concurrency, n)
 	}
+	if cfg.Workload == WorkloadPCN {
+		maxC := slices.Max(cfg.Concurrency)
+		if cfg.PCNSubmodels, err = envInt(getenv, "ORDERING_PCN_SUBMODELS", maxC, 1); err != nil {
+			return Config{}, err
+		}
+		// Checked here, not only when the cell runs: the gate and the lower
+		// levels would otherwise be measured before the run fails.
+		if cfg.PCNSubmodels < maxC {
+			return Config{}, fmt.Errorf("ordering: ORDERING_PCN_SUBMODELS=%d is below the highest concurrency level %d — "+
+				"sessions would share a PCN submodel, and BaSyx Go can then duplicate a PCN", cfg.PCNSubmodels, maxC)
+		}
+	}
 	return cfg, nil
 }
 
@@ -385,6 +428,30 @@ func resolveBackend(queryURI, replURI string) (Backend, error) {
 		return "", fmt.Errorf("ordering: ORDERING_PG_QUERY_URI is set but ORDERING_PG_REPL_URI is not — " +
 			"the PostgreSQL ground truth needs both (the replication DSN must carry replication=database)")
 	}
+}
+
+// checkOutbox rejects an outbox arm on a run where BaSyx Go's outbox cannot
+// publish what the arm scores. The arm reads PCN CloudEvents off Kafka; BaSyx
+// Go only exists on PostgreSQL, only its Kafka sink is wired, and only the pcn
+// workload writes records that produce a PCN. Any other combination records
+// nothing and would fail the soundness check only after the gate had run.
+func (c *Config) checkOutbox() error {
+	if !c.IncludeOutbox {
+		return nil
+	}
+	if c.Backend != BackendPostgres {
+		return fmt.Errorf("ordering: ORDERING_INCLUDE_OUTBOX needs the PostgreSQL backend — BaSyx Go's outbox is the arm, "+
+			"and the backend is %q", c.Backend)
+	}
+	if c.Transport != TransportKafka {
+		return fmt.Errorf("ordering: ORDERING_INCLUDE_OUTBOX needs the Kafka transport — BaSyx Go's outbox sink is Kafka, "+
+			"and the transport is %q", c.Transport)
+	}
+	if c.Workload != WorkloadPCN {
+		return fmt.Errorf("ordering: ORDERING_INCLUDE_OUTBOX needs ORDERING_WORKLOAD=%s — BaSyx Go's outbox only "+
+			"publishes PCNs, and workload %q writes no record", WorkloadPCN, c.Workload)
+	}
+	return nil
 }
 
 // ResolveBasyxTopic fills in the BaSyx topic once the probe submodel is known,
@@ -431,6 +498,21 @@ func (c *Config) checkTopicsDistinct() error {
 		if c.BasyxTopic != "" && c.BridgeTopic == c.BasyxTopic {
 			return fmt.Errorf("ordering: ORDERING_BRIDGE_TOPIC and ORDERING_BASYX_TOPIC are both %q — "+
 				"both arms run at the same time and one topic would merge the sequences being compared", c.BridgeTopic)
+		}
+	}
+	if c.IncludeOutbox {
+		others := map[string]string{
+			"ORDERING_ADAPTER_TOPIC": c.AdapterTopic,
+			"ORDERING_BASYX_TOPIC":   c.BasyxTopic,
+		}
+		if c.IncludeBridge {
+			others["ORDERING_BRIDGE_TOPIC"] = c.BridgeTopic
+		}
+		for name, topic := range others {
+			if topic != "" && topic == c.OutboxTopic {
+				return fmt.Errorf("ordering: ORDERING_OUTBOX_TOPIC and %s are both %q — "+
+					"both arms run at the same time and one topic would merge the sequences being compared", name, topic)
+			}
 		}
 	}
 	if c.Transport != TransportMQTT {

@@ -46,6 +46,16 @@ type Latency struct {
 	// truth saw the commit. Expected and informative for an in-request
 	// publisher; on the CDC arm it would mean the adapter beat an independent
 	// reader of the same log to it, which is possible but worth seeing.
+	//
+	// One place where the CDC arm does beat the reader is the first commits a
+	// fresh replication stream decodes. The reader can receive those commits in
+	// one burst, tens of milliseconds late, all with one receipt instant (seen
+	// on PostgreSQL: six commits at one instant, reader lag 46 ms falling to the
+	// steady 3 to 4 ms), while the arm's own stream is already warm. An
+	// arm that delivers the first commit faster than that burst arrives scores
+	// a negative sample. The stream is fresh at the sanity gate, and the gate's
+	// latency is reported but never aggregated (AggregateLatency reads only
+	// whether the gate was clean), so the measured cells are not affected.
 	Negative int `json:"negative"`
 	// Unmatched counts committed values that no event carried, so no sample
 	// could be taken. It is the same population as Defects.Lost and is repeated
@@ -147,6 +157,45 @@ func (r *ReaderLag) UnmarshalJSON(data []byte) error {
 // already paired: comparing addresses needs both sides of that pair, and a
 // second pass would have to redo the join to get it.
 func MeasureLatency(truth []TruthEntry, schema Schema, elementPath string, messages []RecordedMessage) (Latency, Addressing, error) {
+	deliveries, err := extractDeliveries(schema, elementPath, messages)
+	if err != nil {
+		return Latency{}, Addressing{}, err
+	}
+	lat, addr := measureDeliveries(truth, deliveries)
+	return lat, addr, nil
+}
+
+// Delivery is one probe value an arm delivered, stamped with the arrival of
+// the message that delivered it. One message is one delivery for every format
+// that carries a single value; an event carrying several values can be several
+// deliveries, or none, depending on how the arm's events are attributed (see
+// Attributor).
+type Delivery struct {
+	Probe
+	At time.Time
+}
+
+// extractDeliveries is the extraction half of MeasureLatency: one delivery per
+// message about the probe, in arrival order. Messages not about the probe are
+// left out — the ordering pass already counts them as Skipped.
+func extractDeliveries(schema Schema, elementPath string, messages []RecordedMessage) ([]Delivery, error) {
+	deliveries := make([]Delivery, 0, len(messages))
+	for i, msg := range messages {
+		probe, ok, err := ExtractProbe(schema, elementPath, msg.Data)
+		if err != nil {
+			return nil, fmt.Errorf("ordering: latency: message %d of %d: %w", i, len(messages), err)
+		}
+		if !ok {
+			continue
+		}
+		deliveries = append(deliveries, Delivery{Probe: probe, At: msg.At})
+	}
+	return deliveries, nil
+}
+
+// measureDeliveries is the measuring half of MeasureLatency: the join of the
+// cell's commits against the deliveries, in delivery order.
+func measureDeliveries(truth []TruthEntry, deliveries []Delivery) (Latency, Addressing) {
 	// First commit wins for a value. Values are unique per run, so a second
 	// commit of one is a harness fault rather than a case to average over —
 	// SplitTruth's foreign count and the sanity gate catch it; taking the first
@@ -166,16 +215,8 @@ func MeasureLatency(truth []TruthEntry, schema Schema, elementPath string, messa
 	var addr Addressing
 	samples := make([]time.Duration, 0, len(truth))
 	matched := make(map[int64]bool, len(truth))
-	for i, msg := range messages {
-		probe, ok, err := ExtractProbe(schema, elementPath, msg.Data)
-		if err != nil {
-			return Latency{}, Addressing{}, fmt.Errorf("ordering: latency: message %d of %d: %w", i, len(messages), err)
-		}
-		if !ok {
-			// Not about the probe element — seeding events, other elements.
-			// Already counted as Skipped by the ordering pass.
-			continue
-		}
+	for _, msg := range deliveries {
+		probe := msg.Probe
 		entry, isCommitted := committed[probe.Value]
 		if !isCommitted {
 			lat.Foreign++
@@ -230,7 +271,7 @@ func MeasureLatency(truth []TruthEntry, schema Schema, elementPath string, messa
 	}
 
 	lat.fillMillis()
-	return lat, addr, nil
+	return lat, addr
 }
 
 // firstPathSegment returns the top-level idShort of a dotted idShort path. The

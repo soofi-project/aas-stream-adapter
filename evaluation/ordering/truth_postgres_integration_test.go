@@ -277,3 +277,80 @@ func settle(t *testing.T, truth *PostgresTruth, cfg Config, consumed *int, expec
 		time.Sleep(250 * time.Millisecond)
 	}
 }
+
+// TestPostgresTruthRecordsPCNInserts proves the yardstick for the PCN workload
+// (#302): a record POST writes new rows instead of updating one, so the slot
+// must turn each record's ManufacturerChangeID INSERT into one entry, in
+// commit order, across every PCN submodel. Same stack and environment as
+// TestPostgresTruthRecordsCommitSequence.
+func TestPostgresTruthRecordsPCNInserts(t *testing.T) {
+	queryURI := os.Getenv("ORDERING_PG_QUERY_URI")
+	replURI := os.Getenv("ORDERING_PG_REPL_URI")
+	if queryURI == "" || replURI == "" {
+		t.Skip("ORDERING_PG_QUERY_URI / ORDERING_PG_REPL_URI unset — set both to run against a live PostgreSQL stack")
+	}
+	cfg, err := LoadConfig(os.Getenv)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	cfg.Concurrency = []int{10}
+	ctx := context.Background()
+
+	api := matrix.NewBasyxAPI(cfg.BasyxURL)
+	workload := NewPCNWorkload(api, 10)
+	if err := workload.Prepare(api, &cfg); err != nil {
+		t.Fatalf("prepare pcn submodels: %v", err)
+	}
+	truth, err := NewPostgresTruth(ctx, PostgresTruthConfig{
+		ReplURI:       replURI,
+		QueryURI:      queryURI,
+		SubmodelID:    cfg.SubmodelID,
+		ElementPath:   cfg.ElementPath,
+		RecordInserts: true,
+		SubmodelIDs:   cfg.SubmodelIDs,
+	})
+	if err != nil {
+		t.Fatalf("connect ground truth: %v", err)
+	}
+	defer func() {
+		if cerr := truth.Close(context.Background()); cerr != nil {
+			t.Logf("close ground truth: %v", cerr)
+		}
+	}()
+	if err := truth.Start(ctx); err != nil {
+		t.Fatalf("start ground truth: %v", err)
+	}
+	consumed := 0
+
+	seq, err := workload.Run(1, 25)
+	if err != nil {
+		t.Fatalf("sequential pcn phase: %v", err)
+	}
+	settle(t, truth, cfg, &consumed, len(seq.Issued))
+	recorded := truth.Values()[consumed-len(seq.Issued):]
+	for i, want := range seq.Issued {
+		if recorded[i] != want {
+			t.Fatalf("sequential pcn phase: position %d recorded %d, want %d", i, recorded[i], want)
+		}
+	}
+	t.Logf("sequential pcn phase: %d record INSERTs recorded in order", len(recorded))
+
+	conc, err := workload.Run(10, 200)
+	if err != nil {
+		t.Fatalf("concurrent pcn phase: %v", err)
+	}
+	settle(t, truth, cfg, &consumed, len(conc.Issued))
+	seen := map[int64]int{}
+	for _, v := range truth.Values()[consumed-len(conc.Issued):] {
+		seen[v]++
+	}
+	for _, want := range conc.Issued {
+		if seen[want] != 1 {
+			t.Fatalf("concurrent pcn phase: value %d recorded %d times, want once", want, seen[want])
+		}
+	}
+	if err := truth.Err(); err != nil {
+		t.Fatalf("ground truth failed: %v", err)
+	}
+	t.Logf("concurrent pcn phase: all %d record INSERTs recorded exactly once at 10 sessions", len(conc.Issued))
+}

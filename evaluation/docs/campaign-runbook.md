@@ -21,9 +21,9 @@ Each step names where the curated output goes.
 | 2 | Encoding publish latency | `BENCH_RUN=1 go test ./benchmark/ -run TestPublishLatency` x10 | same directory |
 | 3 | Matrix S1-S9, sinks, observable cell | `go test ./matrix/ -tags=integration -run Test{Adapter,Bridge}{Mongo,Postgres}Matrix`, one at a time | log into the manifest below |
 | 4 | Semantics divergence | `go test ./matrix/ -tags=integration -run TestSemanticsDivergence` | `docs/semantics-divergence-generated.md`; Java version in `-measured.md` |
-| 5 | Write-path, 7 arms (`mongo-c0`, `-c1`, `-c2a`, `-c2b`, `postgres-c0`, `-c1`, `-c2`) | `compose/run-arm.sh <arm> <targets>`, `REPEATS=5`; before `postgres-c1`, the bring-up check below | `docs/writepath-results/`, `TestRenderCuratedReport` |
+| 5 | Write-path, 8 arms (`mongo-c0`, `-c1`, `-c2a`, `-c2b`, `postgres-c0`, `-c1`, `-c2`, `-c3`; C3 = adapter plus BaSyx Go's outbox, #302) | `compose/run-arm.sh <arm> <targets>`, `REPEATS=5`; before `postgres-c1` and `postgres-c3`, the bring-up check below | `docs/writepath-results/`, `TestRenderCuratedReport` |
 | 6 | Dual-write loss and ordering | `ORDERING_CONCURRENCY=1,2,5,10,20,50 ORDERING_OPS=500 REPEATS=5 compose/run-ordering.sh <arm> <probe>` for `mongo-kafka-c2b`, `mongo-kafka-c2a`, `mongo-mqtt-c2b` | `ordering/results/`; paper table: `ORDERING_TABLE_IN=results/<kafka-set>,results/<mqtt-set> go test ./ordering -run TestRenderOrderingReport` writes `docs/ordering-results.md` (paths relative to `evaluation/ordering/`) |
-| 7 | Commit-to-broker latency incl. bridge | `compose/run-ordering.sh`, `REPEATS=5` (default concurrency 1,10). PostgreSQL arms: 5 stack starts per cell, one repeat each (`STACK_PER_REPEAT=1`, default there), ~10 min per start | `docs/latency-results/`, `TestRenderLatencyReport` |
+| 7 | Commit-to-broker latency incl. bridge | `compose/run-ordering.sh`, `REPEATS=5` (default concurrency 1,10). PostgreSQL arms: 5 stack starts per cell, one repeat each (`STACK_PER_REPEAT=1`, default there), ~10 min per start. PCN delivery (#302): L-off = `ORDERING_WORKLOAD=pcn compose/run-ordering.sh postgres-kafka <probe>`, L-on = `compose/run-ordering.sh postgres-kafka-outbox <probe>` (adapter and BaSyx Go's outbox under one load; `ORDERING_PCN_SUBMODELS` defaults to the highest concurrency, record it) | `docs/latency-results/`, `TestRenderLatencyReport` |
 | 8 | Size axis | below | `docs/latency-results/`, same renderer |
 
 ### PostgreSQL C1 bring-up check
@@ -38,6 +38,8 @@ Before its first measured sweep, confirm that its events reach the broker. A wri
 
 Observed on 2026-12-03 (BaSyx Go 1.1.6): the PATCH produced exactly that record. Its `data` holds `submodelId` and `globalAssetIds` only, no value. The report's Outbox-C0 description says so. The paper's table caption still has to (paper-side follow-up list).
 After every measured `postgres-c1` run, `run-arm.sh` waits for `event_outbox` to drain and fails the arm otherwise.
+
+`postgres-c3` runs the same outbox next to the adapter, on its own topic (`docker-compose.postgres-outbox.yml`). Before its first measured sweep, repeat steps 1 to 4 with these differences: `kafka-topics-outbox` must log `Created topic basyx-outbox-events`, step 2 gives `logical`, `1` (the adapter's slot, expected, to confirm at the first C3 bring-up check) and `0`, and step 4 reads `--topic basyx-outbox-events`. `run-arm.sh` checks the drain after `postgres-c3` as after `postgres-c1`.
 
 Smoke on 2026-12-03 (adapter `0a38c34`, `REPEATS=1`, `postgres-c0`, `-c1`, `-c2` on the synthetic targets): every arm exited 0 with no write errors, and after `postgres-c1` the check of step 2 gave `replica`, `0`, `0`, so the outbox had drained.
 The rendered report holds all three PostgreSQL deltas (Outbox-C0, C2-C0, C2-Outbox).

@@ -30,6 +30,7 @@ run itself sit on top of these overlays.
 | C0 | `wal_level=replica`, no adapter | limits, `postgres-c0` |
 | C1 | `wal_level=replica`, BaSyx Go's own transactional outbox + Kafka sink, no adapter | limits, `postgres-c1` |
 | C2 | `wal_level=logical` + slot + adapter | limits, `postgres-c2` |
+| C3 | C2 plus BaSyx Go's outbox with a Kafka sink on its own topic `basyx-outbox-events` (#302) | limits, `postgres-c2`, `postgres-outbox` |
 
 **C1 is BaSyx Go's own eventing** (since release 1.1.0, off by default). Each
 write enqueues a CloudEvent in `event_outbox` inside its transaction, and a
@@ -43,7 +44,7 @@ mechanism.
 
 | File | Applies to | Purpose |
 |------|-----------|---------|
-| `docker-compose.writepath.limits.yml` | all seven | Per-container CPU/memory limits |
+| `docker-compose.writepath.limits.yml` | all eight | Per-container CPU/memory limits |
 | `docker-compose.writepath.preimage-retention.yml` | all Mongo arms | Fixes `expireAfterSeconds=3600` |
 | `docker-compose.writepath.mongo-c1.yml` | mongo-C1 | Turns on BaSyx's own Kafka eventing |
 | `docker-compose.writepath.mongo-adapter.yml` | mongo-C2a, mongo-C2b | Adapter shaping shared by both C2 arms |
@@ -52,7 +53,8 @@ mechanism.
 | `docker-compose.writepath.postgres-c0.yml` | postgres-C0 | `wal_level=replica` |
 | `docker-compose.writepath.postgres-c1.yml` | postgres-C1 | `wal_level=replica` + BaSyx Go eventing with outbox and Kafka sink |
 | `docker-compose.writepath.postgres-c2.yml` | postgres-C2 | Introduces the PostgreSQL adapter service |
-| `docker-compose.writepath.dataset.yml` | all seven, opt-in | Mounts `${WRITEPATH_DATASET_DIR}` as the AASX seed |
+| `docker-compose.postgres-outbox.yml` | postgres-C3, `postgres-kafka-outbox` | BaSyx Go's outbox with a Kafka sink on its own topic, next to the adapter (#302); keeps `wal_level=logical` |
+| `docker-compose.writepath.dataset.yml` | all eight, opt-in | Mounts `${WRITEPATH_DATASET_DIR}` as the AASX seed |
 | `docker-compose.ordering.kafka.yml` | ordering run | BaSyx Kafka eventing **and** the adapter, on separate topics |
 | `docker-compose.ordering.mqtt.yml` | ordering run | The same over MQTT |
 | `docker-compose.ordering.postgres-noindex.yml` | ordering run, degraded | `SOURCE_CONTENT_READ=live` — content and identity read from the primary at processing time, the deliberately broken half of the PostgreSQL pair (name kept for label continuity) |

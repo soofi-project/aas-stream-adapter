@@ -26,6 +26,42 @@ func TestRenderOrderingTable(t *testing.T) {
 	}
 }
 
+// A postgres-kafka-outbox run carries BaSyx Go's outbox beside the adapter. The
+// outbox orders per submodel only, so its global inversions must not appear as
+// baseline inversions, and its loss must not appear as baseline loss.
+func TestRenderOrderingTableLeavesTheOutboxOutOfTheBaseline(t *testing.T) {
+	mk := func() Result {
+		return Result{Config: "postgres-kafka-outbox-pcn", Cells: []CellResult{{
+			Concurrency: 10, TruthEvents: 500,
+			Arms: []ArmResult{
+				{Arm: ArmAdapter},
+				{Arm: ArmBasyxOutbox, Defects: Defects{Lost: 3, InvertedPairs: 1671, InversionRate: 0.0033}},
+			},
+		}}}
+	}
+	got := RenderOrderingTable([]Result{mk(), mk()})
+	for _, want := range []string{"| 10 | 500 | — | —; — | 0 |", "outbox arm is not a baseline"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "1671") || strings.Contains(got, "0.330%") {
+		t.Errorf("the outbox's global inversions leaked into the baseline columns:\n%s", got)
+	}
+}
+
+// A run without the outbox arm keeps the table exactly as before, without the
+// note.
+func TestRenderOrderingTableNotesTheOutboxOnlyWhenPresent(t *testing.T) {
+	got := RenderOrderingTable([]Result{{Config: "x", Cells: []CellResult{{
+		Concurrency: 1, TruthEvents: 10,
+		Arms: []ArmResult{{Arm: ArmBasyx}, {Arm: ArmAdapter}},
+	}}}})
+	if strings.Contains(got, "outbox") {
+		t.Errorf("note printed without an outbox arm:\n%s", got)
+	}
+}
+
 // An MQTT run that counted BaSyx' rejected publishes shows them in their own
 // column next to the loss, so the part of the loss that is not the re-read is
 // visible in the paper table.

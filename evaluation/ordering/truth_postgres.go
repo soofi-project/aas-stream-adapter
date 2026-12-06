@@ -48,16 +48,24 @@ type PostgresTruth struct {
 	slotName    string
 	publication string
 
-	// submodelSurrogate is the probe submodel's `submodel.id`. The WAL speaks in
-	// surrogate keys, so an element row can only be attributed to the probe
-	// submodel by this number.
-	submodelSurrogate int64
+	// submodelSurrogates holds the probe submodels' `submodel.id`, formatted as
+	// the WAL renders them. The WAL speaks in surrogate keys, so an element row
+	// can only be attributed to a probe submodel by this number. One member
+	// unless RecordInserts is on, which spreads the load over several.
+	submodelSurrogates map[string]bool
 
 	// probeLeaf is the trailing idShort of the configured element path. It, not
 	// the whole path, is what identifies the probe across the run: renaming the
 	// containing collection moves the path without the element ceasing to be
 	// the probe.
 	probeLeaf string
+
+	// recordInserts, containerPath and recordLeaf configure the opt-in INSERT
+	// capture (see PostgresTruthConfig.RecordInserts). With recordInserts off
+	// the other two are unused.
+	recordInserts bool
+	containerPath string
+	recordLeaf    string
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -106,6 +114,23 @@ type PostgresTruthConfig struct {
 	ElementPath string
 	SlotName    string
 	Publication string
+
+	// RecordInserts opts into capturing values that arrive as INSERTs: a new
+	// record POSTed into a collection (the PCN workload) never produces an
+	// UPDATE, so without this the yardstick would be empty. Off by default
+	// because a PUT replace re-inserts rows carrying old values (see handle);
+	// the PCN workload issues no PUT, so its INSERTs are all new values.
+	RecordInserts bool
+	// SubmodelIDs replaces SubmodelID when RecordInserts is on: the PCN
+	// workload writes to many submodels, so that no two sessions ever share
+	// one. Empty means SubmodelID alone.
+	SubmodelIDs []string
+	// ContainerPath is the collection the records are POSTed into, and
+	// ProbeLeaf the idShort of the value-bearing Property inside each record.
+	// A captured INSERT's element path must be ContainerPath.<record>.ProbeLeaf.
+	// Defaults: PCNRecordsIDShort and PCNProbeIDShort.
+	ContainerPath string
+	ProbeLeaf     string
 }
 
 // Defaults for the reader's own PostgreSQL objects. They are deliberately not
@@ -143,7 +168,28 @@ func NewPostgresTruth(ctx context.Context, cfg PostgresTruthConfig) (*PostgresTr
 		cfg.Publication = DefaultTruthPublication
 	}
 
-	submodelSurrogate, paths, err := resolveProbeElements(ctx, cfg)
+	probeLeaf := lastPathSegment(cfg.ElementPath)
+	var (
+		surrogates []int64
+		paths      map[int64]string
+		err        error
+	)
+	if cfg.RecordInserts {
+		if cfg.ContainerPath == "" {
+			cfg.ContainerPath = PCNRecordsIDShort
+		}
+		if cfg.ProbeLeaf == "" {
+			cfg.ProbeLeaf = PCNProbeIDShort
+		}
+		if len(cfg.SubmodelIDs) == 0 {
+			cfg.SubmodelIDs = []string{cfg.SubmodelID}
+		}
+		surrogates, paths, err = resolveRecordContainers(ctx, cfg)
+	} else {
+		var surrogate int64
+		surrogate, paths, err = resolveProbeElements(ctx, cfg)
+		surrogates = []int64{surrogate}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -171,15 +217,28 @@ func NewPostgresTruth(ctx context.Context, cfg PostgresTruthConfig) (*PostgresTr
 	}
 
 	return &PostgresTruth{
-		replConn:          replConn,
-		queryURI:          cfg.QueryURI,
-		slotName:          cfg.SlotName,
-		publication:       cfg.Publication,
-		submodelSurrogate: submodelSurrogate,
-		probeLeaf:         lastPathSegment(cfg.ElementPath),
-		paths:             paths,
-		done:              make(chan struct{}),
+		replConn:           replConn,
+		queryURI:           cfg.QueryURI,
+		slotName:           cfg.SlotName,
+		publication:        cfg.Publication,
+		submodelSurrogates: surrogateSet(surrogates),
+		probeLeaf:          probeLeaf,
+		recordInserts:      cfg.RecordInserts,
+		containerPath:      cfg.ContainerPath,
+		recordLeaf:         cfg.ProbeLeaf,
+		paths:              paths,
+		done:               make(chan struct{}),
 	}, nil
+}
+
+// surrogateSet keys submodel surrogates the way the WAL renders them, so
+// noteElementPath compares exactly the string it always compared.
+func surrogateSet(ids []int64) map[string]bool {
+	set := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		set[strconv.FormatInt(id, 10)] = true
+	}
+	return set
 }
 
 // resolveProbeElements seeds the identity map: the probe submodel's surrogate
@@ -243,6 +302,79 @@ func resolveProbeElements(ctx context.Context, cfg PostgresTruthConfig) (int64, 
 			cfg.SubmodelID, cfg.ElementPath)
 	}
 	return submodelSurrogate, paths, nil
+}
+
+// resolveRecordContainers is resolveProbeElements for the INSERT capture: it
+// seeds the identity map over every configured submodel. The probe element
+// cannot be required to exist here — the records it will live in are POSTed
+// only once the load runs — so the record container is required instead, in
+// every submodel. A missing submodel or container must fail at startup for the
+// same reason a missing probe does: otherwise the run would produce an empty
+// yardstick that looks like a broker delivering nothing.
+func resolveRecordContainers(ctx context.Context, cfg PostgresTruthConfig) ([]int64, map[int64]string, error) {
+	conn, err := pgx.Connect(ctx, cfg.QueryURI)
+	if err != nil {
+		return nil, nil, fmt.Errorf("ordering: postgres query connect: %w", err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+
+	rows, err := conn.Query(ctx,
+		`SELECT id, submodel_identifier FROM submodel WHERE submodel_identifier = ANY($1)`, cfg.SubmodelIDs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("ordering: resolve record submodels: %w", err)
+	}
+	byIdentifier := make(map[string]int64, len(cfg.SubmodelIDs))
+	for rows.Next() {
+		var id int64
+		var identifier string
+		if err := rows.Scan(&id, &identifier); err != nil {
+			rows.Close()
+			return nil, nil, fmt.Errorf("ordering: resolve record submodels: %w", err)
+		}
+		byIdentifier[identifier] = id
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("ordering: resolve record submodels: %w", err)
+	}
+	surrogates := make([]int64, 0, len(cfg.SubmodelIDs))
+	for _, identifier := range cfg.SubmodelIDs {
+		id, ok := byIdentifier[identifier]
+		if !ok {
+			return nil, nil, fmt.Errorf("ordering: record submodel %s not found", identifier)
+		}
+		surrogates = append(surrogates, id)
+	}
+
+	rows, err = conn.Query(ctx,
+		`SELECT id, submodel_id, idshort_path FROM submodel_element WHERE submodel_id = ANY($1)`, surrogates)
+	if err != nil {
+		return nil, nil, fmt.Errorf("ordering: resolve record elements: %w", err)
+	}
+	defer rows.Close()
+	paths := make(map[int64]string)
+	withContainer := make(map[int64]bool, len(surrogates))
+	for rows.Next() {
+		var id, submodel int64
+		var path string
+		if err := rows.Scan(&id, &submodel, &path); err != nil {
+			return nil, nil, fmt.Errorf("ordering: resolve record elements: %w", err)
+		}
+		paths[id] = path
+		if path == cfg.ContainerPath {
+			withContainer[submodel] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("ordering: resolve record elements: %w", err)
+	}
+	for i, id := range surrogates {
+		if !withContainer[id] {
+			return nil, nil, fmt.Errorf("ordering: record container %s/%s not found in submodel_element",
+				cfg.SubmodelIDs[i], cfg.ContainerPath)
+		}
+	}
+	return surrogates, paths, nil
 }
 
 // ensureTruthPublication creates the reader's publication if it is absent and
@@ -399,17 +531,31 @@ func (t *PostgresTruth) handle(msg pglogrepl.Message, at time.Time, relations ma
 		columns[m.RelationID] = names
 
 	case *pglogrepl.InsertMessage:
-		// Only the identity table. A property_element INSERT is deliberately
-		// ignored: BaSyx Go's PUT replace re-creates the element rows carrying
-		// whatever value they already held, so recording it would inject a
-		// second entry for a value the log has already reported — a duplicate in
-		// a sequence whose entries are required to be unique, which would
-		// corrupt the ordering analysis rather than enrich it. Values only ever
-		// enter this sequence through the UPDATE the writer's PATCH produces.
-		if relations[m.RelationID] != truthIdentityTable || m.Tuple == nil {
+		// By default only the identity table. A property_element INSERT is
+		// deliberately ignored: BaSyx Go's PUT replace re-creates the element
+		// rows carrying whatever value they already held, so recording it would
+		// inject a second entry for a value the log has already reported — a
+		// duplicate in a sequence whose entries are required to be unique, which
+		// would corrupt the ordering analysis rather than enrich it. Values then
+		// only enter this sequence through the UPDATE the writer's PATCH
+		// produces.
+		//
+		// The opt-in exception is a record POSTed into the record container:
+		// its value exists only as an INSERT. The element's base row precedes
+		// its property_element row in the same transaction (BaSyx Go inserts
+		// base nodes before type rows, and the foreign key between them is not
+		// deferred), so its path is already in the map when the value arrives.
+		if m.Tuple == nil {
 			return
 		}
-		t.noteElementPath(tupleColumns(columns[m.RelationID], m.Tuple))
+		switch relations[m.RelationID] {
+		case truthIdentityTable:
+			t.noteElementPath(tupleColumns(columns[m.RelationID], m.Tuple))
+		case truthValueTable:
+			if t.recordInserts {
+				t.noteRecordValue(tupleColumns(columns[m.RelationID], m.Tuple), at)
+			}
+		}
 
 	case *pglogrepl.DeleteMessage:
 		if relations[m.RelationID] != truthIdentityTable || m.OldTuple == nil {
@@ -450,7 +596,7 @@ func (t *PostgresTruth) noteElementPath(row map[string]string) {
 	if err != nil {
 		return
 	}
-	if strings.TrimSpace(row["submodel_id"]) != strconv.FormatInt(t.submodelSurrogate, 10) {
+	if !t.submodelSurrogates[strings.TrimSpace(row["submodel_id"])] {
 		return
 	}
 	path := strings.TrimSpace(row["idshort_path"])
@@ -474,6 +620,40 @@ func (t *PostgresTruth) noteProbeValue(row map[string]string, at time.Time) {
 	if !known || lastPathSegment(path) != t.probeLeaf {
 		return
 	}
+	t.appendValue(row, path, at)
+}
+
+// noteRecordValue records the value of a newly inserted record's probe
+// Property. Only a direct child of a direct child of the container counts —
+// ContainerPath.<record>.ProbeLeaf — so a property of the same name elsewhere
+// in the submodel, or nested deeper inside a record, is not mistaken for a
+// record's identity. Elements of other submodels never reach the path map.
+func (t *PostgresTruth) noteRecordValue(row map[string]string, at time.Time) {
+	id, err := strconv.ParseInt(strings.TrimSpace(row["id"]), 10, 64)
+	if err != nil {
+		return
+	}
+	path, known := t.paths[id]
+	if !known || !isRecordProbePath(path, t.containerPath, t.recordLeaf) {
+		return
+	}
+	t.appendValue(row, path, at)
+}
+
+// isRecordProbePath reports whether path is container.<record>.leaf with a
+// single, non-empty record segment.
+func isRecordProbePath(path, container, leaf string) bool {
+	rest, ok := strings.CutPrefix(path, container+".")
+	if !ok {
+		return false
+	}
+	record, ok := strings.CutSuffix(rest, "."+leaf)
+	return ok && record != "" && !strings.Contains(record, ".")
+}
+
+// appendValue parses the committed value off a property_element row and
+// appends it, dated by the transaction currently being decoded.
+func (t *PostgresTruth) appendValue(row map[string]string, path string, at time.Time) {
 	// The probe writes an integer; whether BaSyx Go lands it in value_text
 	// or value_num depends on the declared valueType, so accept either
 	// rather than assume one.

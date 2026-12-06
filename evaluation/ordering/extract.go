@@ -24,6 +24,20 @@ const (
 	// SchemaIDTA is the adapter's IDTAEventPayload, emitted out-of-band from
 	// the change stream.
 	SchemaIDTA Schema = "idta"
+	// SchemaGoCloudEvents is what BaSyx Go's event outbox publishes: one
+	// structured CloudEvent (JSON, content-type application/cloudevents+json)
+	// per outbox row, with a JSON object in `data`. Observed live on BaSyx Go
+	// 1.1.6: a record POST into a PCN submodel yields a
+	// submodel.updated.v1 event followed by a pcn.v1 event on the same key.
+	SchemaGoCloudEvents Schema = "go-cloudevents"
+)
+
+// CloudEvent types BaSyx Go's outbox publishes that the extractor tells apart.
+// Only the PCN carries a probe value; the submodel-level update that precedes
+// it on every record POST says nothing about which record was added.
+const (
+	CloudEventTypePCN             = "io.admin-shell.pcn.v1"
+	CloudEventTypeSubmodelUpdated = "io.admin-shell.submodel.updated.v1"
 )
 
 // ParseSchema maps a configuration string onto a Schema, case-insensitively.
@@ -35,9 +49,11 @@ func ParseSchema(s string) (Schema, error) {
 		return SchemaBasyxMQTT, nil
 	case SchemaIDTA:
 		return SchemaIDTA, nil
+	case SchemaGoCloudEvents:
+		return SchemaGoCloudEvents, nil
 	default:
-		return "", fmt.Errorf("ordering: unknown payload schema %q (want %q, %q or %q)",
-			s, SchemaBasyx, SchemaBasyxMQTT, SchemaIDTA)
+		return "", fmt.Errorf("ordering: unknown payload schema %q (want %q, %q, %q or %q)",
+			s, SchemaBasyx, SchemaBasyxMQTT, SchemaIDTA, SchemaGoCloudEvents)
 	}
 }
 
@@ -70,6 +86,11 @@ type Probe struct {
 	Path string
 	// PathKnown reports whether the format carried an address at all.
 	PathKnown bool
+	// Submodel is the submodel the event says the value belongs to. Set only
+	// where it is needed to keep a multi-submodel workload apart (the
+	// go-cloudevents schema and ExtractProbes); empty means "not stated", and
+	// every single-submodel extraction path leaves it empty.
+	Submodel string
 }
 
 // ExtractValue recovers the probe value an event carries for the element at
@@ -93,9 +114,9 @@ func ExtractValue(schema Schema, elementPath string, data []byte) (int64, bool, 
 // "not about this element" — turning a misaddressing defect into a silently
 // shorter sample.
 func ExtractProbe(schema Schema, elementPath string, data []byte) (Probe, bool, error) {
-	var msg map[string]any
-	if err := json.Unmarshal(data, &msg); err != nil {
-		return Probe{}, false, fmt.Errorf("ordering: decode event: %w", err)
+	msg, err := decodeEvent(data)
+	if err != nil {
+		return Probe{}, false, err
 	}
 	switch schema {
 	case SchemaBasyx:
@@ -104,9 +125,198 @@ func ExtractProbe(schema Schema, elementPath string, data []byte) (Probe, bool, 
 		return extractBasyxMQTT(msg, elementPath)
 	case SchemaIDTA:
 		return extractIDTA(msg, elementPath)
+	case SchemaGoCloudEvents:
+		p, verdict, err := extractGoCloudEvents(msg, nil)
+		return p, verdict == cloudEventProbe, err
 	default:
 		return Probe{}, false, fmt.Errorf("ordering: unknown payload schema %q", schema)
 	}
+}
+
+// cloudEventVerdict is what the go-cloudevents extractor made of one event.
+// Three outcomes rather than ok/not-ok, because the attribution reports a PCN
+// of a submodel outside the run apart from an event of the run that carries no
+// value: the first is the stack's own seed traffic, the second is the
+// submodel.updated.v1 every record POST also produces.
+type cloudEventVerdict int
+
+const (
+	cloudEventSkip cloudEventVerdict = iota
+	cloudEventProbe
+	cloudEventForeign
+)
+
+// extractGoCloudEvents reads a BaSyx Go outbox CloudEvent.
+//
+// The submodel comes from data.submodelId, falling back to the CloudEvent
+// subject. When inScope is non-nil and names a submodel outside the run, the
+// event is foreign and is judged before its value is parsed: the stack's demo
+// seed also goes through the outbox, and a seed PCN whose record carries no
+// integer ManufacturerChangeID must not abort the run through the error
+// contract. An event whose submodel is not stated at all stays in scope.
+//
+// Inside the scope only pcn.v1 carries a value, read from
+// data.record.ManufacturerChangeID with the same integer rules as a Property
+// value; submodel.updated.v1 and any other type are skips. A pcn.v1 without
+// that field, or with a non-integer one, is an error: the event is about the
+// run and could not be understood. The format carries no element address —
+// the record's idShort is not in the payload — so PathKnown stays false.
+func extractGoCloudEvents(msg map[string]any, inScope func(string) bool) (Probe, cloudEventVerdict, error) {
+	data, _ := msg["data"].(map[string]any)
+	submodel, _ := data["submodelId"].(string)
+	if submodel == "" {
+		submodel, _ = msg["subject"].(string)
+	}
+	if inScope != nil && submodel != "" && !inScope(submodel) {
+		return Probe{}, cloudEventForeign, nil
+	}
+	if t, _ := msg["type"].(string); t != CloudEventTypePCN {
+		return Probe{}, cloudEventSkip, nil
+	}
+	record, _ := data["record"].(map[string]any)
+	raw, present := record[PCNProbeIDShort]
+	if !present || raw == nil {
+		return Probe{}, cloudEventSkip, fmt.Errorf("ordering: pcn event for %q carries no record.%s", submodel, PCNProbeIDShort)
+	}
+	value, ok, err := propertyValue(map[string]any{"value": raw})
+	if err != nil {
+		return Probe{}, cloudEventSkip, fmt.Errorf("ordering: pcn event for %q: %w", submodel, err)
+	}
+	if !ok {
+		return Probe{}, cloudEventSkip, fmt.Errorf("ordering: pcn event for %q carries no record.%s", submodel, PCNProbeIDShort)
+	}
+	return Probe{Value: value, Submodel: submodel}, cloudEventProbe, nil
+}
+
+// ExtractProbes is ExtractProbe for events that carry several probe values at
+// once: every value the event holds, in document order, rather than the first.
+//
+// It exists for the adapter on the PCN workload, whose event for a record POST
+// is the whole Records collection with every record added so far — the first
+// match would be the oldest record, not the new one. Which of the values the
+// event actually delivered is the attribution's question (see Attributor),
+// not this function's. For the IDTA schema each probe also carries the
+// submodel from the event's observableReference; the other schemas hold at
+// most one value and are answered by ExtractProbe. An empty result is a skip.
+func ExtractProbes(schema Schema, elementPath string, data []byte) ([]Probe, error) {
+	if schema != SchemaIDTA {
+		p, ok, err := ExtractProbe(schema, elementPath, data)
+		if err != nil || !ok {
+			return nil, err
+		}
+		return []Probe{p}, nil
+	}
+	msg, err := decodeEvent(data)
+	if err != nil {
+		return nil, err
+	}
+	return idtaProbesWithSubmodel(msg, elementPath)
+}
+
+// idtaProbesWithSubmodel is ExtractProbes on an already decoded IDTA event.
+func idtaProbesWithSubmodel(msg map[string]any, elementPath string) ([]Probe, error) {
+	probes, err := extractIDTAAll(msg, elementPath)
+	if err != nil {
+		return nil, err
+	}
+	submodel := idtaSubmodel(msg)
+	for i := range probes {
+		probes[i].Submodel = submodel
+	}
+	return probes, nil
+}
+
+// extractIDTAAll is extractIDTA collecting every match. The differential case
+// holds one element by definition and is answered by extractIDTA itself; the
+// collection-rooted and whole-entity cases are searched in the same order and
+// with the same fall-through as there.
+func extractIDTAAll(msg map[string]any, elementPath string) ([]Probe, error) {
+	payload, _ := msg["payload"].(map[string]any)
+	if payload == nil {
+		return nil, nil
+	}
+	idShort, _ := payload["idShort"].(string)
+	if idShort == lastPathSegment(elementPath) {
+		if _, hasValue := payload["value"]; hasValue {
+			p, ok, err := extractIDTA(msg, elementPath)
+			if err != nil || !ok {
+				return nil, err
+			}
+			return []Probe{p}, nil
+		}
+	}
+	var probes []Probe
+	if idShort != "" {
+		if children, ok := payload["value"].([]any); ok {
+			if err := collectProbesInElements(children, idShort, elementPath, &probes); err != nil {
+				return nil, err
+			}
+			if len(probes) > 0 {
+				return probes, nil
+			}
+		}
+	}
+	elements, _ := payload["submodelElements"].([]any)
+	if err := collectProbesInElements(elements, "", elementPath, &probes); err != nil {
+		return nil, err
+	}
+	return probes, nil
+}
+
+// collectProbesInElements is findProbeInElements appending every match to out
+// instead of returning the first.
+func collectProbesInElements(elements []any, prefix, elementPath string, out *[]Probe) error {
+	for i, raw := range elements {
+		element, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		idShort, _ := element["idShort"].(string)
+		path := joinElementPath(prefix, idShort, i)
+
+		if children, isContainer := element["value"].([]any); isContainer {
+			if err := collectProbesInElements(children, path, elementPath, out); err != nil {
+				return err
+			}
+			continue
+		}
+		if !matchesProbe(path, elementPath) {
+			continue
+		}
+		value, ok, err := propertyValue(element)
+		if err != nil {
+			return err
+		}
+		if ok {
+			*out = append(*out, Probe{Value: value, Path: path, PathKnown: true})
+		}
+	}
+	return nil
+}
+
+// idtaSubmodel reads the submodel id off an IDTA event's observableReference:
+// the value of its Submodel key. Empty when the reference names none.
+func idtaSubmodel(msg map[string]any) string {
+	ref, _ := msg["observableReference"].(map[string]any)
+	keys, _ := ref["keys"].([]any)
+	for _, k := range keys {
+		key, _ := k.(map[string]any)
+		if t, _ := key["type"].(string); t == "Submodel" {
+			v, _ := key["value"].(string)
+			return v
+		}
+	}
+	return ""
+}
+
+// decodeEvent parses one message body as a JSON object. A body that is not one
+// means the arm is misconfigured, which is an error for every schema.
+func decodeEvent(data []byte) (map[string]any, error) {
+	var msg map[string]any
+	if err := json.Unmarshal(data, &msg); err != nil {
+		return nil, fmt.Errorf("ordering: decode event: %w", err)
+	}
+	return msg, nil
 }
 
 // matchesProbe reports whether candidate addresses the probe element that was

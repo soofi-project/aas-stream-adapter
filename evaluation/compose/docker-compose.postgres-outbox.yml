@@ -1,0 +1,48 @@
+# BaSyx Go's own outbox next to the adapter, on one stack (#302).
+#
+# Used by the write-path cell C3 (run-arm.sh postgres-c3, on top of the C2
+# overlay) and by the latency arm postgres-kafka-outbox (run-ordering.sh, on
+# top of the postgres-kafka files). Both need logical decoding for the
+# adapter, so unlike the C1 overlay this file sets no `command:` and keeps the
+# base file's wal_level=logical. It carries C1's eventing settings only.
+#
+# Own topic basyx-outbox-events, one partition: the ordering recorder rejects a
+# multi-partition topic, and the adapter keeps its own topic, so the two
+# formats never share one. BaSyx Go's Kafka client does not auto-create topics
+# (see the C1 overlay), hence the one-shot kafka-topics-outbox.
+#
+# BaSyx Go 1.1.6's outbox delivers with 4 workers per sink, batch 1, and sleeps
+# 250 ms after an empty poll; none of it is configurable. Each write enqueues
+# submodel.updated.v1, and for a PCN record also pcn.v1 behind it on the same
+# key (submodel_history:<id>), delivered in order per key.
+
+name: aas-stream-adapter
+
+services:
+
+  aas-environment-go:
+    environment:
+      BASYX_EVENTING_ENABLED: "true"
+      BASYX_EVENTING_FORMAT: cloudevents
+      BASYX_EVENTING_SINKS: kafka
+      BASYX_EVENTING_OUTBOX_ENABLED: "true"
+      BASYX_EVENTING_KAFKA_BROKERS: kafka:9092
+      BASYX_EVENTING_KAFKA_TOPIC: basyx-outbox-events
+    depends_on:
+      # Merged with the base file's dependencies (mappings merge in Compose).
+      kafka-topics-outbox:
+        condition: service_completed_successfully
+
+  kafka-topics-outbox:
+    image: confluentinc/cp-kafka:${KAFKA_VERSION}
+    container_name: aas-kafka-topics-outbox
+    profiles:
+      - aas-go-postgres
+    command: ["kafka-topics", "--bootstrap-server", "kafka:9092", "--create", "--if-not-exists",
+              "--topic", "basyx-outbox-events", "--partitions", "1"]
+    restart: "no"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks:
+      - aas-network

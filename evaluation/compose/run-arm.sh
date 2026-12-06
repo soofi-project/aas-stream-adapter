@@ -29,7 +29,8 @@
 #   run-arm.sh <arm> <targets-file>
 #
 #   <arm>           mongo-c0 | mongo-c1 | mongo-c2a | mongo-c2b
-#                   postgres-c0 | postgres-c1 | postgres-c2
+#                   postgres-c0 | postgres-c1 | postgres-c2 | postgres-c3
+#                   (C3 = C2 plus BaSyx Go's outbox on its own topic, #302)
 #   <targets-file>  JSON working set, see ../dataset (WriteTargets). Discovery
 #                   is not usable at evaluation scale on MongoDB.
 #
@@ -138,10 +139,14 @@ case "$arm" in
                     -f evaluation/compose/docker-compose.writepath.postgres-c1.yml "${dataset[@]}") ;;
   postgres-c2) files=("${base[@]}" "${limits[@]}"
                     -f evaluation/compose/docker-compose.writepath.postgres-c2.yml "${dataset[@]}") ;;
+  postgres-c3) files=("${base[@]}" "${limits[@]}"
+                    -f evaluation/compose/docker-compose.writepath.postgres-c2.yml
+                    -f evaluation/compose/docker-compose.postgres-outbox.yml "${dataset[@]}") ;;
+  *) die "unknown arm '$arm'" ;;
 esac
 
 case "$arm" in
-  mongo-c2a|mongo-c2b|postgres-c2) adapter_service=adapter-submodel ;;
+  mongo-c2a|mongo-c2b|postgres-c2|postgres-c3) adapter_service=adapter-submodel ;;
   *) adapter_service="" ;;
 esac
 
@@ -236,7 +241,7 @@ for ((i = 1; i <= REPEATS; i++)); do
   fi
 done
 
-if [[ "$arm" == postgres-c1 ]]; then
+if [[ "$arm" == postgres-c1 || "$arm" == postgres-c3 ]]; then
   # BaSyx Go's outbox must still deliver at the end of the run: if Kafka had
   # stopped taking its events, the rows would pile up and the arm would have
   # measured an outbox that never empties. Allow the dispatcher to catch up.
