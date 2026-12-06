@@ -2,6 +2,7 @@ package replica
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -64,7 +65,7 @@ type EngineConfig struct {
 	// SOURCE_CONTENT_READ=live. The apply and the outbox still run, so the
 	// delivery path is the same; only the content is read back live, which
 	// is the defect this engine exists to remove.
-	Live    pgq.Querier
+	Live    *sql.DB
 	Metrics measure.Recorder
 	Logger  *slog.Logger
 	// MaxBatch bounds the commits one replica transaction carries
@@ -248,35 +249,36 @@ func (e *Engine) process(ctx context.Context, batch []cdc.TxGroup) error {
 	var last pglogrepl.LSN
 
 	err := e.cfg.DB.InTx(ctx, func(tx *Tx) error {
-		return tx.Raw(func(c *pgx.Conn) error {
-			lsn, ok, err := ReadState(ctx, c)
+		var lsn pglogrepl.LSN
+		var ok bool
+		if err := tx.Raw(func(c *pgx.Conn) error {
+			var err error
+			lsn, ok, err = ReadState(ctx, c)
+			return err
+		}); err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("replica: the replica holds no state; it was never seeded")
+		}
+		out := &pgx.Batch{}
+		for _, tg := range batch {
+			if tg.CommitLSN <= lsn {
+				continue
+			}
+			r, err := e.processCommit(ctx, tx, tg, out)
 			if err != nil {
 				return err
 			}
-			if !ok {
-				return fmt.Errorf("replica: the replica holds no state; it was never seeded")
-			}
-			read := pgq.Querier(c)
-			if e.cfg.Live != nil {
-				read = e.cfg.Live
-			}
-			out := &pgx.Batch{}
-			for _, tg := range batch {
-				if tg.CommitLSN <= lsn {
-					continue
-				}
-				r, err := e.processCommit(ctx, c, read, tg, out)
-				if err != nil {
-					return err
-				}
-				results = append(results, r)
-				lsn = tg.CommitLSN
-			}
-			last = lsn
-			if len(results) == 0 {
-				return nil
-			}
-			out.Queue(`UPDATE `+stateTable+` SET lsn = $1::pg_lsn WHERE id = 1`, last.String())
+			results = append(results, r)
+			lsn = tg.CommitLSN
+		}
+		last = lsn
+		if len(results) == 0 {
+			return nil
+		}
+		out.Queue(`UPDATE `+stateTable+` SET lsn = $1::pg_lsn WHERE id = 1`, last.String())
+		return tx.Raw(func(c *pgx.Conn) error {
 			if err := c.SendBatch(ctx, out).Close(); err != nil {
 				return fmt.Errorf("replica: write outbox and state up to %s: %w", cdc.CommitIDFromLSN(last), err)
 			}
@@ -324,16 +326,38 @@ func (e *Engine) process(ctx context.Context, batch []cdc.TxGroup) error {
 
 // processCommit resolves, applies and derives one commit inside the batch's
 // transaction and queues its outbox rows on out.
-func (e *Engine) processCommit(ctx context.Context, c *pgx.Conn, read pgq.Querier, tg cdc.TxGroup, out *pgx.Batch) (commitResult, error) {
+//
+// Resolve and Derive read through the transaction's database/sql handle:
+// event content comes from BaSyx Go's own read functions, which take a
+// *sql.Tx, and the derivers' identity lookups go the same way so every read
+// of a state is one view. The apply needs the pgx connection (text values
+// without type OIDs), which is only reachable inside sql.Conn.Raw, where the
+// *sql.Tx must not be touched. So the phases alternate: Resolve, Raw{apply},
+// Derive.
+func (e *Engine) processCommit(ctx context.Context, tx *Tx, tg cdc.TxGroup, out *pgx.Batch) (commitResult, error) {
 	r := commitResult{tg: tg, commitID: cdc.CommitIDFromLSN(tg.CommitLSN), written: map[string]int{}}
+	read, done, err := e.reads(ctx, tx)
+	if err != nil {
+		return r, err
+	}
+	defer done()
+
 	r.applyBegin = time.Now()
 	derivations := make([]Derivation, len(e.cfg.Streams))
-	// Judged against the replica itself (c), never against read: in
+	// Judged against the replica transaction itself, before the apply and
+	// before Resolve consumes the filtered group, never against read: in
 	// SOURCE_CONTENT_READ=live mode read is the primary, where the commit is
 	// already visible and every update would look unchanged.
-	unchanged, err := e.applier.Unchanged(ctx, c.PgConn(), tg.Changes)
-	if err != nil {
-		return r, fmt.Errorf("replica: compare %s: %w", r.commitID, err)
+	var unchanged map[int]bool
+	if err := tx.Raw(func(c *pgx.Conn) error {
+		var err error
+		unchanged, err = e.applier.Unchanged(ctx, c.PgConn(), tg.Changes)
+		if err != nil {
+			return fmt.Errorf("replica: compare %s: %w", r.commitID, err)
+		}
+		return nil
+	}); err != nil {
+		return r, err
 	}
 	ctg, changed := withoutUnchanged(tg, unchanged)
 	if !changed {
@@ -342,8 +366,13 @@ func (e *Engine) processCommit(ctx context.Context, c *pgx.Conn, read pgq.Querie
 		e.log.Debug("replica: commit leaves content unchanged, no events", "commit_id", r.commitID,
 			"changes", len(tg.Changes))
 		e.withoutTruncates(tg) // only for its warning about a TRUNCATE
-		if err := e.applier.Apply(ctx, c.PgConn(), tg.Changes); err != nil {
-			return r, fmt.Errorf("replica: apply %s: %w", r.commitID, err)
+		if err := tx.Raw(func(c *pgx.Conn) error {
+			if err := e.applier.Apply(ctx, c.PgConn(), tg.Changes); err != nil {
+				return fmt.Errorf("replica: apply %s: %w", r.commitID, err)
+			}
+			return nil
+		}); err != nil {
+			return r, err
 		}
 		r.applyEnd = time.Now()
 		if h := e.cfg.Hooks.AfterApply; h != nil {
@@ -362,8 +391,13 @@ func (e *Engine) processCommit(ctx context.Context, c *pgx.Conn, read pgq.Querie
 		}
 		derivations[i] = d
 	}
-	if err := e.applier.Apply(ctx, c.PgConn(), tg.Changes); err != nil {
-		return r, fmt.Errorf("replica: apply %s: %w", r.commitID, err)
+	if err := tx.Raw(func(c *pgx.Conn) error {
+		if err := e.applier.Apply(ctx, c.PgConn(), tg.Changes); err != nil {
+			return fmt.Errorf("replica: apply %s: %w", r.commitID, err)
+		}
+		return nil
+	}); err != nil {
+		return r, err
 	}
 	r.applyEnd = time.Now()
 	if h := e.cfg.Hooks.AfterApply; h != nil {
@@ -398,6 +432,20 @@ func (e *Engine) processCommit(ctx context.Context, c *pgx.Conn, read pgq.Querie
 	}
 	r.deriveEnd = time.Now()
 	return r, nil
+}
+
+// reads returns where derivation reads for one commit: the replica
+// transaction, or with SOURCE_CONTENT_READ=live a read-only transaction on
+// the primary that done ends.
+func (e *Engine) reads(ctx context.Context, tx *Tx) (pgq.Querier, func(), error) {
+	if e.cfg.Live == nil {
+		return pgq.SQLTx{Tx: tx.SQL()}, func() {}, nil
+	}
+	ltx, err := e.cfg.Live.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, fmt.Errorf("replica: begin live read on the primary: %w", err)
+	}
+	return pgq.SQLTx{Tx: ltx}, func() { _ = ltx.Rollback() }, nil
 }
 
 func (e *Engine) record(name measure.SpanName, tg cdc.TxGroup, commitID string, begin, end time.Time) {

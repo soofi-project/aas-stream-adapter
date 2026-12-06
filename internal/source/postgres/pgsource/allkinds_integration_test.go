@@ -184,18 +184,22 @@ func render(v any) string {
 // basyxDropsMessageBroker exempts exactly one known BaSyx Go defect: its REST
 // API never returns a BasicEventElement's messageBroker. The column holds the
 // Reference that was written, but the read path decodes the JSON object into
-// a sql.NullString (internal/common/model/transactionObjects.go:385 in
-// v1.1.5), which leaves it invalid, so buildBasicEventElement never sets it.
-// The event carries the written Reference, which is the correct value.
-func basyxDropsMessageBroker(restParent map[string]any, key string, want any) bool {
-	return key == "messageBroker" && want == nil && restParent != nil &&
+// a sql.NullString (internal/common/model/transactionObjects.go, still in
+// v1.1.6), which leaves it invalid, so buildBasicEventElement never sets it.
+// The adapter embeds that read path with the defect patched
+// (scripts/vendor-basyx/patches/0001-bee-message-broker-jsonb.patch), so the
+// event carries the written Reference, which is the correct value. The
+// exemption holds only when the event has the broker: an event that loses it
+// as well is a difference, not the known defect.
+func basyxDropsMessageBroker(restParent map[string]any, key string, got, want any) bool {
+	return key == "messageBroker" && got != nil && want == nil && restParent != nil &&
 		restParent["modelType"] == "BasicEventElement"
 }
 
 // diffJSON appends one line per difference between got (event) and want
 // (REST): JSON path, event value, REST value.
 func diffJSON(path string, got, want any, parent map[string]any, key string, out *[]string) {
-	if reflect.DeepEqual(got, want) || basyxDropsMessageBroker(parent, key, want) {
+	if reflect.DeepEqual(got, want) || basyxDropsMessageBroker(parent, key, got, want) {
 		return
 	}
 	switch w := want.(type) {

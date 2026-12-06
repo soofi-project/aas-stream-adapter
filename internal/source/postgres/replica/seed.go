@@ -182,7 +182,7 @@ func Seed(ctx context.Context, cfg SeedConfig) (SeedResult, error) {
 // column list. Everything else BaSyx creates (trigram GIN indexes for
 // searching, idShort and admin-timestamp indexes for listing and filtering) serves
 // queries the replica never answers, and the largest of them alone is several
-// gigabytes at 40k shells. The replica is read only by reconstruction and the
+// gigabytes at 40k shells. The replica is read only by BaSyx Go's embedded read path and the
 // identity lookups, which go by primary key, by parent, by root, by submodel
 // and by identifier.
 //
@@ -204,13 +204,15 @@ var readPathIndexes = map[string][][]string{
 // keepIndex reports whether a btree index over cols on table is on the
 // replica's read path. Every *_reference_key and *_reference_payload table
 // keeps its reference_id index: reference keys and payloads are always read
-// by their reference.
+// by their reference. Some tables have no such index, only a unique
+// constraint that leads with reference_id (aas_submodel_reference_key:
+// reference_id, position); the seed replaces it with a plain index
+// (uniqueReplacements).
 func keepIndex(table, method string, cols []string) bool {
 	if method != "btree" || len(cols) == 0 {
 		return false
 	}
-	if (strings.HasSuffix(table, "_reference_key") || strings.HasSuffix(table, "_reference_payload")) &&
-		slices.Equal(cols, []string{"reference_id"}) {
+	if isReferenceDetail(table) && slices.Equal(cols, []string{"reference_id"}) {
 		return true
 	}
 	for _, want := range readPathIndexes[table] {
@@ -242,8 +244,10 @@ func dropSecondaryIndexes(ctx context.Context, pool *pgxpool.Pool, tables []stri
 	// accepted, in the order it accepted them, so they can never reject a row
 	// there. What they do cost is size: maintained row by row during the copy,
 	// the two sibling constraints on submodel_element alone come to 2.2 GB at
-	// 40k shells.
-	if err := dropUniqueConstraints(ctx, tx, tables); err != nil {
+	// 40k shells. Where such a constraint was the only index a read path
+	// needs, a plain index on its columns takes its place (uniqueReplacements).
+	dropped, err := dropUniqueConstraints(ctx, tx, tables)
+	if err != nil {
 		return err
 	}
 
@@ -277,16 +281,29 @@ func dropSecondaryIndexes(ctx context.Context, pool *pgxpool.Pool, tables []stri
 	if err != nil {
 		return fmt.Errorf("replica: seed: list secondary indexes: %w", err)
 	}
+	save := func(name, table, def string) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO `+seedIndexTable+` (index_name, table_name, definition) VALUES ($1, $2, $3)
+			ON CONFLICT (index_name) DO NOTHING`, name, table, def); err != nil {
+			return fmt.Errorf("replica: seed: save index %s: %w", name, err)
+		}
+		return nil
+	}
+	var kept []tableCols
 	for _, i := range list {
 		if keepIndex(i.table, i.method, i.cols) {
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO `+seedIndexTable+` (index_name, table_name, definition) VALUES ($1, $2, $3)
-				ON CONFLICT (index_name) DO NOTHING`, i.name, i.table, i.def); err != nil {
-				return fmt.Errorf("replica: seed: save index %s: %w", i.name, err)
+			if err := save(i.name, i.table, i.def); err != nil {
+				return err
 			}
+			kept = append(kept, tableCols{table: i.table, cols: i.cols})
 		}
 		if _, err := tx.Exec(ctx, "DROP INDEX "+pgx.Identifier{i.name}.Sanitize()); err != nil {
 			return fmt.Errorf("replica: seed: drop index %s: %w", i.name, err)
+		}
+	}
+	for _, r := range uniqueReplacements(dropped, kept) {
+		if err := save(r.name, r.table, r.definition()); err != nil {
+			return err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -295,32 +312,94 @@ func dropSecondaryIndexes(ctx context.Context, pool *pgxpool.Pool, tables []stri
 	return nil
 }
 
-func dropUniqueConstraints(ctx context.Context, tx pgx.Tx, tables []string) error {
+// tableCols is an index's or a constraint's table and column list.
+type tableCols struct {
+	table string
+	cols  []string
+}
+
+// uniqueCon is a unique constraint the seed dropped, with its columns in
+// constraint order.
+type uniqueCon struct {
+	name string
+	tableCols
+}
+
+// definition is a plain btree index over the constraint's columns, named
+// like the constraint (whose own index went with it).
+func (c uniqueCon) definition() string {
+	return "CREATE INDEX " + pgx.Identifier{c.name}.Sanitize() + " ON public." +
+		pgx.Identifier{c.table}.Sanitize() + " USING btree (" + quoteList(c.cols) + ")"
+}
+
+// isReferenceDetail reports whether table holds the keys or the payload of
+// references, which are always read by reference_id.
+func isReferenceDetail(table string) bool {
+	return strings.HasSuffix(table, "_reference_key") || strings.HasSuffix(table, "_reference_payload")
+}
+
+// uniqueReplacements are the dropped unique constraints that were the read
+// path's index and that no kept secondary index already serves:
+//   - on a reference key or payload table, one that leads with reference_id,
+//     unless a kept index there leads with it too
+//   - elsewhere, one whose columns keepIndex names, unless a kept index has
+//     the same columns
+func uniqueReplacements(dropped []uniqueCon, kept []tableCols) []uniqueCon {
+	var out []uniqueCon
+	for _, c := range dropped {
+		if len(c.cols) == 0 {
+			continue
+		}
+		byReference := isReferenceDetail(c.table) && c.cols[0] == "reference_id"
+		if !byReference && !keepIndex(c.table, "btree", c.cols) {
+			continue
+		}
+		if slices.ContainsFunc(kept, func(k tableCols) bool {
+			if k.table != c.table {
+				return false
+			}
+			if byReference {
+				return len(k.cols) > 0 && k.cols[0] == "reference_id"
+			}
+			return slices.Equal(k.cols, c.cols)
+		}) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// dropUniqueConstraints drops every unique constraint on tables and returns
+// them with their columns.
+func dropUniqueConstraints(ctx context.Context, tx pgx.Tx, tables []string) ([]uniqueCon, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT t.relname, c.conname
+		SELECT t.relname, c.conname,
+		       (SELECT array_agg(a.attname::text ORDER BY k.ord)
+		        FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
+		        JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum)
 		FROM pg_constraint c
 		JOIN pg_class t ON t.oid = c.conrelid
 		JOIN pg_namespace n ON n.oid = t.relnamespace
 		WHERE n.nspname = 'public' AND c.contype = 'u' AND t.relname = ANY($1)`, tables)
 	if err != nil {
-		return fmt.Errorf("replica: seed: list unique constraints: %w", err)
+		return nil, fmt.Errorf("replica: seed: list unique constraints: %w", err)
 	}
-	type con struct{ table, name string }
-	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (con, error) {
-		var c con
-		err := r.Scan(&c.table, &c.name)
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (uniqueCon, error) {
+		var c uniqueCon
+		err := r.Scan(&c.table, &c.name, &c.cols)
 		return c, err
 	})
 	if err != nil {
-		return fmt.Errorf("replica: seed: list unique constraints: %w", err)
+		return nil, fmt.Errorf("replica: seed: list unique constraints: %w", err)
 	}
 	for _, c := range list {
 		if _, err := tx.Exec(ctx, "ALTER TABLE "+pgx.Identifier{c.table}.Sanitize()+
 			" DROP CONSTRAINT "+pgx.Identifier{c.name}.Sanitize()); err != nil {
-			return fmt.Errorf("replica: seed: drop unique constraint %s on %s: %w", c.name, c.table, err)
+			return nil, fmt.Errorf("replica: seed: drop unique constraint %s on %s: %w", c.name, c.table, err)
 		}
 	}
-	return nil
+	return list, nil
 }
 
 // reindexPrimaryKeys rebuilds the primary-key index of every non-empty table

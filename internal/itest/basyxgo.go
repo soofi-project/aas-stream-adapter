@@ -129,14 +129,6 @@ func StartBasyxGoStackWith(ctx context.Context, t *testing.T, primarySettings ma
 	return startBasyxGoStack(ctx, t, BasyxGoVersion, primarySettings)
 }
 
-// StartBasyxGoStackVersion is StartBasyxGoStack on another BaSyx Go release,
-// for the few tests that cover a schema the adapter still supports besides
-// the pinned one (cdc.SupportedSchemaVersions).
-func StartBasyxGoStackVersion(ctx context.Context, t *testing.T, version string) BasyxGoStack {
-	t.Helper()
-	return startBasyxGoStack(ctx, t, version, nil)
-}
-
 func startBasyxGoStack(ctx context.Context, t *testing.T, version string, primarySettings map[string]string) BasyxGoStack {
 	t.Helper()
 

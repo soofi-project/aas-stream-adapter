@@ -1,0 +1,6 @@
+tag=v1.1.6
+commit=b3c98b93431c2e340c3f14c4b9748c34c6840dbd
+upstream=https://github.com/eclipse-basyx/basyx-go-components.git
+packages=30
+files=377
+patches=0001-bee-message-broker-jsonb.patch

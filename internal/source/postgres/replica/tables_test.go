@@ -1,6 +1,9 @@
 package replica
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestExcluded(t *testing.T) {
 	cases := map[string]bool{
@@ -92,5 +95,42 @@ func TestKeepIndex(t *testing.T) {
 		if got := keepIndex(c.table, c.method, c.cols); got != c.want {
 			t.Errorf("keepIndex(%s, %s, %v) = %v, want %v", c.table, c.method, c.cols, got, c.want)
 		}
+	}
+}
+
+// A unique constraint that was the read path's only index becomes a plain
+// index; one that a kept index already serves, or that is off the read
+// path, does not.
+func TestUniqueReplacements(t *testing.T) {
+	con := func(name, table string, cols ...string) uniqueCon {
+		return uniqueCon{name: name, tableCols: tableCols{table: table, cols: cols}}
+	}
+	dropped := []uniqueCon{
+		con("aas_submodel_reference_key_reference_id_position_key", "aas_submodel_reference_key", "reference_id", "position"),
+		con("aas_submodel_reference_payload_reference_id_key", "aas_submodel_reference_payload", "reference_id"),
+		con("submodel_semantic_id_reference_key_reference_id_position_key", "submodel_semantic_id_reference_key", "reference_id", "position"),
+		con("submodel_submodel_identifier_key", "submodel", "submodel_identifier"),
+		con("submodel_element_sibling_key", "submodel_element", "parent_sme_id", "idshort"),
+		con("aas_submodel_reference_key_value_key", "aas_submodel_reference_key", "value"),
+	}
+	kept := []tableCols{
+		{table: "submodel_semantic_id_reference_key", cols: []string{"reference_id"}},
+	}
+	var got []string
+	for _, r := range uniqueReplacements(dropped, kept) {
+		got = append(got, r.name)
+	}
+	want := []string{
+		"aas_submodel_reference_key_reference_id_position_key",
+		"aas_submodel_reference_payload_reference_id_key",
+		"submodel_submodel_identifier_key",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("uniqueReplacements = %v, want %v", got, want)
+	}
+	def := dropped[0].definition()
+	wantDef := `CREATE INDEX "aas_submodel_reference_key_reference_id_position_key" ON public."aas_submodel_reference_key" USING btree ("reference_id", "position")`
+	if def != wantDef {
+		t.Fatalf("definition = %s, want %s", def, wantDef)
 	}
 }

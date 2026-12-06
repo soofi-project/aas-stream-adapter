@@ -51,25 +51,29 @@ BaSyx .NET ([eclipse-basyx/basyx-dotnet](https://github.com/eclipse-basyx/basyx-
 
 ### Supported BaSyx Go versions
 
-The PostgreSQL source reads BaSyx Go's database schema directly. It starts
-only against a schema version it was verified with (`cdc.SupportedSchemaVersions`)
-and refuses any other at startup.
+The PostgreSQL source reads event content (submodels, elements, shells)
+through BaSyx Go's own read path, embedded from exactly one release
+(`third_party/basyx-go-components`, its `VERSION` names the tag and any
+patches). An adapter build therefore supports exactly one BaSyx Go version.
+At startup it refuses every other schema (`cdc.SupportedSchemaVersions`).
 
 | BaSyx Go | Schema   | Notes |
 |----------|----------|-------|
-| 1.1.6    | `v1.2.4` | Pinned (`BASYX_GO_VERSION`). Temporal values (`xs:date`, `xs:time`, `xs:dateTime`) are stored verbatim as text and arrive in events unchanged. |
-| 1.1.5    | `v1.2.3` | Supported. Temporal values sit in typed columns, so BaSyx itself drops the offsets of `xs:date` and `xs:time` and renders `xs:dateTime` in the PostgreSQL session time zone. |
+| 1.1.6    | `v1.2.4` | Embedded and pinned (`BASYX_GO_VERSION`). Temporal values (`xs:date`, `xs:time`, `xs:dateTime`) are stored verbatim as text and arrive in events unchanged. One local patch: BaSyx Go 1.1.6 drops a BasicEventElement's `messageBroker` on read, in its REST API too; the embedded copy keeps it (`scripts/vendor-basyx/patches/`). |
 
-The reconstruction follows the schema version of the database it reads from.
 To upgrade BaSyx Go:
 
-1. Stop the adapter **before** BaSyx Go's configuration service migrates the
-   primary. A schema migration is DDL and does not reach the replica through
-   the log, while the rows a patch rewrites do. An adapter running across the
-   upgrade would replay those rows into a replica of the old schema.
-2. Upgrade BaSyx Go, then migrate the replica with the new version's
+1. Build the adapter for the new release: `scripts/vendor-basyx.sh <tag>`,
+   `go mod tidy`, then move `cdc.SupportedSchemaVersions` and re-run the
+   REST parity tests.
+2. Stop the old adapter **before** BaSyx Go's configuration service migrates
+   the primary. A schema migration is DDL and does not reach the replica
+   through the log, while the rows a patch rewrites do. An adapter running
+   across the upgrade would replay those rows into a replica of the old
+   schema.
+3. Upgrade BaSyx Go, then migrate the replica with the new version's
    configuration service.
-3. Start the adapter once with `SOURCE_REPLICA_RESEED=1` to re-seed the
+4. Start the new adapter once with `SOURCE_REPLICA_RESEED=1` to re-seed the
    replica.
 
 ## Supported Sinks

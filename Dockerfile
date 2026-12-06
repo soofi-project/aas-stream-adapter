@@ -8,12 +8,15 @@
 # default), "bridge" (BasicEventElement-driven routing) or "importer"
 # (broker→AAS IN-mirror). All images share this Dockerfile; the binary choice
 # is the flavour selector.
-FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 ARG BINARY=adapter
 WORKDIR /src
 COPY go.mod go.sum ./
+# go.mod replaces BaSyx Go's module with the embedded copy; its own go.mod
+# must be in place before the download resolves the graph.
+COPY third_party/basyx-go-components/go.mod third_party/basyx-go-components/go.sum ./third_party/basyx-go-components/
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \

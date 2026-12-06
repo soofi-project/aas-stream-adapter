@@ -12,6 +12,7 @@ import (
 	"time"
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/eclipse-basyx/basyx-go-components/pkg/readapi"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
@@ -50,7 +51,12 @@ func NewDeriver(log *slog.Logger) *Deriver {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Deriver{log: log, reader: newDBReader}
+	api, err := readapi.New()
+	if err != nil {
+		// readapi.New fails only on a constant verification mode it parses.
+		panic(fmt.Sprintf("postgres/aas: embedded BaSyx read path: %v", err))
+	}
+	return &Deriver{log: log, reader: newDBReader(api)}
 }
 
 var _ replica.Deriver = (*Deriver)(nil)
@@ -65,9 +71,16 @@ type stateReader interface {
 	readShell(ctx context.Context, aasID string) (aastypes.IAssetAdministrationShell, error)
 }
 
-type dbReader struct{ q pgq.Querier }
+// dbReader reads one state through q. The shell itself is read by BaSyx Go's
+// own read path (pkg/readapi), which takes a *sql.Tx: q must be a pgq.SQLTx.
+type dbReader struct {
+	q   pgq.Querier
+	api *readapi.Reader
+}
 
-func newDBReader(q pgq.Querier) stateReader { return dbReader{q: q} }
+func newDBReader(api *readapi.Reader) func(q pgq.Querier) stateReader {
+	return func(q pgq.Querier) stateReader { return dbReader{q: q, api: api} }
+}
 
 func notFound(id string, err error) (string, bool, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -104,7 +117,11 @@ func (r dbReader) parentOf(ctx context.Context, table, pk string) (string, bool,
 }
 
 func (r dbReader) readShell(ctx context.Context, aasID string) (aastypes.IAssetAdministrationShell, error) {
-	return readFullAAS(ctx, r.q, aasID)
+	s, ok := r.q.(pgq.SQLTx)
+	if !ok {
+		return nil, fmt.Errorf("postgres/aas: content is read through a database/sql transaction, got %T", r.q)
+	}
+	return r.api.ReadShell(ctx, s.SQL(), aasID)
 }
 
 // Resolve implements replica.Deriver. A commit that writes an aas row yields
@@ -449,7 +466,7 @@ func (s *sideDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.Eve
 	events := make([]event.Event, 0, len(s.ids))
 	for _, id := range s.ids {
 		shell, err := post.readShell(ctx, id)
-		if err != nil && s.d.ReadsLive && errors.Is(err, pgx.ErrNoRows) {
+		if err != nil && s.d.ReadsLive && (errors.Is(err, readapi.ErrNotFound) || errors.Is(err, pgx.ErrNoRows)) {
 			// On the primary as it is now, a later commit may have deleted
 			// the shell that Resolve found.
 			s.d.log.WarnContext(ctx, "postgres/aas: shell not on the primary any more (SOURCE_CONTENT_READ=live), skipping", "aas_id", id)

@@ -1,0 +1,101 @@
+diff --git a/third_party/basyx-go-components/internal/common/builder/message_broker_patch_test.go b/third_party/basyx-go-components/internal/common/builder/message_broker_patch_test.go
+new file mode 100644
+index 0000000..3e780c5
+--- /dev/null
++++ b/third_party/basyx-go-components/internal/common/builder/message_broker_patch_test.go
+@@ -0,0 +1,59 @@
++package builder
++
++// aas-stream-adapter patch test: the read queries hand message_broker over as
++// a JSON object built from a jsonb column. Upstream 1.1.6 decoded it into a
++// sql.NullString, which encoding/json leaves invalid without an error, so the
++// BasicEventElement lost its messageBroker on every read (REST included).
++
++import (
++	stdjson "encoding/json"
++	"sync"
++	"testing"
++
++	"github.com/FriedJannik/aas-go-sdk/types"
++
++	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
++)
++
++func beeRow(t *testing.T, value string) model.SubmodelElementRow {
++	t.Helper()
++	raw := stdjson.RawMessage(value)
++	return model.SubmodelElementRow{Value: &raw}
++}
++
++const observedJSON = `{"type":"ModelReference","keys":[{"type":"Submodel","value":"urn:sm"}]}`
++
++func TestBasicEventElementKeepsMessageBroker(t *testing.T) {
++	row := beeRow(t, `{"direction":0,"state":0,"observed":`+observedJSON+
++		`,"message_broker":{"type":"ModelReference","keys":[{"type":"Submodel","value":"urn:infra"},{"type":"SubmodelElementCollection","value":"Kafka"}]}}`)
++	sme, err := buildBasicEventElement(row, map[int64]*ReferenceBuilder{}, &sync.RWMutex{})
++	if err != nil {
++		t.Fatalf("build: %v", err)
++	}
++	broker := sme.(types.IBasicEventElement).MessageBroker()
++	if broker == nil {
++		t.Fatal("messageBroker dropped")
++	}
++	keys := broker.Keys()
++	if broker.Type() != types.ReferenceTypesModelReference || len(keys) != 2 ||
++		keys[0].Value() != "urn:infra" || keys[1].Type() != types.KeyTypesSubmodelElementCollection || keys[1].Value() != "Kafka" {
++		t.Fatalf("messageBroker = %v %v, want ModelReference [Submodel urn:infra, SubmodelElementCollection Kafka]", broker.Type(), keys)
++	}
++}
++
++func TestBasicEventElementWithoutMessageBroker(t *testing.T) {
++	for name, value := range map[string]string{
++		"null":   `{"direction":0,"state":0,"observed":` + observedJSON + `,"message_broker":null}`,
++		"absent": `{"direction":0,"state":0,"observed":` + observedJSON + `}`,
++	} {
++		t.Run(name, func(t *testing.T) {
++			sme, err := buildBasicEventElement(beeRow(t, value), map[int64]*ReferenceBuilder{}, &sync.RWMutex{})
++			if err != nil {
++				t.Fatalf("build: %v", err)
++			}
++			if b := sme.(types.IBasicEventElement).MessageBroker(); b != nil {
++				t.Fatalf("messageBroker = %v, want none", b)
++			}
++		})
++	}
++}
+diff --git a/third_party/basyx-go-components/internal/common/builder/submodel_element_builder.go b/third_party/basyx-go-components/internal/common/builder/submodel_element_builder.go
+index fb0e868..4fbeaaf 100644
+--- a/third_party/basyx-go-components/internal/common/builder/submodel_element_builder.go
++++ b/third_party/basyx-go-components/internal/common/builder/submodel_element_builder.go
+@@ -392,9 +392,9 @@ func buildBasicEventElement(smeRow model.SubmodelElementRow, refBuilderMap map[i
+ 	}
+ 
+ 	var messageBrokerRefs types.IReference
+-	if valueRow.MessageBroker.Valid {
+-		messageBrokerRaw := json.RawMessage(valueRow.MessageBroker.String)
+-		messageBrokerRefs, err = getSingleReference(&messageBrokerRaw, nil, refBuilderMap, refMutex)
++	// aas-stream-adapter patch: MessageBroker is json.RawMessage (see model).
++	if len(valueRow.MessageBroker) > 0 && string(valueRow.MessageBroker) != "null" {
++		messageBrokerRefs, err = getSingleReference(&valueRow.MessageBroker, nil, refBuilderMap, refMutex)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+diff --git a/third_party/basyx-go-components/internal/common/model/transactionObjects.go b/third_party/basyx-go-components/internal/common/model/transactionObjects.go
+index 0b03723..963e04b 100644
+--- a/third_party/basyx-go-components/internal/common/model/transactionObjects.go
++++ b/third_party/basyx-go-components/internal/common/model/transactionObjects.go
+@@ -265,8 +265,12 @@ type BasicEventElementValueRow struct {
+ 	MaxInterval string `json:"max_interval"`
+ 	// Observed contains reference data to the observed element as JSON data
+ 	Observed json.RawMessage `json:"observed"`
+-	// Observed contains reference data to the observed element as JSON data
+-	MessageBroker sql.NullString `json:"message_broker"`
++	// MessageBroker contains the message broker reference as JSON data.
++	// aas-stream-adapter patch: upstream 1.1.6 declares sql.NullString, but
++	// the read queries build this field from the jsonb column as a JSON
++	// object, which encoding/json drops without an error. json.RawMessage
++	// keeps it (see third_party/basyx-go-components/VERSION).
++	MessageBroker json.RawMessage `json:"message_broker"`
+ }
+ 
+ // SubmodelElementListRow represents a data row for a SubmodelElementList entity in the database.

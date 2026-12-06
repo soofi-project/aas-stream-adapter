@@ -17,29 +17,17 @@ import (
 // xs:date, xs:time and xs:dateTime Properties and Ranges go through the replica
 // and arrive with the value BaSyx Go's REST API returns for the same element.
 // Before the fix the first such element stopped the engine (a DATE scanned
-// into a string). BaSyx itself changes some values on write (it drops xs:time
-// offsets and converts xs:dateTime to UTC), so the REST value, not the input,
-// is the reference.
+// into a string). The REST value is the reference.
 //
-// It runs on both supported temporal storages: BaSyx Go 1.1.5 (schema v1.2.3,
-// typed TIME/DATE/TIMESTAMPTZ columns) and the pinned release (from 1.1.6,
-// schema v1.2.4, values verbatim in the text columns). On v1.2.4 BaSyx keeps
-// the written lexical value, offsets and fractional seconds included, so there
-// the event must also equal the input.
+// From BaSyx Go 1.1.6 (schema v1.2.4) the values sit verbatim in the text
+// columns, and BaSyx keeps the written lexical value, offsets and fractional
+// seconds included, so the event must also equal the input. The typed
+// columns of 1.1.5 are not covered: a build embeds one release's read path
+// and its guard refuses every other schema (cdc.SupportedSchemaVersions).
 func TestTemporalValuesMatchREST(t *testing.T) {
-	for _, version := range []string{temporalTypedRelease, itest.BasyxGoVersion} {
-		t.Run(version, func(t *testing.T) { testTemporalValuesMatchREST(t, version) })
-	}
-}
-
-// temporalTypedRelease is the last BaSyx Go release whose schema stores
-// temporal values in typed columns (v1.2.3).
-const temporalTypedRelease = "1.1.5"
-
-func testTemporalValuesMatchREST(t *testing.T, version string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	st := itest.StartBasyxGoStackVersion(ctx, t, version)
+	st := itest.StartBasyxGoStack(ctx, t)
 
 	p, err := Open(ctx, Config{
 		PrimaryURI: st.Primary.QueryURI, ReplicaURI: st.ReplicaURI, Slot: "temporal_replica",
@@ -115,17 +103,15 @@ func testTemporalValuesMatchREST(t *testing.T, version string) {
 	}
 	t.Logf("REST values: %v", wantREST)
 
-	if version != temporalTypedRelease {
-		// Text storage: no normalisation on write, so offsets and fractions
-		// survive unchanged.
-		for id, want := range map[string]string{
-			"TimeOffset":    "10:00:00+02:00",
-			"DateTime":      "2024-01-01T10:00:00.123+02:00",
-			"DateTimeRange": "2024-01-01T10:00:00+02:00..2024-01-02T10:00:00Z",
-		} {
-			if got := gotEvent[id]; got != want {
-				t.Errorf("%s on %s: event %q, want the written value %q", id, version, got, want)
-			}
+	// Text storage: no normalisation on write, so offsets and fractions
+	// survive unchanged.
+	for id, want := range map[string]string{
+		"TimeOffset":    "10:00:00+02:00",
+		"DateTime":      "2024-01-01T10:00:00.123+02:00",
+		"DateTimeRange": "2024-01-01T10:00:00+02:00..2024-01-02T10:00:00Z",
+	} {
+		if got := gotEvent[id]; got != want {
+			t.Errorf("%s: event %q, want the written value %q", id, got, want)
 		}
 	}
 

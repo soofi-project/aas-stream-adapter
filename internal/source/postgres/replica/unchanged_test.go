@@ -145,8 +145,11 @@ func TestWithoutUnchanged(t *testing.T) {
 }
 
 // The bookkeeping columns are left out of the comparison only because no
-// event reads them. If reconstruction ever starts reading one, a write that
-// changes only it would wrongly produce no event.
+// event reads them. If the derivers' own SQL ever starts reading one, a
+// write that changes only it would wrongly produce no event. This test
+// covers the adapter's own sources only. Submodel, element and shell content
+// comes from BaSyx Go's embedded read path, which
+// pgsource.TestReadAPIIgnoresBookkeepingColumns checks against the schema.
 func TestNoEventReadsBookkeepingColumns(t *testing.T) {
 	for _, dir := range []string{"../submodel", "../aas", "../conceptdescription"} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))

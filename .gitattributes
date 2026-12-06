@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# Embedded upstream code (scripts/vendor-basyx.sh): not ours to review line by line.
+third_party/** linguist-vendored

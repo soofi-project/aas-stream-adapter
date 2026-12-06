@@ -27,7 +27,7 @@ case "$(uname -s)" in
     ;;
 esac
 
-GO_VERSION="1.25.0"
+GO_VERSION="1.27.4"
 IMAGE="golang:${GO_VERSION}"
 
 # Cache volumes speed up repeated runs (Docker creates them on first use).
@@ -63,7 +63,10 @@ if [ "$INTEGRATION" = true ]; then
     -e TESTCONTAINERS_RYUK_DISABLED=true
     -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal
   )
-  GO_TEST_ARGS+=(-tags=integration)
+  # The race detector slows the integration packages by about a third, and
+  # internal/source/postgres/pgsource already needs about 9 minutes without
+  # it: go test's default 10m package timeout would cut it off.
+  GO_TEST_ARGS+=(-tags=integration -timeout=60m)
 fi
 
 # ---- Run ----
