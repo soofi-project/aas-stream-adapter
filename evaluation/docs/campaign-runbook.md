@@ -39,7 +39,7 @@ Before its first measured sweep, confirm that its events reach the broker. A wri
 Observed on 2026-12-03 (BaSyx Go 1.1.6): the PATCH produced exactly that record. Its `data` holds `submodelId` and `globalAssetIds` only, no value. The report's Outbox-C0 description says so. The paper's table caption still has to (paper-side follow-up list).
 After every measured `postgres-c1` run, `run-arm.sh` waits for `event_outbox` to drain and fails the arm otherwise.
 
-`postgres-c3` runs the same outbox next to the adapter, on its own topic (`docker-compose.postgres-outbox.yml`). Before its first measured sweep, repeat steps 1 to 4 with these differences: `kafka-topics-outbox` must log `Created topic basyx-outbox-events`, step 2 gives `logical`, the adapter's replication slot and `0`, and step 4 reads `--topic basyx-outbox-events`. `run-arm.sh` checks the drain after `postgres-c3` as after `postgres-c1`.
+`postgres-c3` runs the same outbox next to the adapter, on its own topic (`docker-compose.postgres-outbox.yml`). Before its first measured sweep, repeat steps 1 to 4 with these differences: `kafka-topics-outbox` must log `Created topic basyx-outbox-events`, step 2 gives `logical`, `1` (the adapter's slot, expected, to confirm at the first C3 bring-up check) and `0`, and step 4 reads `--topic basyx-outbox-events`. `run-arm.sh` checks the drain after `postgres-c3` as after `postgres-c1`.
 
 Smoke on 2026-12-03 (adapter `0a38c34`, `REPEATS=1`, `postgres-c0`, `-c1`, `-c2` on the synthetic targets): every arm exited 0 with no write errors, and after `postgres-c1` the check of step 2 gave `replica`, `0`, `0`, so the outbox had drained.
 The rendered report holds all three PostgreSQL deltas (Outbox-C0, C2-C0, C2-Outbox).
