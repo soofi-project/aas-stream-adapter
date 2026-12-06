@@ -46,6 +46,16 @@ type Latency struct {
 	// truth saw the commit. Expected and informative for an in-request
 	// publisher; on the CDC arm it would mean the adapter beat an independent
 	// reader of the same log to it, which is possible but worth seeing.
+	//
+	// One place where the CDC arm does beat the reader is the first commits a
+	// fresh replication stream decodes. The reader can receive those commits in
+	// one burst, tens of milliseconds late, all with one receipt instant (seen
+	// on PostgreSQL: six commits at one instant, reader lag 46 ms falling to the
+	// steady 3 to 4 ms), while the arm's own stream is already warm. An
+	// arm that delivers the first commit faster than that burst arrives scores
+	// a negative sample. The stream is fresh at the sanity gate, and the gate's
+	// latency is reported but never aggregated (AggregateLatency reads only
+	// whether the gate was clean), so the measured cells are not affected.
 	Negative int `json:"negative"`
 	// Unmatched counts committed values that no event carried, so no sample
 	// could be taken. It is the same population as Defects.Lost and is repeated

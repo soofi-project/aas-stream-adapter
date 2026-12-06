@@ -231,6 +231,44 @@ func TestScoreSnapshot_GrowingRecordsIsCleanAndTimedAtTheFirstCarrier(t *testing
 	}
 }
 
+// TestScoreSnapshot_ReaderStartBurstIsKeptAsNegative pins how the scoring
+// treats the ground-truth reader's start-up burst: the first commits of a fresh
+// replication stream reach the reader together and late, so an event can
+// arrive before its commit's receipt. Those samples stay in the distribution
+// and are counted as negative, neither clamped nor dropped, and the cell is
+// still clean: the burst is a property of the yardstick, not a defect of the
+// arm.
+func TestScoreSnapshot_ReaderStartBurstIsKeptAsNegative(t *testing.T) {
+	a := mustAttributor(t, SchemaIDTA, AttributeSnapshot, "sm")
+	issued := []int64{1, 2, 3}
+	a.Issue(issued)
+	delta, err := a.Attribute(msgs( // arrivals at 10, 20 and 30 ms
+		adapterRecordsEvent("sm", 1),
+		adapterRecordsEvent("sm", 1, 2),
+		adapterRecordsEvent("sm", 1, 2, 3),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	truth := recordTruth("sm", issued...)
+	for i := range truth {
+		// The database committed them 1 ms apart, the reader received all
+		// three in one burst at 25 ms.
+		truth[i].DBTime = at(i)
+		truth[i].At = at(25)
+	}
+	d, lat, _ := a.Score(truth, NewDomain(issued), delta)
+	if !d.Clean() || d.Matched != 3 {
+		t.Errorf("defects = %+v, want clean over 3 deliveries", d)
+	}
+	if lat.Samples != 3 || lat.Negative != 2 {
+		t.Errorf("samples=%d negative=%d, want 3 samples with 2 negative", lat.Samples, lat.Negative)
+	}
+	if lat.Min != -15*time.Millisecond || lat.Max != 5*time.Millisecond {
+		t.Errorf("min=%v max=%v, want -15ms and 5ms (not clamped)", lat.Min, lat.Max)
+	}
+}
+
 func TestScoreSnapshot_NeverIssuedValueStaysUnexpected(t *testing.T) {
 	a := mustAttributor(t, SchemaIDTA, AttributeSnapshot, "sm")
 	a.Issue([]int64{1})
