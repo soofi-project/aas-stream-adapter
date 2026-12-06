@@ -310,8 +310,12 @@ func TestAggregateLatencyCountsStackStarts(t *testing.T) {
 	if agg.SharesStackStarts() {
 		t.Error("SharesStackStarts = true with one repeat per start")
 	}
-	if report := RenderLatencyReport(results, LatencyConstants{}); strings.Contains(report, "stack start(s).**") {
+	report := RenderLatencyReport(results, LatencyConstants{})
+	if strings.Contains(report, "stack start(s).**") {
 		t.Error("the report warns about shared stack starts although every repeat had its own")
+	}
+	if !strings.Contains(report, "2 repeat(s) on 2 stack start(s); median") {
+		t.Errorf("the report does not name the number of stack starts:\n%s", report)
 	}
 }
 

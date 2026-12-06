@@ -147,7 +147,11 @@ func renderLatencyAggregate(agg LatencyAggregate) string {
 		backend = BackendMongo
 	}
 	fmt.Fprintf(&sb, "## %s (%s, %s)\n\n", agg.Config, backend, agg.Transport)
-	fmt.Fprintf(&sb, "%d repeat(s); median with min–max range across them.\n\n", agg.Repeats)
+	if agg.Backend == BackendPostgres && agg.StackStarts > 0 {
+		fmt.Fprintf(&sb, "%d repeat(s) on %d stack start(s); median with min–max range across them.\n\n", agg.Repeats, agg.StackStarts)
+	} else {
+		fmt.Fprintf(&sb, "%d repeat(s); median with min–max range across them.\n\n", agg.Repeats)
+	}
 	switch {
 	case agg.SharesStackStarts():
 		fmt.Fprintf(&sb, "> **%d repeat(s) on %d stack start(s).** Repeats on one stack share its start-to-start variance, ",
