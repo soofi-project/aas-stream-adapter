@@ -122,7 +122,7 @@ Each curated cell directory must hold one run set only (the earlier directory he
 | # | Evaluation | Run date | Result files | Notes |
 |---|---|---|---|---|
 | 1 | Encoding size + throughput | 2026-12-07 | `campaign-eval-2026-12-15/B1-encoding/results/benchmark_20261207T14*` (raw, to curate into `encoding-results/`) | Block B1-encoding at `c3857b4`, 5 runs, all four modes in `sizes` of each file. Host isolated (docker stats in `head.txt`). Deviation 1 (`GOFLAGS=-count=1`) |
-| 2 | Encoding publish latency | 2026-11-16 | same directory | 10 runs, all four modes; owl-bridge and soofi-agent stacks live, repeat in isolation |
+| 2 | Encoding publish latency | 2026-12-07 | `campaign-eval-2026-12-15/B1-publish/results/benchmark_20261207T1[45]*` (raw, to curate into `encoding-results/`) | Block B1-publish at `c3857b4`, 10 runs, all four modes in `latencies` of each file. Host isolated (docker stats in `head.txt`). Deviations 1 (`GOFLAGS=-count=1`) and 2 (`-tags=integration`) |
 | 3 | Matrix | 2026-11-16 | `matrix/results/2026-11-16/*.log` | Adapter and Bridge x MongoDB and PostgreSQL, 9/9 scenarios each, `TestSinkSmokes` (NATS, MQTT, HTTP), `TestBridgePostgresObservable`; `TESTCONTAINERS_RYUK_DISABLED=true` |
 | 4 | Semantics divergence | | | |
 | 5 | Write-path | | | |
