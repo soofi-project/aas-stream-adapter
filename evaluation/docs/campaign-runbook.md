@@ -104,11 +104,12 @@ Each curated cell directory must hold one run set only (the earlier directory he
 
 ## Manifest (fill in at the start of the campaign; one row per evaluation as it completes)
 
-- Adapter commit / tag: `c3857b4` / `eval-2026-12-15`
+- Adapter commit / tag: `401bae7` / `eval-2026-12-15`
+- Restart 2026-12-07: the tag stood on `c3857b4` until #306 (the PostgreSQL ground truth missed the rename commit, so the adapter's correct rename event scored as stale). The tag moved to `401bae7`, and every block of the first attempt is kept apart as superseded and is not curated. `postgres-kafka-noindex` is dropped from #199: since #224 it fails the harness's own sanity gate at N=1, which itself shows that the harness sees the defect (knowledge note of #306).
 - Image versions (`deploy/compose/.env`): MongoDB 8.0.9, PostgreSQL 16, Kafka 7.9.1, Mosquitto 2.1.2-alpine, BaSyx Java 2.0.0-milestone-10, BaSyx Go 1.1.6
 - Host: Docker VM 24 CPU / 31 GiB
 - Replica timing, once at the start of the campaign on a fresh `postgres-kafka` stack, before any measurement (in Git Bash prefix `MSYS_NO_PATHCONV=1`, or the container path is rewritten: `docker exec aas-postgresql-replica pg_test_timing -d 3` and `docker exec aas-postgresql-replica pg_test_fsync -s 2 -f /var/lib/postgresql/data/pg_test_fsync.tmp`): clock overhead `<ns per loop>`, `track_wal_io_timing` on, fsync `<ops/s for open_datasync / fdatasync / fsync>`.
-  Measured 2026-12-07 15:30 (campaign block B0, PostgreSQL 16.16 replica, fresh stack, host quiet): clock overhead 17.75 ns per loop, fsync 551 / 558 / 296 ops/s (open_datasync / fdatasync / fsync, one 8 kB write; fdatasync 1.79 ms per op). `track_wal_io_timing` is switched on per stack start by `run-ordering.sh`. The PostgreSQL latency of a cell follows the fsync cost of its stack start. Compare each start's `sync_ms_per_sync` in `wal-<i>.txt` with this baseline.
+  First attempt on `c3857b4`, superseded, to be replaced by the restart's B0: measured 2026-12-07 15:30 (campaign block B0, PostgreSQL 16.16 replica, fresh stack, host quiet): clock overhead 17.75 ns per loop, fsync 551 / 558 / 296 ops/s (open_datasync / fdatasync / fsync, one 8 kB write; fdatasync 1.79 ms per op). `track_wal_io_timing` is switched on per stack start by `run-ordering.sh`. The PostgreSQL latency of a cell follows the fsync cost of its stack start. Compare each start's `sync_ms_per_sync` in `wal-<i>.txt` with this baseline.
 - Embedded BaSyx Go read path (#225): `third_party/basyx-go-components/VERSION` (tag `v1.1.6`, commit `b3c98b93431c2e340c3f14c4b9748c34c6840dbd`, 30 packages, patch `0001-bee-message-broker-jsonb.patch`). Go `1.25.0` → `1.27.4`.
   Module jumps against the build before #225 (`go list -m all`): 151 new, none removed, 26 raised:
   `felixge/httpsnoop` 1.0.4→1.1.0, `go-logr/logr` 1.4.3→1.4.4, `jackc/pgx/v5` 5.10.0→5.13.0, `jackc/puddle/v2` 2.2.2→2.2.3, `klauspost/compress` 1.18.5→1.20.3, `pierrec/lz4/v4` 4.1.18→4.1.33, `stretchr/objx` 0.5.3→0.8.0, `stretchr/testify` 1.11.1→1.12.1, `otelhttp` 0.60.0→0.71.0, `otel`, `otel/metric`, `otel/trace` 1.41.0→1.47.0, `otel/sdk`, `otel/sdk/metric` 1.35.0→1.47.0, `x/crypto` 0.51.0→0.59.0, `x/mod` 0.35.0→0.42.0, `x/net` 0.53.0→0.63.0, `x/sync` 0.20.0→0.25.0, `x/sys` 0.45.0→0.50.0, `x/term` 0.43.0→0.48.0, `x/text` 0.37.0→0.44.0, `x/time` 0.11.0→0.15.0, `x/tools` 0.44.0→0.52.0, `genproto/googleapis/rpc` 2024-09-03→2026-09-28, `grpc` 1.67.0→1.84.0, `protobuf` 1.34.2→1.36.12.
@@ -121,10 +122,10 @@ Each curated cell directory must hold one run set only (the earlier directory he
 
 | # | Evaluation | Run date | Result files | Notes |
 |---|---|---|---|---|
-| 1 | Encoding size + throughput | 2026-12-07 | `campaign-eval-2026-12-15/B1-encoding/results/benchmark_20261207T14*` (raw, to curate into `encoding-results/`) | Block B1-encoding at `c3857b4`, 5 runs, all four modes in `sizes` of each file. Host isolated (docker stats in `head.txt`). Deviation 1 (`GOFLAGS=-count=1`) |
-| 2 | Encoding publish latency | 2026-12-07 | `campaign-eval-2026-12-15/B1-publish/results/benchmark_20261207T1[45]*` (raw, to curate into `encoding-results/`) | Block B1-publish at `c3857b4`, 10 runs, all four modes in `latencies` of each file. Host isolated (docker stats in `head.txt`). Deviations 1 (`GOFLAGS=-count=1`) and 2 (`-tags=integration`) |
-| 3 | Matrix | 2026-12-07 | `campaign-eval-2026-12-15/B2-matrix-*/run.log` (raw) | Six blocks at `c3857b4`, one anchored test each: Adapter and Bridge x MongoDB and PostgreSQL 9/9 scenarios each, `TestBridgePostgresObservable` 4/4, `TestSinkSmokes` (NATS, MQTT, HTTP) 3/3. `TESTCONTAINERS_RYUK_DISABLED=true`. Host isolated (docker stats in `head.txt`). Deviations 1 and 3 (`-timeout 0`, six anchored tests) |
-| 4 | Semantics divergence | 2026-12-07 | `campaign-eval-2026-12-15/B3-semantics/results/semantics-divergence-generated.md` (raw, to curate into `docs/`) | Block B3-semantics at `c3857b4`, PASS. Host isolated. Deviations 1 and 3 |
+| 1 | Encoding size + throughput | | | |
+| 2 | Encoding publish latency | | | |
+| 3 | Matrix | | | |
+| 4 | Semantics divergence | | | |
 | 5 | Write-path | | | |
 | 6 | Ordering / loss | 2026-11-16 | `ordering/results/*_20261116T*` | three arms x 6 levels x 5 repeats at `1aaa9ac`, `GOFLAGS=-count=1` (see `RUN-CONSTANTS.md`) |
 | 7 | Commit-to-broker latency | | | |
