@@ -133,8 +133,8 @@ type PostgresTruthConfig struct {
 	// RecordInserts opts into capturing values that arrive as INSERTs: a new
 	// record POSTed into a collection (the PCN workload) never produces an
 	// UPDATE, so without this the yardstick would be empty. Off by default
-	// because a PUT replace re-inserts rows carrying old values (see handle);
-	// the PCN workload issues no PUT, so its INSERTs are all new values.
+	// because the other workloads' probe exists before the run and changes
+	// only by UPDATE; the PCN workload's INSERTs are all new values.
 	RecordInserts bool
 	// SubmodelIDs replaces SubmodelID when RecordInserts is on: the PCN
 	// workload writes to many submodels, so that no two sessions ever share
