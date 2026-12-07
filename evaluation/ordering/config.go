@@ -303,6 +303,19 @@ func envInt(getenv func(string) string, key string, def, minimum int) (int, erro
 	return n, nil
 }
 
+// envBool reads an opt-in switch. Unset, "0" and "false" are off, "1" and
+// "true" are on, and anything else is refused: "0" must not switch an arm on.
+func envBool(getenv func(string) string, key string) (bool, error) {
+	switch raw := strings.TrimSpace(getenv(key)); strings.ToLower(raw) {
+	case "", "0", "false":
+		return false, nil
+	case "1", "true":
+		return true, nil
+	default:
+		return false, fmt.Errorf("ordering: %s=%q: want 1/true or 0/false", key, raw)
+	}
+}
+
 func envString(getenv func(string) string, key, def string) string {
 	if v := getenv(key); v != "" {
 		return v
@@ -352,12 +365,16 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		PGReplURI:        getenv("ORDERING_PG_REPL_URI"),
 		OutDir:           envString(getenv, "ORDERING_OUT", "results"),
 		AdapterContainer: envString(getenv, "ORDERING_ADAPTER_CONTAINER", "aas-adapter-submodel"),
-		IncludeBridge:    getenv("ORDERING_INCLUDE_BRIDGE") != "",
 		BridgeTopic:      envString(getenv, "ORDERING_BRIDGE_TOPIC", "ordering-bridge"),
 		BridgeContainer:  envString(getenv, "ORDERING_BRIDGE_CONTAINER", "aas-bridge-submodel"),
 		BasyxContainer:   envString(getenv, "ORDERING_BASYX_CONTAINER", "aas-environment"),
-		IncludeOutbox:    getenv("ORDERING_INCLUDE_OUTBOX") != "",
 		OutboxTopic:      envString(getenv, "ORDERING_OUTBOX_TOPIC", DefaultOutboxTopic),
+	}
+	if cfg.IncludeBridge, err = envBool(getenv, "ORDERING_INCLUDE_BRIDGE"); err != nil {
+		return Config{}, err
+	}
+	if cfg.IncludeOutbox, err = envBool(getenv, "ORDERING_INCLUDE_OUTBOX"); err != nil {
+		return Config{}, err
 	}
 	if cfg.Backend, err = resolveBackend(cfg.PGQueryURI, cfg.PGReplURI); err != nil {
 		return Config{}, err

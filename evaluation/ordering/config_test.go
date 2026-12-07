@@ -527,3 +527,36 @@ func TestLoadConfig_OutboxNeedsPostgresKafkaAndPCN(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadConfig_OptInSwitchesParseStrictly(t *testing.T) {
+	for _, key := range []string{"ORDERING_INCLUDE_OUTBOX", "ORDERING_INCLUDE_BRIDGE"} {
+		for raw, want := range map[string]bool{"": false, "0": false, "false": false, "1": true, "true": true, " TRUE ": true} {
+			got, err := envBool(env(map[string]string{key: raw}), key)
+			if err != nil || got != want {
+				t.Errorf("envBool(%s=%q) = %v, %v; want %v, nil", key, raw, got, err, want)
+			}
+		}
+	}
+}
+
+func TestLoadConfig_OutboxZeroLeavesTheArmOff(t *testing.T) {
+	cfg, err := LoadConfig(env(outboxEnv(map[string]string{"ORDERING_INCLUDE_OUTBOX": "0"})))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.IncludeOutbox {
+		t.Error("ORDERING_INCLUDE_OUTBOX=0 switched the outbox arm on")
+	}
+	if got := cfg.Arms(); len(got) != 1 || got[0] != ArmAdapter {
+		t.Errorf("Arms() = %v, want [%s]", got, ArmAdapter)
+	}
+}
+
+func TestLoadConfig_RejectsAnUnreadableOptInSwitch(t *testing.T) {
+	for _, key := range []string{"ORDERING_INCLUDE_OUTBOX", "ORDERING_INCLUDE_BRIDGE"} {
+		_, err := LoadConfig(env(outboxEnv(map[string]string{key: "yes"})))
+		if err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s=yes: err = %v, want an error naming %s", key, err, key)
+		}
+	}
+}
