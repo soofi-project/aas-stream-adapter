@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -98,6 +99,20 @@ type PostgresTruth struct {
 	// Owned by the stream goroutine alone, like txCommitTime.
 	paths map[int64]string
 
+	// lastValues holds each probe element's value as of the point in the log
+	// currently being decoded, so a transaction that moves the probe without
+	// writing its value can still be recorded with the value it carried.
+	// Owned by the stream goroutine alone, like paths.
+	lastValues map[int64]int64
+
+	// txMoved and txWritten track, for the transaction currently being
+	// decoded, which probe elements changed path and which had their value
+	// recorded. At its COMMIT a moved probe whose value the transaction did not
+	// write becomes one entry (see recordMoves). Owned by the stream goroutine
+	// alone, reset at every BEGIN.
+	txMoved   map[int64]time.Time
+	txWritten map[int64]bool
+
 	mu      sync.Mutex
 	entries []TruthEntry
 	err     error
@@ -118,8 +133,8 @@ type PostgresTruthConfig struct {
 	// RecordInserts opts into capturing values that arrive as INSERTs: a new
 	// record POSTed into a collection (the PCN workload) never produces an
 	// UPDATE, so without this the yardstick would be empty. Off by default
-	// because a PUT replace re-inserts rows carrying old values (see handle);
-	// the PCN workload issues no PUT, so its INSERTs are all new values.
+	// because the other workloads' probe exists before the run and changes
+	// only by UPDATE; the PCN workload's INSERTs are all new values.
 	RecordInserts bool
 	// SubmodelIDs replaces SubmodelID when RecordInserts is on: the PCN
 	// workload writes to many submodels, so that no two sessions ever share
@@ -521,6 +536,11 @@ func (t *PostgresTruth) handle(msg pglogrepl.Message, at time.Time, relations ma
 	case *pglogrepl.BeginMessage:
 		t.txCommitTime = m.CommitTime
 		t.txCommitLSN = m.FinalLSN
+		t.txMoved = nil
+		t.txWritten = nil
+
+	case *pglogrepl.CommitMessage:
+		t.recordMoves()
 
 	case *pglogrepl.RelationMessage:
 		relations[m.RelationID] = m.RelationName
@@ -532,13 +552,10 @@ func (t *PostgresTruth) handle(msg pglogrepl.Message, at time.Time, relations ma
 
 	case *pglogrepl.InsertMessage:
 		// By default only the identity table. A property_element INSERT is
-		// deliberately ignored: BaSyx Go's PUT replace re-creates the element
-		// rows carrying whatever value they already held, so recording it would
-		// inject a second entry for a value the log has already reported — a
-		// duplicate in a sequence whose entries are required to be unique, which
-		// would corrupt the ordering analysis rather than enrich it. Values then
-		// only enter this sequence through the UPDATE the writer's PATCH
-		// produces.
+		// ignored: the probe exists before the run starts, so its values enter
+		// this sequence through the UPDATE the writer's PATCH produces, and a
+		// commit that only moves the probe is recorded at its COMMIT (see
+		// recordMoves).
 		//
 		// The opt-in exception is a record POSTed into the record container:
 		// its value exists only as an INSERT. The element's base row precedes
@@ -581,7 +598,9 @@ func (t *PostgresTruth) handle(msg pglogrepl.Message, at time.Time, relations ma
 			// after it is dated by the new path and one decoded before it by the
 			// old — which is the whole point of maintaining this from the log
 			// rather than querying it.
+			before := t.pathOf(row)
 			t.noteElementPath(row)
+			t.noteMove(row, before, at)
 		case truthValueTable:
 			t.noteProbeValue(row, at)
 		}
@@ -651,6 +670,86 @@ func isRecordProbePath(path, container, leaf string) bool {
 	return ok && record != "" && !strings.Contains(record, ".")
 }
 
+// noteMove marks the probe as moved by the transaction being decoded when an
+// identity-table UPDATE gives it a path. On BaSyx Go 1.1.5 and later a rename
+// through the element endpoint keeps the row ids and rewrites idshort_path of
+// the element and every descendant, so the probe's own row arrives here
+// without its value being written.
+func (t *PostgresTruth) noteMove(row map[string]string, before string, at time.Time) {
+	id, err := strconv.ParseInt(strings.TrimSpace(row["id"]), 10, 64)
+	if err != nil {
+		return
+	}
+	path, known := t.paths[id]
+	if !known || path == before || lastPathSegment(path) != t.probeLeaf {
+		return
+	}
+	if t.txMoved == nil {
+		t.txMoved = map[int64]time.Time{}
+	}
+	if _, seen := t.txMoved[id]; !seen {
+		t.txMoved[id] = at
+	}
+}
+
+// pathOf returns the path the element of row holds before row is applied, or
+// "" if the reader does not know the element.
+func (t *PostgresTruth) pathOf(row map[string]string) string {
+	id, err := strconv.ParseInt(strings.TrimSpace(row["id"]), 10, 64)
+	if err != nil {
+		return ""
+	}
+	return t.paths[id]
+}
+
+// noteWritten remembers the value just recorded for an element, both as its
+// last known value and as written by the transaction being decoded.
+func (t *PostgresTruth) noteWritten(row map[string]string, v int64) {
+	id, err := strconv.ParseInt(strings.TrimSpace(row["id"]), 10, 64)
+	if err != nil {
+		return
+	}
+	if t.lastValues == nil {
+		t.lastValues = map[int64]int64{}
+	}
+	t.lastValues[id] = v
+	if t.txWritten == nil {
+		t.txWritten = map[int64]bool{}
+	}
+	t.txWritten[id] = true
+}
+
+// recordMoves runs at a transaction's COMMIT. A probe the transaction moved
+// without writing its value is recorded once, with the value it already held
+// and the path the transaction gave it. That is what the MongoDB reader
+// records for the same commit, since every commit on the submodel document
+// carries the probe in its post-image, and it is what a log-driven publisher
+// delivers for that commit. Without it the rename's event would score as
+// stale on PostgreSQL alone. A probe whose value is not yet known (moved
+// before any recorded write) is skipped: nothing in the log says what it held.
+func (t *PostgresTruth) recordMoves() {
+	ids := make([]int64, 0, len(t.txMoved))
+	for id := range t.txMoved {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		at := t.txMoved[id]
+		if t.txWritten[id] {
+			continue
+		}
+		v, known := t.lastValues[id]
+		if !known {
+			continue
+		}
+		t.mu.Lock()
+		t.entries = append(t.entries, TruthEntry{Value: v, At: at, DBTime: t.txCommitTime, CommitID: commitIDFromLSN(t.txCommitLSN), Path: t.paths[id]})
+		t.mu.Unlock()
+	}
+	t.txMoved = nil
+	t.txWritten = nil
+}
+
 // appendValue parses the committed value off a property_element row and
 // appends it, dated by the transaction currently being decoded.
 func (t *PostgresTruth) appendValue(row map[string]string, path string, at time.Time) {
@@ -666,6 +765,7 @@ func (t *PostgresTruth) appendValue(row map[string]string, path string, at time.
 			t.mu.Lock()
 			t.entries = append(t.entries, TruthEntry{Value: v, At: at, DBTime: t.txCommitTime, CommitID: commitIDFromLSN(t.txCommitLSN), Path: path})
 			t.mu.Unlock()
+			t.noteWritten(row, v)
 			return
 		}
 	}
