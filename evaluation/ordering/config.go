@@ -3,6 +3,7 @@ package ordering
 import (
 	"encoding/base64"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -212,6 +213,12 @@ type Config struct {
 	// Concurrency is the sweep's session counts (ORDERING_CONCURRENCY,
 	// comma-separated).
 	Concurrency []int
+	// Rates is the fixed total write rate per concurrency level in writes per
+	// second (ORDERING_RATE, comma-separated, in the order of Concurrency; one
+	// value applies to every level). Empty means closed loop, as does 0 for a
+	// level. Only the pcn workload paces its writes, so the variable is refused
+	// for every other workload rather than silently ignored. See RateFor.
+	Rates []float64
 	// Ops is the number of writes per sweep cell (ORDERING_OPS), spread over
 	// the cell's sessions.
 	Ops int
@@ -392,6 +399,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		}
 		cfg.Concurrency = append(cfg.Concurrency, n)
 	}
+	if cfg.Rates, err = parseRates(envString(getenv, "ORDERING_RATE", ""), cfg.Concurrency, cfg.Workload); err != nil {
+		return Config{}, err
+	}
 	if cfg.Workload == WorkloadPCN {
 		maxC := slices.Max(cfg.Concurrency)
 		if cfg.PCNSubmodels, err = envInt(getenv, "ORDERING_PCN_SUBMODELS", maxC, 1); err != nil {
@@ -533,4 +543,77 @@ func (c *Config) checkTopicsDistinct() error {
 		}
 	}
 	return nil
+}
+
+// parseRates reads ORDERING_RATE. Empty and an all-zero list both mean closed
+// loop and return nil, so a closed-loop run never records rates and keeps its
+// label and result shape.
+func parseRates(raw string, levels []int, workload WorkloadKind) ([]float64, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	if workload != WorkloadPCN {
+		return nil, fmt.Errorf("ordering: ORDERING_RATE=%q is only implemented for ORDERING_WORKLOAD=pcn, got %q", raw, workload)
+	}
+	var rates []float64
+	paced := false
+	for _, part := range strings.Split(raw, ",") {
+		r, err := strconv.ParseFloat(strings.TrimSpace(part), 64)
+		if err != nil {
+			return nil, fmt.Errorf("ordering: ORDERING_RATE=%q: %w", raw, err)
+		}
+		if r < 0 || math.IsNaN(r) || math.IsInf(r, 0) {
+			return nil, fmt.Errorf("ordering: ORDERING_RATE=%q: rates must be finite and >= 0", raw)
+		}
+		paced = paced || r > 0
+		rates = append(rates, r)
+	}
+	if len(rates) != 1 && len(rates) != len(levels) {
+		return nil, fmt.Errorf("ordering: ORDERING_RATE=%q has %d values for %d concurrency levels; give one value or one per level",
+			raw, len(rates), len(levels))
+	}
+	if !paced {
+		return nil, nil
+	}
+	return rates, nil
+}
+
+// RatesPerLevel is the fixed write rate of every concurrency level, in the
+// order of the levels, with a single ORDERING_RATE value written out for each.
+// Nil for closed loop. The result file records this form, so "40" and "40,40"
+// over two levels store the same rates. run-ordering.sh still puts the raw
+// value on the label (-r40 vs -r40-40), so the two spellings stay apart in
+// the aggregate: they are split, never folded into a wrong distribution.
+func (c Config) RatesPerLevel() []float64 {
+	if len(c.Rates) == 0 {
+		return nil
+	}
+	out := make([]float64, len(c.Concurrency))
+	for i, n := range c.Concurrency {
+		out[i] = c.RateFor(n)
+	}
+	return out
+}
+
+// RateFor is the fixed write rate for a cell of the given session count, zero
+// for closed loop. The single-session gate takes the rate of level 1 when the
+// sweep has one, else the rate of the lowest level: it is the gentlest load the
+// run states.
+func (c Config) RateFor(sessions int) float64 {
+	switch {
+	case len(c.Rates) == 0:
+		return 0
+	case len(c.Rates) == 1:
+		return c.Rates[0]
+	}
+	lowest := 0
+	for i, n := range c.Concurrency {
+		if n == sessions {
+			return c.Rates[i]
+		}
+		if n < c.Concurrency[lowest] {
+			lowest = i
+		}
+	}
+	return c.Rates[lowest]
 }

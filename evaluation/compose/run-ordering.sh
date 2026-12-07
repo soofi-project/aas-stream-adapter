@@ -36,7 +36,11 @@
 #                  Go's own outbox (topic basyx-outbox-events) as a second arm
 #                  next to the adapter, under the PCN workload (L-on, #302).
 #                  Its baseline is postgres-kafka with ORDERING_WORKLOAD=pcn
-#                  (L-off): the adapter alone on the same workload.
+#                  (L-off): the adapter alone on the same workload. Run both
+#                  at the same fixed write rate (ORDERING_RATE, one value per
+#                  concurrency level): in closed loop the outbox slows every
+#                  POST, so L-on would write at a lower rate than L-off and
+#                  the adapter would see a different arrival rate in each.
 #                    mongo-kafka-c2b      pre-images on       (correct)
 #                    mongo-kafka-c2a      pre-images off      (degraded)
 #
@@ -207,6 +211,13 @@ case "$arm" in
   *) die "unknown arm '$arm'" ;;
 esac
 
+# ORDERING_RATE goes onto the run label verbatim, so it is checked here,
+# before a stack start is spent: plain non-negative numbers, comma-separated,
+# no blanks. The harness checks the count against the concurrency levels.
+if [[ -n "${ORDERING_RATE:-}" ]] && ! [[ "$ORDERING_RATE" =~ ^[0-9]+(\.[0-9]+)?(,[0-9]+(\.[0-9]+)?)*$ ]]; then
+  die "ORDERING_RATE='$ORDERING_RATE' is not a comma-separated list of numbers"
+fi
+
 if [[ -z "${STACK_PER_REPEAT:-}" ]]; then
   STACK_PER_REPEAT=0
   [[ "$backend" == postgres ]] && STACK_PER_REPEAT=1
@@ -350,6 +361,9 @@ common=(
 # The workload the cells drive. Empty means the harness's default value sweep;
 # the degraded arms are only meaningful under rename or delete.
 [[ -n "${ORDERING_WORKLOAD:-}" ]] && common+=(ORDERING_WORKLOAD="$ORDERING_WORKLOAD")
+# The fixed write rate per level, passed explicitly so the warmup and every
+# repeat run at the rate the label names.
+[[ -n "${ORDERING_RATE:-}" ]] && common+=(ORDERING_RATE="$ORDERING_RATE")
 [[ -n "$submodel_id" ]] && common+=(ORDERING_SUBMODEL_ID="$submodel_id")
 # The dataset size the run is seeded at. It is recorded in every result file so
 # the aggregated report can lay the size sweep out; it must match the snapshot
@@ -393,6 +407,13 @@ case "${ORDERING_WORKLOAD:-}" in
   ""|value-sweep) ;;
   *) label="${arm}-${ORDERING_WORKLOAD}" ;;
 esac
+# A fixed write rate (ORDERING_RATE, pcn only) goes on the label for the same
+# reason: a closed-loop run and a fixed-rate run of one arm are different
+# loads, and folding them into one dispersion would mix two arrival rates. An
+# all-zero rate is closed loop and leaves the label alone.
+if [[ "${ORDERING_RATE:-}" =~ [1-9] ]]; then
+  label="${label}-r${ORDERING_RATE//,/-}"
+fi
 size_label="${SIZE_LABEL:-${SIZE_BYTES:-}}"
 if [[ -n "$size_label" ]]; then
   label="${label}-${size_label}"

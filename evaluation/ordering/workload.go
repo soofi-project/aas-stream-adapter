@@ -141,7 +141,9 @@ func NewWorkload(kind WorkloadKind, api *matrix.BasyxAPI, cfg *Config) (Workload
 	case WorkloadNested:
 		w = NewNestedWorkload(api, cfg.SubmodelID)
 	case WorkloadPCN:
-		w = NewPCNWorkload(api, cfg.PCNSubmodels)
+		pcn := NewPCNWorkload(api, cfg.PCNSubmodels)
+		pcn.SetRate(cfg.RateFor)
+		w = pcn
 	default:
 		w = NewWriter(api, cfg.SubmodelID, cfg.ElementPath)
 	}

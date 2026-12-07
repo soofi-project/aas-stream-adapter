@@ -163,12 +163,25 @@ func renderLatencyAggregate(agg LatencyAggregate) string {
 		fmt.Fprintf(&sb, "%d repeat(s) did not record their stack start.\n\n", agg.UnknownStackStarts)
 	}
 
+	if len(agg.Rates) > 0 {
+		fmt.Fprintf(&sb, "Fixed write rate per concurrency level: %s writes/s.\n\n", renderRates(agg.Rates))
+	}
+	if agg.RateNotHeld > 0 {
+		fmt.Fprintf(&sb, "> **%d cell(s) missed their write rate** (more than %.0f %% of the writes late, or below %.0f %% of the target). ",
+			agg.RateNotHeld, MaxLateShare*100, MinAchievedShare*100)
+		sb.WriteString("Those cells ran at another rate than stated, so the arms are not compared at the stated load.\n\n")
+	}
+	if agg.GateRateNotHeld > 0 {
+		fmt.Fprintf(&sb, "> **The sanity gate missed its write rate of %g writes/s in %d repeat(s).** ",
+			agg.GateRate, agg.GateRateNotHeld)
+		sb.WriteString("The acceptance check then ran at another load than stated. The comparison of the arms is not affected.\n\n")
+	}
 	if !agg.GateClean {
 		sb.WriteString("> **The sanity gate failed in at least one repeat.** With a single session ")
 		sb.WriteString("there is no race to lose, so a non-zero defect counter there means the harness ")
 		sb.WriteString("is measuring itself. Every latency below is void until that is settled.\n\n")
 	}
-	if backend == BackendPostgres {
+	if backend == BackendPostgres && !agg.hasArm(ArmBasyxOutbox) {
 		sb.WriteString("One arm only: BaSyx Go ships no in-request publisher to compare against. ")
 		sb.WriteString("The adapter is measured against the ground truth alone.\n\n")
 	}
@@ -183,10 +196,59 @@ func renderLatencyAggregate(agg LatencyAggregate) string {
 	}
 	sb.WriteString("\n")
 
+	sb.WriteString(renderWrites(agg.Writes))
+
 	for _, cell := range agg.Cells {
 		sb.WriteString(renderSpanCell(cell))
 	}
 	return sb.String()
+}
+
+// renderWrites renders the client side: how long a write took until the
+// server answered, per level. Empty for workloads that do not time writes.
+func renderWrites(cells []WriteCell) string {
+	if len(cells) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("### Client write time\n\n")
+	sb.WriteString("Time from sending a write to the server's answer, measured by the load generator. ")
+	sb.WriteString("It is what a writer pays for the configuration under test, independent of any broker.\n\n")
+	sb.WriteString("| N | k | Writes | Target rate | Achieved rate | Late | p50 | p95 | p99 |\n")
+	sb.WriteString("|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
+	for _, c := range cells {
+		target := "closed loop"
+		if c.TargetRate > 0 {
+			target = fmt.Sprintf("%g/s", c.TargetRate)
+		}
+		fmt.Fprintf(&sb, "| %d | %d | %d | %s | %s | %d | %s | %s | %s |\n",
+			c.Concurrency, c.Repeats, c.Samples, target, renderRateRange(c.AchievedRate), c.Late,
+			renderSpread(c.P50), renderSpread(c.P95), renderSpread(c.P99))
+	}
+	sb.WriteString("\n")
+	return sb.String()
+}
+
+func renderRates(rates []float64) string {
+	parts := make([]string, len(rates))
+	for i, r := range rates {
+		parts[i] = fmt.Sprintf("%g", r)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// renderRateRange renders the achieved rates as median with range.
+func renderRateRange(rates []float64) string {
+	if len(rates) == 0 {
+		return "—"
+	}
+	s := slices.Clone(rates)
+	slices.Sort(s)
+	med := s[len(s)/2]
+	if s[0] == s[len(s)-1] {
+		return fmt.Sprintf("%.1f/s", med)
+	}
+	return fmt.Sprintf("%.1f/s (%.1f–%.1f)", med, s[0], s[len(s)-1])
 }
 
 // renderSpanCell renders one cell's pipeline decomposition — where the adapter
