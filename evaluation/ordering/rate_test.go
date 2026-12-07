@@ -54,8 +54,10 @@ func (c *virtualClock) advance(d time.Duration) {
 // clockedAPI is a pcnAPI whose record POSTs take post on the virtual clock and
 // which records the submodel each POST went to.
 type clockedAPI struct {
-	clock   *virtualClock
-	post    time.Duration
+	clock *virtualClock
+	post  time.Duration
+	// extra adds time to the POST with that index (0-based, in call order).
+	extra   map[int]time.Duration
 	mu      sync.Mutex
 	targets []string
 }
@@ -63,10 +65,11 @@ type clockedAPI struct {
 func (a *clockedAPI) CreateSubmodel(any) error { return nil }
 
 func (a *clockedAPI) CreateElement(submodelID string, _ any, _ ...string) error {
-	a.clock.advance(a.post)
 	a.mu.Lock()
+	extra := a.extra[len(a.targets)]
 	a.targets = append(a.targets, submodelID)
 	a.mu.Unlock()
+	a.clock.advance(a.post + extra)
 	return nil
 }
 
@@ -163,6 +166,51 @@ func TestPCNRate_SlowPostsAreLate(t *testing.T) {
 	}
 	if ws := NewWriteStats(phase); ws.RateHeld {
 		t.Errorf("rate held with %d of %d POSTs late at %.1f/s for 10/s", ws.Late, ws.Samples, ws.AchievedRate)
+	}
+}
+
+// The achieved rate is measured between the send starts: a slow answer to
+// the last POST does not lower it, so a cell whose writes all left on time
+// holds its rate.
+func TestPCNRate_SlowLastPostKeepsTheRate(t *testing.T) {
+	w, _, api := pacedPCN(t, 1, 10, 0, 1)
+	api.extra = map[int]time.Duration{4: 2 * time.Second}
+	phase, err := w.Run(1, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := NewWriteStats(phase)
+	if math.Abs(ws.AchievedRate-10) > 1e-6 || ws.Late != 0 || !ws.RateHeld {
+		t.Errorf("achieved %.3f/s late %d held %v, want 10/s, 0, held", ws.AchievedRate, ws.Late, ws.RateHeld)
+	}
+}
+
+// A cell of one POST has no interval to measure a rate over. Its achieved
+// rate is zero, the late count alone decides, and the stats still encode.
+func TestPCNRate_SinglePostIsJudgedByLateAlone(t *testing.T) {
+	w, _, _ := pacedPCN(t, 1, 10, time.Second, 1)
+	phase, err := w.Run(1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := NewWriteStats(phase)
+	if ws.AchievedRate != 0 || !ws.RateHeld {
+		t.Errorf("achieved %v held %v, want 0 and held", ws.AchievedRate, ws.RateHeld)
+	}
+	if _, err := json.Marshal(ws); err != nil {
+		t.Errorf("encoding: %v", err)
+	}
+}
+
+// Sends at one instant (a frozen clock and instant POSTs) give no interval
+// either: no infinite rate, which JSON cannot encode.
+func TestPCNRate_ZeroSendSpanEncodes(t *testing.T) {
+	ws := NewWriteStats(PhaseResult{Requests: []time.Duration{time.Millisecond, time.Millisecond}, TargetRate: 10})
+	if ws.AchievedRate != 0 || !ws.RateHeld {
+		t.Errorf("achieved %v held %v, want 0 and held", ws.AchievedRate, ws.RateHeld)
+	}
+	if _, err := json.Marshal(ws); err != nil {
+		t.Errorf("encoding: %v", err)
 	}
 }
 
@@ -320,7 +368,8 @@ func TestWriteStatsRoundTripsThroughJSON(t *testing.T) {
 	ws := NewWriteStats(PhaseResult{
 		Requests:   []time.Duration{2 * time.Millisecond, 4 * time.Millisecond, 6 * time.Millisecond},
 		Duration:   time.Second,
-		TargetRate: 3,
+		SendSpan:   time.Second,
+		TargetRate: 2,
 	})
 	data, err := json.Marshal(ws)
 	if err != nil {
@@ -330,7 +379,7 @@ func TestWriteStatsRoundTripsThroughJSON(t *testing.T) {
 	if err := json.Unmarshal(data, &back); err != nil {
 		t.Fatal(err)
 	}
-	if back.P50 != 4*time.Millisecond || back.Samples != 3 || math.Abs(back.AchievedRate-3) > 1e-9 || !back.RateHeld {
+	if back.P50 != 4*time.Millisecond || back.Samples != 3 || math.Abs(back.AchievedRate-2) > 1e-9 || !back.RateHeld {
 		t.Errorf("round trip = %+v from %s", back, data)
 	}
 }

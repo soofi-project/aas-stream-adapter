@@ -56,6 +56,10 @@ type PhaseResult struct {
 	// Late counts writes that started more than lateTolerance after their
 	// slot (see WriteStats).
 	Late int
+	// SendSpan is the time from the first to the last send start of the
+	// timed writes, over all sessions. The achieved rate is measured over it
+	// rather than over Duration, which also holds the last write's answer.
+	SendSpan time.Duration
 }
 
 // Writer drives concurrent PATCHes at a single submodel element.

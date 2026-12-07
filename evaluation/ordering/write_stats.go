@@ -41,11 +41,16 @@ type WriteStats struct {
 	// means closed loop: every writer sends its next write as soon as the
 	// previous one returned.
 	TargetRate float64 `json:"target_rate"`
-	// AchievedRate is the writes per second the cell actually ran at: writes
-	// over the phase's wall-clock time.
+	// AchievedRate is the writes per second the cell actually ran at,
+	// measured between the send starts: (writes - 1) over the time from the
+	// first to the last send start. Measured between send starts, it holds no
+	// server answer, so a slow last write does not lower it. Zero when there
+	// is no interval to measure (a single write), and the rate is then judged
+	// by Late alone. The same definition applies in closed loop.
 	AchievedRate float64 `json:"achieved_rate"`
 	// Late counts writes that started more than lateTolerance (1 ms) after
-	// their slot because the writer's previous write had not returned in time. Always zero in closed loop.
+	// their slot because the writer's previous write had not returned in
+	// time. Always zero in closed loop.
 	Late int `json:"late"`
 	// RateHeld reports whether the cell kept MaxLateShare and
 	// MinAchievedShare. Always true in closed loop, which has no target.
@@ -65,8 +70,8 @@ func NewWriteStats(phase PhaseResult) *WriteStats {
 		Late:       phase.Late,
 	}
 	ws.P50, ws.P95, ws.P99 = writepath.Percentiles(phase.Requests)
-	if phase.Duration > 0 {
-		ws.AchievedRate = float64(len(phase.Requests)) / phase.Duration.Seconds()
+	if len(phase.Requests) > 1 && phase.SendSpan > 0 {
+		ws.AchievedRate = float64(len(phase.Requests)-1) / phase.SendSpan.Seconds()
 	}
 	ws.RateHeld = rateHeld(ws.TargetRate, ws.AchievedRate, ws.Late, ws.Samples)
 	ws.fillMillis()
@@ -74,7 +79,9 @@ func NewWriteStats(phase PhaseResult) *WriteStats {
 }
 
 // rateHeld applies MaxLateShare and MinAchievedShare. A closed-loop cell
-// (target zero) has no rate to hold.
+// (target zero) has no rate to hold. An achieved rate of zero means there was
+// no interval to measure it over (see WriteStats.AchievedRate), so only the
+// late writes decide.
 func rateHeld(target, achieved float64, late, samples int) bool {
 	if target <= 0 {
 		return true
@@ -82,7 +89,7 @@ func rateHeld(target, achieved float64, late, samples int) bool {
 	if samples == 0 || float64(late) > MaxLateShare*float64(samples) {
 		return false
 	}
-	return achieved >= MinAchievedShare*target
+	return achieved <= 0 || achieved >= MinAchievedShare*target
 }
 
 func (w *WriteStats) fillMillis() {

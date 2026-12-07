@@ -246,6 +246,9 @@ func (w *PCNWorkload) Run(sessions, ops int) (PhaseResult, error) {
 		requests = make([]time.Duration, 0, ops)
 		late     int
 		firstErr error
+		// firstSend and lastSend are the earliest and the latest send start
+		// over all sessions; the achieved rate is measured between them.
+		firstSend, lastSend time.Time
 	)
 	start := w.now()
 	// The slots are laid out from sched, which lies pacingLead ahead of the
@@ -266,6 +269,7 @@ func (w *PCNWorkload) Run(sessions, ops int) (PhaseResult, error) {
 			local := make([]int64, 0, count)
 			times := make([]time.Duration, 0, count)
 			lateLocal := 0
+			var first, last time.Time
 			var err error
 			for seq := 1; seq <= count; seq++ {
 				if rate > 0 {
@@ -280,6 +284,10 @@ func (w *PCNWorkload) Run(sessions, ops int) (PhaseResult, error) {
 				v := EncodeValue(session, seq)
 				target := block[owned[(seq-1)%len(owned)]]
 				sent := w.now()
+				if first.IsZero() {
+					first = sent
+				}
+				last = sent
 				if err = w.api.CreateElement(target, pcnRecord(v), PCNRecordsIDShort); err != nil {
 					break
 				}
@@ -290,6 +298,12 @@ func (w *PCNWorkload) Run(sessions, ops int) (PhaseResult, error) {
 			issued = append(issued, local...)
 			requests = append(requests, times...)
 			late += lateLocal
+			if !first.IsZero() && (firstSend.IsZero() || first.Before(firstSend)) {
+				firstSend = first
+			}
+			if last.After(lastSend) {
+				lastSend = last
+			}
 			if err != nil && firstErr == nil {
 				firstErr = fmt.Errorf("ordering: session %d: %w", session, err)
 			}
@@ -302,6 +316,6 @@ func (w *PCNWorkload) Run(sessions, ops int) (PhaseResult, error) {
 	}
 	return PhaseResult{
 		Sessions: sessions, Ops: ops, Issued: issued, Duration: w.now().Sub(start),
-		Requests: requests, TargetRate: rate, Late: late,
+		Requests: requests, TargetRate: rate, Late: late, SendSpan: lastSend.Sub(firstSend),
 	}, nil
 }
