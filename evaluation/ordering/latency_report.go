@@ -171,6 +171,11 @@ func renderLatencyAggregate(agg LatencyAggregate) string {
 			agg.RateNotHeld, MaxLateShare*100, MinAchievedShare*100)
 		sb.WriteString("Those cells ran at another rate than stated, so the arms are not compared at the stated load.\n\n")
 	}
+	if agg.GateRateNotHeld > 0 {
+		fmt.Fprintf(&sb, "> **The sanity gate missed its write rate of %g writes/s in %d repeat(s).** ",
+			agg.GateRate, agg.GateRateNotHeld)
+		sb.WriteString("The acceptance check then ran at another load than stated. The comparison of the arms is not affected.\n\n")
+	}
 	if !agg.GateClean {
 		sb.WriteString("> **The sanity gate failed in at least one repeat.** With a single session ")
 		sb.WriteString("there is no race to lose, so a non-zero defect counter there means the harness ")

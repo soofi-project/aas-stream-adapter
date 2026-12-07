@@ -427,8 +427,9 @@ func TestAggregateLatencyKeysOnTheRate(t *testing.T) {
 	}
 }
 
-// The client write time folds per level, and every cell that missed its rate,
-// the gate included, is counted and named in the report.
+// The client write time folds per level. A gate that missed its rate gets its
+// own note naming its rate, and does not raise the warning about the
+// comparison, which counts the measured cells only.
 func TestAggregateLatencyFoldsWritesAndCountsMissedRates(t *testing.T) {
 	ws := func(p50 time.Duration, held bool) *WriteStats {
 		return &WriteStats{Samples: 100, P50: p50, P95: 2 * p50, P99: 3 * p50, TargetRate: 40, AchievedRate: 40, RateHeld: held}
@@ -445,14 +446,30 @@ func TestAggregateLatencyFoldsWritesAndCountsMissedRates(t *testing.T) {
 	if len(agg.Writes) != 1 || agg.Writes[0].P50.Median != 7*time.Millisecond || agg.Writes[0].Repeats != 3 {
 		t.Fatalf("writes = %+v, want one level with p50 median 7ms over 3 repeats", agg.Writes)
 	}
-	if agg.RateNotHeld != 1 {
-		t.Errorf("RateNotHeld = %d, want 1", agg.RateNotHeld)
+	// The one miss is the second repeat's gate, not a measured cell.
+	if agg.RateNotHeld != 0 || agg.GateRateNotHeld != 1 || agg.GateRate != 40 {
+		t.Errorf("RateNotHeld = %d, GateRateNotHeld = %d at %v/s, want 0, 1 at 40/s",
+			agg.RateNotHeld, agg.GateRateNotHeld, agg.GateRate)
 	}
 	report := RenderLatencyReport(results, LatencyConstants{})
-	for _, want := range []string{"### Client write time", "| 1 | 3 | 300 | 40/s | 40.0/s | 0 | 7.0", "1 cell(s) missed their write rate", "Fixed write rate per concurrency level: 40 writes/s"} {
+	for _, want := range []string{"### Client write time", "| 1 | 3 | 300 | 40/s | 40.0/s | 0 | 7.0",
+		"The sanity gate missed its write rate of 40 writes/s in 1 repeat(s)",
+		"Fixed write rate per concurrency level: 40 writes/s"} {
 		if !strings.Contains(report, want) {
 			t.Errorf("report misses %q:\n%s", want, report)
 		}
+	}
+	if strings.Contains(report, "missed their write rate") {
+		t.Errorf("a missed gate raised the warning about the comparison:\n%s", report)
+	}
+
+	// A measured cell that misses its rate raises that warning.
+	results[0].Cells[0].Write = ws(6*time.Millisecond, false)
+	if agg := AggregateLatency(results)[0]; agg.RateNotHeld != 1 {
+		t.Errorf("RateNotHeld = %d with one cell off its rate, want 1", agg.RateNotHeld)
+	}
+	if report := RenderLatencyReport(results, LatencyConstants{}); !strings.Contains(report, "1 cell(s) missed their write rate") {
+		t.Errorf("report misses the warning for a measured cell:\n%s", report)
 	}
 }
 

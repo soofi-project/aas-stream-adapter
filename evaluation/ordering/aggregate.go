@@ -176,10 +176,18 @@ type LatencyAggregate struct {
 	// Writes is the client side per concurrency level, for workloads that
 	// time their writes (pcn); empty otherwise.
 	Writes []WriteCell
-	// RateNotHeld counts cells over all repeats, gate included, that missed
+	// RateNotHeld counts the measured cells over all repeats that missed
 	// their target rate (WriteStats.RateHeld). Non-zero means some cell ran
-	// at another rate than the aggregate states.
+	// at another rate than the aggregate states, so the arms are not
+	// compared at the stated load. The gate is not counted here: it is no
+	// cell of the comparison.
 	RateNotHeld int
+	// GateRateNotHeld counts the repeats whose gate missed its target rate,
+	// and GateRate is that rate (the largest, should repeats differ). A gate
+	// off its rate puts the acceptance check under another load than stated,
+	// not the comparison.
+	GateRateNotHeld int
+	GateRate        float64
 }
 
 // WriteCell is one concurrency level's client-side write time over the
@@ -282,6 +290,7 @@ func aggregateLatencyLabel(label string, runs []Result) LatencyAggregate {
 		agg.Cells = append(agg.Cells, aggregateLatencyCell(key, byCell[key], lagByCell[key]))
 	}
 	agg.Writes, agg.RateNotHeld = aggregateWrites(runs)
+	agg.GateRateNotHeld, agg.GateRate = gateRateNotHeld(runs)
 	return agg
 }
 
@@ -387,15 +396,13 @@ func aggregateKey(r Result) string {
 	return r.Config + "@rate=" + strings.Join(parts, ",")
 }
 
-// aggregateWrites folds the cells' WriteStats per concurrency level and counts
-// the cells, gate included, that missed their rate.
+// aggregateWrites folds the measured cells' WriteStats per concurrency level
+// and counts the cells that missed their rate. The gate is left out (see
+// gateRateNotHeld).
 func aggregateWrites(runs []Result) (cells []WriteCell, notHeld int) {
 	byLevel := map[int][]*WriteStats{}
 	var levels []int
 	for _, r := range runs {
-		if w := r.Gate.Write; w != nil && !w.RateHeld {
-			notHeld++
-		}
 		for _, c := range r.Cells {
 			if c.Write == nil {
 				continue
@@ -426,6 +433,18 @@ func aggregateWrites(runs []Result) (cells []WriteCell, notHeld int) {
 		cells = append(cells, wc)
 	}
 	return cells, notHeld
+}
+
+// gateRateNotHeld counts the repeats whose gate missed its target rate and
+// returns the largest of their target rates.
+func gateRateNotHeld(runs []Result) (notHeld int, rate float64) {
+	for _, r := range runs {
+		if w := r.Gate.Write; w != nil && !w.RateHeld {
+			notHeld++
+			rate = max(rate, w.TargetRate)
+		}
+	}
+	return notHeld, rate
 }
 
 // hasArm reports whether any cell of the aggregate belongs to arm.
