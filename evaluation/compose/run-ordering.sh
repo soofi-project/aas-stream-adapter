@@ -468,7 +468,8 @@ for ((i = 1; i <= REPEATS; i++)); do
   if [[ "${include_outbox:-0}" == 1 ]]; then
     deadline=$((SECONDS + ${OUTBOX_DRAIN_TIMEOUT:-300}))
     while :; do
-      pending="$(docker exec aas-postgresql psql -U "$(env_value POSTGRES_USER)" -d "$(env_value POSTGRES_DB)" -Atc 'SELECT count(*) FROM event_outbox')"       || die "could not read event_outbox after repeat ${i}; the results in ${run_out} are NOT verified"
+      pending="$(docker exec aas-postgresql psql -U "$(env_value POSTGRES_USER)" -d "$(env_value POSTGRES_DB)" -Atc 'SELECT count(*) FROM event_outbox')" \
+        || die "could not read event_outbox after repeat ${i}; the results in ${run_out} are NOT verified"
       [[ "$pending" == 0 ]] && break
       (( SECONDS > deadline )) && die "event_outbox still holds ${pending} rows ${OUTBOX_DRAIN_TIMEOUT:-300}s after repeat ${i}; the results in ${run_out} are NOT valid"
       sleep 5
