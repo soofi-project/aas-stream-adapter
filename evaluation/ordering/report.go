@@ -545,7 +545,9 @@ func renderAttribution(cells []CellResult) string {
 	sb.WriteString("by the first event that carries it. `Redundant` events delivered no new value, `Coalesced` ")
 	sb.WriteString("events more than one. `Carried over` values belong to an earlier cell, and `Foreign` events ")
 	sb.WriteString("concern submodels outside the run (the stack's seed). Both are excluded from scoring. ")
-	sb.WriteString("`Per-submodel inversions` compare the order within each submodel only.\n\n")
+	sb.WriteString("`Per-submodel inversions` compare the order within each submodel only. ")
+	sb.WriteString("`Events` counts the events that carry a value of the run, so events without a value ")
+	sb.WriteString("(the outbox's `submodel.updated.v1`) and foreign ones are not in it.\n\n")
 	sb.WriteString("| N | Arm | Mode | Events | Deliveries | Redundant | Coalesced | Carried over | Foreign | Submodels | Per-submodel inversions |\n")
 	sb.WriteString("|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|\n")
 	for _, c := range cells {

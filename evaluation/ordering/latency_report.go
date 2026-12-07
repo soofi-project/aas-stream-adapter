@@ -214,6 +214,11 @@ func renderWrites(cells []WriteCell) string {
 	sb.WriteString("### Client write time\n\n")
 	sb.WriteString("Time from sending a write to the server's answer, measured by the load generator. ")
 	sb.WriteString("It is what a writer pays for the configuration under test, independent of any broker.\n\n")
+	if slices.ContainsFunc(cells, func(c WriteCell) bool { return c.TargetRate > 0 }) {
+		fmt.Fprintf(&sb, "Late writes started more than %v after their scheduled time because the writer's previous write "+
+			"had not returned. Every write is timed from its send, so a late write's wait is not in these percentiles.\n\n",
+			lateTolerance)
+	}
 	sb.WriteString("| N | k | Writes | Target rate | Achieved rate | Late | p50 | p95 | p99 |\n")
 	sb.WriteString("|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
 	for _, c := range cells {
