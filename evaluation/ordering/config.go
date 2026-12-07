@@ -581,7 +581,9 @@ func parseRates(raw string, levels []int, workload WorkloadKind) ([]float64, err
 // RatesPerLevel is the fixed write rate of every concurrency level, in the
 // order of the levels, with a single ORDERING_RATE value written out for each.
 // Nil for closed loop. The result file records this form, so "40" and "40,40"
-// over two levels are one key for the aggregate.
+// over two levels store the same rates. run-ordering.sh still puts the raw
+// value on the label (-r40 vs -r40-40), so the two spellings stay apart in
+// the aggregate: they are split, never folded into a wrong distribution.
 func (c Config) RatesPerLevel() []float64 {
 	if len(c.Rates) == 0 {
 		return nil
