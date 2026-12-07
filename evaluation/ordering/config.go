@@ -578,6 +578,21 @@ func parseRates(raw string, levels []int, workload WorkloadKind) ([]float64, err
 	return rates, nil
 }
 
+// RatesPerLevel is the fixed write rate of every concurrency level, in the
+// order of the levels, with a single ORDERING_RATE value written out for each.
+// Nil for closed loop. The result file records this form, so "40" and "40,40"
+// over two levels are one key for the aggregate.
+func (c Config) RatesPerLevel() []float64 {
+	if len(c.Rates) == 0 {
+		return nil
+	}
+	out := make([]float64, len(c.Concurrency))
+	for i, n := range c.Concurrency {
+		out[i] = c.RateFor(n)
+	}
+	return out
+}
+
 // RateFor is the fixed write rate for a cell of the given session count, zero
 // for closed loop. The single-session gate takes the rate of level 1 when the
 // sweep has one, else the rate of the lowest level: it is the gentlest load the

@@ -109,7 +109,7 @@ func TestOrderingRun(t *testing.T) {
 		StackStart: cfg.StackStart,
 		// The fixed write rates, so the aggregate never folds a closed-loop
 		// run and a fixed-rate run into one distribution.
-		Rates: cfg.Rates,
+		Rates: cfg.RatesPerLevel(),
 	}
 	cursor := newCursor(truth, arms, spans)
 	// On MQTT, BaSyx' publishes that fail after the commit are only logged.

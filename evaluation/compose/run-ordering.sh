@@ -211,6 +211,13 @@ case "$arm" in
   *) die "unknown arm '$arm'" ;;
 esac
 
+# ORDERING_RATE goes onto the run label verbatim, so it is checked here,
+# before a stack start is spent: plain non-negative numbers, comma-separated,
+# no blanks. The harness checks the count against the concurrency levels.
+if [[ -n "${ORDERING_RATE:-}" ]] && ! [[ "$ORDERING_RATE" =~ ^[0-9]+(\.[0-9]+)?(,[0-9]+(\.[0-9]+)?)*$ ]]; then
+  die "ORDERING_RATE='$ORDERING_RATE' is not a comma-separated list of numbers"
+fi
+
 if [[ -z "${STACK_PER_REPEAT:-}" ]]; then
   STACK_PER_REPEAT=0
   [[ "$backend" == postgres ]] && STACK_PER_REPEAT=1
@@ -354,6 +361,9 @@ common=(
 # The workload the cells drive. Empty means the harness's default value sweep;
 # the degraded arms are only meaningful under rename or delete.
 [[ -n "${ORDERING_WORKLOAD:-}" ]] && common+=(ORDERING_WORKLOAD="$ORDERING_WORKLOAD")
+# The fixed write rate per level, passed explicitly so the warmup and every
+# repeat run at the rate the label names.
+[[ -n "${ORDERING_RATE:-}" ]] && common+=(ORDERING_RATE="$ORDERING_RATE")
 [[ -n "$submodel_id" ]] && common+=(ORDERING_SUBMODEL_ID="$submodel_id")
 # The dataset size the run is seeded at. It is recorded in every result file so
 # the aggregated report can lay the size sweep out; it must match the snapshot

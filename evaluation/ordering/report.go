@@ -175,8 +175,8 @@ type Result struct {
 	// before it was recorded, which then count as unknown.
 	StackStart string `json:"stack_start,omitempty"`
 	// Rates is the fixed write rate per concurrency level in writes per
-	// second (ORDERING_RATE), in the order of the levels; one value applies to
-	// all. Empty for closed loop. The aggregate keys on it beside the label, so
+	// second (ORDERING_RATE), one value per level in the order of the levels
+	// (Config.RatesPerLevel). Empty for closed loop. The aggregate keys on it beside the label, so
 	// a closed-loop run and a fixed-rate run never fold into one distribution.
 	Rates []float64 `json:"rates,omitempty"`
 	// Gate is the single-session run that must show no defect at all before

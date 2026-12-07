@@ -346,6 +346,34 @@ func TestRateFor(t *testing.T) {
 	}
 }
 
+// A single rate is written out per level, so "40" and "40,40" over two levels
+// give the same result-file rates and with them one aggregate key.
+func TestRatesPerLevel(t *testing.T) {
+	levels := []int{1, 10}
+	one, err := parseRates("40", levels, WorkloadPCN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := parseRates("40,40", levels, WorkloadPCN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := Config{Concurrency: levels, Rates: one}.RatesPerLevel()
+	b := Config{Concurrency: levels, Rates: two}.RatesPerLevel()
+	if len(a) != 2 || a[0] != 40 || a[1] != 40 {
+		t.Errorf("RatesPerLevel of 40 = %v, want [40 40]", a)
+	}
+	if ka, kb := aggregateKey(Result{Config: "x", Rates: a}), aggregateKey(Result{Config: "x", Rates: b}); ka != kb {
+		t.Errorf("keys differ: %q vs %q", ka, kb)
+	}
+	if got := (Config{Concurrency: []int{10, 1}, Rates: []float64{100, 40}}).RatesPerLevel(); got[0] != 100 || got[1] != 40 {
+		t.Errorf("RatesPerLevel = %v, want the levels' order [100 40]", got)
+	}
+	if got := (Config{Concurrency: levels}).RatesPerLevel(); got != nil {
+		t.Errorf("closed loop RatesPerLevel = %v, want nil", got)
+	}
+}
+
 func TestRateHeld(t *testing.T) {
 	for _, tc := range []struct {
 		target, achieved float64
