@@ -347,8 +347,7 @@ func TestRateFor(t *testing.T) {
 }
 
 // A single rate is written out per level, so "40" and "40,40" over two levels
-// store the same rates and, under one label,
-// give the same result-file rates and with them one aggregate key.
+// store the same rates and, under one label, give one aggregate key.
 func TestRatesPerLevel(t *testing.T) {
 	levels := []int{1, 10}
 	one, err := parseRates("40", levels, WorkloadPCN)
