@@ -1,7 +1,7 @@
 # Evaluation campaign: runbook and manifest
 
 One pinned campaign produces every number the paper cites.
-Run it from the commit tagged `eval-2026-11`; `source evaluation/compose/campaign-env.sh` enforces that and exports the commit to the image tag and to every report renderer.
+Run it from the commit tagged `eval-2026-12-15`; `source evaluation/compose/campaign-env.sh` enforces that and exports the commit to the image tag and to every report renderer.
 
 ## Fixed environment
 
@@ -104,7 +104,7 @@ Each curated cell directory must hold one run set only (the earlier directory he
 
 ## Manifest (fill in at the start of the campaign; one row per evaluation as it completes)
 
-- Adapter commit / tag: `<short sha>` / `eval-2026-11`
+- Adapter commit / tag: `<short sha>` / `eval-2026-12-15`
 - Image versions (`deploy/compose/.env`): MongoDB 8.0.9, PostgreSQL 16, Kafka 7.9.1, Mosquitto `<exact tag>`, BaSyx Java 2.0.0-milestone-10, BaSyx Go 1.1.6
 - Host: Docker VM 24 CPU / 31 GiB
 - Replica timing, once at the start of the campaign on a fresh `postgres-kafka` stack, before any measurement (in Git Bash prefix `MSYS_NO_PATHCONV=1`, or the container path is rewritten: `docker exec aas-postgresql-replica pg_test_timing -d 3` and `docker exec aas-postgresql-replica pg_test_fsync -s 2 -f /var/lib/postgresql/data/pg_test_fsync.tmp`): clock overhead `<ns per loop>`, `track_wal_io_timing` on, fsync `<ops/s for open_datasync / fdatasync / fsync>`. The PostgreSQL latency of a cell follows the fsync cost of its stack start. Compare each start's `sync_ms_per_sync` in `wal-<i>.txt` with this baseline.
