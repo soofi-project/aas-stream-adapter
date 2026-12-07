@@ -123,8 +123,8 @@ Each curated cell directory must hold one run set only (the earlier directory he
 |---|---|---|---|---|
 | 1 | Encoding size + throughput | 2026-12-07 | `campaign-eval-2026-12-15/B1-encoding/results/benchmark_20261207T14*` (raw, to curate into `encoding-results/`) | Block B1-encoding at `c3857b4`, 5 runs, all four modes in `sizes` of each file. Host isolated (docker stats in `head.txt`). Deviation 1 (`GOFLAGS=-count=1`) |
 | 2 | Encoding publish latency | 2026-12-07 | `campaign-eval-2026-12-15/B1-publish/results/benchmark_20261207T1[45]*` (raw, to curate into `encoding-results/`) | Block B1-publish at `c3857b4`, 10 runs, all four modes in `latencies` of each file. Host isolated (docker stats in `head.txt`). Deviations 1 (`GOFLAGS=-count=1`) and 2 (`-tags=integration`) |
-| 3 | Matrix | 2026-11-16 | `matrix/results/2026-11-16/*.log` | Adapter and Bridge x MongoDB and PostgreSQL, 9/9 scenarios each, `TestSinkSmokes` (NATS, MQTT, HTTP), `TestBridgePostgresObservable`; `TESTCONTAINERS_RYUK_DISABLED=true` |
-| 4 | Semantics divergence | | | |
+| 3 | Matrix | 2026-12-07 | `campaign-eval-2026-12-15/B2-matrix-*/run.log` (raw) | Six blocks at `c3857b4`, one anchored test each: Adapter and Bridge x MongoDB and PostgreSQL 9/9 scenarios each, `TestBridgePostgresObservable` 4/4, `TestSinkSmokes` (NATS, MQTT, HTTP) 3/3. `TESTCONTAINERS_RYUK_DISABLED=true`. Host isolated (docker stats in `head.txt`). Deviations 1 and 3 (`-timeout 0`, six anchored tests) |
+| 4 | Semantics divergence | 2026-12-07 | `campaign-eval-2026-12-15/B3-semantics/results/semantics-divergence-generated.md` (raw, to curate into `docs/`) | Block B3-semantics at `c3857b4`, PASS. Host isolated. Deviations 1 and 3 |
 | 5 | Write-path | | | |
 | 6 | Ordering / loss | 2026-11-16 | `ordering/results/*_20261116T*` | three arms x 6 levels x 5 repeats at `1aaa9ac`, `GOFLAGS=-count=1` (see `RUN-CONSTANTS.md`) |
 | 7 | Commit-to-broker latency | | | |
