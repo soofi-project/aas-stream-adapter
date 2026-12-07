@@ -44,8 +44,8 @@ type WriteStats struct {
 	// AchievedRate is the writes per second the cell actually ran at: writes
 	// over the phase's wall-clock time.
 	AchievedRate float64 `json:"achieved_rate"`
-	// Late counts writes that started after their slot because the writer's
-	// previous write had not returned in time. Always zero in closed loop.
+	// Late counts writes that started more than lateTolerance (1 ms) after
+	// their slot because the writer's previous write had not returned in time. Always zero in closed loop.
 	Late int `json:"late"`
 	// RateHeld reports whether the cell kept MaxLateShare and
 	// MinAchievedShare. Always true in closed loop, which has no target.

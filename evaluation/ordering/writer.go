@@ -53,7 +53,8 @@ type PhaseResult struct {
 	// TargetRate is the phase's fixed write rate in writes per second, zero
 	// for closed loop.
 	TargetRate float64
-	// Late counts writes that started after their slot (see WriteStats).
+	// Late counts writes that started more than lateTolerance after their
+	// slot (see WriteStats).
 	Late int
 }
 

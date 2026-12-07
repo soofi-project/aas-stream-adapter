@@ -76,6 +76,18 @@ type PCNWorkload struct {
 	sleepUntil func(time.Time)
 }
 
+// Pacing constants of a fixed-rate cell.
+const (
+	// pacingLead puts the first slot this far after the cell starts, so every
+	// session's goroutine is running before a slot falls due. Without it the
+	// first slot is due at the instant the goroutines are launched and counts
+	// as late in every cell.
+	pacingLead = 50 * time.Millisecond
+	// lateTolerance is how far past its slot a write may start and still count
+	// as on time: the scheduler's wake-up jitter, not a writer falling behind.
+	lateTolerance = time.Millisecond
+)
+
 // SetRate makes the workload pace its writes: rateFor(sessions) is the total
 // write rate of a cell with that many sessions, zero for closed loop.
 func (w *PCNWorkload) SetRate(rateFor func(sessions int) float64) { w.rateFor = rateFor }
@@ -236,6 +248,12 @@ func (w *PCNWorkload) Run(sessions, ops int) (PhaseResult, error) {
 		firstErr error
 	)
 	start := w.now()
+	// The slots are laid out from sched, which lies pacingLead ahead of the
+	// cell's start; the phase's Duration still runs from start.
+	sched := start
+	if rate > 0 {
+		sched = start.Add(pacingLead)
+	}
 	for i := 0; i < sessions; i++ {
 		count := ops / sessions
 		if i < ops%sessions {
@@ -252,8 +270,8 @@ func (w *PCNWorkload) Run(sessions, ops int) (PhaseResult, error) {
 			for seq := 1; seq <= count; seq++ {
 				if rate > 0 {
 					slot := slot0 + (seq-1)*sessions
-					due := start.Add(time.Duration(float64(slot) / rate * float64(time.Second)))
-					if w.now().After(due) {
+					due := sched.Add(time.Duration(float64(slot) / rate * float64(time.Second)))
+					if w.now().After(due.Add(lateTolerance)) {
 						lateLocal++
 					} else {
 						w.sleepUntil(due)

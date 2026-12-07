@@ -20,6 +20,9 @@ type virtualClock struct {
 	// push the clock past the earlier slots of sessions not yet scheduled and
 	// make them late, which real concurrent sessions are not.
 	frozen bool
+	// tick moves the clock forward on every now(), standing in for the time
+	// a real clock passes between two readings (goroutine start-up included).
+	tick time.Duration
 }
 
 func newVirtualClock() *virtualClock {
@@ -29,6 +32,7 @@ func newVirtualClock() *virtualClock {
 func (c *virtualClock) now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.t = c.t.Add(c.tick)
 	return c.t
 }
 
@@ -82,7 +86,7 @@ func pacedPCN(t *testing.T, k int, rate float64, post time.Duration, levels ...i
 }
 
 // One session at 10 writes/s with instant POSTs: POST j waits for start +
-// j*100 ms, none is late, and the cell holds its rate.
+// pacingLead + j*100 ms, none is late, and the cell holds its rate.
 func TestPCNRate_SlotsAreHeld(t *testing.T) {
 	w, clock, _ := pacedPCN(t, 2, 10, 0, 1)
 	start := clock.now()
@@ -97,7 +101,7 @@ func TestPCNRate_SlotsAreHeld(t *testing.T) {
 		t.Fatalf("waited %d times, want 5", len(clock.due))
 	}
 	for j, due := range clock.due {
-		if want := start.Add(time.Duration(j) * 100 * time.Millisecond); !due.Equal(want) {
+		if want := start.Add(pacingLead + time.Duration(j)*100*time.Millisecond); !due.Equal(want) {
 			t.Errorf("slot %d at %v, want %v", j, due.Sub(start), want.Sub(start))
 		}
 	}
@@ -119,7 +123,7 @@ func TestPCNRate_SlotsAreSpreadOverSessions(t *testing.T) {
 	// and land nanoseconds off an integer multiple of 1s/30.
 	seen := map[int]int{}
 	for _, due := range clock.due {
-		seen[int(math.Round(due.Sub(start).Seconds()*30))]++
+		seen[int(math.Round((due.Sub(start)-pacingLead).Seconds()*30))]++
 	}
 	for j := 0; j < 9; j++ {
 		if seen[j] != 1 {
@@ -159,6 +163,45 @@ func TestPCNRate_SlowPostsAreLate(t *testing.T) {
 	}
 	if ws := NewWriteStats(phase); ws.RateHeld {
 		t.Errorf("rate held with %d of %d POSTs late at %.1f/s for 10/s", ws.Late, ws.Samples, ws.AchievedRate)
+	}
+}
+
+// A real clock passes time between the cell's start and a session's first
+// reading of it, here 2 ms per reading, more than lateTolerance. The first
+// slot lies pacingLead ahead of the start, so that time does not make it late.
+func TestPCNRate_FirstSlotIsNotLate(t *testing.T) {
+	w, clock, _ := pacedPCN(t, 3, 30, 0, 3)
+	clock.frozen = true
+	clock.tick = 2 * time.Millisecond
+	phase, err := w.Run(3, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if phase.Late != 0 {
+		t.Errorf("late = %d, want 0: the clock moved %v per reading, far less than the lead", phase.Late, clock.tick)
+	}
+}
+
+// A write that starts within lateTolerance of its slot is on time; one that
+// starts later is late.
+func TestPCNRate_LateTolerance(t *testing.T) {
+	for _, tc := range []struct {
+		over time.Duration
+		want int
+	}{
+		{over: lateTolerance - 100*time.Microsecond, want: 0},
+		{over: lateTolerance + 100*time.Microsecond, want: 1},
+	} {
+		// The first POST overruns the 100 ms slot interval by over, so the
+		// second starts over past its slot.
+		w, _, _ := pacedPCN(t, 1, 10, 100*time.Millisecond+tc.over, 1)
+		phase, err := w.Run(1, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if phase.Late != tc.want {
+			t.Errorf("overrun %v: late = %d, want %d", tc.over, phase.Late, tc.want)
+		}
 	}
 }
 
