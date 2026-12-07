@@ -10,12 +10,12 @@
 # difference from the tag, committed or not, is refused, because the result
 # JSONs record the commit only through CAMPAIGN_COMMIT (see WriteResult).
 #
-# CAMPAIGN_TAG defaults to eval-2026-11. Set CAMPAIGN_ALLOW_UNTAGGED=1 for
+# CAMPAIGN_TAG defaults to eval-2026-12-15. Set CAMPAIGN_ALLOW_UNTAGGED=1 for
 # rehearsals (the commit is then HEAD); their results must not be curated into
 # evaluation/docs/.
 
 _root="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
-CAMPAIGN_TAG="${CAMPAIGN_TAG:-eval-2026-11}"
+CAMPAIGN_TAG="${CAMPAIGN_TAG:-eval-2026-12-15}"
 
 if [ "${CAMPAIGN_ALLOW_UNTAGGED:-}" = 1 ]; then
   CAMPAIGN_COMMIT="$(git -C "$_root" rev-parse --short HEAD)"
