@@ -149,9 +149,11 @@ func TestPostgresTruthRecordsCommitSequence(t *testing.T) {
 // The workload writes into a collection and renames it under load, so the
 // commit sequence genuinely spans two paths. What is asserted is that both
 // appear, that the leaf never moves, and that no commit is lost across the
-// rename — on BaSyx Go the rename is a DELETE + INSERT that re-creates the
-// probe under a new surrogate key, which is the case a reader pinned to one
-// element id would go blind on.
+// rename. On BaSyx Go 1.1.5 and later the rename keeps the row ids and rewrites
+// idshort_path of the collection and its descendants without writing the
+// probe's value, so the rename is a commit of its own: the reader records it
+// once, with the value the probe carried, as the MongoDB reader does from its
+// post-image.
 //
 // Bring the stack up per ../compose/docker-compose.ordering.postgres.yml, then:
 //
@@ -218,15 +220,17 @@ func TestPostgresTruthDatesPathsByTheirOwnCommit(t *testing.T) {
 		t.Fatalf("the workload reports the same path before and after the rename (%q) — nothing was renamed",
 			pathBefore)
 	}
-	settle(t, truth, cfg, &consumed, len(phase.Issued))
+	// One entry per PATCH plus one for the rename commit.
+	want := len(phase.Issued) + 1
+	settle(t, truth, cfg, &consumed, want)
 	if err := truth.Err(); err != nil {
 		t.Fatalf("ground truth failed: %v", err)
 	}
 
-	entries := truth.Entries()[consumed-len(phase.Issued):]
-	if len(entries) != len(phase.Issued) {
-		t.Fatalf("wrote %d values across a rename, the slot recorded %d — a reader pinned to one "+
-			"element id goes blind when the PUT replace re-creates the probe", len(phase.Issued), len(entries))
+	entries := truth.Entries()[consumed-want:]
+	if len(entries) != want {
+		t.Fatalf("wrote %d values across a rename, the slot recorded %d entries, want %d "+
+			"(one per PATCH plus the rename commit)", len(phase.Issued), len(entries), want)
 	}
 
 	var before, after, other int

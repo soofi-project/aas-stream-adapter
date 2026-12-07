@@ -204,3 +204,99 @@ func TestPostgresTruth_UpdateStillCaptured(t *testing.T) {
 		}
 	}
 }
+
+func updateElement(id, submodel int64, path string) *pglogrepl.UpdateMessage {
+	return &pglogrepl.UpdateMessage{RelationID: relElement, NewTuple: tuple(elementColumns, map[string]string{
+		"id": strconv.FormatInt(id, 10), "submodel_id": strconv.FormatInt(submodel, 10), "idshort_path": path})}
+}
+
+// renameHarness seeds a collection (id 10) holding the probe (id 11) under
+// "Nest", the shape the rename workload prepares.
+func renameHarness(t *testing.T) (*truthHarness, string, string) {
+	t.Helper()
+	leaf := lastPathSegment(PCNElementPath)
+	before, after := "Nest."+leaf, "Renamed."+leaf
+	h := newTruthHarness(t, false, []int64{7}, map[int64]string{10: "Nest", 11: before})
+	return h, before, after
+}
+
+// The rename workload's PUT on BaSyx Go 1.1.5+ rewrites idshort_path of the
+// collection and its descendants and leaves the probe's value row alone. A
+// log-driven publisher delivers that commit with the probe's unchanged value
+// under the new path, and the MongoDB reader records the same commit from its
+// post-image, so the PostgreSQL reader must record it too.
+func TestPostgresTruth_RenameWithoutValueWriteRecordsTheCarriedValue(t *testing.T) {
+	h, before, after := renameHarness(t)
+	h.send(&pglogrepl.BeginMessage{FinalLSN: 0x100})
+	h.send(updateProperty(11, "1000051"))
+	h.send(&pglogrepl.CommitMessage{})
+
+	commit := time.Date(2026, 12, 7, 17, 0, 0, 0, time.UTC)
+	at := commit.Add(2 * time.Millisecond)
+	h.send(&pglogrepl.BeginMessage{FinalLSN: 0x200, CommitTime: commit})
+	h.sendAt(updateElement(10, 7, "Renamed"), at)
+	h.sendAt(updateElement(11, 7, after), at)
+	h.send(&pglogrepl.CommitMessage{})
+
+	got := h.truth.Entries()
+	if len(got) != 2 {
+		t.Fatalf("entries = %d, want 2 (the PATCH and the rename commit): %+v", len(got), got)
+	}
+	if got[0].Value != 1000051 || got[0].Path != before {
+		t.Errorf("PATCH entry = %+v, want 1000051 under %q", got[0], before)
+	}
+	r := got[1]
+	if r.Value != 1000051 || r.Path != after {
+		t.Errorf("rename entry = %+v, want the carried value 1000051 under %q", r, after)
+	}
+	if r.CommitID != commitIDFromLSN(0x200) || !r.DBTime.Equal(commit) || !r.At.Equal(at) {
+		t.Errorf("rename entry dated %q %v %v, want the rename transaction's %q %v %v",
+			r.CommitID, r.DBTime, r.At, commitIDFromLSN(0x200), commit, at)
+	}
+}
+
+// A transaction that moves the probe and also writes its value is one commit
+// with one value: only the value write is recorded.
+func TestPostgresTruth_RenameWithValueWriteRecordsOneEntry(t *testing.T) {
+	h, _, after := renameHarness(t)
+	h.send(&pglogrepl.BeginMessage{FinalLSN: 0x100})
+	h.send(updateProperty(11, "5"))
+	h.send(&pglogrepl.CommitMessage{})
+	h.send(&pglogrepl.BeginMessage{FinalLSN: 0x200})
+	h.send(updateElement(11, 7, after))
+	h.send(updateProperty(11, "6"))
+	h.send(&pglogrepl.CommitMessage{})
+
+	got := h.truth.Entries()
+	if len(got) != 2 || got[1].Value != 6 || got[1].Path != after {
+		t.Fatalf("entries = %+v, want the PATCH 5 and one entry 6 under %q", got, after)
+	}
+}
+
+// A probe moved before any value of the run was recorded has no known value,
+// and the log does not say what it held, so nothing is recorded.
+func TestPostgresTruth_RenameBeforeAnyValueRecordsNothing(t *testing.T) {
+	h, _, after := renameHarness(t)
+	h.send(&pglogrepl.BeginMessage{FinalLSN: 0x200})
+	h.send(updateElement(11, 7, after))
+	h.send(&pglogrepl.CommitMessage{})
+	if got := h.truth.Entries(); len(got) != 0 {
+		t.Fatalf("entries = %+v, want none", got)
+	}
+}
+
+// An identity UPDATE that leaves the probe's path as it was is not a move, and
+// moving a sibling is not a move of the probe.
+func TestPostgresTruth_UnchangedPathOrOtherElementRecordsNothing(t *testing.T) {
+	h, before, _ := renameHarness(t)
+	h.send(&pglogrepl.BeginMessage{FinalLSN: 0x100})
+	h.send(updateProperty(11, "5"))
+	h.send(&pglogrepl.CommitMessage{})
+	h.send(&pglogrepl.BeginMessage{FinalLSN: 0x200})
+	h.send(updateElement(11, 7, before))
+	h.send(updateElement(10, 7, "Renamed"))
+	h.send(&pglogrepl.CommitMessage{})
+	if got := h.truth.Entries(); len(got) != 1 {
+		t.Fatalf("entries = %+v, want only the PATCH", got)
+	}
+}
