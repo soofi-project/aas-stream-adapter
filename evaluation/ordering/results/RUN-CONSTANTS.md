@@ -22,10 +22,36 @@ this directory is re-rendered on every run; this file is hand-maintained.
 | `mongo-kafka-c2b_20261207T173812Z/` | pre-image arm, six levels (1, 2, 5, 10, 20, 50), 5 repeats, 500 ops, campaign `eval-2026-12-15` block B5 (2026-12-07) | `401bae7` (tag `eval-2026-12-15`) |
 | `mongo-mqtt-c2b_20261207T180405Z/` | pre-image arm over MQTT, same protocol, both arms at QoS 1 (overlay since #289), block B5 (2026-12-07) | `401bae7` |
 | `mongo-kafka-c2a_20261207T175111Z/` | no-pre-image arm, same protocol, block B5 (2026-12-07) | `401bae7` |
+| `mongo-kafka-c2b_20261207T184509Z/` | commit-to-broker latency at N=1 and N=10, block B6a-lat, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `mongo-kafka-c2a_20261207T185237Z/` | no-pre-image arm, latency at N=1 and N=10, block B6a-lat, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `mongo-kafka-c2b-bridge_20261207T190154Z/` | latency with `cmd/bridge` as third arm, block B6a-lat, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `mongo-kafka-c2b-rename_20261207T190944Z/` | #199 rename at 1, 2, 5, 10, 20, 50, 500 ops, block B6a-f199, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `mongo-kafka-c2b-delete_20261207T192246Z/` | #199 delete, same protocol, block B6a-f199, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `mongo-kafka-c2a-rename_20261207T193534Z/` | #199 rename, no-pre-image arm (degraded), block B6a-f199, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `mongo-kafka-c2a-delete_20261207T194836Z/` | #199 delete, no-pre-image arm (degraded), block B6a-f199, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `postgres-kafka_20261207T210246Z/` | PostgreSQL latency at N=1 and N=10, 5 stack starts with `wal-<i>.txt`, block B6b-lat, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `postgres-kafka-rename_20261207T214544Z/` | #199 rename on PostgreSQL, 5 stack starts, block B6b-f199, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `postgres-kafka-delete_20261207T223435Z/` | #199 delete on PostgreSQL, 5 stack starts, block B6b-f199, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `postgres-kafka-pcn-r30-100_20261207T200809Z/` | PCN L-off (adapter alone) at 30/100 writes/s, K=10, 5 stack starts: starts 1-3 and 5 of block B6c-pcn-loff plus the rerun of start 4 (block B6c-pcn-loff-rerun1, 2026-12-08, its `wal-1.txt` renamed `wal-4.txt`, its harness README as `README-rerun1.md`). The missed start 4 and its `wal-4.txt` are in `superseded/`, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `postgres-kafka-outbox-pcn-r30-100_20261208T075740Z/` | PCN L-on (adapter and BaSyx Go's outbox on the same commits), same rates, 5 stack starts, block B6c-pcn-lon, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `mongo-kafka-c2b-8.8k_20261207T232816Z/` | size axis, MongoDB top-level, axis-8.8k, block B7, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `mongo-kafka-c2b-nested-8.8k_20261207T233511Z/` | size axis, MongoDB nested, axis-8.8k, block B7, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `mongo-kafka-c2b-50k_20261207T234215Z/` | size axis, MongoDB top-level, axis-50k, block B7, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `mongo-kafka-c2b-nested-50k_20261207T234922Z/` | size axis, MongoDB nested, axis-50k, block B7, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `mongo-kafka-c2b-200k_20261207T235659Z/` | size axis, MongoDB top-level, axis-200k, block B7, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `mongo-kafka-c2b-nested-200k_20261208T000601Z/` | size axis, MongoDB nested, axis-200k, block B7, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `postgres-kafka-8.8k_20261208T001524Z/` | size axis, PostgreSQL top-level, axis-8.8k, 5 stack starts, block B7, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `postgres-kafka-nested-8.8k_20261208T004641Z/` | size axis, PostgreSQL nested, axis-8.8k, 5 stack starts, block B7, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `postgres-kafka-50k_20261208T002437Z/` | size axis, PostgreSQL top-level, axis-50k, 5 stack starts, block B7, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `postgres-kafka-nested-50k_20261208T005552Z/` | size axis, PostgreSQL nested, axis-50k, 5 stack starts, block B7, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `postgres-kafka-200k_20261208T003451Z/` | size axis, PostgreSQL top-level, axis-200k, 5 stack starts, block B7, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
+| `postgres-kafka-nested-200k_20261208T010645Z/` | size axis, PostgreSQL nested, axis-200k, 5 stack starts, block B7, campaign `eval-2026-12-15` (blocks B6/B7) | `401bae7` |
 
 The two pre-image sets of the campaign `eval-2026-12-15` (`mongo-kafka-c2b_20261207T173812Z`, `mongo-mqtt-c2b_20261207T180405Z`) are the source of the paper's `tab:ordering`. They replace the 2026-11-16 sets, which stay here as history. The no-pre-image set (`mongo-kafka-c2a`) is a diagnostic that the paper no longer quotes (rendered to `../../docs/ordering-results.md`). They were run with `GOFLAGS=-count=1`. A first attempt the same day without it produced only 1 (Kafka) and 2 (MQTT) result files instead of 5, because `run-ordering.sh` called `go test` without `-count=1` and Go served the repeats from its test cache while the script still reported "5 measured run(s)". Those partial sets were discarded and `-count=1` is now in the script. Note that the script change moves the tree away from `eval-2026-11`, so a new tag is needed before further curated runs. The `soofi-agent` stack was live in the Docker VM during these runs.
 
-The 2026-08-14 c2a/c2b and PostgreSQL runs are the curated set the commit-to-
+Since campaign `eval-2026-12-15` the commit-to-broker latency report (`../../docs/latency-results.md`) renders from the B6/B7 run directories above, whose JSONs are copied flat into `../../docs/latency-results/` (the missed PCN start 4 into its `superseded/`). The paragraphs below describe the earlier sets, kept as history.
+
+The 2026-08-14 c2a/c2b and PostgreSQL runs were the curated set the commit-to-
 broker latency report (`../../docs/latency-results.md`) renders from; their
 result files are copied into `../../docs/latency-results/`. The report's single
 "Adapter commit" constant records `a8062d9`, the PostgreSQL run's commit —
