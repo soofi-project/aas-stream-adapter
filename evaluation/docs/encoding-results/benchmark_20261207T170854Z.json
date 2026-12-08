@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-11-16T13:19:09.7960803+01:00",
+  "timestamp": "2026-12-07T18:08:54.9271719+01:00",
   "sizes": [
     {
       "fixture": "small-property",
@@ -89,120 +89,120 @@
       "size": "small",
       "mode": "json",
       "n": 500,
-      "p50_us": 553.2,
-      "p95_us": 1354.8,
-      "p99_us": 2576.9,
-      "mean_us": 656.571
+      "p50_us": 534.4,
+      "p95_us": 1115.5,
+      "p99_us": 2156.8,
+      "mean_us": 559.345
     },
     {
       "fixture": "small-property",
       "size": "small",
       "mode": "json+string",
       "n": 500,
-      "p50_us": 543,
-      "p95_us": 1188.6,
-      "p99_us": 2017.7,
-      "mean_us": 611.686
+      "p50_us": 559.4,
+      "p95_us": 1246.4,
+      "p99_us": 2014.7,
+      "mean_us": 618.166
     },
     {
       "fixture": "small-property",
       "size": "small",
       "mode": "json+base64",
       "n": 500,
-      "p50_us": 542.6,
-      "p95_us": 1241.5,
-      "p99_us": 2393.8,
-      "mean_us": 625.11
+      "p50_us": 541.2,
+      "p95_us": 1061.5,
+      "p99_us": 2116.8,
+      "mean_us": 547.232
     },
     {
       "fixture": "small-property",
       "size": "small",
       "mode": "json+blob",
       "n": 500,
-      "p50_us": 546.4,
-      "p95_us": 1212.8,
-      "p99_us": 1721.2,
-      "mean_us": 616.681
+      "p50_us": 552,
+      "p95_us": 1238.9,
+      "p99_us": 1970.9,
+      "mean_us": 589.059
     },
     {
       "fixture": "medium-submodel",
       "size": "medium",
       "mode": "json",
       "n": 500,
-      "p50_us": 517.7,
-      "p95_us": 1069.5,
-      "p99_us": 1504.4,
-      "mean_us": 529.975
+      "p50_us": 514.4,
+      "p95_us": 1037.2,
+      "p99_us": 1271.3,
+      "mean_us": 495.227
     },
     {
       "fixture": "medium-submodel",
       "size": "medium",
       "mode": "json+string",
       "n": 500,
-      "p50_us": 525.2,
-      "p95_us": 1140.7,
-      "p99_us": 1652.6,
-      "mean_us": 583.219
+      "p50_us": 516.3,
+      "p95_us": 1062.2,
+      "p99_us": 2116.3,
+      "mean_us": 550.851
     },
     {
       "fixture": "medium-submodel",
       "size": "medium",
       "mode": "json+base64",
       "n": 500,
-      "p50_us": 526.4,
-      "p95_us": 1082,
-      "p99_us": 1598.2,
-      "mean_us": 576.223
+      "p50_us": 515.8,
+      "p95_us": 1044.5,
+      "p99_us": 2463.2,
+      "mean_us": 561.811
     },
     {
       "fixture": "medium-submodel",
       "size": "medium",
       "mode": "json+blob",
       "n": 500,
-      "p50_us": 531.4,
-      "p95_us": 1125.4,
-      "p99_us": 1637.7,
-      "mean_us": 567.809
+      "p50_us": 515.8,
+      "p95_us": 1041.3,
+      "p99_us": 1693.2,
+      "mean_us": 529.129
     },
     {
       "fixture": "large-submodel",
       "size": "large",
       "mode": "json",
       "n": 500,
-      "p50_us": 44096.5,
-      "p95_us": 47556.7,
-      "p99_us": 50121.3,
-      "mean_us": 44333.298
+      "p50_us": 44418.4,
+      "p95_us": 53277.5,
+      "p99_us": 58172.9,
+      "mean_us": 44697.921
     },
     {
       "fixture": "large-submodel",
       "size": "large",
       "mode": "json+string",
       "n": 500,
-      "p50_us": 44010.5,
-      "p95_us": 47456.3,
-      "p99_us": 49181.7,
-      "mean_us": 44144.927
+      "p50_us": 44165.2,
+      "p95_us": 52951,
+      "p99_us": 58811.2,
+      "mean_us": 44652.262
     },
     {
       "fixture": "large-submodel",
       "size": "large",
       "mode": "json+base64",
       "n": 500,
-      "p50_us": 44062.5,
-      "p95_us": 47944.3,
-      "p99_us": 50843.4,
-      "mean_us": 44324.153
+      "p50_us": 44260.6,
+      "p95_us": 53745.8,
+      "p99_us": 59727.8,
+      "mean_us": 44454.126
     },
     {
       "fixture": "large-submodel",
       "size": "large",
       "mode": "json+blob",
       "n": 500,
-      "p50_us": 44046.3,
-      "p95_us": 47667.9,
-      "p99_us": 49223.9,
-      "mean_us": 44282.837
+      "p50_us": 44281.8,
+      "p95_us": 54032.2,
+      "p99_us": 58890.8,
+      "mean_us": 44432.903
     }
   ]
 }
