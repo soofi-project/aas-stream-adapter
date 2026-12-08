@@ -1,0 +1,84 @@
+{
+  "config": "postgres-c1",
+  "timestamp": "2026-12-08T08:12:29.9724527+01:00",
+  "adapter_commit": "401bae7",
+  "ops": 1000,
+  "warmup_ops": 200,
+  "working_set": 100,
+  "shell_count": 40000,
+  "cells": [
+    {
+      "concurrency": 1,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 7.3459,
+      "p95_ms": 10.7624,
+      "p99_ms": 14.9484,
+      "throughput_ops_per_sec": 130.9529886366068,
+      "duration_sec": 7.6363282
+    },
+    {
+      "concurrency": 2,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 7.9918,
+      "p95_ms": 10.9,
+      "p99_ms": 14.9787,
+      "throughput_ops_per_sec": 244.17928473294663,
+      "duration_sec": 4.0953515
+    },
+    {
+      "concurrency": 5,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 9.2069,
+      "p95_ms": 13.0606,
+      "p99_ms": 15.09,
+      "throughput_ops_per_sec": 527.0740548534402,
+      "duration_sec": 1.8972666
+    },
+    {
+      "concurrency": 10,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 11.5776,
+      "p95_ms": 19.911,
+      "p99_ms": 24.251,
+      "throughput_ops_per_sec": 806.6404578426708,
+      "duration_sec": 1.2397097
+    },
+    {
+      "concurrency": 20,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 16.9838,
+      "p95_ms": 59.6346,
+      "p99_ms": 63.6301,
+      "throughput_ops_per_sec": 757.3304857707068,
+      "duration_sec": 1.3204275
+    },
+    {
+      "concurrency": 50,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 80.9482,
+      "p95_ms": 95.7683,
+      "p99_ms": 99.6727,
+      "throughput_ops_per_sec": 715.6238286132456,
+      "duration_sec": 1.3973822
+    }
+  ],
+  "amplification": {
+    "arm": "postgres-c1",
+    "backend": "postgresql",
+    "postgres": {
+      "slot_present": false,
+      "wal_bytes_after": 11221295920,
+      "wal_bytes_before": 11150991272,
+      "wal_bytes_delta": 70304648,
+      "wal_bytes_per_write": 9764.534444444444
+    },
+    "sweep_sec": 17.5864657,
+    "write_ops": 7200
+  }
+}
