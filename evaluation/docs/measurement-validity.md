@@ -257,16 +257,16 @@ The restore now fails closed: it checks the marker before it runs, refuses on an
 
 ## Campaign `eval-2026-12-15` (#214) replaces every curated set
 
-All curated result sets now come from one campaign at adapter commit `401bae7` (tag `eval-2026-12-15`), run 2026-12-07/08 on BaSyx Java 2.0.0-milestone-10 and BaSyx Go 1.1.6. The protocol, each block's check and every deviation are in `campaign-runbook.md` (manifest rows 1-8) and in the campaign folder's `README.md`. Before every block no other container was running in the Docker VM.
+All curated result sets now come from one campaign at adapter commit `401bae7` (tag `eval-2026-12-15`), run 2026-12-07/08 on BaSyx Java 2.0.0-milestone-10 and BaSyx Go 1.1.6. The protocol, each block's check and every deviation are in `campaign-runbook.md` (manifest rows 1-8) and in the campaign folder's `README.md`. Before every block the Docker VM held only the idle buildkit container.
 
 | Result set | Status |
 |---|---|
 | Encoding benchmark | Rerun (blocks B1). Wire sizes unchanged. The +2.5 % publish latency of `+blob` on the medium fixture in the 2026-11-16 set did not recur (+0.2 %). |
 | Matrix S1-S9, sinks, observable cell | Rerun (B2), all pass. |
 | Event-semantics divergence | Rerun (B3), same outcome per case. |
-| Write-path | Rerun (B4a/B4b), now with the PostgreSQL arms on the replica build and BaSyx Go's outbox (c0-c3). Replaces the 2026-09-09 set. The PostgreSQL adapter cost includes the replica's commit fsync on the disk it shares with BaSyx' database (diagnosis in the campaign folder, `diag-c2-n2/FINDING.md`). |
+| Write-path | Rerun (B4a/B4b), now with the PostgreSQL arms on the replica build and BaSyx Go's outbox (c0-c3). Replaces the 2026-09-09 MongoDB arms and the 2026-08-11 PostgreSQL arms (`2ea1fcf`). Each write-path arm is one stack start. The replica's commit fsync on the disk it shares with BaSyx' database is the likely mechanism of most of the PostgreSQL adapter cost at low concurrency (diagnosis in the campaign folder, `diag-c2-n2/FINDING.md`). |
 | Ordering defect counts | Rerun (B5). Replaces the 2026-11-16 sets as the source of the paper's `tab:ordering`. The MQTT table now counts the baseline's rejected publishes. |
-| Commit-to-broker latency, #199 rename/delete, PCN, size axis | Rerun (B6a, B6b, B6c, B7). PostgreSQL cells use one stack start per repeat. PCN L-off start 4 was replaced by its rerun under the rule fixed before the campaign. Replaces the 2026-08-14 and 2026-09-10 sets and the 2026-11-16 tag run. |
+| Commit-to-broker latency, #199 rename/delete, PCN, size axis | Rerun (B6a, B6b, B6c, B7). Unlike the write path, these PostgreSQL cells use one stack start per repeat. PCN L-off start 4 was replaced by its rerun under the rule fixed before the campaign. Replaces the 2026-08-14 and 2026-09-10 sets and the 2026-11-16 tag run. |
 
 The sections above this one describe the earlier sets and stay as history. Their statements about what "the paper quotes" applied until this campaign.
 
