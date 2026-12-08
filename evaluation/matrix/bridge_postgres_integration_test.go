@@ -35,12 +35,12 @@ func TestBridgePostgresMatrix(t *testing.T) {
 	api := NewBasyxAPI(stack.basyxURL)
 
 	cell := bridgeCell{name: "bridge-pg", expectations: bridgePostgresExpectations}
-	bridgeWarmup(t, api, p, natsURL, cell.name)
+	bridgeWarmup(t, api, p, natsFeed(natsURL), cell.name)
 
 	for _, sc := range Scenarios {
 		sc := sc
 		t.Run(sc.ID+"_"+sc.Name, func(t *testing.T) {
-			runBridgeScenario(t, api, p, natsURL, sc, cell)
+			runBridgeScenario(t, api, p, natsFeed(natsURL), sc, cell)
 		})
 	}
 }

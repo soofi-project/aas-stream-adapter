@@ -76,12 +76,12 @@ func runBridgeRestart(t *testing.T, api *BasyxAPI, natsURL, cell string, start f
 	}
 
 	first := start(env)
-	bridgeWarmup(t, api, first, natsURL, "restart-"+cell)
+	bridgeWarmup(t, api, first, natsFeed(natsURL), "restart-"+cell)
 	must(t, "create Z", api.CreateSubmodel(bridgeSubmodel(zID, "RestartZ", []map[string]any{prop("PropP", "p0")}, nil)))
 	must(t, "create Y", api.CreateSubmodel(ySubmodel(yBEE)))
 	// Y's BEE routes a patch: both the maintainer and the pipeline have
 	// passed Z's and Y's creation before the stop.
-	waitForRoutedTrigger(t, api, natsURL, yID, "PropQ", subjY, "Y before the restart", first)
+	waitForRoutedTrigger(t, api, natsFeed(natsURL), yID, "PropQ", subjY, "Y before the restart", first)
 	first.stop()
 
 	// While the bridge is down.

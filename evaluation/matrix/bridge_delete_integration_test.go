@@ -37,13 +37,13 @@ func TestBridgePostgresDeleteSelfObserved(t *testing.T) {
 
 func runBridgeDelete(t *testing.T, api *BasyxAPI, natsURL, cell string, p *bridgeProc) {
 	t.Helper()
-	bridgeWarmup(t, api, p, natsURL, "delete-"+cell)
+	bridgeWarmup(t, api, p, natsFeed(natsURL), "delete-"+cell)
 	id := fmt.Sprintf("https://example.com/sm/delete-%s-%d", cell, time.Now().UnixNano())
 	subject := "delete-" + cell + "-self"
 	must(t, "create", api.CreateSubmodel(bridgeSubmodel(id, "DeleteMe",
 		[]map[string]any{{modelType: "Property", idShort: "PropD", valueType: "xs:string", value: "d0"}},
 		[]beeDef{{idShort: "BEE_D", observedPath: "PropD", subject: subject}})))
-	waitForRoutedTrigger(t, api, natsURL, id, "PropD", subject, "the BEE before the delete", p)
+	waitForRoutedTrigger(t, api, natsFeed(natsURL), id, "PropD", subject, "the BEE before the delete", p)
 
 	before, err := countNATSMessages(natsURL, subject)
 	must(t, "count", err)

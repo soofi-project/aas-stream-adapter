@@ -61,7 +61,7 @@ func TestBridgePostgresObservable(t *testing.T) {
 	// bridgeCell.expectations drives for the change-mode cells. The struct is
 	// reused only for its subject-scoping.
 	cell := bridgeCell{name: "bridge-pgobs"}
-	bridgeWarmup(t, api, p, natsURL, cell.name)
+	bridgeWarmup(t, api, p, natsFeed(natsURL), cell.name)
 
 	for _, id := range []string{"S1", "S2", "S6"} {
 		sc := scenarioByID(t, id)
@@ -157,7 +157,7 @@ func runBridgeObservableScenario(t *testing.T, api *BasyxAPI, p *bridgeProc, nat
 
 	// Same registration barrier as the change-mode cell: trigger until an
 	// event routes, proving the maintainer has indexed this submodel's BEEs.
-	waitForRoutedTrigger(t, api, natsURL, ids.SubmodelID, "Trigger", scoped(R4WholeSubmodel),
+	waitForRoutedTrigger(t, api, natsFeed(natsURL), ids.SubmodelID, "Trigger", scoped(R4WholeSubmodel),
 		fmt.Sprintf("%s: seed", sc.ID), p)
 
 	// Baseline every subject BEFORE mutating. Position in the stream is what
@@ -401,7 +401,7 @@ func assertObservableOneEventPerBEE(t *testing.T, api *BasyxAPI, p *bridgeProc, 
 	if err := api.CreateSubmodel(sm); err != nil {
 		t.Fatalf("dedup: create submodel: %v", err)
 	}
-	waitForRoutedTrigger(t, api, natsURL, smID, "Trigger", triggerSubject, "dedup: seed", p)
+	waitForRoutedTrigger(t, api, natsFeed(natsURL), smID, "Trigger", triggerSubject, "dedup: seed", p)
 
 	before, err := drainNATSSubject(natsURL, subject)
 	if err != nil {
