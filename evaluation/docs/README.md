@@ -20,7 +20,7 @@ publish latency. They come from two entry points, so a directory holds two
 kinds of file — size + throughput, and size + latency — and the aggregator
 joins them. The aggregator refuses a directory whose runs disagree on a wire
 size, so one directory holds one encoder revision. `encoding-results/` is the
-current set (2026-12-07, campaign `eval-2026-12-15`, all four encodings, with publish-latency rows; it replaced the 2026-11-16 set of the same encoder revision).
+current set (2026-12-07, campaign `eval-2026-12-15`, all four encodings, with publish-latency rows; it replaced the 2026-11-16 set, whose wire sizes are identical).
 `encoding-results-20260811.md` / `encoding-results-20260811/` is the earlier
 revision (`json` and `json+blob` only), kept as the earlier encoder
 revision; it is rendered with its own notes file
