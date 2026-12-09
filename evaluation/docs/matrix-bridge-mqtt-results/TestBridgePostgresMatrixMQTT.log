@@ -1,0 +1,92 @@
+=== RUN   TestBridgePostgresMatrixMQTT
+2026/12/09 14:04:39 github.com/testcontainers/testcontainers-go - Connected to docker: 
+  Server Version: 29.5.3
+  API Version: 1.54
+  Operating System: Rancher Desktop WSL Distribution
+  Total Memory: 31943 MB
+  Testcontainers for Go Version: v0.43.0
+  Resolved Docker Host: npipe:////./pipe/docker_engine
+  Resolved Docker Socket Path: //./pipe/docker_engine
+  Test SessionID: 56c0b0ffcb94c990ddd46911b3b799847b5436f9817196a4dfed02905291c108
+  Test ProcessID: aff58042-deda-48ac-84f8-7fcdaff8d5d4
+2026/12/09 14:04:39 🐳 Creating container for image postgres:16
+2026/12/09 14:04:39 ✅ Container created: d0b2ec951ffb
+2026/12/09 14:04:39 🐳 Starting container: d0b2ec951ffb
+2026/12/09 14:04:39 ✅ Container started: d0b2ec951ffb
+2026/12/09 14:04:39 ⏳ Waiting for container id d0b2ec951ffb image: postgres:16. Waiting for: all of: [all of: [log message "database system is ready to accept connections" (occurrence: 2), port 5432/tcp to be listening]]
+2026/12/09 14:04:41 🔔 Container is ready: d0b2ec951ffb
+2026/12/09 14:04:42 🐳 Creating container for image eclipsebasyx/basyxconfigurationservice-go:1.1.6
+2026/12/09 14:04:42 ✅ Container created: d1887a44e764
+2026/12/09 14:04:42 🐳 Starting container: d1887a44e764
+2026/12/09 14:04:42 ✅ Container started: d1887a44e764
+2026/12/09 14:04:42 ⏳ Waiting for container id d1887a44e764 image: eclipsebasyx/basyxconfigurationservice-go:1.1.6. Waiting for: all of: [container to exit]
+2026/12/09 14:04:44 🔔 Container is ready: d1887a44e764
+2026/12/09 14:04:44 🐳 Creating container for image postgres:16
+2026/12/09 14:04:44 ✅ Container created: 2bae50770ea7
+2026/12/09 14:04:44 🐳 Starting container: 2bae50770ea7
+2026/12/09 14:04:44 ✅ Container started: 2bae50770ea7
+2026/12/09 14:04:44 ⏳ Waiting for container id 2bae50770ea7 image: postgres:16. Waiting for: all of: [all of: [log message "database system is ready to accept connections" (occurrence: 2), port 5432/tcp to be listening]]
+2026/12/09 14:04:47 🔔 Container is ready: 2bae50770ea7
+2026/12/09 14:04:47 🐳 Creating container for image eclipsebasyx/basyxconfigurationservice-go:1.1.6
+2026/12/09 14:04:47 ✅ Container created: 03e457fd656b
+2026/12/09 14:04:47 🐳 Starting container: 03e457fd656b
+2026/12/09 14:04:47 ✅ Container started: 03e457fd656b
+2026/12/09 14:04:47 ⏳ Waiting for container id 03e457fd656b image: eclipsebasyx/basyxconfigurationservice-go:1.1.6. Waiting for: all of: [container to exit]
+2026/12/09 14:04:47 🔔 Container is ready: 03e457fd656b
+2026/12/09 14:04:47 🐳 Creating container for image eclipsebasyx/aasenvironment-go:1.1.6
+2026/12/09 14:04:47 ✅ Container created: c5debd8f6b0d
+2026/12/09 14:04:47 🐳 Starting container: c5debd8f6b0d
+2026/12/09 14:04:48 ✅ Container started: c5debd8f6b0d
+2026/12/09 14:04:48 ⏳ Waiting for container id c5debd8f6b0d image: eclipsebasyx/aasenvironment-go:1.1.6. Waiting for: all of: [HTTP GET request on port 8082 path "/shells"]
+2026/12/09 14:04:48 🔔 Container is ready: c5debd8f6b0d
+2026/12/09 14:04:48 🐳 Creating container for image eclipse-mosquitto:2.0.18
+2026/12/09 14:04:48 ✅ Container created: cc2f24a9187f
+2026/12/09 14:04:48 🐳 Starting container: cc2f24a9187f
+2026/12/09 14:04:48 ✅ Container started: cc2f24a9187f
+2026/12/09 14:04:48 ⏳ Waiting for container id cc2f24a9187f image: eclipse-mosquitto:2.0.18. Waiting for: all of: [log message "running"]
+2026/12/09 14:04:48 🔔 Container is ready: cc2f24a9187f
+=== RUN   TestBridgePostgresMatrixMQTT/S1_ElementValueChange
+=== RUN   TestBridgePostgresMatrixMQTT/S2_ChildOfContainerChange
+=== RUN   TestBridgePostgresMatrixMQTT/S3_ContainerReplace
+=== RUN   TestBridgePostgresMatrixMQTT/S4_ElementCreate
+=== RUN   TestBridgePostgresMatrixMQTT/S5_SubmodelCreate
+=== RUN   TestBridgePostgresMatrixMQTT/S6_ElementDelete
+=== RUN   TestBridgePostgresMatrixMQTT/S7_NoOpWrite
+=== RUN   TestBridgePostgresMatrixMQTT/S8_NonElementChange
+=== RUN   TestBridgePostgresMatrixMQTT/S9_UnregisteredElementChange
+2026/12/09 14:05:41 🐳 Stopping container: cc2f24a9187f
+2026/12/09 14:05:41 ✅ Container stopped: cc2f24a9187f
+2026/12/09 14:05:41 🐳 Terminating container: cc2f24a9187f
+2026/12/09 14:05:41 🚫 Container terminated: cc2f24a9187f
+2026/12/09 14:05:41 🐳 Stopping container: c5debd8f6b0d
+2026/12/09 14:05:41 ✅ Container stopped: c5debd8f6b0d
+2026/12/09 14:05:41 🐳 Terminating container: c5debd8f6b0d
+2026/12/09 14:05:41 🚫 Container terminated: c5debd8f6b0d
+2026/12/09 14:05:41 🐳 Stopping container: 03e457fd656b
+2026/12/09 14:05:41 ✅ Container stopped: 03e457fd656b
+2026/12/09 14:05:41 🐳 Terminating container: 03e457fd656b
+2026/12/09 14:05:41 🚫 Container terminated: 03e457fd656b
+2026/12/09 14:05:41 🐳 Stopping container: 2bae50770ea7
+2026/12/09 14:05:43 ✅ Container stopped: 2bae50770ea7
+2026/12/09 14:05:43 🐳 Terminating container: 2bae50770ea7
+2026/12/09 14:05:43 🚫 Container terminated: 2bae50770ea7
+2026/12/09 14:05:43 🐳 Stopping container: d1887a44e764
+2026/12/09 14:05:43 ✅ Container stopped: d1887a44e764
+2026/12/09 14:05:43 🐳 Terminating container: d1887a44e764
+2026/12/09 14:05:43 🚫 Container terminated: d1887a44e764
+2026/12/09 14:05:43 🐳 Stopping container: d0b2ec951ffb
+2026/12/09 14:05:44 ✅ Container stopped: d0b2ec951ffb
+2026/12/09 14:05:44 🐳 Terminating container: d0b2ec951ffb
+2026/12/09 14:05:44 🚫 Container terminated: d0b2ec951ffb
+--- PASS: TestBridgePostgresMatrixMQTT (65.22s)
+    --- PASS: TestBridgePostgresMatrixMQTT/S1_ElementValueChange (5.62s)
+    --- PASS: TestBridgePostgresMatrixMQTT/S2_ChildOfContainerChange (5.63s)
+    --- PASS: TestBridgePostgresMatrixMQTT/S3_ContainerReplace (5.64s)
+    --- PASS: TestBridgePostgresMatrixMQTT/S4_ElementCreate (5.62s)
+    --- PASS: TestBridgePostgresMatrixMQTT/S5_SubmodelCreate (5.13s)
+    --- PASS: TestBridgePostgresMatrixMQTT/S6_ElementDelete (5.63s)
+    --- PASS: TestBridgePostgresMatrixMQTT/S7_NoOpWrite (5.22s)
+    --- PASS: TestBridgePostgresMatrixMQTT/S8_NonElementChange (5.14s)
+    --- PASS: TestBridgePostgresMatrixMQTT/S9_UnregisteredElementChange (5.12s)
+PASS
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/matrix	65.563s

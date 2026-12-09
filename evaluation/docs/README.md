@@ -8,6 +8,10 @@ registration semantics.
 result set: which commit produced it and whether later adapter changes
 invalidate it.
 
+[`matrix-bridge-mqtt-results.md`](matrix-bridge-mqtt-results.md) is the addendum
+to campaign `eval-2026-12-15`: the bridge's S1–S9 matrix over MQTT on both
+backends (#309, tag `eval-2026-12-15-bridge-mqtt`).
+
 
 ## Payload-encoding benchmark
 
