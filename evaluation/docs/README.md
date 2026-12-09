@@ -24,7 +24,7 @@ publish latency. They come from two entry points, so a directory holds two
 kinds of file — size + throughput, and size + latency — and the aggregator
 joins them. The aggregator refuses a directory whose runs disagree on a wire
 size, so one directory holds one encoder revision. `encoding-results/` is the
-current set (2026-11-16, all four encodings, with publish-latency rows).
+current set (2026-12-07, campaign `eval-2026-12-15`, all four encodings, with publish-latency rows; it replaced the 2026-11-16 set, whose wire sizes are identical).
 `encoding-results-20260811.md` / `encoding-results-20260811/` is the earlier
 revision (`json` and `json+blob` only), kept as the earlier encoder
 revision; it is rendered with its own notes file
@@ -207,9 +207,10 @@ variance. The report then shows the median per cell with the min–max range,
 and computes every delta from medians. A sweep is ~25 s, so k = 5 across six
 arms costs ~25 minutes when the snapshots already exist.
 
-Read the resulting deltas against the ranges: dispersion is not uniform, and
-`mongo-c2b` in particular spans ~30% of its median at N=10 and N=20. A
-few-percent delta against a spread that wide is only believable if its sign
+Read the resulting deltas against the ranges: dispersion is not uniform. In
+the 2026-09-09 set `mongo-c2b` spanned ~30% of its median at N=10 and N=20, in
+the campaign set (2026-12-07) at most 8%, while `postgres-c2` spans 97% at
+N=5. A few-percent delta against a wide spread is only believable if its sign
 holds across all six concurrency levels.
 
 One caveat before publishing a range as "run-to-run noise": nothing is
@@ -219,8 +220,9 @@ accumulated pre-images. Look at the per-repeat series first — if it trends
 monotonically rather than scattering, the min–max is a drift range and the
 median is biased toward the middle of the drift. Lowering
 `WRITEPATH_PREIMAGE_RETENTION_SEC` toward the sweep duration is the lever.
-Checked for the current run: the series scatters as the collection grows from
-7,200 to 36,000 documents, so the range is genuine dispersion.
+Checked for the current set (campaign `eval-2026-12-15`): the series scatters
+as the collection grows from 7,200 documents before the first measured repeat
+to 43,200 after the fifth, so the range is genuine dispersion.
 
 **Quote `C2a-C1`, not `C2b-C1`, for the mechanism.** The evaluation's question
 is what publishing out of band rather than inside the request costs the

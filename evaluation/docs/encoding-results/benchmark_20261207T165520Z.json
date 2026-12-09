@@ -1,0 +1,328 @@
+{
+  "timestamp": "2026-12-07T17:55:20.3831592+01:00",
+  "sizes": [
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json",
+      "bytes": 650
+    },
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json+string",
+      "bytes": 684,
+      "overhead_pct": 5.230769230769231
+    },
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json+base64",
+      "bytes": 722,
+      "overhead_pct": 11.076923076923077
+    },
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json+blob",
+      "bytes": 765,
+      "overhead_pct": 17.692307692307693
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json",
+      "bytes": 3285
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json+string",
+      "bytes": 3705,
+      "overhead_pct": 12.785388127853881
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json+base64",
+      "bytes": 4242,
+      "overhead_pct": 29.132420091324203
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json+blob",
+      "bytes": 4285,
+      "overhead_pct": 30.441400304414003
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json",
+      "bytes": 21768
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json+string",
+      "bytes": 24888,
+      "overhead_pct": 14.332965821389196
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json+base64",
+      "bytes": 28886,
+      "overhead_pct": 32.699375229694965
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json+blob",
+      "bytes": 28929,
+      "overhead_pct": 32.89691289966924
+    }
+  ],
+  "throughputs": [
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json",
+      "stage": "encode",
+      "ns_per_op": 3490,
+      "bytes_per_op": 650,
+      "mb_per_sec": 177.61842569170844,
+      "allocs_per_op": 49
+    },
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json",
+      "stage": "decode",
+      "ns_per_op": 6084,
+      "bytes_per_op": 650,
+      "mb_per_sec": 101.8882816673344,
+      "allocs_per_op": 89
+    },
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json+string",
+      "stage": "encode",
+      "ns_per_op": 3968,
+      "bytes_per_op": 684,
+      "mb_per_sec": 164.39345575148062,
+      "allocs_per_op": 52
+    },
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json+string",
+      "stage": "decode",
+      "ns_per_op": 7941,
+      "bytes_per_op": 684,
+      "mb_per_sec": 82.1449732303079,
+      "allocs_per_op": 103
+    },
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json+base64",
+      "stage": "encode",
+      "ns_per_op": 4177,
+      "bytes_per_op": 722,
+      "mb_per_sec": 164.84387274247368,
+      "allocs_per_op": 53
+    },
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json+base64",
+      "stage": "decode",
+      "ns_per_op": 8036,
+      "bytes_per_op": 722,
+      "mb_per_sec": 85.68353116541968,
+      "allocs_per_op": 103
+    },
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json+blob",
+      "stage": "encode",
+      "ns_per_op": 4246,
+      "bytes_per_op": 765,
+      "mb_per_sec": 171.8230928051769,
+      "allocs_per_op": 53
+    },
+    {
+      "fixture": "small-property",
+      "size": "small",
+      "mode": "json+blob",
+      "stage": "decode",
+      "ns_per_op": 8405,
+      "bytes_per_op": 765,
+      "mb_per_sec": 86.80081523507214,
+      "allocs_per_op": 104
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json",
+      "stage": "encode",
+      "ns_per_op": 21228,
+      "bytes_per_op": 3285,
+      "mb_per_sec": 147.57961792889256,
+      "allocs_per_op": 312
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json",
+      "stage": "decode",
+      "ns_per_op": 28586,
+      "bytes_per_op": 3285,
+      "mb_per_sec": 109.59281219458936,
+      "allocs_per_op": 476
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json+string",
+      "stage": "encode",
+      "ns_per_op": 26686,
+      "bytes_per_op": 3705,
+      "mb_per_sec": 132.4051316152723,
+      "allocs_per_op": 315
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json+string",
+      "stage": "decode",
+      "ns_per_op": 43488,
+      "bytes_per_op": 3705,
+      "mb_per_sec": 81.24915706137685,
+      "allocs_per_op": 493
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json+base64",
+      "stage": "encode",
+      "ns_per_op": 28310,
+      "bytes_per_op": 4242,
+      "mb_per_sec": 142.89955670064685,
+      "allocs_per_op": 316
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json+base64",
+      "stage": "decode",
+      "ns_per_op": 45732,
+      "bytes_per_op": 4242,
+      "mb_per_sec": 88.4607375622171,
+      "allocs_per_op": 493
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json+blob",
+      "stage": "encode",
+      "ns_per_op": 28464,
+      "bytes_per_op": 4285,
+      "mb_per_sec": 143.5671179665817,
+      "allocs_per_op": 316
+    },
+    {
+      "fixture": "medium-submodel",
+      "size": "medium",
+      "mode": "json+blob",
+      "stage": "decode",
+      "ns_per_op": 46560,
+      "bytes_per_op": 4285,
+      "mb_per_sec": 87.76835149915767,
+      "allocs_per_op": 494
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json",
+      "stage": "encode",
+      "ns_per_op": 153055,
+      "bytes_per_op": 21768,
+      "mb_per_sec": 135.63478827566072,
+      "allocs_per_op": 2202
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json",
+      "stage": "decode",
+      "ns_per_op": 182307,
+      "bytes_per_op": 21768,
+      "mb_per_sec": 113.87156016791045,
+      "allocs_per_op": 3269
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json+string",
+      "stage": "encode",
+      "ns_per_op": 189801,
+      "bytes_per_op": 24888,
+      "mb_per_sec": 125.05227257347826,
+      "allocs_per_op": 2205
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json+string",
+      "stage": "decode",
+      "ns_per_op": 290669,
+      "bytes_per_op": 24888,
+      "mb_per_sec": 81.65661417873508,
+      "allocs_per_op": 3286
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json+base64",
+      "stage": "encode",
+      "ns_per_op": 193336,
+      "bytes_per_op": 28886,
+      "mb_per_sec": 142.48684313170304,
+      "allocs_per_op": 2206
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json+base64",
+      "stage": "decode",
+      "ns_per_op": 300491,
+      "bytes_per_op": 28886,
+      "mb_per_sec": 91.676077831652,
+      "allocs_per_op": 3286
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json+blob",
+      "stage": "encode",
+      "ns_per_op": 192538,
+      "bytes_per_op": 28929,
+      "mb_per_sec": 143.2903857904227,
+      "allocs_per_op": 2206
+    },
+    {
+      "fixture": "large-submodel",
+      "size": "large",
+      "mode": "json+blob",
+      "stage": "decode",
+      "ns_per_op": 293839,
+      "bytes_per_op": 28929,
+      "mb_per_sec": 93.89102297284025,
+      "allocs_per_op": 3287
+    }
+  ]
+}
