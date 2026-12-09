@@ -181,10 +181,10 @@ func bridgeScenarioFixture(sc MatrixScenario, scoped func(RegistrationLevel) str
 }
 
 // countSubjects returns the message count on every given NATS subject.
-func countSubjects(natsURL string, subjects map[string]bool) (map[string]int, error) {
+func countSubjects(feed bridgeFeed, subjects map[string]bool) (map[string]int, error) {
 	counts := map[string]int{}
 	for subj := range subjects {
-		n, err := countNATSMessages(natsURL, subj)
+		n, err := feed.count(subj)
 		if err != nil {
 			return nil, fmt.Errorf("count %q: %w", subj, err)
 		}
@@ -227,7 +227,7 @@ func (c bridgeCell) scopedSubject(sc MatrixScenario, level RegistrationLevel) st
 // It asserts event PRESENCE per level via before/after subject counts, not
 // match kind: match-kind and payload-shape assertions belong to the
 // observable-perspective test.
-func runBridgeScenario(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL string, sc MatrixScenario, cell bridgeCell) {
+func runBridgeScenario(t *testing.T, api *BasyxAPI, p *bridgeProc, feed bridgeFeed, sc MatrixScenario, cell bridgeCell) {
 	t.Helper()
 
 	exp, ok := cell.expectations[sc.ID]
@@ -263,7 +263,7 @@ func runBridgeScenario(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL strin
 	// retry with a new value, covering the case where the maintainer hadn't
 	// finished registering during the first attempt.
 	if len(bees) > 0 {
-		waitForRoutedTrigger(t, api, natsURL, ids.SubmodelID, "Trigger", scoped(R4WholeSubmodel),
+		waitForRoutedTrigger(t, api, feed, ids.SubmodelID, "Trigger", scoped(R4WholeSubmodel),
 			fmt.Sprintf("%s: seed", sc.ID), p)
 	}
 
@@ -272,7 +272,7 @@ func runBridgeScenario(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL strin
 	}
 
 	// ---- Pre-mutate baseline ----
-	before, err := countSubjects(natsURL, activeSubjects)
+	before, err := countSubjects(feed, activeSubjects)
 	if err != nil {
 		t.Fatalf("%s: pre-mutate count: %v", sc.ID, err)
 	}
@@ -305,7 +305,7 @@ func runBridgeScenario(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL strin
 		if err := api.CreateSubmodel(barrier); err != nil {
 			t.Fatalf("%s: barrier create: %v", sc.ID, err)
 		}
-		waitForRoutedTrigger(t, api, natsURL, barrierSMID, "BP", barrierSubj,
+		waitForRoutedTrigger(t, api, feed, barrierSMID, "BP", barrierSubj,
 			fmt.Sprintf("%s: barrier", sc.ID), p)
 	}
 
@@ -321,9 +321,9 @@ func runBridgeScenario(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL strin
 	// question: it gives a wrongly-delivered event time to show up on a
 	// subject that should have stayed silent. It no longer has to absorb
 	// delivery latency as well.
-	waitForExpectedSubjects(t, natsURL, exp, scoped, before, 45*time.Second)
+	waitForExpectedSubjects(t, feed, exp, scoped, before, 45*time.Second)
 	time.Sleep(5 * time.Second)
-	after, err := countSubjects(natsURL, activeSubjects)
+	after, err := countSubjects(feed, activeSubjects)
 	if err != nil {
 		t.Fatalf("%s: post-mutate count: %v", sc.ID, err)
 	}
@@ -360,7 +360,7 @@ func runBridgeScenario(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL strin
 // elapses. Returning on timeout is deliberate: the per-level assertion that
 // follows produces a far better failure message (which level, which subject,
 // what the counts were) than anything this helper could.
-func waitForExpectedSubjects(t *testing.T, natsURL string, exp map[RegistrationLevel]bool, scoped func(RegistrationLevel) string, before map[string]int, timeout time.Duration) {
+func waitForExpectedSubjects(t *testing.T, feed bridgeFeed, exp map[RegistrationLevel]bool, scoped func(RegistrationLevel) string, before map[string]int, timeout time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for {
@@ -370,7 +370,7 @@ func waitForExpectedSubjects(t *testing.T, natsURL string, exp map[RegistrationL
 				continue
 			}
 			subject := scoped(level)
-			n, err := countNATSMessages(natsURL, subject)
+			n, err := feed.count(subject)
 			if err != nil {
 				t.Fatalf("matrix: count %q: %v", subject, err)
 			}
@@ -390,7 +390,7 @@ func waitForExpectedSubjects(t *testing.T, natsURL string, exp map[RegistrationL
 // message lands on subject, proving that the maintainer has registered this
 // submodel's BasicEventElements and the pipeline is delivering. Fails the test
 // (with the bridge's stderr) if nothing arrives within 30s.
-func waitForRoutedTrigger(t *testing.T, api *BasyxAPI, natsURL, submodelID, propIDShort, subject, what string, p *bridgeProc) {
+func waitForRoutedTrigger(t *testing.T, api *BasyxAPI, feed bridgeFeed, submodelID, propIDShort, subject, what string, p *bridgeProc) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	var lastErr error
@@ -404,7 +404,9 @@ func waitForRoutedTrigger(t *testing.T, api *BasyxAPI, natsURL, submodelID, prop
 		if remaining < 100*time.Millisecond {
 			break
 		}
-		_, lastErr = tryFindNATSMessage(natsURL, subject, min(remaining, 6*time.Second))
+		// The submodel's creation may be routed to the same subject, so only
+		// the trigger's own value proves that no seed event is still in flight.
+		lastErr = feed.await(subject, `"triggered-`, min(remaining, 6*time.Second))
 		if lastErr == nil {
 			return
 		}
@@ -418,7 +420,7 @@ func waitForRoutedTrigger(t *testing.T, api *BasyxAPI, natsURL, submodelID, prop
 // start. The per-attempt timeout is deliberately long (15s) so that at most
 // ~8 warmup submodels are created in the worst case, keeping the bridge's
 // backlog shallow enough for scenarios to not time out behind it.
-func bridgeWarmup(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL, cellName string) {
+func bridgeWarmup(t *testing.T, api *BasyxAPI, p *bridgeProc, feed bridgeFeed, cellName string) {
 	t.Helper()
 	subject := "warmup-" + cellName
 	eventually(t, 120*time.Second, func() error {
@@ -434,7 +436,6 @@ func bridgeWarmup(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL, cellName 
 		if err := api.CreateSubmodel(sm); err != nil {
 			return fmt.Errorf("warmup create: %w", err)
 		}
-		_, err := tryFindNATSMessage(natsURL, subject, 15*time.Second)
-		return err
+		return feed.await(subject, "", 15*time.Second)
 	})
 }
