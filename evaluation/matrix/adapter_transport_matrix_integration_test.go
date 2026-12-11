@@ -52,6 +52,7 @@ func TestAdapterMongoMatrixHTTP(t *testing.T) {
 	assertEventingPipeline(t, p)
 	runAdapterFeedMatrix(t, NewBasyxAPI(in.basyxURL), p, httpAdapterFeed{sink: sink},
 		"matrix-mongo-http", adapterMongoExpectations)
+	assertNoDroppedEvents(t, p)
 }
 
 // ---- PostgreSQL (BaSyx Go) ----
@@ -91,6 +92,17 @@ func TestAdapterPostgresMatrixHTTP(t *testing.T) {
 	assertEventingPipeline(t, p)
 	runAdapterFeedMatrix(t, NewBasyxAPI(stack.basyxURL), p, httpAdapterFeed{sink: sink},
 		"matrix-pg-http", adapterPostgresExpectations)
+	assertNoDroppedEvents(t, p)
+}
+
+// assertNoDroppedEvents fails the cell if the eventing runner dropped an event
+// after a failed POST. A dropped event would let S7's "no event" pass for the
+// wrong reason, since the runner moves on without retrying from a checkpoint.
+func assertNoDroppedEvents(t *testing.T, p *adapterProc) {
+	t.Helper()
+	if stderr := p.stderrSnapshot(); strings.Contains(stderr, "publish failed, dropping event") {
+		t.Errorf("eventing runner dropped an event during the cell\nstderr: %s", p.stderrForDiagnostics())
+	}
 }
 
 // assertEventingPipeline checks that the http sink really runs the eventing

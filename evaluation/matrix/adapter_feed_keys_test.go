@@ -69,7 +69,7 @@ func TestMutateEventPicksByContent(t *testing.T) {
 	created := adapterEvent{key: sm[1], body: eventBody("Created", sm)}
 	updated := adapterEvent{key: sm[1], body: eventBody("Updated", sm)}
 
-	// Order must not matter: the eventing pipeline promises none.
+	// The pick is by content, so the order of the two must not matter.
 	for _, order := range [][]adapterEvent{{created, updated}, {updated, created}} {
 		if got := mutateEvent(order, 2); string(got.body) != string(updated.body) {
 			t.Errorf("mutateEvent(%d events) picked %s, want the updated event", len(order), got.body)

@@ -19,7 +19,7 @@ Each step names where the curated output goes.
 |---|---|---|---|
 | 1 | Encoding size and throughput | `go test ./benchmark/ -run TestEncodingComparison` x5 | `docs/encoding-results/`, then `TestRenderCuratedReport` |
 | 2 | Encoding publish latency | `BENCH_RUN=1 go test ./benchmark/ -run TestPublishLatency` x10 | same directory |
-| 3 | Matrix S1-S9, sinks, observable cell | `go test ./matrix/ -tags=integration -run Test{Adapter,Bridge}{Mongo,Postgres}Matrix`, one at a time | log into the manifest below |
+| 3 | Matrix S1-S9, sinks, observable cell | `go test ./matrix/ -tags=integration -run '^<T>$'` for each T in `Test{Adapter,Bridge}{Mongo,Postgres}Matrix`, one at a time (anchored: the transport cells of #312 share the prefix) | log into the manifest below |
 | 4 | Semantics divergence | `go test ./matrix/ -tags=integration -run TestSemanticsDivergence` | `docs/semantics-divergence-generated.md`; Java version in `-measured.md` |
 | 5 | Write-path, 8 arms (`mongo-c0`, `-c1`, `-c2a`, `-c2b`, `postgres-c0`, `-c1`, `-c2`, `-c3`; C3 = adapter plus BaSyx Go's outbox, #302) | `compose/run-arm.sh <arm> <targets>`, `REPEATS=5`; before `postgres-c1` and `postgres-c3`, the bring-up check below | `docs/writepath-results/`, `TestRenderCuratedReport` |
 | 6 | Dual-write loss and ordering | `ORDERING_CONCURRENCY=1,2,5,10,20,50 ORDERING_OPS=500 REPEATS=5 compose/run-ordering.sh <arm> <probe>` for `mongo-kafka-c2b`, `mongo-kafka-c2a`, `mongo-mqtt-c2b` | `ordering/results/`; paper table: `ORDERING_TABLE_IN=results/<kafka-set>,results/<mqtt-set> go test ./ordering -run TestRenderOrderingReport` writes `docs/ordering-results.md` (paths relative to `evaluation/ordering/`) |

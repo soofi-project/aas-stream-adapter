@@ -173,9 +173,13 @@ func runAdapterScenario(t *testing.T, api *BasyxAPI, p *adapterProc, feed adapte
 // mutateEvent picks the mutation's event among the events with its key. With
 // one expected event it is that one. With two (S8: the seed's created event
 // and the mutation's, both on the bare submodel id) it is the one that is not
-// a created event, chosen by content rather than position, because the http
-// sink's eventing pipeline does not promise delivery order. If both claim
-// created, the second is returned and the changeType assertion reports it.
+// a created event, chosen by content rather than by position. Every pipeline
+// here publishes one event at a time and in log order (the eventing runner
+// blocks on each POST), so position would work today; content keeps the pick
+// independent of that. The noEvent branch, in contrast, does rely on the
+// order: the barrier's arrival is its proof that a no-op event would have
+// arrived. If both claim created, the second is returned and the changeType
+// assertion reports it.
 func mutateEvent(matched []adapterEvent, wantCount int) adapterEvent {
 	if wantCount == 1 {
 		return matched[0]
