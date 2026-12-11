@@ -90,6 +90,18 @@ func startPostgresInfra(ctx context.Context, t *testing.T) pgInfra {
 
 	stack := startPostgresStack(ctx, t)
 
+	return pgInfra{
+		postgresHostURI: stack.postgresHostURI,
+		replicaHostURI:  stack.replicaHostURI,
+		brokers:         startHostKafka(ctx, t),
+		basyxURL:        stack.basyxURL,
+	}
+}
+
+// startHostKafka starts a host-reachable Kafka broker, torn down via
+// t.Cleanup, and returns its comma-joined bootstrap servers.
+func startHostKafka(ctx context.Context, t *testing.T) string {
+	t.Helper()
 	kafkaC, err := tckafka.Run(ctx, "confluentinc/confluent-local:7.5.0")
 	if err != nil {
 		t.Fatalf("matrix: start kafka: %v", err)
@@ -103,13 +115,7 @@ func startPostgresInfra(ctx context.Context, t *testing.T) pgInfra {
 	if err != nil {
 		t.Fatalf("matrix: kafka brokers: %v", err)
 	}
-
-	return pgInfra{
-		postgresHostURI: stack.postgresHostURI,
-		replicaHostURI:  stack.replicaHostURI,
-		brokers:         strings.Join(brokers, ","),
-		basyxURL:        stack.basyxURL,
-	}
+	return strings.Join(brokers, ",")
 }
 
 // startPostgresStack boots PostgreSQL (wal_level=logical) + the BaSyx Go
@@ -381,21 +387,34 @@ func mergeEnv(base, extra map[string]string) map[string]string {
 // checkpoint-only item) until this wait was added.
 func startPostgresAdapter(ctx context.Context, t *testing.T, bin string, in pgInfra, entity, topic, cpTopic string) *adapterProc {
 	t.Helper()
+	return startPostgresAdapterSink(ctx, t, bin, in.postgresHostURI, in.replicaHostURI, entity, map[string]string{
+		"SINK_TYPE":        "kafka",
+		"SINK_URL":         in.brokers,
+		"SINK_TOPIC":       topic,
+		"CHECKPOINT_TYPE":  "kafka",
+		"CHECKPOINT_TOPIC": cpTopic,
+	})
+}
+
+// startPostgresAdapterSink is startPostgresAdapter with the sink half of the
+// config supplied by the caller, the PostgreSQL counterpart of
+// startAdapterSink. It takes the two DSNs rather than a pgInfra so a cell on a
+// Kafka-free startPostgresStack can use it.
+//
+// The startup marker is matched as a prefix: the http sink runs the eventing
+// pipeline, which logs "adapter starting (eventing)" instead.
+func startPostgresAdapterSink(ctx context.Context, t *testing.T, bin, postgresURI, replicaURI, entity string, sinkEnv map[string]string) *adapterProc {
+	t.Helper()
 	runCtx, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(runCtx, bin)
-	cmd.Env = []string{
-		"SOURCE_TYPE=postgresql",
-		"SOURCE_ENTITY=" + entity,
-		"SOURCE_URI=" + in.postgresHostURI,
-		"SOURCE_REPLICA_URI=" + in.replicaHostURI,
-		"SINK_TYPE=kafka",
-		"SINK_URL=" + in.brokers,
-		"SINK_TOPIC=" + topic,
-		"CHECKPOINT_TYPE=kafka",
-		"CHECKPOINT_TOPIC=" + cpTopic,
-		"PAYLOAD_ENCODING=json",
-		"LOG_LEVEL=info",
-	}
+	cmd.Env = flattenEnv(mergeEnv(map[string]string{
+		"SOURCE_TYPE":        "postgresql",
+		"SOURCE_ENTITY":      entity,
+		"SOURCE_URI":         postgresURI,
+		"SOURCE_REPLICA_URI": replicaURI,
+		"PAYLOAD_ENCODING":   "json",
+		"LOG_LEVEL":          "info",
+	}, sinkEnv))
 	p := &adapterProc{
 		cmd:    cmd,
 		stderr: &bytes.Buffer{},
@@ -416,7 +435,7 @@ func startPostgresAdapter(ctx context.Context, t *testing.T, bin string, in pgIn
 		p.mu.Unlock()
 		p.doneCh <- err
 	}()
-	waitForLogMarker(t, p, `"msg":"adapter starting"`, 20*time.Second,
+	waitForLogMarker(t, p, `"msg":"adapter starting`, 20*time.Second,
 		fmt.Sprintf("postgres adapter (%s)", entity))
 	return p
 }

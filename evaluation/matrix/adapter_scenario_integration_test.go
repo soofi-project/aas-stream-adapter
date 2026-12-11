@@ -14,23 +14,24 @@ import (
 )
 
 // runAdapterScenario drives one S1-S9 scenario end-to-end against a live
-// passthrough adapter, asserting per-scenario change-type, Kafka key,
-// ObservableReference shape and payload granularity. Shared by the MongoDB and
-// PostgreSQL cells: both run the same catalogue and settle granularity per
-// backend in their own expectation table (adapterMongoExpectations /
-// adapterPostgresExpectations). idPrefix namespaces submodel ids per cell so
-// two cells' drains never collide.
+// passthrough adapter, asserting per-scenario change-type, event key,
+// ObservableReference shape and payload granularity. Shared by every cell:
+// both backends run the same catalogue and settle granularity in their own
+// expectation table (adapterMongoExpectations / adapterPostgresExpectations),
+// and every transport of a backend shares that table, because the event is
+// derived before the sink. Only feed differs per transport. idPrefix
+// namespaces submodel ids per cell so two cells' events never collide.
 //
 // Two branches are backend-dependent and settle out of the expectation table
 // rather than the catalogue:
 //
 //   - noEvent (S7 on both backends): prove the no-op was processed by
-//     writing a barrier submodel and asserting the mutated submodel's key
+//     writing a barrier submodel and asserting the mutated submodel's event
 //     count did not grow.
 //
-//   - changeType == "Deleted" (PostgreSQL's S8): SmDeleted events carry no
-//     payload body — the adapter never re-queries a deleted row.
-func runAdapterScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p *adapterProc, brokers, eventTopic, idPrefix string, expectations map[string]adapterExpectation, sc MatrixScenario) {
+//   - changeType == "Deleted": deleted events carry no payload body — the
+//     adapter never re-queries a deleted row.
+func runAdapterScenario(t *testing.T, api *BasyxAPI, p *adapterProc, feed adapterFeed, idPrefix string, expectations map[string]adapterExpectation, sc MatrixScenario) {
 	t.Helper()
 
 	exp, ok := expectations[sc.ID]
@@ -46,10 +47,10 @@ func runAdapterScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p *ada
 	if err := sc.Seed(api, ids); err != nil {
 		t.Fatalf("%s: seed: %v", sc.ID, err)
 	}
-	// Wait for SmCreated(submodelID) to confirm the change stream captured
+	// Wait for the seed's created event to confirm the change stream captured
 	// the seed (also rules out an adapter crash between warmup and now).
 	if sc.ID != "S5" {
-		findKafkaMsgByKey(ctx, t, brokers, eventTopic, ids.SubmodelID, 30*time.Second)
+		awaitEventsByKey(t, p, feed, ids.SubmodelID, 1, 30*time.Second)
 	}
 
 	// Mutate.
@@ -59,10 +60,10 @@ func runAdapterScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p *ada
 
 	if exp.noEvent {
 		// The no-op must not produce ANY event about the mutated submodel,
-		// neither a whole-entity SmUpdated nor an element-granular
-		// SmeUpdated. The seed create emitted exactly one event keyed on the
-		// bare submodelID; the barrier write proves the change stream has
-		// advanced past the no-op, so the key-space-wide count must still be 1.
+		// neither a whole-entity update nor an element-granular one. The seed
+		// create emitted exactly one event keyed on the bare submodel id; the
+		// barrier write proves the stream has advanced past the no-op, so the
+		// count over the submodel's key space must still be 1.
 		barrier := ScenarioIDs{
 			SubmodelID: ids.SubmodelID + "-barrier-" + strconv.FormatInt(time.Now().UnixNano(), 10),
 		}
@@ -70,9 +71,9 @@ func runAdapterScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p *ada
 		if err := barrierCreate.Mutate(api, barrier); err != nil {
 			t.Fatalf("%s: barrier create: %v", sc.ID, err)
 		}
-		findKafkaMsgByKey(ctx, t, brokers, eventTopic, barrier.SubmodelID, 30*time.Second)
-		msgs := drainKafkaMessages(ctx, brokers, eventTopic, 1*time.Second)
-		if n := countSubmodelKeys(msgs, ids.SubmodelID); n != 1 {
+		awaitEventsByKey(t, p, feed, barrier.SubmodelID, 1, 30*time.Second)
+		evs := mustFeedEvents(t, feed)
+		if n := countSubmodelEvents(evs, ids.SubmodelID); n != 1 {
 			t.Fatalf("%s: no-op emitted %d extra event(s) about %s (total=%d, want 1 from the seed create only)\nstderr: %s",
 				sc.ID, n-1, ids.SubmodelID, n, p.stderrForDiagnostics())
 		}
@@ -80,24 +81,34 @@ func runAdapterScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p *ada
 	}
 
 	// For non-noEvent scenarios: wait until the expected number of events
-	// with key=key have arrived, then pick the latest. For S8 both seed
-	// (SmCreated) and mutate (SmUpdated/SmDeleted) carry key=submodelID, so we
-	// must wait for the 2nd; for the rest the seed has key=submodelID and the
-	// mutate has key=submodelID/Element, so wantCount == 1 picks the only one.
+	// with this key have arrived. For S8 both seed (created) and mutate carry
+	// the bare submodel id, so we wait for 2; for the rest the seed has the
+	// bare id and the mutate the element key, so 1 is the mutate's event.
 	key := ids.SubmodelID + exp.keySuffix
 	wantCount := 1
 	if exp.keySuffix == "" && sc.ID != "S5" {
-		wantCount = 2 // S8: seed SmCreated + mutate, both bare-smID keyed
+		wantCount = 2 // S8: seed created + mutate, both on the bare submodel id
 	}
-	msg := pickNthEventByKey(ctx, t, brokers, eventTopic, key, wantCount, 30*time.Second)
+	matched := awaitEventsByKey(t, p, feed, key, wantCount, 30*time.Second)
+	msg := mutateEvent(matched, wantCount)
 
-	// Exactly-once for the mutate's key (S8: exactly 2 with bare smID).
-	msgs := drainKafkaMessages(ctx, brokers, eventTopic, 1*time.Second)
-	if n := countKey(msgs, key); n != wantCount {
+	// Exactly-once for the mutate's key (S8: exactly 2 with the bare id),
+	// after a settle that gives a duplicate time to arrive.
+	time.Sleep(1 * time.Second)
+	if n := countEventKey(mustFeedEvents(t, feed), key); n != wantCount {
 		t.Errorf("%s: events with key %s = %d, want exactly %d", sc.ID, key, n, wantCount)
 	}
 
-	payload := decodePayload(t, msg)
+	// The key must be the one the payload names. On Kafka this compares the
+	// record key with the observableReference, the derivation the keyless
+	// transports rely on; there it holds by construction.
+	if derived, err := eventKeyFromPayload(msg.body); err != nil {
+		t.Errorf("%s: %v", sc.ID, err)
+	} else if derived != msg.key {
+		t.Errorf("%s: key %q disagrees with the key %q its observableReference implies", sc.ID, msg.key, derived)
+	}
+
+	payload := decodePayloadBytes(t, msg.body)
 
 	// changeType ends with /<changeType>.
 	if !strings.HasSuffix(payload.ChangeType, "/"+exp.changeType) {
@@ -127,7 +138,7 @@ func runAdapterScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p *ada
 	}
 
 	if exp.changeType == "Deleted" {
-		// SmDeleted events carry no payload body — the adapter never
+		// Deleted events carry no payload body — the adapter never
 		// re-queries a deleted row.
 		if payload.Payload != nil {
 			t.Errorf("%s: payload = %v, want nil for a Deleted event", sc.ID, payload.Payload)
@@ -157,6 +168,34 @@ func runAdapterScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p *ada
 			t.Errorf("%s: whole-submodel payload missing submodelElements", sc.ID)
 		}
 	}
+}
+
+// mutateEvent picks the mutation's event among the events with its key. With
+// one expected event it is that one. With two (S8: the seed's created event
+// and the mutation's, both on the bare submodel id) it is the one that is not
+// a created event, chosen by content rather than position, because the http
+// sink's eventing pipeline does not promise delivery order. If both claim
+// created, the second is returned and the changeType assertion reports it.
+func mutateEvent(matched []adapterEvent, wantCount int) adapterEvent {
+	if wantCount == 1 {
+		return matched[0]
+	}
+	for _, e := range matched {
+		if p, ok := tryDecodePayload(e.body); ok && !strings.HasSuffix(p.ChangeType, "/Created") {
+			return e
+		}
+	}
+	return matched[len(matched)-1]
+}
+
+// mustFeedEvents snapshots feed, failing the test on a read error.
+func mustFeedEvents(t *testing.T, feed adapterFeed) []adapterEvent {
+	t.Helper()
+	evs, err := feed.events()
+	if err != nil {
+		t.Fatalf("matrix: read feed: %v", err)
+	}
+	return evs
 }
 
 // pickNthEventByKey waits until at least n events with the given key have
