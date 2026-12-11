@@ -231,3 +231,35 @@ func TestDedupeSortedRemovesDuplicatesAndSorts(t *testing.T) {
 		}
 	}
 }
+
+func TestGoOutboxDivergenceCasesHaveOverEmissionAndControl(t *testing.T) {
+	var nativeOnly, both int
+	for _, c := range GoOutboxDivergenceCases {
+		switch {
+		case c.ExpectNative && !c.ExpectCDC:
+			nativeOnly++
+		case c.ExpectNative && c.ExpectCDC:
+			both++
+		}
+	}
+	if nativeOnly == 0 {
+		t.Error("no case where only the outbox is predicted to fire — the no-op question is not asked")
+	}
+	if both == 0 {
+		t.Error("no control where both fire — a silent outbox would look like a refuted prediction only by luck")
+	}
+}
+
+func TestGoOutboxDivergenceCaseIDsAreUniqueAndNonPrefixing(t *testing.T) {
+	// MessagesAbout matches ids by substring, and case ids are embedded in the
+	// submodel ids, so one id must never be a prefix of another — in this
+	// catalogue or against the MongoDB one, should both ever run in one report.
+	all := append(append([]DivergenceCase{}, DivergenceCases...), GoOutboxDivergenceCases...)
+	for i, a := range all {
+		for j, b := range all {
+			if i != j && strings.HasPrefix(b.ID, a.ID) {
+				t.Errorf("case id %q is a prefix of %q", a.ID, b.ID)
+			}
+		}
+	}
+}

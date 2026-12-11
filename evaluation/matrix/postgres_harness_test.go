@@ -56,6 +56,36 @@ type pgStack struct {
 	postgresHostURI string // host-reachable query DSN, sslmode=disable
 	replicaHostURI  string // host-reachable DSN of the adapter's replica database
 	basyxURL        string // host base URL for the BasyxAPI helper
+	// brokers is set only when withGoOutboxKafka started a Kafka on the
+	// stack's network; startPostgresInfra then reuses it instead of starting
+	// a second, host-only broker.
+	brokers string
+}
+
+// goOutboxTopic is where BaSyx Go's event outbox publishes under
+// withGoOutboxKafka — the same topic as the compose overlay
+// docker-compose.postgres-outbox.yml, so evidence from both reads alike.
+const goOutboxTopic = "basyx-outbox-events"
+
+// pgStackConfig collects the optional shaping startPostgresStack accepts.
+type pgStackConfig struct {
+	goOutboxKafka bool
+}
+
+type pgStackOption func(*pgStackConfig)
+
+// withGoOutboxKafka turns on BaSyx Go's own event outbox with a Kafka sink,
+// so one stack carries both event mechanisms at once: the outbox, written in
+// the model transaction, and the CDC adapter reading the WAL. It mirrors
+// withBasyxKafkaEventing on the MongoDB side and the environment of
+// docker-compose.postgres-outbox.yml.
+//
+// The outbox publishes from inside the network, so Kafka is started on the
+// stack's network, before the AAS environment, and its topic is created up
+// front: a case that observes nothing must be distinguishable from one whose
+// topic did not exist yet.
+func withGoOutboxKafka() pgStackOption {
+	return func(c *pgStackConfig) { c.goOutboxKafka = true }
 }
 
 // pgInfra bundles the live host-reachable endpoints a PostgreSQL matrix
@@ -85,10 +115,18 @@ func generateDevRSAKeyPEM(t *testing.T) []byte {
 // BaSyx Go stack (schema migration, then the AAS environment) on a shared
 // Docker network, and returns the host-reachable endpoints. All containers
 // are torn down via t.Cleanup.
-func startPostgresInfra(ctx context.Context, t *testing.T) pgInfra {
+func startPostgresInfra(ctx context.Context, t *testing.T, opts ...pgStackOption) pgInfra {
 	t.Helper()
 
-	stack := startPostgresStack(ctx, t)
+	stack := startPostgresStack(ctx, t, opts...)
+	if stack.brokers != "" {
+		return pgInfra{
+			postgresHostURI: stack.postgresHostURI,
+			replicaHostURI:  stack.replicaHostURI,
+			brokers:         stack.brokers,
+			basyxURL:        stack.basyxURL,
+		}
+	}
 
 	return pgInfra{
 		postgresHostURI: stack.postgresHostURI,
@@ -128,8 +166,17 @@ func startHostKafka(ctx context.Context, t *testing.T) string {
 // quirks"), so an unused broker container is a cost worth avoiding. Kafka
 // therefore lives in startPostgresInfra, which keeps its original signature
 // so the adapter cells are unaffected.
-func startPostgresStack(ctx context.Context, t *testing.T) pgStack {
+//
+// withGoOutboxKafka is the one exception: BaSyx Go's outbox publishes from
+// inside the network, so that option starts Kafka here, on the stack's
+// network, and startPostgresInfra reuses it.
+func startPostgresStack(ctx context.Context, t *testing.T, opts ...pgStackOption) pgStack {
 	t.Helper()
+
+	var cfg pgStackConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
 
 	nw, err := network.New(ctx)
 	if err != nil {
@@ -242,19 +289,34 @@ func startPostgresStack(ctx context.Context, t *testing.T) pgStack {
 
 	replicaHostURI := startPostgresReplica(ctx, t, nw)
 
+	envVars := mergeEnv(pgEnv, map[string]string{
+		"SERVER_PORT":                         "8082",
+		"JWS_PRIVATEKEYPATH":                  keyContainerPath,
+		"ABAC_ENABLED":                        "false",
+		"GENERAL_AASREGISTRYINTEGRATION":      "false",
+		"GENERAL_SUBMODELREGISTRYINTEGRATION": "false",
+		"GENERAL_DISCOVERYINTEGRATION":        "false",
+	})
+	var brokers string
+	if cfg.goOutboxKafka {
+		brokers = startNetworkedKafka(ctx, t, nw)
+		createKafkaTopic(t, brokers, goOutboxTopic)
+		envVars = mergeEnv(envVars, map[string]string{
+			"BASYX_EVENTING_ENABLED":        "true",
+			"BASYX_EVENTING_FORMAT":         "cloudevents",
+			"BASYX_EVENTING_SINKS":          "kafka",
+			"BASYX_EVENTING_OUTBOX_ENABLED": "true",
+			"BASYX_EVENTING_KAFKA_BROKERS":  kafkaInternal,
+			"BASYX_EVENTING_KAFKA_TOPIC":    goOutboxTopic,
+		})
+	}
+
 	envC, err := testcontainers.Run(ctx,
 		"eclipsebasyx/aasenvironment-go:"+basyxGoVersion,
 		testcontainers.WithExposedPorts(basyxGoPort),
 		network.WithNetwork(nil, nw),
 		testcontainers.WithCmd("/app/aasenvironmentservice"),
-		testcontainers.WithEnv(mergeEnv(pgEnv, map[string]string{
-			"SERVER_PORT":                         "8082",
-			"JWS_PRIVATEKEYPATH":                  keyContainerPath,
-			"ABAC_ENABLED":                        "false",
-			"GENERAL_AASREGISTRYINTEGRATION":      "false",
-			"GENERAL_SUBMODELREGISTRYINTEGRATION": "false",
-			"GENERAL_DISCOVERYINTEGRATION":        "false",
-		})),
+		testcontainers.WithEnv(envVars),
 		testcontainers.WithFiles(keyFile()),
 		testcontainers.WithWaitStrategy(
 			wait.ForHTTP("/shells").
@@ -284,7 +346,30 @@ func startPostgresStack(ctx context.Context, t *testing.T) pgStack {
 		postgresHostURI: postgresHostURI,
 		replicaHostURI:  replicaHostURI,
 		basyxURL:        fmt.Sprintf("http://%s:%s", envHost, envPort.Port()),
+		brokers:         brokers,
 	}
+}
+
+// startNetworkedKafka starts Kafka on nw under the alias kafkaNetworkAL, so a
+// container on nw reaches it at kafkaInternal while the host drains it at the
+// returned bootstrap address. See kafkaInternal for why the alias resolves.
+func startNetworkedKafka(ctx context.Context, t *testing.T, nw *testcontainers.DockerNetwork) string {
+	t.Helper()
+	kafkaC, err := tckafka.Run(ctx, "confluentinc/confluent-local:7.5.0",
+		network.WithNetwork([]string{kafkaNetworkAL}, nw))
+	if err != nil {
+		t.Fatalf("matrix: start networked kafka: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := kafkaC.Terminate(context.Background()); err != nil {
+			t.Logf("matrix: terminate kafka: %v", err)
+		}
+	})
+	brokers, err := kafkaC.Brokers(ctx)
+	if err != nil {
+		t.Fatalf("matrix: kafka brokers: %v", err)
+	}
+	return strings.Join(brokers, ",")
 }
 
 // startPostgresReplica boots the adapter's replica: a PostgreSQL instance of
