@@ -1,0 +1,8 @@
+tag: eval-2026-12-15-matrix-transports = 609cccff83f3dcb264a3234426a14625eaa940f2
+start: 2026-12-11T21:40:22Z
+go: go version go1.25.0 windows/amd64
+docker ps before:
+buildx_buildkit_soofi-multiarch0 moby/buildkit:buildx-stable-1 Up 15 hours
+docker stats before:
+buildx_buildkit_soofi-multiarch0 0.02% 19.11MiB / 31.19GiB
+end: 2026-12-11T22:04:02Z

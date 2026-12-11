@@ -1,0 +1,73 @@
+=== RUN   TestAdapterPostgresConceptDescriptionPut
+2026/12/11 23:02:19 github.com/testcontainers/testcontainers-go - Connected to docker: 
+  Server Version: 29.5.3
+  API Version: 1.54
+  Operating System: Rancher Desktop WSL Distribution
+  Total Memory: 31943 MB
+  Testcontainers for Go Version: v0.43.0
+  Resolved Docker Host: npipe:////./pipe/docker_engine
+  Resolved Docker Socket Path: //./pipe/docker_engine
+  Test SessionID: 1f0bf0c7f68956cec833a221a4c449c308113d26b1428629a17e145e97471480
+  Test ProcessID: 6aa79d80-0055-48db-9ab5-a91e2bb91dfd
+2026/12/11 23:02:19 🐳 Creating container for image postgres:16
+2026/12/11 23:02:19 ✅ Container created: 8e3313377808
+2026/12/11 23:02:19 🐳 Starting container: 8e3313377808
+2026/12/11 23:02:20 ✅ Container started: 8e3313377808
+2026/12/11 23:02:20 ⏳ Waiting for container id 8e3313377808 image: postgres:16. Waiting for: all of: [all of: [log message "database system is ready to accept connections" (occurrence: 2), port 5432/tcp to be listening]]
+2026/12/11 23:02:22 🔔 Container is ready: 8e3313377808
+2026/12/11 23:02:22 🐳 Creating container for image eclipsebasyx/basyxconfigurationservice-go:1.1.6
+2026/12/11 23:02:22 ✅ Container created: a193ffcbacd6
+2026/12/11 23:02:22 🐳 Starting container: a193ffcbacd6
+2026/12/11 23:02:22 ✅ Container started: a193ffcbacd6
+2026/12/11 23:02:22 ⏳ Waiting for container id a193ffcbacd6 image: eclipsebasyx/basyxconfigurationservice-go:1.1.6. Waiting for: all of: [container to exit]
+2026/12/11 23:02:24 🔔 Container is ready: a193ffcbacd6
+2026/12/11 23:02:24 🐳 Creating container for image postgres:16
+2026/12/11 23:02:24 ✅ Container created: 19414a1906a9
+2026/12/11 23:02:24 🐳 Starting container: 19414a1906a9
+2026/12/11 23:02:25 ✅ Container started: 19414a1906a9
+2026/12/11 23:02:25 ⏳ Waiting for container id 19414a1906a9 image: postgres:16. Waiting for: all of: [all of: [log message "database system is ready to accept connections" (occurrence: 2), port 5432/tcp to be listening]]
+2026/12/11 23:02:27 🔔 Container is ready: 19414a1906a9
+2026/12/11 23:02:27 🐳 Creating container for image eclipsebasyx/basyxconfigurationservice-go:1.1.6
+2026/12/11 23:02:27 ✅ Container created: a429f06849b7
+2026/12/11 23:02:27 🐳 Starting container: a429f06849b7
+2026/12/11 23:02:27 ✅ Container started: a429f06849b7
+2026/12/11 23:02:27 ⏳ Waiting for container id a429f06849b7 image: eclipsebasyx/basyxconfigurationservice-go:1.1.6. Waiting for: all of: [container to exit]
+2026/12/11 23:02:27 🔔 Container is ready: a429f06849b7
+2026/12/11 23:02:27 🐳 Creating container for image eclipsebasyx/aasenvironment-go:1.1.6
+2026/12/11 23:02:27 ✅ Container created: cdf9b2317556
+2026/12/11 23:02:27 🐳 Starting container: cdf9b2317556
+2026/12/11 23:02:28 ✅ Container started: cdf9b2317556
+2026/12/11 23:02:28 ⏳ Waiting for container id cdf9b2317556 image: eclipsebasyx/aasenvironment-go:1.1.6. Waiting for: all of: [HTTP GET request on port 8082 path "/shells"]
+2026/12/11 23:02:28 🔔 Container is ready: cdf9b2317556
+2026/12/11 23:02:28 🐳 Creating container for image confluentinc/confluent-local:7.5.0
+2026/12/11 23:02:28 ✅ Container created: 7aa59eb1bae9
+2026/12/11 23:02:28 🐳 Starting container: 7aa59eb1bae9
+2026/12/11 23:02:31 ✅ Container started: 7aa59eb1bae9
+2026/12/11 23:02:31 🔔 Container is ready: 7aa59eb1bae9
+2026/12/11 23:02:39 🐳 Stopping container: 7aa59eb1bae9
+2026/12/11 23:02:49 ✅ Container stopped: 7aa59eb1bae9
+2026/12/11 23:02:49 🐳 Terminating container: 7aa59eb1bae9
+2026/12/11 23:02:49 🚫 Container terminated: 7aa59eb1bae9
+2026/12/11 23:02:49 🐳 Stopping container: cdf9b2317556
+2026/12/11 23:02:50 ✅ Container stopped: cdf9b2317556
+2026/12/11 23:02:50 🐳 Terminating container: cdf9b2317556
+2026/12/11 23:02:50 🚫 Container terminated: cdf9b2317556
+2026/12/11 23:02:50 🐳 Stopping container: a429f06849b7
+2026/12/11 23:02:50 ✅ Container stopped: a429f06849b7
+2026/12/11 23:02:50 🐳 Terminating container: a429f06849b7
+2026/12/11 23:02:50 🚫 Container terminated: a429f06849b7
+2026/12/11 23:02:50 🐳 Stopping container: 19414a1906a9
+2026/12/11 23:02:51 ✅ Container stopped: 19414a1906a9
+2026/12/11 23:02:51 🐳 Terminating container: 19414a1906a9
+2026/12/11 23:02:51 🚫 Container terminated: 19414a1906a9
+2026/12/11 23:02:51 🐳 Stopping container: a193ffcbacd6
+2026/12/11 23:02:51 ✅ Container stopped: a193ffcbacd6
+2026/12/11 23:02:51 🐳 Terminating container: a193ffcbacd6
+2026/12/11 23:02:51 🚫 Container terminated: a193ffcbacd6
+2026/12/11 23:02:51 🐳 Stopping container: 8e3313377808
+2026/12/11 23:02:52 ✅ Container stopped: 8e3313377808
+2026/12/11 23:02:52 🐳 Terminating container: 8e3313377808
+2026/12/11 23:02:52 🚫 Container terminated: 8e3313377808
+--- PASS: TestAdapterPostgresConceptDescriptionPut (33.11s)
+PASS
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/matrix	33.379s

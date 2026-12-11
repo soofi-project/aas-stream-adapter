@@ -1,0 +1,61 @@
+=== RUN   TestBridgeMongoMatrixKafka
+2026/12/11 22:53:05 github.com/testcontainers/testcontainers-go - Connected to docker: 
+  Server Version: 29.5.3
+  API Version: 1.54
+  Operating System: Rancher Desktop WSL Distribution
+  Total Memory: 31943 MB
+  Testcontainers for Go Version: v0.43.0
+  Resolved Docker Host: npipe:////./pipe/docker_engine
+  Resolved Docker Socket Path: //./pipe/docker_engine
+  Test SessionID: a03c1f9a063cbe17b52a504d360c15de50572fbf3c1d7bb2981a6cfeb3af8120
+  Test ProcessID: 124dbec3-6e9c-4a28-a3f7-91c43b0d6247
+2026/12/11 22:53:05 🐳 Creating container for image mongo:7
+2026/12/11 22:53:05 ✅ Container created: b95aa659954a
+2026/12/11 22:53:05 🐳 Starting container: b95aa659954a
+2026/12/11 22:53:05 ✅ Container started: b95aa659954a
+2026/12/11 22:53:05 ⏳ Waiting for container id b95aa659954a image: mongo:7. Waiting for: all of: [all of: [log message "Waiting for connections", port 27017/tcp to be listening], exec command "sh" with 2 arguments]
+2026/12/11 22:53:06 🔔 Container is ready: b95aa659954a
+2026/12/11 22:53:06 🐳 Creating container for image confluentinc/confluent-local:7.5.0
+2026/12/11 22:53:06 ✅ Container created: 97baa32f2b51
+2026/12/11 22:53:06 🐳 Starting container: 97baa32f2b51
+2026/12/11 22:53:09 ✅ Container started: 97baa32f2b51
+2026/12/11 22:53:09 🔔 Container is ready: 97baa32f2b51
+2026/12/11 22:53:09 🐳 Creating container for image eclipsebasyx/aas-environment:2.0.0-milestone-10
+2026/12/11 22:53:09 ✅ Container created: 2f9d9f4d9e5c
+2026/12/11 22:53:09 🐳 Starting container: 2f9d9f4d9e5c
+2026/12/11 22:53:10 ✅ Container started: 2f9d9f4d9e5c
+2026/12/11 22:53:10 ⏳ Waiting for container id 2f9d9f4d9e5c image: eclipsebasyx/aas-environment:2.0.0-milestone-10. Waiting for: all of: [HTTP GET request on port 8081 path "/shells"]
+2026/12/11 22:53:16 🔔 Container is ready: 2f9d9f4d9e5c
+=== RUN   TestBridgeMongoMatrixKafka/S1_ElementValueChange
+=== RUN   TestBridgeMongoMatrixKafka/S2_ChildOfContainerChange
+=== RUN   TestBridgeMongoMatrixKafka/S3_ContainerReplace
+=== RUN   TestBridgeMongoMatrixKafka/S4_ElementCreate
+=== RUN   TestBridgeMongoMatrixKafka/S5_SubmodelCreate
+=== RUN   TestBridgeMongoMatrixKafka/S6_ElementDelete
+=== RUN   TestBridgeMongoMatrixKafka/S7_NoOpWrite
+=== RUN   TestBridgeMongoMatrixKafka/S8_NonElementChange
+=== RUN   TestBridgeMongoMatrixKafka/S9_UnregisteredElementChange
+2026/12/11 22:55:04 🐳 Stopping container: 2f9d9f4d9e5c
+2026/12/11 22:55:05 ✅ Container stopped: 2f9d9f4d9e5c
+2026/12/11 22:55:05 🐳 Terminating container: 2f9d9f4d9e5c
+2026/12/11 22:55:05 🚫 Container terminated: 2f9d9f4d9e5c
+2026/12/11 22:55:05 🐳 Stopping container: 97baa32f2b51
+2026/12/11 22:55:15 ✅ Container stopped: 97baa32f2b51
+2026/12/11 22:55:15 🐳 Terminating container: 97baa32f2b51
+2026/12/11 22:55:15 🚫 Container terminated: 97baa32f2b51
+2026/12/11 22:55:15 🐳 Stopping container: b95aa659954a
+2026/12/11 22:55:16 ✅ Container stopped: b95aa659954a
+2026/12/11 22:55:16 🐳 Terminating container: b95aa659954a
+2026/12/11 22:55:16 🚫 Container terminated: b95aa659954a
+--- PASS: TestBridgeMongoMatrixKafka (131.53s)
+    --- PASS: TestBridgeMongoMatrixKafka/S1_ElementValueChange (10.80s)
+    --- PASS: TestBridgeMongoMatrixKafka/S2_ChildOfContainerChange (12.77s)
+    --- PASS: TestBridgeMongoMatrixKafka/S3_ContainerReplace (12.74s)
+    --- PASS: TestBridgeMongoMatrixKafka/S4_ElementCreate (12.73s)
+    --- PASS: TestBridgeMongoMatrixKafka/S5_SubmodelCreate (5.90s)
+    --- PASS: TestBridgeMongoMatrixKafka/S6_ElementDelete (12.74s)
+    --- PASS: TestBridgeMongoMatrixKafka/S7_NoOpWrite (10.48s)
+    --- PASS: TestBridgeMongoMatrixKafka/S8_NonElementChange (5.88s)
+    --- PASS: TestBridgeMongoMatrixKafka/S9_UnregisteredElementChange (5.88s)
+PASS
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/matrix	131.778s

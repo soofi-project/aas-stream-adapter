@@ -1,0 +1,71 @@
+=== RUN   TestAdapterMongoMatrixMQTT
+2026/12/11 22:44:24 github.com/testcontainers/testcontainers-go - Connected to docker: 
+  Server Version: 29.5.3
+  API Version: 1.54
+  Operating System: Rancher Desktop WSL Distribution
+  Total Memory: 31943 MB
+  Testcontainers for Go Version: v0.43.0
+  Resolved Docker Host: npipe:////./pipe/docker_engine
+  Resolved Docker Socket Path: //./pipe/docker_engine
+  Test SessionID: 5b373bb80cfe588beddd0433370011cf558f7b165672d12a91256138a6819fe2
+  Test ProcessID: 798ece14-763c-4c5e-9615-75d3fddb6b49
+2026/12/11 22:44:24 🐳 Creating container for image mongo:7
+2026/12/11 22:44:24 ✅ Container created: 864d7eeef710
+2026/12/11 22:44:24 🐳 Starting container: 864d7eeef710
+2026/12/11 22:44:25 ✅ Container started: 864d7eeef710
+2026/12/11 22:44:25 ⏳ Waiting for container id 864d7eeef710 image: mongo:7. Waiting for: all of: [all of: [log message "Waiting for connections", port 27017/tcp to be listening], exec command "sh" with 2 arguments]
+2026/12/11 22:44:26 🔔 Container is ready: 864d7eeef710
+2026/12/11 22:44:26 🐳 Creating container for image confluentinc/confluent-local:7.5.0
+2026/12/11 22:44:26 ✅ Container created: 7edcdf251422
+2026/12/11 22:44:26 🐳 Starting container: 7edcdf251422
+2026/12/11 22:44:29 ✅ Container started: 7edcdf251422
+2026/12/11 22:44:29 🔔 Container is ready: 7edcdf251422
+2026/12/11 22:44:29 🐳 Creating container for image eclipsebasyx/aas-environment:2.0.0-milestone-10
+2026/12/11 22:44:29 ✅ Container created: ce61b7dc54c2
+2026/12/11 22:44:29 🐳 Starting container: ce61b7dc54c2
+2026/12/11 22:44:29 ✅ Container started: ce61b7dc54c2
+2026/12/11 22:44:29 ⏳ Waiting for container id ce61b7dc54c2 image: eclipsebasyx/aas-environment:2.0.0-milestone-10. Waiting for: all of: [HTTP GET request on port 8081 path "/shells"]
+2026/12/11 22:44:36 🔔 Container is ready: ce61b7dc54c2
+2026/12/11 22:44:36 🐳 Creating container for image eclipse-mosquitto:2.0.18
+2026/12/11 22:44:36 ✅ Container created: f245bfc97a39
+2026/12/11 22:44:36 🐳 Starting container: f245bfc97a39
+2026/12/11 22:44:36 ✅ Container started: f245bfc97a39
+2026/12/11 22:44:36 ⏳ Waiting for container id f245bfc97a39 image: eclipse-mosquitto:2.0.18. Waiting for: all of: [log message "running"]
+2026/12/11 22:44:36 🔔 Container is ready: f245bfc97a39
+=== RUN   TestAdapterMongoMatrixMQTT/S1_ElementValueChange
+=== RUN   TestAdapterMongoMatrixMQTT/S2_ChildOfContainerChange
+=== RUN   TestAdapterMongoMatrixMQTT/S3_ContainerReplace
+=== RUN   TestAdapterMongoMatrixMQTT/S4_ElementCreate
+=== RUN   TestAdapterMongoMatrixMQTT/S5_SubmodelCreate
+=== RUN   TestAdapterMongoMatrixMQTT/S6_ElementDelete
+=== RUN   TestAdapterMongoMatrixMQTT/S7_NoOpWrite
+=== RUN   TestAdapterMongoMatrixMQTT/S8_NonElementChange
+=== RUN   TestAdapterMongoMatrixMQTT/S9_UnregisteredElementChange
+2026/12/11 22:44:47 🐳 Stopping container: f245bfc97a39
+2026/12/11 22:44:48 ✅ Container stopped: f245bfc97a39
+2026/12/11 22:44:48 🐳 Terminating container: f245bfc97a39
+2026/12/11 22:44:48 🚫 Container terminated: f245bfc97a39
+2026/12/11 22:44:48 🐳 Stopping container: ce61b7dc54c2
+2026/12/11 22:44:48 ✅ Container stopped: ce61b7dc54c2
+2026/12/11 22:44:48 🐳 Terminating container: ce61b7dc54c2
+2026/12/11 22:44:48 🚫 Container terminated: ce61b7dc54c2
+2026/12/11 22:44:48 🐳 Stopping container: 7edcdf251422
+2026/12/11 22:44:58 ✅ Container stopped: 7edcdf251422
+2026/12/11 22:44:58 🐳 Terminating container: 7edcdf251422
+2026/12/11 22:44:58 🚫 Container terminated: 7edcdf251422
+2026/12/11 22:44:58 🐳 Stopping container: 864d7eeef710
+2026/12/11 22:45:00 ✅ Container stopped: 864d7eeef710
+2026/12/11 22:45:00 🐳 Terminating container: 864d7eeef710
+2026/12/11 22:45:00 🚫 Container terminated: 864d7eeef710
+--- PASS: TestAdapterMongoMatrixMQTT (35.71s)
+    --- PASS: TestAdapterMongoMatrixMQTT/S1_ElementValueChange (1.06s)
+    --- PASS: TestAdapterMongoMatrixMQTT/S2_ChildOfContainerChange (1.15s)
+    --- PASS: TestAdapterMongoMatrixMQTT/S3_ContainerReplace (1.04s)
+    --- PASS: TestAdapterMongoMatrixMQTT/S4_ElementCreate (1.03s)
+    --- PASS: TestAdapterMongoMatrixMQTT/S5_SubmodelCreate (1.01s)
+    --- PASS: TestAdapterMongoMatrixMQTT/S6_ElementDelete (1.04s)
+    --- PASS: TestAdapterMongoMatrixMQTT/S7_NoOpWrite (0.03s)
+    --- PASS: TestAdapterMongoMatrixMQTT/S8_NonElementChange (1.14s)
+    --- PASS: TestAdapterMongoMatrixMQTT/S9_UnregisteredElementChange (1.13s)
+PASS
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/matrix	35.973s

@@ -1,0 +1,62 @@
+=== RUN   TestBridgeMongoObservable
+2026/12/11 22:58:33 github.com/testcontainers/testcontainers-go - Connected to docker: 
+  Server Version: 29.5.3
+  API Version: 1.54
+  Operating System: Rancher Desktop WSL Distribution
+  Total Memory: 31943 MB
+  Testcontainers for Go Version: v0.43.0
+  Resolved Docker Host: npipe:////./pipe/docker_engine
+  Resolved Docker Socket Path: //./pipe/docker_engine
+  Test SessionID: 18a131c03384eae731fa0333dc0fbcf8cba2f3a642a245e3bfa4d30b94514375
+  Test ProcessID: 36e74f97-0e55-4277-ab0b-8d1ea8ebcfe4
+2026/12/11 22:58:33 🐳 Creating container for image mongo:7
+2026/12/11 22:58:33 ✅ Container created: d23c7ab3cf50
+2026/12/11 22:58:33 🐳 Starting container: d23c7ab3cf50
+2026/12/11 22:58:34 ✅ Container started: d23c7ab3cf50
+2026/12/11 22:58:34 ⏳ Waiting for container id d23c7ab3cf50 image: mongo:7. Waiting for: all of: [all of: [log message "Waiting for connections", port 27017/tcp to be listening], exec command "sh" with 2 arguments]
+2026/12/11 22:58:34 🔔 Container is ready: d23c7ab3cf50
+2026/12/11 22:58:34 🐳 Creating container for image confluentinc/confluent-local:7.5.0
+2026/12/11 22:58:34 ✅ Container created: 26f82839c1b1
+2026/12/11 22:58:34 🐳 Starting container: 26f82839c1b1
+2026/12/11 22:58:38 ✅ Container started: 26f82839c1b1
+2026/12/11 22:58:38 🔔 Container is ready: 26f82839c1b1
+2026/12/11 22:58:38 🐳 Creating container for image eclipsebasyx/aas-environment:2.0.0-milestone-10
+2026/12/11 22:58:38 ✅ Container created: de4456cce32a
+2026/12/11 22:58:38 🐳 Starting container: de4456cce32a
+2026/12/11 22:58:38 ✅ Container started: de4456cce32a
+2026/12/11 22:58:38 ⏳ Waiting for container id de4456cce32a image: eclipsebasyx/aas-environment:2.0.0-milestone-10. Waiting for: all of: [HTTP GET request on port 8081 path "/shells"]
+2026/12/11 22:58:44 🔔 Container is ready: de4456cce32a
+2026/12/11 22:58:44 🐳 Creating container for image nats:2.10
+2026/12/11 22:58:44 ✅ Container created: 7bccf63c8390
+2026/12/11 22:58:44 🐳 Starting container: 7bccf63c8390
+2026/12/11 22:58:45 ✅ Container started: 7bccf63c8390
+2026/12/11 22:58:45 ⏳ Waiting for container id 7bccf63c8390 image: nats:2.10. Waiting for: all of: [port 4222/tcp to be listening]
+2026/12/11 22:58:45 Shell not found in container
+2026/12/11 22:58:45 🔔 Container is ready: 7bccf63c8390
+=== RUN   TestBridgeMongoObservable/S1_ElementValueChange
+=== RUN   TestBridgeMongoObservable/S2_ChildOfContainerChange
+=== RUN   TestBridgeMongoObservable/S6_ElementDelete
+=== RUN   TestBridgeMongoObservable/OneEventPerBEEAndDestination
+2026/12/11 22:59:57 🐳 Stopping container: 7bccf63c8390
+2026/12/11 22:59:57 ✅ Container stopped: 7bccf63c8390
+2026/12/11 22:59:57 🐳 Terminating container: 7bccf63c8390
+2026/12/11 22:59:57 🚫 Container terminated: 7bccf63c8390
+2026/12/11 22:59:57 🐳 Stopping container: de4456cce32a
+2026/12/11 22:59:57 ✅ Container stopped: de4456cce32a
+2026/12/11 22:59:57 🐳 Terminating container: de4456cce32a
+2026/12/11 22:59:58 🚫 Container terminated: de4456cce32a
+2026/12/11 22:59:58 🐳 Stopping container: 26f82839c1b1
+2026/12/11 23:00:08 ✅ Container stopped: 26f82839c1b1
+2026/12/11 23:00:08 🐳 Terminating container: 26f82839c1b1
+2026/12/11 23:00:08 🚫 Container terminated: 26f82839c1b1
+2026/12/11 23:00:08 🐳 Stopping container: d23c7ab3cf50
+2026/12/11 23:00:09 ✅ Container stopped: d23c7ab3cf50
+2026/12/11 23:00:09 🐳 Terminating container: d23c7ab3cf50
+2026/12/11 23:00:09 🚫 Container terminated: d23c7ab3cf50
+--- PASS: TestBridgeMongoObservable (96.65s)
+    --- PASS: TestBridgeMongoObservable/S1_ElementValueChange (12.39s)
+    --- PASS: TestBridgeMongoObservable/S2_ChildOfContainerChange (16.28s)
+    --- PASS: TestBridgeMongoObservable/S6_ElementDelete (16.24s)
+    --- PASS: TestBridgeMongoObservable/OneEventPerBEEAndDestination (9.47s)
+PASS
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/matrix	96.914s

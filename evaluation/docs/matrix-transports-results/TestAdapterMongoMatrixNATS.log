@@ -1,0 +1,72 @@
+=== RUN   TestAdapterMongoMatrixNATS
+2026/12/11 22:42:46 github.com/testcontainers/testcontainers-go - Connected to docker: 
+  Server Version: 29.5.3
+  API Version: 1.54
+  Operating System: Rancher Desktop WSL Distribution
+  Total Memory: 31943 MB
+  Testcontainers for Go Version: v0.43.0
+  Resolved Docker Host: npipe:////./pipe/docker_engine
+  Resolved Docker Socket Path: //./pipe/docker_engine
+  Test SessionID: f82e840af19bcc053c4058a283030bca05fc698e1a595801655f01ebea50c3c8
+  Test ProcessID: cfe09f6c-38c2-4638-b74a-940c33bc7c06
+2026/12/11 22:42:46 🐳 Creating container for image mongo:7
+2026/12/11 22:42:46 ✅ Container created: 81ca8f62e1f6
+2026/12/11 22:42:46 🐳 Starting container: 81ca8f62e1f6
+2026/12/11 22:42:47 ✅ Container started: 81ca8f62e1f6
+2026/12/11 22:42:47 ⏳ Waiting for container id 81ca8f62e1f6 image: mongo:7. Waiting for: all of: [all of: [log message "Waiting for connections", port 27017/tcp to be listening], exec command "sh" with 2 arguments]
+2026/12/11 22:42:47 🔔 Container is ready: 81ca8f62e1f6
+2026/12/11 22:42:47 🐳 Creating container for image confluentinc/confluent-local:7.5.0
+2026/12/11 22:42:48 ✅ Container created: f81acea0832d
+2026/12/11 22:42:48 🐳 Starting container: f81acea0832d
+2026/12/11 22:42:51 ✅ Container started: f81acea0832d
+2026/12/11 22:42:51 🔔 Container is ready: f81acea0832d
+2026/12/11 22:42:51 🐳 Creating container for image eclipsebasyx/aas-environment:2.0.0-milestone-10
+2026/12/11 22:42:51 ✅ Container created: 3f3977f16193
+2026/12/11 22:42:51 🐳 Starting container: 3f3977f16193
+2026/12/11 22:42:51 ✅ Container started: 3f3977f16193
+2026/12/11 22:42:51 ⏳ Waiting for container id 3f3977f16193 image: eclipsebasyx/aas-environment:2.0.0-milestone-10. Waiting for: all of: [HTTP GET request on port 8081 path "/shells"]
+2026/12/11 22:42:58 🔔 Container is ready: 3f3977f16193
+2026/12/11 22:42:58 🐳 Creating container for image nats:2.10
+2026/12/11 22:42:58 ✅ Container created: e487d61c681a
+2026/12/11 22:42:58 🐳 Starting container: e487d61c681a
+2026/12/11 22:42:58 ✅ Container started: e487d61c681a
+2026/12/11 22:42:58 ⏳ Waiting for container id e487d61c681a image: nats:2.10. Waiting for: all of: [port 4222/tcp to be listening]
+2026/12/11 22:42:58 Shell not found in container
+2026/12/11 22:42:58 🔔 Container is ready: e487d61c681a
+=== RUN   TestAdapterMongoMatrixNATS/S1_ElementValueChange
+=== RUN   TestAdapterMongoMatrixNATS/S2_ChildOfContainerChange
+=== RUN   TestAdapterMongoMatrixNATS/S3_ContainerReplace
+=== RUN   TestAdapterMongoMatrixNATS/S4_ElementCreate
+=== RUN   TestAdapterMongoMatrixNATS/S5_SubmodelCreate
+=== RUN   TestAdapterMongoMatrixNATS/S6_ElementDelete
+=== RUN   TestAdapterMongoMatrixNATS/S7_NoOpWrite
+=== RUN   TestAdapterMongoMatrixNATS/S8_NonElementChange
+=== RUN   TestAdapterMongoMatrixNATS/S9_UnregisteredElementChange
+2026/12/11 22:44:10 🐳 Stopping container: e487d61c681a
+2026/12/11 22:44:11 ✅ Container stopped: e487d61c681a
+2026/12/11 22:44:11 🐳 Terminating container: e487d61c681a
+2026/12/11 22:44:11 🚫 Container terminated: e487d61c681a
+2026/12/11 22:44:11 🐳 Stopping container: 3f3977f16193
+2026/12/11 22:44:11 ✅ Container stopped: 3f3977f16193
+2026/12/11 22:44:11 🐳 Terminating container: 3f3977f16193
+2026/12/11 22:44:11 🚫 Container terminated: 3f3977f16193
+2026/12/11 22:44:11 🐳 Stopping container: f81acea0832d
+2026/12/11 22:44:21 ✅ Container stopped: f81acea0832d
+2026/12/11 22:44:21 🐳 Terminating container: f81acea0832d
+2026/12/11 22:44:22 🚫 Container terminated: f81acea0832d
+2026/12/11 22:44:22 🐳 Stopping container: 81ca8f62e1f6
+2026/12/11 22:44:22 ✅ Container stopped: 81ca8f62e1f6
+2026/12/11 22:44:22 🐳 Terminating container: 81ca8f62e1f6
+2026/12/11 22:44:22 🚫 Container terminated: 81ca8f62e1f6
+--- PASS: TestAdapterMongoMatrixNATS (96.61s)
+    --- PASS: TestAdapterMongoMatrixNATS/S1_ElementValueChange (7.37s)
+    --- PASS: TestAdapterMongoMatrixNATS/S2_ChildOfContainerChange (7.47s)
+    --- PASS: TestAdapterMongoMatrixNATS/S3_ContainerReplace (7.35s)
+    --- PASS: TestAdapterMongoMatrixNATS/S4_ElementCreate (7.43s)
+    --- PASS: TestAdapterMongoMatrixNATS/S5_SubmodelCreate (5.49s)
+    --- PASS: TestAdapterMongoMatrixNATS/S6_ElementDelete (8.12s)
+    --- PASS: TestAdapterMongoMatrixNATS/S7_NoOpWrite (7.32s)
+    --- PASS: TestAdapterMongoMatrixNATS/S8_NonElementChange (8.52s)
+    --- PASS: TestAdapterMongoMatrixNATS/S9_UnregisteredElementChange (8.70s)
+PASS
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/matrix	96.773s

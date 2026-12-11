@@ -1,0 +1,82 @@
+=== RUN   TestAdapterPostgresMatrixHTTP
+2026/12/11 22:47:33 github.com/testcontainers/testcontainers-go - Connected to docker: 
+  Server Version: 29.5.3
+  API Version: 1.54
+  Operating System: Rancher Desktop WSL Distribution
+  Total Memory: 31943 MB
+  Testcontainers for Go Version: v0.43.0
+  Resolved Docker Host: npipe:////./pipe/docker_engine
+  Resolved Docker Socket Path: //./pipe/docker_engine
+  Test SessionID: f36e9aba8c1e0646f89f4c5a0a93b970b7bd562d6b4d2c74e23988b0d0519945
+  Test ProcessID: 30ddd633-6aa5-4fdb-9fb0-9f3f48d4ffd1
+2026/12/11 22:47:33 🐳 Creating container for image postgres:16
+2026/12/11 22:47:33 ✅ Container created: 4a632b116129
+2026/12/11 22:47:33 🐳 Starting container: 4a632b116129
+2026/12/11 22:47:33 ✅ Container started: 4a632b116129
+2026/12/11 22:47:33 ⏳ Waiting for container id 4a632b116129 image: postgres:16. Waiting for: all of: [all of: [log message "database system is ready to accept connections" (occurrence: 2), port 5432/tcp to be listening]]
+2026/12/11 22:47:35 🔔 Container is ready: 4a632b116129
+2026/12/11 22:47:35 🐳 Creating container for image eclipsebasyx/basyxconfigurationservice-go:1.1.6
+2026/12/11 22:47:35 ✅ Container created: bb35768f4b69
+2026/12/11 22:47:35 🐳 Starting container: bb35768f4b69
+2026/12/11 22:47:35 ✅ Container started: bb35768f4b69
+2026/12/11 22:47:35 ⏳ Waiting for container id bb35768f4b69 image: eclipsebasyx/basyxconfigurationservice-go:1.1.6. Waiting for: all of: [container to exit]
+2026/12/11 22:47:37 🔔 Container is ready: bb35768f4b69
+2026/12/11 22:47:37 🐳 Creating container for image postgres:16
+2026/12/11 22:47:37 ✅ Container created: d9f66886d55d
+2026/12/11 22:47:37 🐳 Starting container: d9f66886d55d
+2026/12/11 22:47:38 ✅ Container started: d9f66886d55d
+2026/12/11 22:47:38 ⏳ Waiting for container id d9f66886d55d image: postgres:16. Waiting for: all of: [all of: [log message "database system is ready to accept connections" (occurrence: 2), port 5432/tcp to be listening]]
+2026/12/11 22:47:40 🔔 Container is ready: d9f66886d55d
+2026/12/11 22:47:40 🐳 Creating container for image eclipsebasyx/basyxconfigurationservice-go:1.1.6
+2026/12/11 22:47:40 ✅ Container created: abb2955e051b
+2026/12/11 22:47:40 🐳 Starting container: abb2955e051b
+2026/12/11 22:47:40 ✅ Container started: abb2955e051b
+2026/12/11 22:47:40 ⏳ Waiting for container id abb2955e051b image: eclipsebasyx/basyxconfigurationservice-go:1.1.6. Waiting for: all of: [container to exit]
+2026/12/11 22:47:40 🔔 Container is ready: abb2955e051b
+2026/12/11 22:47:40 🐳 Creating container for image eclipsebasyx/aasenvironment-go:1.1.6
+2026/12/11 22:47:41 ✅ Container created: efa6c3bb3fd7
+2026/12/11 22:47:41 🐳 Starting container: efa6c3bb3fd7
+2026/12/11 22:47:41 ✅ Container started: efa6c3bb3fd7
+2026/12/11 22:47:41 ⏳ Waiting for container id efa6c3bb3fd7 image: eclipsebasyx/aasenvironment-go:1.1.6. Waiting for: all of: [HTTP GET request on port 8082 path "/shells"]
+2026/12/11 22:47:41 🔔 Container is ready: efa6c3bb3fd7
+=== RUN   TestAdapterPostgresMatrixHTTP/S1_ElementValueChange
+=== RUN   TestAdapterPostgresMatrixHTTP/S2_ChildOfContainerChange
+=== RUN   TestAdapterPostgresMatrixHTTP/S3_ContainerReplace
+=== RUN   TestAdapterPostgresMatrixHTTP/S4_ElementCreate
+=== RUN   TestAdapterPostgresMatrixHTTP/S5_SubmodelCreate
+=== RUN   TestAdapterPostgresMatrixHTTP/S6_ElementDelete
+=== RUN   TestAdapterPostgresMatrixHTTP/S7_NoOpWrite
+=== RUN   TestAdapterPostgresMatrixHTTP/S8_NonElementChange
+=== RUN   TestAdapterPostgresMatrixHTTP/S9_UnregisteredElementChange
+2026/12/11 22:47:54 🐳 Stopping container: efa6c3bb3fd7
+2026/12/11 22:47:55 ✅ Container stopped: efa6c3bb3fd7
+2026/12/11 22:47:55 🐳 Terminating container: efa6c3bb3fd7
+2026/12/11 22:47:55 🚫 Container terminated: efa6c3bb3fd7
+2026/12/11 22:47:55 🐳 Stopping container: abb2955e051b
+2026/12/11 22:47:55 ✅ Container stopped: abb2955e051b
+2026/12/11 22:47:55 🐳 Terminating container: abb2955e051b
+2026/12/11 22:47:55 🚫 Container terminated: abb2955e051b
+2026/12/11 22:47:55 🐳 Stopping container: d9f66886d55d
+2026/12/11 22:47:56 ✅ Container stopped: d9f66886d55d
+2026/12/11 22:47:56 🐳 Terminating container: d9f66886d55d
+2026/12/11 22:47:56 🚫 Container terminated: d9f66886d55d
+2026/12/11 22:47:56 🐳 Stopping container: bb35768f4b69
+2026/12/11 22:47:56 ✅ Container stopped: bb35768f4b69
+2026/12/11 22:47:56 🐳 Terminating container: bb35768f4b69
+2026/12/11 22:47:56 🚫 Container terminated: bb35768f4b69
+2026/12/11 22:47:56 🐳 Stopping container: 4a632b116129
+2026/12/11 22:47:57 ✅ Container stopped: 4a632b116129
+2026/12/11 22:47:57 🐳 Terminating container: 4a632b116129
+2026/12/11 22:47:57 🚫 Container terminated: 4a632b116129
+--- PASS: TestAdapterPostgresMatrixHTTP (24.76s)
+    --- PASS: TestAdapterPostgresMatrixHTTP/S1_ElementValueChange (1.22s)
+    --- PASS: TestAdapterPostgresMatrixHTTP/S2_ChildOfContainerChange (1.22s)
+    --- PASS: TestAdapterPostgresMatrixHTTP/S3_ContainerReplace (1.25s)
+    --- PASS: TestAdapterPostgresMatrixHTTP/S4_ElementCreate (1.23s)
+    --- PASS: TestAdapterPostgresMatrixHTTP/S5_SubmodelCreate (1.12s)
+    --- PASS: TestAdapterPostgresMatrixHTTP/S6_ElementDelete (1.23s)
+    --- PASS: TestAdapterPostgresMatrixHTTP/S7_NoOpWrite (0.22s)
+    --- PASS: TestAdapterPostgresMatrixHTTP/S8_NonElementChange (1.23s)
+    --- PASS: TestAdapterPostgresMatrixHTTP/S9_UnregisteredElementChange (1.22s)
+PASS
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/matrix	25.026s

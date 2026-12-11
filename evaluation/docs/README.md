@@ -12,6 +12,10 @@ invalidate it.
 to campaign `eval-2026-12-15`: the bridge's S1–S9 matrix over MQTT on both
 backends (#309, tag `eval-2026-12-15-bridge-mqtt`).
 
+[`matrix-transports-results.md`](matrix-transports-results.md) is the second
+addendum: every matrix cell over every transport each publisher supports, and
+the observable cell on MongoDB (#312, tag `eval-2026-12-15-matrix-transports`).
+
 
 ## Payload-encoding benchmark
 

@@ -1,0 +1,72 @@
+=== RUN   TestBridgeMongoMatrix
+2026/12/11 22:47:59 github.com/testcontainers/testcontainers-go - Connected to docker: 
+  Server Version: 29.5.3
+  API Version: 1.54
+  Operating System: Rancher Desktop WSL Distribution
+  Total Memory: 31943 MB
+  Testcontainers for Go Version: v0.43.0
+  Resolved Docker Host: npipe:////./pipe/docker_engine
+  Resolved Docker Socket Path: //./pipe/docker_engine
+  Test SessionID: 02502e2da74530a95224d979bdef52c16c6fd67e1217c0ad1822e1c5110f83ea
+  Test ProcessID: 9f22ee04-b251-48e5-8b01-72ec652c6821
+2026/12/11 22:47:59 🐳 Creating container for image mongo:7
+2026/12/11 22:47:59 ✅ Container created: c3334cee3b33
+2026/12/11 22:47:59 🐳 Starting container: c3334cee3b33
+2026/12/11 22:48:00 ✅ Container started: c3334cee3b33
+2026/12/11 22:48:00 ⏳ Waiting for container id c3334cee3b33 image: mongo:7. Waiting for: all of: [all of: [log message "Waiting for connections", port 27017/tcp to be listening], exec command "sh" with 2 arguments]
+2026/12/11 22:48:01 🔔 Container is ready: c3334cee3b33
+2026/12/11 22:48:01 🐳 Creating container for image confluentinc/confluent-local:7.5.0
+2026/12/11 22:48:01 ✅ Container created: ac26d405344c
+2026/12/11 22:48:01 🐳 Starting container: ac26d405344c
+2026/12/11 22:48:04 ✅ Container started: ac26d405344c
+2026/12/11 22:48:04 🔔 Container is ready: ac26d405344c
+2026/12/11 22:48:04 🐳 Creating container for image eclipsebasyx/aas-environment:2.0.0-milestone-10
+2026/12/11 22:48:04 ✅ Container created: 02ace1cfad30
+2026/12/11 22:48:04 🐳 Starting container: 02ace1cfad30
+2026/12/11 22:48:05 ✅ Container started: 02ace1cfad30
+2026/12/11 22:48:05 ⏳ Waiting for container id 02ace1cfad30 image: eclipsebasyx/aas-environment:2.0.0-milestone-10. Waiting for: all of: [HTTP GET request on port 8081 path "/shells"]
+2026/12/11 22:48:11 🔔 Container is ready: 02ace1cfad30
+2026/12/11 22:48:11 🐳 Creating container for image nats:2.10
+2026/12/11 22:48:11 ✅ Container created: 3cd96a9719b2
+2026/12/11 22:48:11 🐳 Starting container: 3cd96a9719b2
+2026/12/11 22:48:11 ✅ Container started: 3cd96a9719b2
+2026/12/11 22:48:11 ⏳ Waiting for container id 3cd96a9719b2 image: nats:2.10. Waiting for: all of: [port 4222/tcp to be listening]
+2026/12/11 22:48:11 Shell not found in container
+2026/12/11 22:48:11 🔔 Container is ready: 3cd96a9719b2
+=== RUN   TestBridgeMongoMatrix/S1_ElementValueChange
+=== RUN   TestBridgeMongoMatrix/S2_ChildOfContainerChange
+=== RUN   TestBridgeMongoMatrix/S3_ContainerReplace
+=== RUN   TestBridgeMongoMatrix/S4_ElementCreate
+=== RUN   TestBridgeMongoMatrix/S5_SubmodelCreate
+=== RUN   TestBridgeMongoMatrix/S6_ElementDelete
+=== RUN   TestBridgeMongoMatrix/S7_NoOpWrite
+=== RUN   TestBridgeMongoMatrix/S8_NonElementChange
+=== RUN   TestBridgeMongoMatrix/S9_UnregisteredElementChange
+2026/12/11 22:49:16 🐳 Stopping container: 3cd96a9719b2
+2026/12/11 22:49:17 ✅ Container stopped: 3cd96a9719b2
+2026/12/11 22:49:17 🐳 Terminating container: 3cd96a9719b2
+2026/12/11 22:49:17 🚫 Container terminated: 3cd96a9719b2
+2026/12/11 22:49:17 🐳 Stopping container: 02ace1cfad30
+2026/12/11 22:49:17 ✅ Container stopped: 02ace1cfad30
+2026/12/11 22:49:17 🐳 Terminating container: 02ace1cfad30
+2026/12/11 22:49:17 🚫 Container terminated: 02ace1cfad30
+2026/12/11 22:49:17 🐳 Stopping container: ac26d405344c
+2026/12/11 22:49:27 ✅ Container stopped: ac26d405344c
+2026/12/11 22:49:27 🐳 Terminating container: ac26d405344c
+2026/12/11 22:49:28 🚫 Container terminated: ac26d405344c
+2026/12/11 22:49:28 🐳 Stopping container: c3334cee3b33
+2026/12/11 22:49:29 ✅ Container stopped: c3334cee3b33
+2026/12/11 22:49:29 🐳 Terminating container: c3334cee3b33
+2026/12/11 22:49:29 🚫 Container terminated: c3334cee3b33
+--- PASS: TestBridgeMongoMatrix (90.02s)
+    --- PASS: TestBridgeMongoMatrix/S1_ElementValueChange (5.16s)
+    --- PASS: TestBridgeMongoMatrix/S2_ChildOfContainerChange (5.14s)
+    --- PASS: TestBridgeMongoMatrix/S3_ContainerReplace (5.13s)
+    --- PASS: TestBridgeMongoMatrix/S4_ElementCreate (5.11s)
+    --- PASS: TestBridgeMongoMatrix/S5_SubmodelCreate (5.11s)
+    --- PASS: TestBridgeMongoMatrix/S6_ElementDelete (5.10s)
+    --- PASS: TestBridgeMongoMatrix/S7_NoOpWrite (5.10s)
+    --- PASS: TestBridgeMongoMatrix/S8_NonElementChange (5.10s)
+    --- PASS: TestBridgeMongoMatrix/S9_UnregisteredElementChange (5.06s)
+PASS
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/matrix	90.268s
