@@ -14,11 +14,11 @@ holds the provenance, which is not, so a regeneration cannot destroy it.
 | | |
 |---|---|
 | Harness | `TestSemanticsDivergence`, `evaluation/matrix/` |
-| BaSyx Java | `2.0.0-milestone-11` |
+| BaSyx Java | `2.0.0-milestone-10` |
 | MongoDB | 7, single-node replica set |
 | Kafka | `confluentinc/confluent-local:7.5.0` |
 | Topology | both mechanisms active on one stack, separate topics |
-| Measured | 2026-08-10 |
+| Measured | campaign `eval-2026-12-15` at `401bae7`, curated in `9163a54`; first run 2026-08-10 on `2.0.0-milestone-11`, same outcome per case |
 
 Both mechanisms run simultaneously so that each case is the *same* mutation
 seen by both observers; comparing across two runs would confound the difference

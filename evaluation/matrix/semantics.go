@@ -23,8 +23,13 @@ const (
 	// ObserverNative is BaSyx Java's built-in eventing feature, implemented as
 	// a decorator around the repository operation — operation-driven.
 	ObserverNative Observer = "basyx-native"
-	// ObserverCDC is this adapter, reading the MongoDB oplog — state-driven.
+	// ObserverCDC is this adapter, reading the MongoDB oplog or the PostgreSQL
+	// WAL — state-driven.
 	ObserverCDC Observer = "cdc-adapter"
+	// ObserverGoOutbox is BaSyx Go's event outbox. The server writes its rows
+	// in the model transaction, from the repository's history path, so it sees
+	// that a repository operation happened, not whether stored content changed.
+	ObserverGoOutbox Observer = "basyx-go-outbox"
 )
 
 // DivergenceCase is one mutation applied identically to a stack carrying both
@@ -79,6 +84,46 @@ var DivergenceCases = []DivergenceCase{
 		Mechanism: "Both observers see this one: there is an API call and there is a " +
 			"persisted state change. It is the control that proves both observers were " +
 			"live during the run, and the place where granularity can be compared.",
+		ExpectNative: true,
+		ExpectCDC:    true,
+	},
+}
+
+// GoOutboxDivergenceCases is the catalogue for BaSyx Go v1.1.6 with its
+// outbox enabled, against the adapter on PostgreSQL. It asks one question of
+// the outbox: is it operation-driven like BaSyx Java's eventing, or does it
+// report only stored changes like the adapter?
+//
+// The prediction for the no-op case comes from reading BaSyx Go v1.1.6, not
+// from a run. The server marks a mutation "acknowledged", which the event sink
+// skips, only for a shell PUT whose reconciliation plan changed nothing
+// (internal/aasrepository/persistence/aas_database.go). The value PATCH
+// (UpdateSubmodelElementValueOnly) hands its mutation to the sink as an update,
+// through history.AppendMutatedVersionTx, which compares no snapshots whether
+// history is on or off. A refutation is a result, as for DivergenceCases.
+//
+// There is no out-of-band case: writing BaSyx Go's relational schema by hand
+// would test the hand-written SQL rather than the server. The control proves
+// that both observers were live and that one ordinary PATCH yields exactly one
+// outbox event, which the no-op case relies on.
+var GoOutboxDivergenceCases = []DivergenceCase{
+	{
+		ID:          "G1",
+		Name:        "NoOpWrite",
+		Description: "PATCH an element's $value with the value it already has, over the REST API (S7).",
+		Mechanism: "Predicted from the v1.1.6 code: the element PATCH hands its mutation " +
+			"to the outbox without comparing old and new snapshots. The WAL carries the " +
+			"unconditional UPDATE, but the adapter compares it with its replica and derives " +
+			"no event.",
+		ExpectNative: true,
+		ExpectCDC:    false,
+	},
+	{
+		ID:          "G2",
+		Name:        "OrdinaryWrite",
+		Description: "PATCH an element's $value with a genuinely new value, over the REST API.",
+		Mechanism: "Both observers see this one: there is an API call and a stored change. " +
+			"It is the control that proves both observers were live.",
 		ExpectNative: true,
 		ExpectCDC:    true,
 	},
