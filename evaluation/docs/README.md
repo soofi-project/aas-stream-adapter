@@ -16,6 +16,10 @@ backends (#309, tag `eval-2026-12-15-bridge-mqtt`).
 addendum: every matrix cell over every transport each publisher supports, and
 the observable cell on MongoDB (#312, tag `eval-2026-12-15-matrix-transports`).
 
+[`go-outbox-content-results.md`](go-outbox-content-results.md) is the addendum
+to campaign `eval-2026-12-m17`: what BaSyx Go's outbox events carry for nine
+element, submodel and shell operations (#314).
+
 
 ## Payload-encoding benchmark
 
