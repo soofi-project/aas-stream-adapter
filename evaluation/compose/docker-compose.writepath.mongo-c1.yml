@@ -14,7 +14,8 @@
 # design spec's fairness clause, satisfied without extra wiring. The topic is
 # therefore deliberately left at its default rather than set explicitly.
 #
-# The feature predates BASYX_VERSION=2.0.0-milestone-10, but "predates" is not
+# The feature predates BASYX_VERSION=2.0.0-milestone-10 (now milestone-17;
+# TestBasyxJavaPreflight checks the SME_UPDATED on the pinned image), but "predates" is not
 # "verified": bring-up must confirm a real SME_UPDATED lands on the topic. See
 # the README's C1 verification step — if it does not, the fallback is
 # C1-via-MQTT for both C1 and C2, which changes the spec's fairness clause and

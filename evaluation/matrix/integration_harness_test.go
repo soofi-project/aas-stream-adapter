@@ -38,7 +38,7 @@ import (
 // evaluation module must not import internal/* (black-box-only).
 
 const (
-	basyxImage     = "eclipsebasyx/aas-environment:2.0.0-milestone-10"
+	basyxImage     = "eclipsebasyx/aas-environment:2.0.0-milestone-17"
 	basyxPort      = "8081/tcp"
 	basyxDB        = "aas-itest"
 	basyxSMColl    = "submodel-repo"
@@ -149,9 +149,9 @@ func startInfra(ctx context.Context, t *testing.T, opts ...infraOption) infra {
 	brokersJoined := strings.Join(brokers, ",")
 
 	basyxEnv := map[string]string{
-		"BASYX_BACKEND":                "MongoDB",
-		"SPRING_DATA_MONGODB_URI":      mongoInternal,
-		"SPRING_DATA_MONGODB_DATABASE": basyxDB,
+		"BASYX_BACKEND":           "MongoDB",
+		"SPRING_MONGODB_URI":      mongoInternal,
+		"SPRING_MONGODB_DATABASE": basyxDB,
 	}
 	if cfg.basyxKafkaEventing {
 		basyxEnv["BASYX_SUBMODELREPOSITORY_FEATURE_KAFKA_ENABLED"] = "true"

@@ -16,9 +16,13 @@ const basyxSMEUpdated = `{
 }`
 
 // basyxMQTTElementUpdated is a message captured verbatim off the broker during
-// the MQTT bring-up — payload as BaSyx wrote it, whitespace included — on
+// the MQTT bring-up on milestone-10 — payload as BaSyx wrote it, whitespace
+// included — on
 //
 //	sm-repository/sm-repo/submodels/dXJuOm9yZGVyaW5nOm1xdHQ6cHJvYmU6c3VibW9kZWw/submodelElements/OrderingProbe/updated
+//
+// milestone-17 publishes the same body, a bare pretty-printed SubmodelElement,
+// on .../value/updated instead (re-observed 2026-12-12).
 //
 // after a single PATCH of OrderingProbe to "42". There is no envelope: the body
 // is the SubmodelElement itself, and nothing in it names the submodel. A
@@ -59,6 +63,38 @@ const idtaSmeUpdated = `{
 func TestExtractValue_BasyxSMEUpdated(t *testing.T) {
 	got, ok, err := ExtractValue(SchemaBasyx, "OrderingProbe", []byte(basyxSMEUpdated))
 
+	if err != nil {
+		t.Fatalf("ExtractValue: %v", err)
+	}
+	if !ok {
+		t.Fatal("event about the target element was skipped")
+	}
+	if got != 1000042 {
+		t.Errorf("value = %d, want 1000042", got)
+	}
+}
+
+// basyxSMEUpdatedM17 is the Kafka envelope as 2.0.0-milestone-17 publishes it.
+// Key set, key order, nesting and " : " formatting are verbatim from
+// TestBasyxJavaPreflight's record on 2026-12-12. Every leaf value except
+// modelType and type is replaced by the probe's: id, idShort and smElementPath,
+// and an xs:int value instead of the preflight's xs:string. The m10 fixture
+// above has the same keys in another order, so this adds key-order and
+// formatting coverage, not new fields.
+const basyxSMEUpdatedM17 = `{
+  "id" : "urn:submodel:probe",
+  "smElement" : {
+    "modelType" : "Property",
+    "idShort" : "OrderingProbe",
+    "value" : "1000042",
+    "valueType" : "xs:int"
+  },
+  "smElementPath" : "OrderingProbe",
+  "type" : "SME_UPDATED"
+}`
+
+func TestExtractValue_BasyxSMEUpdatedOnMilestone17(t *testing.T) {
+	got, ok, err := ExtractValue(SchemaBasyx, "OrderingProbe", []byte(basyxSMEUpdatedM17))
 	if err != nil {
 		t.Fatalf("ExtractValue: %v", err)
 	}

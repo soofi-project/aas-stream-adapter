@@ -84,7 +84,7 @@ func TestLoadConfig_TransportSelectsTheDefaultTopicPair(t *testing.T) {
 func TestBasyxMQTTTopic_MatchesTheObservedTopic(t *testing.T) {
 	got := BasyxMQTTTopic("urn:ordering:mqtt:probe:submodel", "OrderingProbe")
 	want := "sm-repository/sm-repo/submodels/" +
-		"dXJuOm9yZGVyaW5nOm1xdHQ6cHJvYmU6c3VibW9kZWw/submodelElements/OrderingProbe/updated"
+		"dXJuOm9yZGVyaW5nOm1xdHQ6cHJvYmU6c3VibW9kZWw/submodelElements/OrderingProbe/value/updated"
 	if got != want {
 		t.Errorf("topic =\n  %s\nwant\n  %s", got, want)
 	}
@@ -92,12 +92,12 @@ func TestBasyxMQTTTopic_MatchesTheObservedTopic(t *testing.T) {
 	// `urn:a?aa` is the id the bring-up used to settle base64url vs standard
 	// base64: standard would put a `/` here and split the topic level.
 	if got, want := BasyxMQTTTopic("urn:a?aa", "P"),
-		"sm-repository/sm-repo/submodels/dXJuOmE_YWE/submodelElements/P/updated"; got != want {
+		"sm-repository/sm-repo/submodels/dXJuOmE_YWE/submodelElements/P/value/updated"; got != want {
 		t.Errorf("topic = %s, want %s", got, want)
 	}
 
 	if got, want := BasyxMQTTTopic("urn:a?aa", "Nest.Inner"),
-		"sm-repository/sm-repo/submodels/dXJuOmE_YWE/submodelElements/Nest.Inner/updated"; got != want {
+		"sm-repository/sm-repo/submodels/dXJuOmE_YWE/submodelElements/Nest.Inner/value/updated"; got != want {
 		t.Errorf("nested topic = %s, want %s", got, want)
 	}
 }
@@ -115,7 +115,7 @@ func TestResolveBasyxTopic_DerivesTheMQTTTopicAfterDiscovery(t *testing.T) {
 	// The literal, not BasyxMQTTTopic(...) — comparing the function under test
 	// against itself would pass for any construction, right or wrong.
 	want := "sm-repository/sm-repo/submodels/" +
-		"dXJuOm9yZGVyaW5nOm1xdHQ6cHJvYmU6c3VibW9kZWw/submodelElements/OrderingProbe/updated"
+		"dXJuOm9yZGVyaW5nOm1xdHQ6cHJvYmU6c3VibW9kZWw/submodelElements/OrderingProbe/value/updated"
 	if cfg.BasyxTopic != want {
 		t.Errorf("BasyxTopic =\n  %s\nwant\n  %s", cfg.BasyxTopic, want)
 	}

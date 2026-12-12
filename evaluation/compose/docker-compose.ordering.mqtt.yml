@@ -6,11 +6,14 @@
 # transport keeps the finding from resting on one broker's behaviour.
 #
 # The MQTT feature does NOT publish what the Kafka feature publishes. Observed
-# live on milestone-10:
+# live on milestone-10, and re-observed on milestone-17 (2026-12-12: topic,
+# QoS, retain flag, body; the failure line from the source). The differences
+# found were the topic of a $value update and the wording of the failure line:
 #
 #   * one topic per element, carrying the identity the Kafka envelope carries in
 #     its body:
-#       sm-repository/sm-repo/submodels/<b64url(id)>/submodelElements/<path>/updated
+#       sm-repository/sm-repo/submodels/<b64url(id)>/submodelElements/<path>/value/updated
+#     (milestone-10: .../<path>/updated)
 #     — base64url without padding, idShort path left dotted. The harness derives
 #     it from the probe (ordering/config.go, BasyxMQTTTopic); ORDERING_BASYX_TOPIC
 #     still overrides.
@@ -20,7 +23,8 @@
 #     wire with a QoS 1 subscription: a subscriber at QoS 0 (`mosquitto_sub`
 #     without -q) is delivered at QoS 0 whatever was published.
 #   * a publish that fails after the write committed is only logged ("Could
-#     not send mqtt message"); under load Paho rejects publishes while its
+#     not send MQTT message to topic '<topic>'", milestone-10: "Could not send
+#     mqtt message"); under load Paho rejects publishes while its
 #     window of QoS 1 publishes in flight is full. The harness counts these per
 #     cell from the aas-environment log (ordering/rejected.go).
 #

@@ -5,7 +5,8 @@ Run it from the commit tagged `eval-2026-12-15`; `source evaluation/compose/camp
 
 ## Fixed environment
 
-- BaSyx Java `2.0.0-milestone-10` everywhere: compose (`deploy/compose/.env`), and the testcontainers harness (`internal/itest/basyx.go`, `evaluation/matrix/integration_harness_test.go`).
+- BaSyx Java `2.0.0-milestone-10` everywhere for `eval-2026-12-15`: compose (`deploy/compose/.env`), and the testcontainers harness (`internal/itest/basyx.go`, `evaluation/matrix/integration_harness_test.go`).
+  Since #313 all three pin `2.0.0-milestone-17`, and its MongoDB half is to be rerun as campaign `eval-2026-12-m17`. Since milestone-12 (Spring Boot 4) BaSyx reads `SPRING_MONGODB_*`, not `SPRING_DATA_MONGODB_*`. Run `TestBasyxJavaPreflight` before any MongoDB cell.
 - Docker VM 24 CPU / 31 GiB; ports 8081, 27017, 9093 free; `TESTCONTAINERS_RYUK_DISABLED=true`; `SEED_DIR` empty.
 - Rules for every run: `down -v` between arms; discard one sweep, then k=5 (write path); adapter started after the snapshot restore; MQTT at QoS 1 in both arms (BaSyx publishes at Paho's default of 1, the overlay pins the adapter to 1) and never compared with Kafka; a failed sanity gate is a harness bug.
 - PostgreSQL latency cells: the stack start is the replication unit. Their latency varies per stack start (the replica's COMMIT and its fsync time per sync), so repeats on one stack are pseudo-replicates. `run-ordering.sh` therefore restarts the stack (down -v, restore, adapter start) before every repeat, records the start in each result file (`stack_start`), and writes the replica's `pg_stat_wal` delta per repeat beside it (`wal-<i>.txt`, with `track_wal_io_timing` switched on at runtime). The latency report flags a PostgreSQL label whose repeats shared a start. MongoDB arms keep one stack per invocation.

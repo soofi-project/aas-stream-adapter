@@ -67,7 +67,7 @@ die() { echo "seed-snapshot: $*" >&2; exit 1; }
 info() { echo "seed-snapshot: $*" >&2; }
 
 # env_value reads KEY from deploy/compose/.env, stripping the inline comments
-# that file uses ("BASYX_VERSION=2.0.0-milestone-10   # BaSyx Java V2").
+# that file uses ("BASYX_VERSION=2.0.0-milestone-17   # BaSyx Java V2").
 env_value() {
   local key="$1"
   [[ -f "$ENV_FILE" ]] || die "env file not found: $ENV_FILE"
