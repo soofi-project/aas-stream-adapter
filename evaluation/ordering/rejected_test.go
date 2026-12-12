@@ -32,6 +32,21 @@ func TestCountRejectedPublishesIgnoresOtherLines(t *testing.T) {
 	}
 }
 
+// TestCountRejectedPublishesOnMilestone17Wording covers the line
+// MqttEventPublisher logs since milestone-14. Its stack trace repeats neither
+// spelling, so each failure still counts once.
+func TestCountRejectedPublishesOnMilestone17Wording(t *testing.T) {
+	log := []byte("2026-12-12T00:10:00.000Z ERROR 1 --- [AAS Environment] [nio-8081-exec-3] o.e.d.b.s.f.mqtt.MqttSubmodelRepository : " +
+		"Could not send MQTT message to topic 'sm-repository/sm-repo/submodels/dXJuOmE_YWE/submodelElements/P/value/updated'\n" +
+		"org.eclipse.paho.client.mqttv3.MqttException: Too many publishes in progress\n" +
+		"\tat org.eclipse.paho.client.mqttv3.internal.ClientState.send(ClientState.java:514)\n" +
+		"2026-12-12T00:10:00.001Z ERROR 1 --- [AAS Environment] [nio-8081-exec-4] o.e.d.b.s.f.mqtt.MqttSubmodelRepository : " +
+		"Could not send MQTT message to topic 'sm-repository/sm-repo/submodels/dXJuOmE_YWE/submodelElements/P/value/updated'\n")
+	if got := CountRejectedPublishes(log); got != 2 {
+		t.Fatalf("CountRejectedPublishes = %d, want 2", got)
+	}
+}
+
 // TestRejectCounterAdvance checks the per-cell attribution: each call yields
 // the increase since the previous one, and a shrinking total (rotated log)
 // restarts the count instead of going negative.

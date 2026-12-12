@@ -40,7 +40,7 @@ func StartNetwork(ctx context.Context, t *testing.T) *testcontainers.DockerNetwo
 // InternalMongoURI is the directConnection URI other containers on the shared
 // network use to reach the networked MongoDB by alias. It carries no database in
 // the path; the database is configured out of band (BaSyx via
-// SPRING_DATA_MONGODB_DATABASE), keeping it independent of which client connects.
+// SPRING_MONGODB_DATABASE), keeping it independent of which client connects.
 const InternalMongoURI = "mongodb://" + MongoNetworkAlias + ":27017/?directConnection=true"
 
 // StartMongoNetworked boots a single-node MongoDB replica set attached to nw

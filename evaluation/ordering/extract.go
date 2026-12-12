@@ -374,7 +374,7 @@ func extractBasyx(msg map[string]any, elementPath string) (Probe, bool, error) {
 // extractBasyxMQTT reads the value out of a bare SubmodelElement, the shape
 // BaSyx Java's MQTT repository feature publishes. There is no envelope: the
 // message body *is* the element, and the element's identity lives in the topic
-// (.../submodels/<id>/submodelElements/<idShortPath>/updated), which is why the
+// (.../submodels/<id>/submodelElements/<idShortPath>/value/updated), which is why the
 // harness subscribes to one concrete element topic rather than to a wildcard.
 //
 // The body still carries an idShort, and it is checked — but only against the

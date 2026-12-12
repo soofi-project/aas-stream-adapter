@@ -15,13 +15,18 @@ import (
 // Paho's "Too many publishes in progress" (its window of QoS 1 publishes in
 // flight is full); counting the logged line rather than that exception counts
 // every swallowed publish failure, whatever its cause.
-const basyxPublishFailure = "Could not send mqtt message"
+//
+// The wording moved between releases: milestone-10 logs "Could not send mqtt
+// message", milestone-14 and later (MqttEventPublisher.publish) log "Could not
+// send MQTT message to topic '<topic>'". The match is therefore on the common
+// prefix, case-insensitively, so a version bump cannot silently zero the count.
+const basyxPublishFailure = "could not send mqtt message"
 
 // CountRejectedPublishes counts the publish failures BaSyx logged in log.
 // Each failure logs the line once, followed by a stack trace whose lines do
 // not repeat it.
 func CountRejectedPublishes(log []byte) int {
-	return bytes.Count(log, []byte(basyxPublishFailure))
+	return bytes.Count(bytes.ToLower(log), []byte(basyxPublishFailure))
 }
 
 // RejectCounter attributes BaSyx' rejected publishes to cells: each call to

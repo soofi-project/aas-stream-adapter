@@ -24,7 +24,7 @@ import (
 // An immutable milestone tag is pinned (rather than the moving 2.0.0-SNAPSHOT)
 // so the contract test is reproducible. Bump deliberately when validating a newer
 // BaSyx release.
-const BasyxImage = "eclipsebasyx/aas-environment:2.0.0-milestone-10"
+const BasyxImage = "eclipsebasyx/aas-environment:2.0.0-milestone-17"
 
 const basyxPort = "8081/tcp"
 
@@ -54,9 +54,9 @@ func StartBasyxEnvironment(ctx context.Context, t *testing.T, nw *testcontainers
 		testcontainers.WithExposedPorts(basyxPort),
 		network.WithNetwork([]string{"basyx"}, nw),
 		testcontainers.WithEnv(map[string]string{
-			"BASYX_BACKEND":                "MongoDB",
-			"SPRING_DATA_MONGODB_URI":      InternalMongoURI,
-			"SPRING_DATA_MONGODB_DATABASE": BasyxDatabase,
+			"BASYX_BACKEND":           "MongoDB",
+			"SPRING_MONGODB_URI":      InternalMongoURI,
+			"SPRING_MONGODB_DATABASE": BasyxDatabase,
 		}),
 		testcontainers.WithWaitStrategy(
 			wait.ForHTTP("/shells").

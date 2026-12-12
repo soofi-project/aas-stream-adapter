@@ -107,9 +107,14 @@ const (
 )
 
 // BasyxMQTTTopic builds the topic BaSyx Java's MQTT submodel-repository feature
-// publishes updates of one element on:
+// publishes a $value update of one element on:
 //
-//	sm-repository/sm-repo/submodels/<b64url(id)>/submodelElements/<idShortPath>/updated
+//	sm-repository/sm-repo/submodels/<b64url(id)>/submodelElements/<idShortPath>/value/updated
+//
+// Observed live on 2.0.0-milestone-17. Since milestone-14 a $value PATCH
+// publishes on .../value/updated. milestone-10 used .../updated for it (m17's
+// code keeps that topic for full-element updates), so a subscription to the
+// old topic would see nothing and read as total loss.
 //
 // Both encodings are as observed, not as assumed: the submodel id is base64url
 // **without padding** (`urn:a?aa` → `dXJuOmE_YWE`, the same encoding the REST
@@ -121,7 +126,7 @@ const (
 // swallowed the adapter's topic would merge the two sequences the comparison is
 // drawn from without tripping the equality check below.
 func BasyxMQTTTopic(submodelID, elementPath string) string {
-	return fmt.Sprintf("%s/%s/submodels/%s/submodelElements/%s/updated",
+	return fmt.Sprintf("%s/%s/submodels/%s/submodelElements/%s/value/updated",
 		BasyxMQTTTopicRoot, BasyxMQTTRepositoryID,
 		base64.RawURLEncoding.EncodeToString([]byte(submodelID)), elementPath)
 }
