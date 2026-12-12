@@ -1,0 +1,7 @@
+9a5ba3a eval: Measure delivery over NATS and MQTT and under broker outage and crash (#315)
+SNAPSHOT_DIR=<workdir>/eval-snapshots
+aas-adapter-submodel 0.13%
+aas-environment 0.22%
+aas-nats 0.39%
+aas-mongo 2.09%
+buildx_buildkit_soofi-multiarch0 0.03%

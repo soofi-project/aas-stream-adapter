@@ -16,6 +16,11 @@ backends (#309, tag `eval-2026-12-15-bridge-mqtt`).
 addendum: every matrix cell over every transport each publisher supports, and
 the observable cell on MongoDB (#312, tag `eval-2026-12-15-matrix-transports`).
 
+[`delivery-transports-outage-results.md`](delivery-transports-outage-results.md)
+is the addendum to campaign `eval-2026-12-m17`: the adapter's delivery under load
+over NATS (MongoDB) and MQTT (PostgreSQL), and under a broker outage and a hard
+crash (#315).
+
 
 ## Payload-encoding benchmark
 
