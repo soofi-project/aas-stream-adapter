@@ -78,14 +78,14 @@ for the mechanism and `C2b-C2a` for the price of granularity.
 **BaSyx Go's outbox costs the writer more than the adapter, and caps throughput.** `Outbox-C0`
 (`postgres-c1` minus `postgres-c0`): p50 +116 to +866 %, throughput -54.7 to
 -81.3 % at every level. Outbox throughput peaks at N=10 (807 ops/s) and declines
-to 716 ops/s at N=50, where `postgres-c0` reaches 3,836 ops/s. At N=1 the
+to 716 ops/s at N=50, where `postgres-c0` reaches 3,835 ops/s. At N=1 the
 outbox adds +4.26 ms p50.
 
 **The adapter's relative cost falls with load, its absolute cost does not.** `C2-C0`:
 p50 +2.26 ms (+72.0 %) at N=1 and +2.81 ms (+33.5 %) at N=50. The absolute p50 cost
 stays at 2.1-2.8 ms (N=1, 5, 10, 20, 50: 2.26, 2.11, 2.24, 2.51, 2.81 ms).
 Throughput is -37.6 % at N=1 but only -1.5 % at N=50, where `postgres-c0` itself
-nears saturation (3,670 to 3,836 ops/s from N=20 to N=50, p95 42 ms).
+nears saturation (3,670 to 3,835 ops/s from N=20 to N=50, p95 42 ms).
 `C2-Outbox`: the adapter costs the writer less than the outbox at every level
 except N=2 on medians (p50 -26.9 % at N=1, -86.2 % at N=50, throughput +43.2 % and
 +428.0 %). At N=5 the p50 ranges overlap, through c2's 97 % spread there.
