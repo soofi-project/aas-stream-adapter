@@ -1,0 +1,73 @@
+=== RUN   TestSinkSmokes
+2026/12/11 23:00:11 github.com/testcontainers/testcontainers-go - Connected to docker: 
+  Server Version: 29.5.3
+  API Version: 1.54
+  Operating System: Rancher Desktop WSL Distribution
+  Total Memory: 31943 MB
+  Testcontainers for Go Version: v0.43.0
+  Resolved Docker Host: npipe:////./pipe/docker_engine
+  Resolved Docker Socket Path: //./pipe/docker_engine
+  Test SessionID: df750f505c384f9a6b2fd3ee5dccb7d607daa38736edb2897c55f362facd09e0
+  Test ProcessID: db82a072-d615-40f9-8662-ad63a26b28ed
+2026/12/11 23:00:11 🐳 Creating container for image mongo:7
+2026/12/11 23:00:11 ✅ Container created: e8302ce271be
+2026/12/11 23:00:11 🐳 Starting container: e8302ce271be
+2026/12/11 23:00:12 ✅ Container started: e8302ce271be
+2026/12/11 23:00:12 ⏳ Waiting for container id e8302ce271be image: mongo:7. Waiting for: all of: [all of: [log message "Waiting for connections", port 27017/tcp to be listening], exec command "sh" with 2 arguments]
+2026/12/11 23:00:12 🔔 Container is ready: e8302ce271be
+2026/12/11 23:00:12 🐳 Creating container for image confluentinc/confluent-local:7.5.0
+2026/12/11 23:00:13 ✅ Container created: d88e10f5e0eb
+2026/12/11 23:00:13 🐳 Starting container: d88e10f5e0eb
+2026/12/11 23:00:16 ✅ Container started: d88e10f5e0eb
+2026/12/11 23:00:16 🔔 Container is ready: d88e10f5e0eb
+2026/12/11 23:00:16 🐳 Creating container for image eclipsebasyx/aas-environment:2.0.0-milestone-10
+2026/12/11 23:00:16 ✅ Container created: a50989eb7cc6
+2026/12/11 23:00:16 🐳 Starting container: a50989eb7cc6
+2026/12/11 23:00:16 ✅ Container started: a50989eb7cc6
+2026/12/11 23:00:16 ⏳ Waiting for container id a50989eb7cc6 image: eclipsebasyx/aas-environment:2.0.0-milestone-10. Waiting for: all of: [HTTP GET request on port 8081 path "/shells"]
+2026/12/11 23:00:22 🔔 Container is ready: a50989eb7cc6
+2026/12/11 23:00:23 🐳 Creating container for image nats:2.10
+2026/12/11 23:00:23 ✅ Container created: ea838c5beb02
+2026/12/11 23:00:23 🐳 Starting container: ea838c5beb02
+2026/12/11 23:00:23 ✅ Container started: ea838c5beb02
+2026/12/11 23:00:23 ⏳ Waiting for container id ea838c5beb02 image: nats:2.10. Waiting for: all of: [port 4222/tcp to be listening]
+2026/12/11 23:00:23 Shell not found in container
+2026/12/11 23:00:23 🔔 Container is ready: ea838c5beb02
+2026/12/11 23:00:23 🐳 Creating container for image eclipse-mosquitto:2.0.18
+2026/12/11 23:00:23 ✅ Container created: 1c070a56bb43
+2026/12/11 23:00:23 🐳 Starting container: 1c070a56bb43
+2026/12/11 23:00:23 ✅ Container started: 1c070a56bb43
+2026/12/11 23:00:23 ⏳ Waiting for container id 1c070a56bb43 image: eclipse-mosquitto:2.0.18. Waiting for: all of: [log message "running"]
+2026/12/11 23:00:23 🔔 Container is ready: 1c070a56bb43
+=== RUN   TestSinkSmokes/NATS
+    sink_smoke_integration_test.go:80: matched: changeType=https://fai2.cos.dfki.de/aas/ChangeType/Updated observable=[{Submodel https://example.com/sm/smoke-nats-S1-1797026426253927400} {Property Prop1}]
+=== RUN   TestSinkSmokes/MQTT
+    sink_smoke_integration_test.go:120: matched: changeType=https://fai2.cos.dfki.de/aas/ChangeType/Updated observable=[{Submodel https://example.com/sm/smoke-mqtt-S1-1797026427597769700} {Property Prop1}]
+=== RUN   TestSinkSmokes/HTTP
+    sink_smoke_integration_test.go:164: matched: changeType=https://fai2.cos.dfki.de/aas/ChangeType/Updated observable=[{Submodel https://example.com/sm/smoke-http-S1-1797026427868389400} {Property Prop1}]
+2026/12/11 23:00:27 🐳 Stopping container: 1c070a56bb43
+2026/12/11 23:00:28 ✅ Container stopped: 1c070a56bb43
+2026/12/11 23:00:28 🐳 Terminating container: 1c070a56bb43
+2026/12/11 23:00:28 🚫 Container terminated: 1c070a56bb43
+2026/12/11 23:00:28 🐳 Stopping container: ea838c5beb02
+2026/12/11 23:00:28 ✅ Container stopped: ea838c5beb02
+2026/12/11 23:00:28 🐳 Terminating container: ea838c5beb02
+2026/12/11 23:00:28 🚫 Container terminated: ea838c5beb02
+2026/12/11 23:00:28 🐳 Stopping container: a50989eb7cc6
+2026/12/11 23:00:28 ✅ Container stopped: a50989eb7cc6
+2026/12/11 23:00:28 🐳 Terminating container: a50989eb7cc6
+2026/12/11 23:00:28 🚫 Container terminated: a50989eb7cc6
+2026/12/11 23:00:28 🐳 Stopping container: d88e10f5e0eb
+2026/12/11 23:00:39 ✅ Container stopped: d88e10f5e0eb
+2026/12/11 23:00:39 🐳 Terminating container: d88e10f5e0eb
+2026/12/11 23:00:39 🚫 Container terminated: d88e10f5e0eb
+2026/12/11 23:00:39 🐳 Stopping container: e8302ce271be
+2026/12/11 23:00:39 ✅ Container stopped: e8302ce271be
+2026/12/11 23:00:39 🐳 Terminating container: e8302ce271be
+2026/12/11 23:00:39 🚫 Container terminated: e8302ce271be
+--- PASS: TestSinkSmokes (28.61s)
+    --- PASS: TestSinkSmokes/NATS (0.64s)
+    --- PASS: TestSinkSmokes/MQTT (1.16s)
+    --- PASS: TestSinkSmokes/HTTP (0.27s)
+PASS
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/matrix	28.844s

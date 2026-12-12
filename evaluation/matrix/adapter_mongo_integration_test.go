@@ -137,5 +137,5 @@ var adapterMongoExpectations = map[string]adapterExpectation{
 // binds the cell's expectation table and id namespace.
 func runAdapterMongoScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p *adapterProc, in infra, eventTopic string, sc MatrixScenario) {
 	t.Helper()
-	runAdapterScenario(ctx, t, api, p, in.brokers, eventTopic, "matrix-mongo", adapterMongoExpectations, sc)
+	runAdapterScenario(t, api, p, kafkaAdapterFeed{ctx: ctx, brokers: in.brokers, topic: eventTopic}, "matrix-mongo", adapterMongoExpectations, sc)
 }

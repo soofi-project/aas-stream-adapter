@@ -1,0 +1,83 @@
+=== RUN   TestBridgePostgresObservable
+2026/12/11 22:57:18 github.com/testcontainers/testcontainers-go - Connected to docker: 
+  Server Version: 29.5.3
+  API Version: 1.54
+  Operating System: Rancher Desktop WSL Distribution
+  Total Memory: 31943 MB
+  Testcontainers for Go Version: v0.43.0
+  Resolved Docker Host: npipe:////./pipe/docker_engine
+  Resolved Docker Socket Path: //./pipe/docker_engine
+  Test SessionID: 01e87e89cb2309c5903e0e4313c17f825f2a362185d94164f5ecbee572676307
+  Test ProcessID: bbe67c4e-1b5b-4b63-ad8d-533b1536492c
+2026/12/11 22:57:18 🐳 Creating container for image postgres:16
+2026/12/11 22:57:19 ✅ Container created: 04f50c673025
+2026/12/11 22:57:19 🐳 Starting container: 04f50c673025
+2026/12/11 22:57:19 ✅ Container started: 04f50c673025
+2026/12/11 22:57:19 ⏳ Waiting for container id 04f50c673025 image: postgres:16. Waiting for: all of: [all of: [log message "database system is ready to accept connections" (occurrence: 2), port 5432/tcp to be listening]]
+2026/12/11 22:57:20 🔔 Container is ready: 04f50c673025
+2026/12/11 22:57:21 🐳 Creating container for image eclipsebasyx/basyxconfigurationservice-go:1.1.6
+2026/12/11 22:57:21 ✅ Container created: cdc85fec2d65
+2026/12/11 22:57:21 🐳 Starting container: cdc85fec2d65
+2026/12/11 22:57:21 ✅ Container started: cdc85fec2d65
+2026/12/11 22:57:21 ⏳ Waiting for container id cdc85fec2d65 image: eclipsebasyx/basyxconfigurationservice-go:1.1.6. Waiting for: all of: [container to exit]
+2026/12/11 22:57:23 🔔 Container is ready: cdc85fec2d65
+2026/12/11 22:57:23 🐳 Creating container for image postgres:16
+2026/12/11 22:57:23 ✅ Container created: 1cd04450b5be
+2026/12/11 22:57:23 🐳 Starting container: 1cd04450b5be
+2026/12/11 22:57:23 ✅ Container started: 1cd04450b5be
+2026/12/11 22:57:23 ⏳ Waiting for container id 1cd04450b5be image: postgres:16. Waiting for: all of: [all of: [log message "database system is ready to accept connections" (occurrence: 2), port 5432/tcp to be listening]]
+2026/12/11 22:57:25 🔔 Container is ready: 1cd04450b5be
+2026/12/11 22:57:25 🐳 Creating container for image eclipsebasyx/basyxconfigurationservice-go:1.1.6
+2026/12/11 22:57:25 ✅ Container created: 823ab6eaa775
+2026/12/11 22:57:25 🐳 Starting container: 823ab6eaa775
+2026/12/11 22:57:25 ✅ Container started: 823ab6eaa775
+2026/12/11 22:57:25 ⏳ Waiting for container id 823ab6eaa775 image: eclipsebasyx/basyxconfigurationservice-go:1.1.6. Waiting for: all of: [container to exit]
+2026/12/11 22:57:26 🔔 Container is ready: 823ab6eaa775
+2026/12/11 22:57:26 🐳 Creating container for image eclipsebasyx/aasenvironment-go:1.1.6
+2026/12/11 22:57:26 ✅ Container created: d422b8f14e65
+2026/12/11 22:57:26 🐳 Starting container: d422b8f14e65
+2026/12/11 22:57:26 ✅ Container started: d422b8f14e65
+2026/12/11 22:57:26 ⏳ Waiting for container id d422b8f14e65 image: eclipsebasyx/aasenvironment-go:1.1.6. Waiting for: all of: [HTTP GET request on port 8082 path "/shells"]
+2026/12/11 22:57:26 🔔 Container is ready: d422b8f14e65
+2026/12/11 22:57:26 🐳 Creating container for image nats:2.10
+2026/12/11 22:57:26 ✅ Container created: cd5039a9f127
+2026/12/11 22:57:26 🐳 Starting container: cd5039a9f127
+2026/12/11 22:57:26 ✅ Container started: cd5039a9f127
+2026/12/11 22:57:26 ⏳ Waiting for container id cd5039a9f127 image: nats:2.10. Waiting for: all of: [port 4222/tcp to be listening]
+2026/12/11 22:57:27 Shell not found in container
+2026/12/11 22:57:27 🔔 Container is ready: cd5039a9f127
+=== RUN   TestBridgePostgresObservable/S1_ElementValueChange
+=== RUN   TestBridgePostgresObservable/S2_ChildOfContainerChange
+=== RUN   TestBridgePostgresObservable/S6_ElementDelete
+=== RUN   TestBridgePostgresObservable/OneEventPerBEEAndDestination
+2026/12/11 22:58:27 🐳 Stopping container: cd5039a9f127
+2026/12/11 22:58:27 ✅ Container stopped: cd5039a9f127
+2026/12/11 22:58:27 🐳 Terminating container: cd5039a9f127
+2026/12/11 22:58:27 🚫 Container terminated: cd5039a9f127
+2026/12/11 22:58:27 🐳 Stopping container: d422b8f14e65
+2026/12/11 22:58:27 ✅ Container stopped: d422b8f14e65
+2026/12/11 22:58:27 🐳 Terminating container: d422b8f14e65
+2026/12/11 22:58:28 🚫 Container terminated: d422b8f14e65
+2026/12/11 22:58:28 🐳 Stopping container: 823ab6eaa775
+2026/12/11 22:58:28 ✅ Container stopped: 823ab6eaa775
+2026/12/11 22:58:28 🐳 Terminating container: 823ab6eaa775
+2026/12/11 22:58:28 🚫 Container terminated: 823ab6eaa775
+2026/12/11 22:58:28 🐳 Stopping container: 1cd04450b5be
+2026/12/11 22:58:29 ✅ Container stopped: 1cd04450b5be
+2026/12/11 22:58:29 🐳 Terminating container: 1cd04450b5be
+2026/12/11 22:58:29 🚫 Container terminated: 1cd04450b5be
+2026/12/11 22:58:29 🐳 Stopping container: cdc85fec2d65
+2026/12/11 22:58:29 ✅ Container stopped: cdc85fec2d65
+2026/12/11 22:58:29 🐳 Terminating container: cdc85fec2d65
+2026/12/11 22:58:29 🚫 Container terminated: cdc85fec2d65
+2026/12/11 22:58:29 🐳 Stopping container: 04f50c673025
+2026/12/11 22:58:31 ✅ Container stopped: 04f50c673025
+2026/12/11 22:58:31 🐳 Terminating container: 04f50c673025
+2026/12/11 22:58:31 🚫 Container terminated: 04f50c673025
+--- PASS: TestBridgePostgresObservable (72.45s)
+    --- PASS: TestBridgePostgresObservable/S1_ElementValueChange (12.80s)
+    --- PASS: TestBridgePostgresObservable/S2_ChildOfContainerChange (16.96s)
+    --- PASS: TestBridgePostgresObservable/S6_ElementDelete (16.75s)
+    --- PASS: TestBridgePostgresObservable/OneEventPerBEEAndDestination (9.84s)
+PASS
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/matrix	72.672s

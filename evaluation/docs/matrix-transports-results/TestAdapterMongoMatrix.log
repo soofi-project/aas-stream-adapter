@@ -1,0 +1,61 @@
+=== RUN   TestAdapterMongoMatrix
+2026/12/11 22:40:26 github.com/testcontainers/testcontainers-go - Connected to docker: 
+  Server Version: 29.5.3
+  API Version: 1.54
+  Operating System: Rancher Desktop WSL Distribution
+  Total Memory: 31943 MB
+  Testcontainers for Go Version: v0.43.0
+  Resolved Docker Host: npipe:////./pipe/docker_engine
+  Resolved Docker Socket Path: //./pipe/docker_engine
+  Test SessionID: 12291c2acbcefae9b43410abaee0050243de00fbb7ea6da0b099c6a3cbf9d836
+  Test ProcessID: 3e6b21ea-129f-4444-9f86-4b551e5b9388
+2026/12/11 22:40:26 🐳 Creating container for image mongo:7
+2026/12/11 22:40:26 ✅ Container created: 7cd04622b014
+2026/12/11 22:40:26 🐳 Starting container: 7cd04622b014
+2026/12/11 22:40:28 ✅ Container started: 7cd04622b014
+2026/12/11 22:40:28 ⏳ Waiting for container id 7cd04622b014 image: mongo:7. Waiting for: all of: [all of: [log message "Waiting for connections", port 27017/tcp to be listening], exec command "sh" with 2 arguments]
+2026/12/11 22:40:28 🔔 Container is ready: 7cd04622b014
+2026/12/11 22:40:28 🐳 Creating container for image confluentinc/confluent-local:7.5.0
+2026/12/11 22:40:28 ✅ Container created: d5c2fe3e1b48
+2026/12/11 22:40:28 🐳 Starting container: d5c2fe3e1b48
+2026/12/11 22:40:32 ✅ Container started: d5c2fe3e1b48
+2026/12/11 22:40:32 🔔 Container is ready: d5c2fe3e1b48
+2026/12/11 22:40:32 🐳 Creating container for image eclipsebasyx/aas-environment:2.0.0-milestone-10
+2026/12/11 22:40:32 ✅ Container created: 4db1328f182a
+2026/12/11 22:40:32 🐳 Starting container: 4db1328f182a
+2026/12/11 22:40:32 ✅ Container started: 4db1328f182a
+2026/12/11 22:40:32 ⏳ Waiting for container id 4db1328f182a image: eclipsebasyx/aas-environment:2.0.0-milestone-10. Waiting for: all of: [HTTP GET request on port 8081 path "/shells"]
+2026/12/11 22:40:39 🔔 Container is ready: 4db1328f182a
+=== RUN   TestAdapterMongoMatrix/S1_ElementValueChange
+=== RUN   TestAdapterMongoMatrix/S2_ChildOfContainerChange
+=== RUN   TestAdapterMongoMatrix/S3_ContainerReplace
+=== RUN   TestAdapterMongoMatrix/S4_ElementCreate
+=== RUN   TestAdapterMongoMatrix/S5_SubmodelCreate
+=== RUN   TestAdapterMongoMatrix/S6_ElementDelete
+=== RUN   TestAdapterMongoMatrix/S7_NoOpWrite
+=== RUN   TestAdapterMongoMatrix/S8_NonElementChange
+=== RUN   TestAdapterMongoMatrix/S9_UnregisteredElementChange
+2026/12/11 22:41:24 🐳 Stopping container: 4db1328f182a
+2026/12/11 22:41:25 ✅ Container stopped: 4db1328f182a
+2026/12/11 22:41:25 🐳 Terminating container: 4db1328f182a
+2026/12/11 22:41:25 🚫 Container terminated: 4db1328f182a
+2026/12/11 22:41:25 🐳 Stopping container: d5c2fe3e1b48
+2026/12/11 22:41:35 ✅ Container stopped: d5c2fe3e1b48
+2026/12/11 22:41:35 🐳 Terminating container: d5c2fe3e1b48
+2026/12/11 22:41:35 🚫 Container terminated: d5c2fe3e1b48
+2026/12/11 22:41:35 🐳 Stopping container: 7cd04622b014
+2026/12/11 22:41:36 ✅ Container stopped: 7cd04622b014
+2026/12/11 22:41:36 🐳 Terminating container: 7cd04622b014
+2026/12/11 22:41:36 🚫 Container terminated: 7cd04622b014
+--- PASS: TestAdapterMongoMatrix (70.03s)
+    --- PASS: TestAdapterMongoMatrix/S1_ElementValueChange (4.33s)
+    --- PASS: TestAdapterMongoMatrix/S2_ChildOfContainerChange (4.30s)
+    --- PASS: TestAdapterMongoMatrix/S3_ContainerReplace (4.27s)
+    --- PASS: TestAdapterMongoMatrix/S4_ElementCreate (4.29s)
+    --- PASS: TestAdapterMongoMatrix/S5_SubmodelCreate (3.18s)
+    --- PASS: TestAdapterMongoMatrix/S6_ElementDelete (4.30s)
+    --- PASS: TestAdapterMongoMatrix/S7_NoOpWrite (3.27s)
+    --- PASS: TestAdapterMongoMatrix/S8_NonElementChange (4.30s)
+    --- PASS: TestAdapterMongoMatrix/S9_UnregisteredElementChange (4.26s)
+PASS
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/matrix	70.290s

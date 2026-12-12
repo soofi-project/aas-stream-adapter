@@ -1,0 +1,93 @@
+=== RUN   TestAdapterPostgresMatrixNATS
+2026/12/11 22:45:38 github.com/testcontainers/testcontainers-go - Connected to docker: 
+  Server Version: 29.5.3
+  API Version: 1.54
+  Operating System: Rancher Desktop WSL Distribution
+  Total Memory: 31943 MB
+  Testcontainers for Go Version: v0.43.0
+  Resolved Docker Host: npipe:////./pipe/docker_engine
+  Resolved Docker Socket Path: //./pipe/docker_engine
+  Test SessionID: ca4901f73b121a00c5ad88a13e3a2051e11da028e16443740871c42f8f4b1a19
+  Test ProcessID: 9ed04d9a-4a92-4fba-b4c8-3bd87658479a
+2026/12/11 22:45:38 🐳 Creating container for image postgres:16
+2026/12/11 22:45:39 ✅ Container created: e0eb225dd8da
+2026/12/11 22:45:39 🐳 Starting container: e0eb225dd8da
+2026/12/11 22:45:39 ✅ Container started: e0eb225dd8da
+2026/12/11 22:45:39 ⏳ Waiting for container id e0eb225dd8da image: postgres:16. Waiting for: all of: [all of: [log message "database system is ready to accept connections" (occurrence: 2), port 5432/tcp to be listening]]
+2026/12/11 22:45:40 🔔 Container is ready: e0eb225dd8da
+2026/12/11 22:45:41 🐳 Creating container for image eclipsebasyx/basyxconfigurationservice-go:1.1.6
+2026/12/11 22:45:41 ✅ Container created: 71e007bec46a
+2026/12/11 22:45:41 🐳 Starting container: 71e007bec46a
+2026/12/11 22:45:41 ✅ Container started: 71e007bec46a
+2026/12/11 22:45:41 ⏳ Waiting for container id 71e007bec46a image: eclipsebasyx/basyxconfigurationservice-go:1.1.6. Waiting for: all of: [container to exit]
+2026/12/11 22:45:43 🔔 Container is ready: 71e007bec46a
+2026/12/11 22:45:43 🐳 Creating container for image postgres:16
+2026/12/11 22:45:43 ✅ Container created: cdff6c8cd688
+2026/12/11 22:45:43 🐳 Starting container: cdff6c8cd688
+2026/12/11 22:45:43 ✅ Container started: cdff6c8cd688
+2026/12/11 22:45:43 ⏳ Waiting for container id cdff6c8cd688 image: postgres:16. Waiting for: all of: [all of: [log message "database system is ready to accept connections" (occurrence: 2), port 5432/tcp to be listening]]
+2026/12/11 22:45:45 🔔 Container is ready: cdff6c8cd688
+2026/12/11 22:45:45 🐳 Creating container for image eclipsebasyx/basyxconfigurationservice-go:1.1.6
+2026/12/11 22:45:45 ✅ Container created: d5d1e1ecea38
+2026/12/11 22:45:45 🐳 Starting container: d5d1e1ecea38
+2026/12/11 22:45:46 ✅ Container started: d5d1e1ecea38
+2026/12/11 22:45:46 ⏳ Waiting for container id d5d1e1ecea38 image: eclipsebasyx/basyxconfigurationservice-go:1.1.6. Waiting for: all of: [container to exit]
+2026/12/11 22:45:46 🔔 Container is ready: d5d1e1ecea38
+2026/12/11 22:45:46 🐳 Creating container for image eclipsebasyx/aasenvironment-go:1.1.6
+2026/12/11 22:45:46 ✅ Container created: c72022b7f198
+2026/12/11 22:45:46 🐳 Starting container: c72022b7f198
+2026/12/11 22:45:46 ✅ Container started: c72022b7f198
+2026/12/11 22:45:46 ⏳ Waiting for container id c72022b7f198 image: eclipsebasyx/aasenvironment-go:1.1.6. Waiting for: all of: [HTTP GET request on port 8082 path "/shells"]
+2026/12/11 22:45:46 🔔 Container is ready: c72022b7f198
+2026/12/11 22:45:46 🐳 Creating container for image nats:2.10
+2026/12/11 22:45:46 ✅ Container created: f9f780831ba3
+2026/12/11 22:45:46 🐳 Starting container: f9f780831ba3
+2026/12/11 22:45:47 ✅ Container started: f9f780831ba3
+2026/12/11 22:45:47 ⏳ Waiting for container id f9f780831ba3 image: nats:2.10. Waiting for: all of: [port 4222/tcp to be listening]
+2026/12/11 22:45:47 Shell not found in container
+2026/12/11 22:45:47 🔔 Container is ready: f9f780831ba3
+=== RUN   TestAdapterPostgresMatrixNATS/S1_ElementValueChange
+=== RUN   TestAdapterPostgresMatrixNATS/S2_ChildOfContainerChange
+=== RUN   TestAdapterPostgresMatrixNATS/S3_ContainerReplace
+=== RUN   TestAdapterPostgresMatrixNATS/S4_ElementCreate
+=== RUN   TestAdapterPostgresMatrixNATS/S5_SubmodelCreate
+=== RUN   TestAdapterPostgresMatrixNATS/S6_ElementDelete
+=== RUN   TestAdapterPostgresMatrixNATS/S7_NoOpWrite
+=== RUN   TestAdapterPostgresMatrixNATS/S8_NonElementChange
+=== RUN   TestAdapterPostgresMatrixNATS/S9_UnregisteredElementChange
+2026/12/11 22:47:00 🐳 Stopping container: f9f780831ba3
+2026/12/11 22:47:01 ✅ Container stopped: f9f780831ba3
+2026/12/11 22:47:01 🐳 Terminating container: f9f780831ba3
+2026/12/11 22:47:01 🚫 Container terminated: f9f780831ba3
+2026/12/11 22:47:01 🐳 Stopping container: c72022b7f198
+2026/12/11 22:47:01 ✅ Container stopped: c72022b7f198
+2026/12/11 22:47:01 🐳 Terminating container: c72022b7f198
+2026/12/11 22:47:01 🚫 Container terminated: c72022b7f198
+2026/12/11 22:47:01 🐳 Stopping container: d5d1e1ecea38
+2026/12/11 22:47:01 ✅ Container stopped: d5d1e1ecea38
+2026/12/11 22:47:01 🐳 Terminating container: d5d1e1ecea38
+2026/12/11 22:47:01 🚫 Container terminated: d5d1e1ecea38
+2026/12/11 22:47:01 🐳 Stopping container: cdff6c8cd688
+2026/12/11 22:47:02 ✅ Container stopped: cdff6c8cd688
+2026/12/11 22:47:02 🐳 Terminating container: cdff6c8cd688
+2026/12/11 22:47:03 🚫 Container terminated: cdff6c8cd688
+2026/12/11 22:47:03 🐳 Stopping container: 71e007bec46a
+2026/12/11 22:47:03 ✅ Container stopped: 71e007bec46a
+2026/12/11 22:47:03 🐳 Terminating container: 71e007bec46a
+2026/12/11 22:47:03 🚫 Container terminated: 71e007bec46a
+2026/12/11 22:47:03 🐳 Stopping container: e0eb225dd8da
+2026/12/11 22:47:04 ✅ Container stopped: e0eb225dd8da
+2026/12/11 22:47:04 🐳 Terminating container: e0eb225dd8da
+2026/12/11 22:47:04 🚫 Container terminated: e0eb225dd8da
+--- PASS: TestAdapterPostgresMatrixNATS (85.59s)
+    --- PASS: TestAdapterPostgresMatrixNATS/S1_ElementValueChange (7.22s)
+    --- PASS: TestAdapterPostgresMatrixNATS/S2_ChildOfContainerChange (7.46s)
+    --- PASS: TestAdapterPostgresMatrixNATS/S3_ContainerReplace (7.42s)
+    --- PASS: TestAdapterPostgresMatrixNATS/S4_ElementCreate (7.80s)
+    --- PASS: TestAdapterPostgresMatrixNATS/S5_SubmodelCreate (5.48s)
+    --- PASS: TestAdapterPostgresMatrixNATS/S6_ElementDelete (7.58s)
+    --- PASS: TestAdapterPostgresMatrixNATS/S7_NoOpWrite (7.88s)
+    --- PASS: TestAdapterPostgresMatrixNATS/S8_NonElementChange (7.87s)
+    --- PASS: TestAdapterPostgresMatrixNATS/S9_UnregisteredElementChange (9.52s)
+PASS
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/matrix	85.850s

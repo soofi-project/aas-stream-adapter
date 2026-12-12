@@ -1,0 +1,91 @@
+=== RUN   TestBridgePostgresMatrixKafka
+2026/12/11 22:55:18 github.com/testcontainers/testcontainers-go - Connected to docker: 
+  Server Version: 29.5.3
+  API Version: 1.54
+  Operating System: Rancher Desktop WSL Distribution
+  Total Memory: 31943 MB
+  Testcontainers for Go Version: v0.43.0
+  Resolved Docker Host: npipe:////./pipe/docker_engine
+  Resolved Docker Socket Path: //./pipe/docker_engine
+  Test SessionID: f97f8b21263c6cdabce5f1611e870ac5fa37e77bfca8ec74f111bd5c072e64ff
+  Test ProcessID: d91cf17e-b37b-414e-8998-c3561c2e76e9
+2026/12/11 22:55:18 🐳 Creating container for image postgres:16
+2026/12/11 22:55:18 ✅ Container created: 36271c009e18
+2026/12/11 22:55:18 🐳 Starting container: 36271c009e18
+2026/12/11 22:55:18 ✅ Container started: 36271c009e18
+2026/12/11 22:55:18 ⏳ Waiting for container id 36271c009e18 image: postgres:16. Waiting for: all of: [all of: [log message "database system is ready to accept connections" (occurrence: 2), port 5432/tcp to be listening]]
+2026/12/11 22:55:20 🔔 Container is ready: 36271c009e18
+2026/12/11 22:55:20 🐳 Creating container for image eclipsebasyx/basyxconfigurationservice-go:1.1.6
+2026/12/11 22:55:20 ✅ Container created: 966ed9823de7
+2026/12/11 22:55:20 🐳 Starting container: 966ed9823de7
+2026/12/11 22:55:20 ✅ Container started: 966ed9823de7
+2026/12/11 22:55:20 ⏳ Waiting for container id 966ed9823de7 image: eclipsebasyx/basyxconfigurationservice-go:1.1.6. Waiting for: all of: [container to exit]
+2026/12/11 22:55:22 🔔 Container is ready: 966ed9823de7
+2026/12/11 22:55:23 🐳 Creating container for image postgres:16
+2026/12/11 22:55:23 ✅ Container created: a5a571d70b3c
+2026/12/11 22:55:23 🐳 Starting container: a5a571d70b3c
+2026/12/11 22:55:23 ✅ Container started: a5a571d70b3c
+2026/12/11 22:55:23 ⏳ Waiting for container id a5a571d70b3c image: postgres:16. Waiting for: all of: [all of: [log message "database system is ready to accept connections" (occurrence: 2), port 5432/tcp to be listening]]
+2026/12/11 22:55:25 🔔 Container is ready: a5a571d70b3c
+2026/12/11 22:55:25 🐳 Creating container for image eclipsebasyx/basyxconfigurationservice-go:1.1.6
+2026/12/11 22:55:25 ✅ Container created: bb010527eb16
+2026/12/11 22:55:25 🐳 Starting container: bb010527eb16
+2026/12/11 22:55:25 ✅ Container started: bb010527eb16
+2026/12/11 22:55:25 ⏳ Waiting for container id bb010527eb16 image: eclipsebasyx/basyxconfigurationservice-go:1.1.6. Waiting for: all of: [container to exit]
+2026/12/11 22:55:25 🔔 Container is ready: bb010527eb16
+2026/12/11 22:55:25 🐳 Creating container for image eclipsebasyx/aasenvironment-go:1.1.6
+2026/12/11 22:55:25 ✅ Container created: c52dc79a946c
+2026/12/11 22:55:25 🐳 Starting container: c52dc79a946c
+2026/12/11 22:55:26 ✅ Container started: c52dc79a946c
+2026/12/11 22:55:26 ⏳ Waiting for container id c52dc79a946c image: eclipsebasyx/aasenvironment-go:1.1.6. Waiting for: all of: [HTTP GET request on port 8082 path "/shells"]
+2026/12/11 22:55:26 🔔 Container is ready: c52dc79a946c
+2026/12/11 22:55:26 🐳 Creating container for image confluentinc/confluent-local:7.5.0
+2026/12/11 22:55:26 ✅ Container created: 37849f89055f
+2026/12/11 22:55:26 🐳 Starting container: 37849f89055f
+2026/12/11 22:55:29 ✅ Container started: 37849f89055f
+2026/12/11 22:55:29 🔔 Container is ready: 37849f89055f
+=== RUN   TestBridgePostgresMatrixKafka/S1_ElementValueChange
+=== RUN   TestBridgePostgresMatrixKafka/S2_ChildOfContainerChange
+=== RUN   TestBridgePostgresMatrixKafka/S3_ContainerReplace
+=== RUN   TestBridgePostgresMatrixKafka/S4_ElementCreate
+=== RUN   TestBridgePostgresMatrixKafka/S5_SubmodelCreate
+=== RUN   TestBridgePostgresMatrixKafka/S6_ElementDelete
+=== RUN   TestBridgePostgresMatrixKafka/S7_NoOpWrite
+=== RUN   TestBridgePostgresMatrixKafka/S8_NonElementChange
+=== RUN   TestBridgePostgresMatrixKafka/S9_UnregisteredElementChange
+2026/12/11 22:57:03 🐳 Stopping container: 37849f89055f
+2026/12/11 22:57:14 ✅ Container stopped: 37849f89055f
+2026/12/11 22:57:14 🐳 Terminating container: 37849f89055f
+2026/12/11 22:57:14 🚫 Container terminated: 37849f89055f
+2026/12/11 22:57:14 🐳 Stopping container: c52dc79a946c
+2026/12/11 22:57:14 ✅ Container stopped: c52dc79a946c
+2026/12/11 22:57:14 🐳 Terminating container: c52dc79a946c
+2026/12/11 22:57:14 🚫 Container terminated: c52dc79a946c
+2026/12/11 22:57:14 🐳 Stopping container: bb010527eb16
+2026/12/11 22:57:14 ✅ Container stopped: bb010527eb16
+2026/12/11 22:57:14 🐳 Terminating container: bb010527eb16
+2026/12/11 22:57:14 🚫 Container terminated: bb010527eb16
+2026/12/11 22:57:14 🐳 Stopping container: a5a571d70b3c
+2026/12/11 22:57:15 ✅ Container stopped: a5a571d70b3c
+2026/12/11 22:57:15 🐳 Terminating container: a5a571d70b3c
+2026/12/11 22:57:15 🚫 Container terminated: a5a571d70b3c
+2026/12/11 22:57:15 🐳 Stopping container: 966ed9823de7
+2026/12/11 22:57:15 ✅ Container stopped: 966ed9823de7
+2026/12/11 22:57:15 🐳 Terminating container: 966ed9823de7
+2026/12/11 22:57:15 🚫 Container terminated: 966ed9823de7
+2026/12/11 22:57:15 🐳 Stopping container: 36271c009e18
+2026/12/11 22:57:16 ✅ Container stopped: 36271c009e18
+2026/12/11 22:57:16 🐳 Terminating container: 36271c009e18
+2026/12/11 22:57:16 🚫 Container terminated: 36271c009e18
+--- PASS: TestBridgePostgresMatrixKafka (118.89s)
+    --- PASS: TestBridgePostgresMatrixKafka/S1_ElementValueChange (10.91s)
+    --- PASS: TestBridgePostgresMatrixKafka/S2_ChildOfContainerChange (12.75s)
+    --- PASS: TestBridgePostgresMatrixKafka/S3_ContainerReplace (12.74s)
+    --- PASS: TestBridgePostgresMatrixKafka/S4_ElementCreate (12.73s)
+    --- PASS: TestBridgePostgresMatrixKafka/S5_SubmodelCreate (5.87s)
+    --- PASS: TestBridgePostgresMatrixKafka/S6_ElementDelete (12.74s)
+    --- PASS: TestBridgePostgresMatrixKafka/S7_NoOpWrite (10.43s)
+    --- PASS: TestBridgePostgresMatrixKafka/S8_NonElementChange (5.87s)
+    --- PASS: TestBridgePostgresMatrixKafka/S9_UnregisteredElementChange (5.86s)
+PASS
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/matrix	119.145s

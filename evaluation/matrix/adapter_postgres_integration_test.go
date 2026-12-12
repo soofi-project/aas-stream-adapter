@@ -181,5 +181,5 @@ var adapterPostgresExpectations = map[string]adapterExpectation{
 // shared runner's noEvent branch (#239).
 func runAdapterPostgresScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p *adapterProc, in pgInfra, eventTopic string, sc MatrixScenario) {
 	t.Helper()
-	runAdapterScenario(ctx, t, api, p, in.brokers, eventTopic, "matrix-pg", adapterPostgresExpectations, sc)
+	runAdapterScenario(t, api, p, kafkaAdapterFeed{ctx: ctx, brokers: in.brokers, topic: eventTopic}, "matrix-pg", adapterPostgresExpectations, sc)
 }

@@ -1,0 +1,92 @@
+=== RUN   TestAdapterPostgresMatrixMQTT
+2026/12/11 22:47:06 github.com/testcontainers/testcontainers-go - Connected to docker: 
+  Server Version: 29.5.3
+  API Version: 1.54
+  Operating System: Rancher Desktop WSL Distribution
+  Total Memory: 31943 MB
+  Testcontainers for Go Version: v0.43.0
+  Resolved Docker Host: npipe:////./pipe/docker_engine
+  Resolved Docker Socket Path: //./pipe/docker_engine
+  Test SessionID: 610aeaf69892b71bcc0745888998e9f4dd9721e75f4a3feadc18851480f0e8a5
+  Test ProcessID: 6604e15e-06d3-4a8e-a74a-42256ab4c075
+2026/12/11 22:47:06 🐳 Creating container for image postgres:16
+2026/12/11 22:47:06 ✅ Container created: 53271043bfdc
+2026/12/11 22:47:06 🐳 Starting container: 53271043bfdc
+2026/12/11 22:47:06 ✅ Container started: 53271043bfdc
+2026/12/11 22:47:06 ⏳ Waiting for container id 53271043bfdc image: postgres:16. Waiting for: all of: [all of: [log message "database system is ready to accept connections" (occurrence: 2), port 5432/tcp to be listening]]
+2026/12/11 22:47:08 🔔 Container is ready: 53271043bfdc
+2026/12/11 22:47:08 🐳 Creating container for image eclipsebasyx/basyxconfigurationservice-go:1.1.6
+2026/12/11 22:47:08 ✅ Container created: 2634fbfc81c6
+2026/12/11 22:47:08 🐳 Starting container: 2634fbfc81c6
+2026/12/11 22:47:08 ✅ Container started: 2634fbfc81c6
+2026/12/11 22:47:08 ⏳ Waiting for container id 2634fbfc81c6 image: eclipsebasyx/basyxconfigurationservice-go:1.1.6. Waiting for: all of: [container to exit]
+2026/12/11 22:47:10 🔔 Container is ready: 2634fbfc81c6
+2026/12/11 22:47:10 🐳 Creating container for image postgres:16
+2026/12/11 22:47:11 ✅ Container created: 5eed1c45a106
+2026/12/11 22:47:11 🐳 Starting container: 5eed1c45a106
+2026/12/11 22:47:11 ✅ Container started: 5eed1c45a106
+2026/12/11 22:47:11 ⏳ Waiting for container id 5eed1c45a106 image: postgres:16. Waiting for: all of: [all of: [log message "database system is ready to accept connections" (occurrence: 2), port 5432/tcp to be listening]]
+2026/12/11 22:47:13 🔔 Container is ready: 5eed1c45a106
+2026/12/11 22:47:13 🐳 Creating container for image eclipsebasyx/basyxconfigurationservice-go:1.1.6
+2026/12/11 22:47:13 ✅ Container created: aa25d97727e2
+2026/12/11 22:47:13 🐳 Starting container: aa25d97727e2
+2026/12/11 22:47:13 ✅ Container started: aa25d97727e2
+2026/12/11 22:47:13 ⏳ Waiting for container id aa25d97727e2 image: eclipsebasyx/basyxconfigurationservice-go:1.1.6. Waiting for: all of: [container to exit]
+2026/12/11 22:47:13 🔔 Container is ready: aa25d97727e2
+2026/12/11 22:47:13 🐳 Creating container for image eclipsebasyx/aasenvironment-go:1.1.6
+2026/12/11 22:47:13 ✅ Container created: 76ad2efc3ee6
+2026/12/11 22:47:13 🐳 Starting container: 76ad2efc3ee6
+2026/12/11 22:47:14 ✅ Container started: 76ad2efc3ee6
+2026/12/11 22:47:14 ⏳ Waiting for container id 76ad2efc3ee6 image: eclipsebasyx/aasenvironment-go:1.1.6. Waiting for: all of: [HTTP GET request on port 8082 path "/shells"]
+2026/12/11 22:47:14 🔔 Container is ready: 76ad2efc3ee6
+2026/12/11 22:47:14 🐳 Creating container for image eclipse-mosquitto:2.0.18
+2026/12/11 22:47:14 ✅ Container created: 0d1763b26804
+2026/12/11 22:47:14 🐳 Starting container: 0d1763b26804
+2026/12/11 22:47:14 ✅ Container started: 0d1763b26804
+2026/12/11 22:47:14 ⏳ Waiting for container id 0d1763b26804 image: eclipse-mosquitto:2.0.18. Waiting for: all of: [log message "running"]
+2026/12/11 22:47:14 🔔 Container is ready: 0d1763b26804
+=== RUN   TestAdapterPostgresMatrixMQTT/S1_ElementValueChange
+=== RUN   TestAdapterPostgresMatrixMQTT/S2_ChildOfContainerChange
+=== RUN   TestAdapterPostgresMatrixMQTT/S3_ContainerReplace
+=== RUN   TestAdapterPostgresMatrixMQTT/S4_ElementCreate
+=== RUN   TestAdapterPostgresMatrixMQTT/S5_SubmodelCreate
+=== RUN   TestAdapterPostgresMatrixMQTT/S6_ElementDelete
+=== RUN   TestAdapterPostgresMatrixMQTT/S7_NoOpWrite
+=== RUN   TestAdapterPostgresMatrixMQTT/S8_NonElementChange
+=== RUN   TestAdapterPostgresMatrixMQTT/S9_UnregisteredElementChange
+2026/12/11 22:47:28 🐳 Stopping container: 0d1763b26804
+2026/12/11 22:47:28 ✅ Container stopped: 0d1763b26804
+2026/12/11 22:47:28 🐳 Terminating container: 0d1763b26804
+2026/12/11 22:47:28 🚫 Container terminated: 0d1763b26804
+2026/12/11 22:47:28 🐳 Stopping container: 76ad2efc3ee6
+2026/12/11 22:47:28 ✅ Container stopped: 76ad2efc3ee6
+2026/12/11 22:47:28 🐳 Terminating container: 76ad2efc3ee6
+2026/12/11 22:47:28 🚫 Container terminated: 76ad2efc3ee6
+2026/12/11 22:47:28 🐳 Stopping container: aa25d97727e2
+2026/12/11 22:47:28 ✅ Container stopped: aa25d97727e2
+2026/12/11 22:47:28 🐳 Terminating container: aa25d97727e2
+2026/12/11 22:47:28 🚫 Container terminated: aa25d97727e2
+2026/12/11 22:47:28 🐳 Stopping container: 5eed1c45a106
+2026/12/11 22:47:29 ✅ Container stopped: 5eed1c45a106
+2026/12/11 22:47:29 🐳 Terminating container: 5eed1c45a106
+2026/12/11 22:47:30 🚫 Container terminated: 5eed1c45a106
+2026/12/11 22:47:30 🐳 Stopping container: 2634fbfc81c6
+2026/12/11 22:47:30 ✅ Container stopped: 2634fbfc81c6
+2026/12/11 22:47:30 🐳 Terminating container: 2634fbfc81c6
+2026/12/11 22:47:30 🚫 Container terminated: 2634fbfc81c6
+2026/12/11 22:47:30 🐳 Stopping container: 53271043bfdc
+2026/12/11 22:47:31 ✅ Container stopped: 53271043bfdc
+2026/12/11 22:47:31 🐳 Terminating container: 53271043bfdc
+2026/12/11 22:47:31 🚫 Container terminated: 53271043bfdc
+--- PASS: TestAdapterPostgresMatrixMQTT (25.31s)
+    --- PASS: TestAdapterPostgresMatrixMQTT/S1_ElementValueChange (1.23s)
+    --- PASS: TestAdapterPostgresMatrixMQTT/S2_ChildOfContainerChange (1.23s)
+    --- PASS: TestAdapterPostgresMatrixMQTT/S3_ContainerReplace (1.25s)
+    --- PASS: TestAdapterPostgresMatrixMQTT/S4_ElementCreate (1.22s)
+    --- PASS: TestAdapterPostgresMatrixMQTT/S5_SubmodelCreate (1.11s)
+    --- PASS: TestAdapterPostgresMatrixMQTT/S6_ElementDelete (1.23s)
+    --- PASS: TestAdapterPostgresMatrixMQTT/S7_NoOpWrite (0.22s)
+    --- PASS: TestAdapterPostgresMatrixMQTT/S8_NonElementChange (1.22s)
+    --- PASS: TestAdapterPostgresMatrixMQTT/S9_UnregisteredElementChange (1.23s)
+PASS
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/matrix	25.548s

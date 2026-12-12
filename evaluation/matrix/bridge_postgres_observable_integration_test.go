@@ -54,13 +54,39 @@ func TestBridgePostgresObservable(t *testing.T) {
 		"bridge-pgobs-events", "bridge-pgobs-cp",
 		map[string]string{"EVENT_PERSPECTIVE": "observable"})
 
-	api := NewBasyxAPI(stack.basyxURL)
+	runBridgeObservableCell(t, NewBasyxAPI(stack.basyxURL), p, natsURL, "bridge-pgobs")
+}
 
-	// No expectations table: this cell asserts payload content per level
-	// (bridgeObservableExpectations), not the fire/no-fire counts that
-	// bridgeCell.expectations drives for the change-mode cells. The struct is
-	// reused only for its subject-scoping.
-	cell := bridgeCell{name: "bridge-pgobs"}
+// TestBridgeMongoObservable is the MongoDB (BaSyx Java) twin of
+// TestBridgePostgresObservable, with the same subset and the same
+// expectations. The MongoDB source diffs a submodel at top-level idShort
+// granularity, so a change inside the container arrives at "Container" just
+// as PostgreSQL's root_sme_id collapse makes it arrive there: the S2/R2
+// divergence and the S6 delete-as-container-update case arise on both
+// backends, by opposite mechanisms.
+func TestBridgeMongoObservable(t *testing.T) {
+	ctx := context.Background()
+
+	in := startInfra(ctx, t)
+	natsURL := startNATS(ctx, t)
+
+	p := startBridge(ctx, t, buildBridge(ctx, t), in.mongoHostURI, natsURL,
+		"bridge-mongoobs-events", "bridge-mongoobs-cp",
+		map[string]string{"EVENT_PERSPECTIVE": "observable"})
+
+	runBridgeObservableCell(t, NewBasyxAPI(in.basyxURL), p, natsURL, "bridge-mongoobs")
+}
+
+// runBridgeObservableCell runs the observable subset against a live bridge in
+// observable perspective, publishing to NATS.
+//
+// No expectations table on the cell: it asserts payload content per level
+// (bridgeObservableExpectations), not the fire/no-fire counts that
+// bridgeCell.expectations drives for the change-mode cells. The struct is
+// reused only for its subject-scoping.
+func runBridgeObservableCell(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL, cellName string) {
+	t.Helper()
+	cell := bridgeCell{name: cellName}
 	bridgeWarmup(t, api, p, natsFeed(natsURL), cell.name)
 
 	for _, id := range []string{"S1", "S2", "S6"} {
@@ -118,8 +144,9 @@ var bridgeObservableExpectations = map[string]map[RegistrationLevel]observableEx
 			payloadIDShort: "Container",
 		},
 	},
-	// Delete. The leaf is gone, but PostgreSQL collapses onto the surviving
-	// container, so the event arrives as an UPDATE at "Container". For R2 the
+	// Delete. The leaf is gone, but both backends report the change on the
+	// surviving container (PostgreSQL by its root_sme_id collapse, MongoDB by
+	// its top-level diff), so the event arrives as an UPDATE at "Container". For R2 the
 	// observable is absent from the post-image — SPEC case 10, the
 	// spurious/real-delete edge case: emit deleted, without payload. R3
 	// observes the container itself, which was updated.

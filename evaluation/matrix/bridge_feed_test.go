@@ -12,6 +12,7 @@ import (
 	"time"
 
 	paho "github.com/eclipse/paho.mqtt.golang"
+	"github.com/segmentio/kafka-go"
 )
 
 // bridgeFeed is the consumer side of a bridge matrix cell: how many events a
@@ -134,4 +135,122 @@ func TestBridgePostgresMatrixMQTT(t *testing.T) {
 		mqttSinkEnv(broker, "matrix/cp-pg"))
 	runBridgeMatrix(t, NewBasyxAPI(stack.basyxURL), p, feed,
 		bridgeCell{name: "bridge-pg-mqtt", expectations: bridgePostgresExpectations})
+}
+
+// kafkaFeed reads the bridge's routed topics. It counts consumed records, not
+// offsets, and reads every partition: a routed topic is created with the
+// broker's default partition count (EnsureRoutedTopic), which this harness
+// does not pin. A topic the bridge has not created yet counts as empty, and
+// the existence check lists all topics instead of naming one, so it cannot
+// trigger the broker's topic auto-creation.
+type kafkaFeed struct {
+	ctx     context.Context
+	brokers string
+}
+
+func (f kafkaFeed) partitions(topic string) ([]int, error) {
+	conn, err := kafka.Dial("tcp", firstBroker(f.brokers))
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	all, err := conn.ReadPartitions()
+	if err != nil {
+		return nil, err
+	}
+	var out []int
+	for _, p := range all {
+		if p.Topic == topic {
+			out = append(out, p.ID)
+		}
+	}
+	return out, nil
+}
+
+func (f kafkaFeed) messages(topic string) ([][]byte, error) {
+	parts, err := f.partitions(topic)
+	if err != nil {
+		return nil, err
+	}
+	var out [][]byte
+	for _, part := range parts {
+		r := kafka.NewReader(kafka.ReaderConfig{
+			Brokers:   splitBrokers(f.brokers),
+			Topic:     topic,
+			Partition: part,
+			MinBytes:  1,
+			MaxBytes:  1 << 20,
+			MaxWait:   200 * time.Millisecond,
+		})
+		if err := r.SetOffset(kafka.FirstOffset); err != nil {
+			r.Close()
+			return nil, err
+		}
+		for {
+			ctx, cancel := context.WithTimeout(f.ctx, 500*time.Millisecond)
+			m, err := r.ReadMessage(ctx)
+			cancel()
+			if err != nil {
+				break
+			}
+			out = append(out, m.Value)
+		}
+		r.Close()
+	}
+	return out, nil
+}
+
+func (f kafkaFeed) count(topic string) (uint64, error) {
+	msgs, err := f.messages(topic)
+	return uint64(len(msgs)), err
+}
+
+func (f kafkaFeed) await(topic, marker string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		msgs, err := f.messages(topic)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(msgs, func(m []byte) bool { return bytes.Contains(m, []byte(marker)) }) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("no message containing %q on %q within %s", marker, topic, timeout)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+func kafkaBridgeSinkEnv(brokers, cpTopic string) map[string]string {
+	return map[string]string{
+		"SINK_TYPE":        "kafka",
+		"SINK_URL":         brokers,
+		"SINK_TOPIC":       "matrix-default",
+		"CHECKPOINT_TYPE":  "kafka",
+		"CHECKPOINT_TOPIC": cpTopic,
+	}
+}
+
+// TestBridgeMongoMatrixKafka runs the S1-S9 catalogue of TestBridgeMongoMatrix
+// with Kafka as sink and checkpoint store. Every registration routes to its
+// own topic, which the bridge creates on first use.
+func TestBridgeMongoMatrixKafka(t *testing.T) {
+	ctx := context.Background()
+	in := startInfra(ctx, t)
+	p := startBridge(ctx, t, buildBridge(ctx, t), in.mongoHostURI, "", "", "",
+		kafkaBridgeSinkEnv(in.brokers, "matrix-cp-mongo"))
+	runBridgeMatrix(t, NewBasyxAPI(in.basyxURL), p, kafkaFeed{ctx: ctx, brokers: in.brokers},
+		bridgeCell{name: "bridge-mongo-kafka", expectations: bridgeMongoExpectations})
+}
+
+// TestBridgePostgresMatrixKafka is the PostgreSQL counterpart.
+func TestBridgePostgresMatrixKafka(t *testing.T) {
+	ctx := context.Background()
+	stack := startPostgresStack(ctx, t)
+	brokers := startHostKafka(ctx, t)
+	p := startPostgresBridge(ctx, t, buildBridge(ctx, t), stack, "", "", "",
+		kafkaBridgeSinkEnv(brokers, "matrix-cp-pg"))
+	runBridgeMatrix(t, NewBasyxAPI(stack.basyxURL), p, kafkaFeed{ctx: ctx, brokers: brokers},
+		bridgeCell{name: "bridge-pg-kafka", expectations: bridgePostgresExpectations})
 }
