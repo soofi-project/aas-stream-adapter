@@ -1,0 +1,388 @@
+### postgres-mqtt: stack start 1/3
+### postgres-mqtt: down -v (mandatory between arms: stale broker topics, leftover pre-image flags, retained checkpoints)
+### postgres-mqtt: up without the adapter
+ Volume aas-stream-adapter_mosquitto_data Creating 
+ Volume aas-stream-adapter_mosquitto_data Created 
+ Volume aas-stream-adapter_basyx-go-keys Creating 
+ Volume aas-stream-adapter_basyx-go-keys Created 
+ Container aas-kafka Creating 
+ Container aas-stream-adapter-basyx-keygen-go-1 Creating 
+ Container aas-mqtt Creating 
+ Container aas-postgresql Creating 
+ Container aas-stream-adapter-basyx-keygen-go-1 Created 
+ postgresql Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-postgresql Created 
+ Container basyx-config-go Creating 
+ kafka Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-kafka Created 
+ Container aas-mqtt Created 
+ Container basyx-config-go Created 
+ Container aas-environment-go Creating 
+ aas-environment-go Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-environment-go Created 
+ Container aas-postgresql Starting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Starting 
+ Container aas-mqtt Starting 
+ Container aas-kafka Starting 
+ Container aas-postgresql Started 
+ Container aas-mqtt Started 
+ Container aas-stream-adapter-basyx-keygen-go-1 Started 
+ Container aas-stream-adapter-basyx-keygen-go-1 Waiting 
+ Container aas-postgresql Waiting 
+ Container aas-kafka Started 
+ Container aas-stream-adapter-basyx-keygen-go-1 Exited 
+ Container aas-postgresql Healthy 
+ Container basyx-config-go Starting 
+ Container basyx-config-go Started 
+ Container aas-postgresql Waiting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Waiting 
+ Container basyx-config-go Waiting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Exited 
+ Container aas-postgresql Healthy 
+ Container basyx-config-go Exited 
+ Container aas-environment-go Starting 
+ Container aas-environment-go Started 
+### postgres-mqtt: waiting for the API at http://localhost:8091
+### postgres-mqtt: restoring the 'synthetic' snapshot
+seed-snapshot: schema marker matches: v1.2.4,clean
+seed-snapshot: restoring PostgreSQL database 'aas-env' into aas-postgresql
+seed-snapshot: schema verified: marker v1.2.4,clean, 88 foreign keys present and validated, row counts and fingerprint as recorded
+seed-snapshot: restore verified: 40000 shells
+seed-snapshot: restored <workdir>/eval-snapshots/synthetic.postgres.dump
+### postgres-mqtt: starting the adapter (only now — after the data is in place)
+ Image aas-stream-adapter:9a5ba3a Building 
+ Image aas-stream-adapter:9a5ba3a Built 
+ Container aas-postgresql Running 
+ Container aas-mqtt Running 
+ Container aas-kafka Running 
+ Container aas-environment-go Running 
+ Container aas-postgresql-replica Creating 
+ postgresql-replica Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-postgresql-replica Created 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Creating 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Created 
+ Container aas-adapter-submodel Creating 
+ adapter-submodel Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-adapter-submodel Created 
+ Container aas-postgresql-replica Starting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Starting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Started 
+ Container aas-postgresql Waiting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Waiting 
+ Container aas-postgresql-replica Started 
+ Container aas-postgresql-replica Waiting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Exited 
+ Container aas-postgresql Healthy 
+ Container basyx-config-go Starting 
+ Container basyx-config-go Started 
+ Container basyx-config-go Waiting 
+ Container aas-postgresql Waiting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Waiting 
+ Container aas-postgresql Healthy 
+ Container basyx-config-go Exited 
+ Container aas-stream-adapter-basyx-keygen-go-1 Exited 
+ Container aas-postgresql-replica Healthy 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Starting 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Started 
+ Container aas-mqtt Waiting 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Waiting 
+ Container aas-postgresql Waiting 
+ Container aas-kafka Waiting 
+ Container aas-mqtt Healthy 
+ Container aas-postgresql Healthy 
+ Container aas-kafka Healthy 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Exited 
+ Container aas-adapter-submodel Starting 
+ Container aas-adapter-submodel Started 
+### postgres-mqtt: waiting for aas-adapter-submodel's replica (cold start)
+### postgres-mqtt: measured run 1/3
+    ordering_integration_test.go:168: spans  N=1   adapter span commits=1000 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:169: gate   N=1   adapter  commits=1000  events=1000  inversions=0/499500 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:169: gate   N=1   adapter  addressing misaddressed=0     checked=1000  unverifiable=0
+    ordering_integration_test.go:169: gate   N=1   adapter  latency n=1000  p50=11.6 ms p95=16.8 ms p99=44.7 ms min=5.6 ms max=78.0 ms negative=0 unmatched=0 readerlag_p50=1.8 ms
+    ordering_integration_test.go:198: sanity gate passed: [adapter] clean at concurrency 1
+    ordering_integration_test.go:209: spans  N=1   adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=1    N=1   adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=1    N=1   adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=1    N=1   adapter  latency n=500   p50=10.8 ms p95=12.3 ms p99=14.2 ms min=5.8 ms max=21.3 ms negative=0 unmatched=0 readerlag_p50=1.6 ms
+    ordering_integration_test.go:209: spans  N=2   adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=2    N=2   adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=2    N=2   adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=2    N=2   adapter  latency n=500   p50=13.7 ms p95=17.1 ms p99=18.2 ms min=6.0 ms max=20.3 ms negative=0 unmatched=0 readerlag_p50=1.3 ms
+    ordering_integration_test.go:209: spans  N=5   adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=5    N=5   adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=5    N=5   adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=5    N=5   adapter  latency n=500   p50=13.4 ms p95=17.3 ms p99=18.2 ms min=4.4 ms max=23.6 ms negative=0 unmatched=0 readerlag_p50=1.8 ms
+    ordering_integration_test.go:209: spans  N=10  adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=10   N=10  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=10   N=10  adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=10   N=10  adapter  latency n=500   p50=13.9 ms p95=17.8 ms p99=19.2 ms min=7.1 ms max=21.3 ms negative=0 unmatched=0 readerlag_p50=1.3 ms
+    ordering_integration_test.go:209: spans  N=20  adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=20   N=20  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=20   N=20  adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=20   N=20  adapter  latency n=500   p50=13.5 ms p95=17.1 ms p99=18.8 ms min=4.1 ms max=23.6 ms negative=0 unmatched=0 readerlag_p50=1.2 ms
+    ordering_integration_test.go:209: spans  N=50  adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=50   N=50  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=50   N=50  adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=50   N=50  adapter  latency n=500   p50=12.4 ms p95=16.6 ms p99=17.8 ms min=3.9 ms max=22.5 ms negative=0 unmatched=0 readerlag_p50=1.3 ms
+    ordering_integration_test.go:219: result written: <workdir>/campaign-eval-2026-12-m17-gaps\ordering-postgres-mqtt\results\postgres-mqtt_20261212T044150Z.json
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	138.305s
+### postgres-mqtt: stack start 2/3
+### postgres-mqtt: down -v (mandatory between arms: stale broker topics, leftover pre-image flags, retained checkpoints)
+### postgres-mqtt: up without the adapter
+ Volume aas-stream-adapter_basyx-go-keys Creating 
+ Volume aas-stream-adapter_basyx-go-keys Created 
+ Volume aas-stream-adapter_mosquitto_data Creating 
+ Volume aas-stream-adapter_mosquitto_data Created 
+ Container aas-postgresql Creating 
+ Container aas-mqtt Creating 
+ Container aas-kafka Creating 
+ Container aas-stream-adapter-basyx-keygen-go-1 Creating 
+ Container aas-stream-adapter-basyx-keygen-go-1 Created 
+ postgresql Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-postgresql Created 
+ Container basyx-config-go Creating 
+ kafka Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-kafka Created 
+ Container aas-mqtt Created 
+ Container basyx-config-go Created 
+ Container aas-environment-go Creating 
+ aas-environment-go Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-environment-go Created 
+ Container aas-postgresql Starting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Starting 
+ Container aas-kafka Starting 
+ Container aas-mqtt Starting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Started 
+ Container aas-mqtt Started 
+ Container aas-postgresql Started 
+ Container aas-postgresql Waiting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Waiting 
+ Container aas-kafka Started 
+ Container aas-stream-adapter-basyx-keygen-go-1 Exited 
+ Container aas-postgresql Healthy 
+ Container basyx-config-go Starting 
+ Container basyx-config-go Started 
+ Container aas-stream-adapter-basyx-keygen-go-1 Waiting 
+ Container basyx-config-go Waiting 
+ Container aas-postgresql Waiting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Exited 
+ Container aas-postgresql Healthy 
+ Container basyx-config-go Exited 
+ Container aas-environment-go Starting 
+ Container aas-environment-go Started 
+### postgres-mqtt: waiting for the API at http://localhost:8091
+### postgres-mqtt: restoring the 'synthetic' snapshot
+seed-snapshot: schema marker matches: v1.2.4,clean
+seed-snapshot: restoring PostgreSQL database 'aas-env' into aas-postgresql
+seed-snapshot: schema verified: marker v1.2.4,clean, 88 foreign keys present and validated, row counts and fingerprint as recorded
+seed-snapshot: restore verified: 40000 shells
+seed-snapshot: restored <workdir>/eval-snapshots/synthetic.postgres.dump
+### postgres-mqtt: starting the adapter (only now — after the data is in place)
+ Image aas-stream-adapter:9a5ba3a Building 
+ Image aas-stream-adapter:9a5ba3a Built 
+ Container aas-postgresql Running 
+ Container aas-mqtt Running 
+ Container aas-kafka Running 
+ Container aas-postgresql-replica Creating 
+ Container aas-environment-go Running 
+ postgresql-replica Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-postgresql-replica Created 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Creating 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Created 
+ Container aas-adapter-submodel Creating 
+ adapter-submodel Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-adapter-submodel Created 
+ Container aas-postgresql-replica Starting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Starting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Started 
+ Container aas-postgresql Waiting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Waiting 
+ Container aas-postgresql-replica Started 
+ Container aas-postgresql-replica Waiting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Exited 
+ Container aas-postgresql Healthy 
+ Container basyx-config-go Starting 
+ Container basyx-config-go Started 
+ Container basyx-config-go Waiting 
+ Container aas-postgresql Waiting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Waiting 
+ Container aas-postgresql Healthy 
+ Container aas-stream-adapter-basyx-keygen-go-1 Exited 
+ Container basyx-config-go Exited 
+ Container aas-postgresql-replica Healthy 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Starting 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Started 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Waiting 
+ Container aas-postgresql Waiting 
+ Container aas-kafka Waiting 
+ Container aas-mqtt Waiting 
+ Container aas-postgresql Healthy 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Exited 
+ Container aas-mqtt Healthy 
+ Container aas-kafka Healthy 
+ Container aas-adapter-submodel Starting 
+ Container aas-adapter-submodel Started 
+### postgres-mqtt: waiting for aas-adapter-submodel's replica (cold start)
+### postgres-mqtt: measured run 2/3
+    ordering_integration_test.go:168: spans  N=1   adapter span commits=1000 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:169: gate   N=1   adapter  commits=1000  events=1000  inversions=0/499500 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:169: gate   N=1   adapter  addressing misaddressed=0     checked=1000  unverifiable=0
+    ordering_integration_test.go:169: gate   N=1   adapter  latency n=1000  p50=11.8 ms p95=16.6 ms p99=30.5 ms min=5.0 ms max=51.6 ms negative=0 unmatched=0 readerlag_p50=1.7 ms
+    ordering_integration_test.go:198: sanity gate passed: [adapter] clean at concurrency 1
+    ordering_integration_test.go:209: spans  N=1   adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=1    N=1   adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=1    N=1   adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=1    N=1   adapter  latency n=500   p50=11.0 ms p95=14.4 ms p99=16.8 ms min=1.0 ms max=21.5 ms negative=0 unmatched=0 readerlag_p50=1.8 ms
+    ordering_integration_test.go:209: spans  N=2   adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=2    N=2   adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=2    N=2   adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=2    N=2   adapter  latency n=500   p50=14.3 ms p95=17.4 ms p99=18.7 ms min=6.0 ms max=20.7 ms negative=0 unmatched=0 readerlag_p50=1.2 ms
+    ordering_integration_test.go:209: spans  N=5   adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=5    N=5   adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=5    N=5   adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=5    N=5   adapter  latency n=500   p50=15.5 ms p95=23.1 ms p99=26.7 ms min=4.5 ms max=29.7 ms negative=0 unmatched=0 readerlag_p50=1.5 ms
+    ordering_integration_test.go:209: spans  N=10  adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=10   N=10  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=10   N=10  adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=10   N=10  adapter  latency n=500   p50=13.4 ms p95=17.7 ms p99=18.4 ms min=4.1 ms max=20.3 ms negative=0 unmatched=0 readerlag_p50=1.3 ms
+    ordering_integration_test.go:209: spans  N=20  adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=20   N=20  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=20   N=20  adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=20   N=20  adapter  latency n=500   p50=19.4 ms p95=24.7 ms p99=32.2 ms min=5.9 ms max=551.8 ms negative=0 unmatched=0 readerlag_p50=2.7 ms
+    ordering_integration_test.go:209: spans  N=50  adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=50   N=50  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=50   N=50  adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=50   N=50  adapter  latency n=500   p50=19.5 ms p95=23.0 ms p99=25.8 ms min=5.5 ms max=30.2 ms negative=0 unmatched=0 readerlag_p50=2.7 ms
+    ordering_integration_test.go:219: result written: <workdir>/campaign-eval-2026-12-m17-gaps\ordering-postgres-mqtt\results\postgres-mqtt_20261212T045133Z.json
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	141.198s
+### postgres-mqtt: stack start 3/3
+### postgres-mqtt: down -v (mandatory between arms: stale broker topics, leftover pre-image flags, retained checkpoints)
+### postgres-mqtt: up without the adapter
+ Volume aas-stream-adapter_mosquitto_data Creating 
+ Volume aas-stream-adapter_mosquitto_data Created 
+ Volume aas-stream-adapter_basyx-go-keys Creating 
+ Volume aas-stream-adapter_basyx-go-keys Created 
+ Container aas-stream-adapter-basyx-keygen-go-1 Creating 
+ Container aas-postgresql Creating 
+ Container aas-mqtt Creating 
+ Container aas-kafka Creating 
+ Container aas-stream-adapter-basyx-keygen-go-1 Created 
+ postgresql Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-postgresql Created 
+ Container basyx-config-go Creating 
+ kafka Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-kafka Created 
+ Container aas-mqtt Created 
+ Container basyx-config-go Created 
+ Container aas-environment-go Creating 
+ aas-environment-go Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-environment-go Created 
+ Container aas-stream-adapter-basyx-keygen-go-1 Starting 
+ Container aas-kafka Starting 
+ Container aas-mqtt Starting 
+ Container aas-postgresql Starting 
+ Container aas-postgresql Started 
+ Container aas-stream-adapter-basyx-keygen-go-1 Started 
+ Container aas-mqtt Started 
+ Container aas-postgresql Waiting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Waiting 
+ Container aas-kafka Started 
+ Container aas-stream-adapter-basyx-keygen-go-1 Exited 
+ Container aas-postgresql Healthy 
+ Container basyx-config-go Starting 
+ Container basyx-config-go Started 
+ Container aas-stream-adapter-basyx-keygen-go-1 Waiting 
+ Container basyx-config-go Waiting 
+ Container aas-postgresql Waiting 
+ Container aas-postgresql Healthy 
+ Container aas-stream-adapter-basyx-keygen-go-1 Exited 
+ Container basyx-config-go Exited 
+ Container aas-environment-go Starting 
+ Container aas-environment-go Started 
+### postgres-mqtt: waiting for the API at http://localhost:8091
+### postgres-mqtt: restoring the 'synthetic' snapshot
+seed-snapshot: schema marker matches: v1.2.4,clean
+seed-snapshot: restoring PostgreSQL database 'aas-env' into aas-postgresql
+seed-snapshot: schema verified: marker v1.2.4,clean, 88 foreign keys present and validated, row counts and fingerprint as recorded
+seed-snapshot: restore verified: 40000 shells
+seed-snapshot: restored <workdir>/eval-snapshots/synthetic.postgres.dump
+### postgres-mqtt: starting the adapter (only now — after the data is in place)
+ Image aas-stream-adapter:9a5ba3a Building 
+ Image aas-stream-adapter:9a5ba3a Built 
+ Container aas-postgresql-replica Creating 
+ Container aas-mqtt Running 
+ Container aas-postgresql Running 
+ Container aas-kafka Running 
+ Container aas-environment-go Running 
+ postgresql-replica Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-postgresql-replica Created 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Creating 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Created 
+ Container aas-adapter-submodel Creating 
+ adapter-submodel Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-adapter-submodel Created 
+ Container aas-stream-adapter-basyx-keygen-go-1 Starting 
+ Container aas-postgresql-replica Starting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Started 
+ Container aas-postgresql Waiting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Waiting 
+ Container aas-postgresql-replica Started 
+ Container aas-postgresql-replica Waiting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Exited 
+ Container aas-postgresql Healthy 
+ Container basyx-config-go Starting 
+ Container basyx-config-go Started 
+ Container aas-stream-adapter-basyx-keygen-go-1 Waiting 
+ Container basyx-config-go Waiting 
+ Container aas-postgresql Waiting 
+ Container aas-stream-adapter-basyx-keygen-go-1 Exited 
+ Container aas-postgresql Healthy 
+ Container basyx-config-go Exited 
+ Container aas-postgresql-replica Healthy 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Starting 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Started 
+ Container aas-mqtt Waiting 
+ Container aas-postgresql Waiting 
+ Container aas-kafka Waiting 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Waiting 
+ Container aas-stream-adapter-basyx-config-go-replica-submodel-1 Exited 
+ Container aas-postgresql Healthy 
+ Container aas-kafka Healthy 
+ Container aas-mqtt Healthy 
+ Container aas-adapter-submodel Starting 
+ Container aas-adapter-submodel Started 
+### postgres-mqtt: waiting for aas-adapter-submodel's replica (cold start)
+### postgres-mqtt: measured run 3/3
+    ordering_integration_test.go:168: spans  N=1   adapter span commits=1000 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:169: gate   N=1   adapter  commits=1000  events=1000  inversions=0/499500 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:169: gate   N=1   adapter  addressing misaddressed=0     checked=1000  unverifiable=0
+    ordering_integration_test.go:169: gate   N=1   adapter  latency n=1000  p50=11.3 ms p95=16.3 ms p99=29.0 ms min=4.8 ms max=60.1 ms negative=0 unmatched=0 readerlag_p50=1.6 ms
+    ordering_integration_test.go:198: sanity gate passed: [adapter] clean at concurrency 1
+    ordering_integration_test.go:209: spans  N=1   adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=1    N=1   adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=1    N=1   adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=1    N=1   adapter  latency n=500   p50=11.0 ms p95=14.1 ms p99=15.6 ms min=5.4 ms max=17.7 ms negative=0 unmatched=0 readerlag_p50=1.7 ms
+    ordering_integration_test.go:209: spans  N=2   adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=2    N=2   adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=2    N=2   adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=2    N=2   adapter  latency n=500   p50=14.1 ms p95=17.8 ms p99=22.4 ms min=5.9 ms max=30.0 ms negative=0 unmatched=0 readerlag_p50=1.2 ms
+    ordering_integration_test.go:209: spans  N=5   adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=5    N=5   adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=5    N=5   adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=5    N=5   adapter  latency n=500   p50=13.9 ms p95=17.7 ms p99=22.6 ms min=7.4 ms max=29.0 ms negative=0 unmatched=0 readerlag_p50=1.3 ms
+    ordering_integration_test.go:209: spans  N=10  adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=10   N=10  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=10   N=10  adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=10   N=10  adapter  latency n=500   p50=13.8 ms p95=17.6 ms p99=30.9 ms min=7.0 ms max=112.8 ms negative=0 unmatched=0 readerlag_p50=1.2 ms
+    ordering_integration_test.go:209: spans  N=20  adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=20   N=20  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=20   N=20  adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=20   N=20  adapter  latency n=500   p50=13.6 ms p95=17.7 ms p99=18.6 ms min=6.0 ms max=23.1 ms negative=0 unmatched=0 readerlag_p50=1.4 ms
+    ordering_integration_test.go:209: spans  N=50  adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:210: N=50   N=50  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:210: N=50   N=50  adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:210: N=50   N=50  adapter  latency n=500   p50=12.7 ms p95=17.2 ms p99=20.5 ms min=3.8 ms max=60.6 ms negative=0 unmatched=0 readerlag_p50=1.9 ms
+    ordering_integration_test.go:219: result written: <workdir>/campaign-eval-2026-12-m17-gaps\ordering-postgres-mqtt\results\postgres-mqtt_20261212T050114Z.json
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	138.316s
+### postgres-mqtt: done — 3 measured run(s) in <workdir>/campaign-eval-2026-12-m17-gaps/ordering-postgres-mqtt/results

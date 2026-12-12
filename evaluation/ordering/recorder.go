@@ -35,6 +35,8 @@ func NewRecorder(cfg Config, topic string) (Recorder, error) {
 		return newKafkaRecorder(cfg.KafkaBrokers, topic), nil
 	case TransportMQTT:
 		return newMQTTRecorder(cfg.MQTTURL, topic), nil
+	case TransportNATS:
+		return newNATSRecorder(cfg.NATSURL, topic), nil
 	default:
 		return nil, fmt.Errorf("ordering: no recorder for transport %q", cfg.Transport)
 	}

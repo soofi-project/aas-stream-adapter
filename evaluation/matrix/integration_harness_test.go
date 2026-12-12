@@ -89,6 +89,9 @@ type infra struct {
 	mongoHostURI string // directConnection URI from the host's perspective
 	brokers      string // host bootstrap-servers (comma-joined) for kafka-go
 	basyxURL     string // host base URL for the BasyxAPI helper
+	// kafkaContainerID lets a cell pause and unpause the broker (docker
+	// pause keeps the container's mapped ports, unlike a stop and start).
+	kafkaContainerID string
 }
 
 // startInfra boots the canonical MongoDB + Kafka + BaSyx-Java triple on a
@@ -187,9 +190,10 @@ func startInfra(ctx context.Context, t *testing.T, opts ...infraOption) infra {
 	}
 
 	return infra{
-		mongoHostURI: forceDirectConnection(t, rawURI),
-		brokers:      brokersJoined,
-		basyxURL:     fmt.Sprintf("http://%s:%s", host, port.Port()),
+		mongoHostURI:     forceDirectConnection(t, rawURI),
+		brokers:          brokersJoined,
+		basyxURL:         fmt.Sprintf("http://%s:%s", host, port.Port()),
+		kafkaContainerID: kafkaC.GetContainerID(),
 	}
 }
 
@@ -546,6 +550,11 @@ func startAdapterSink(ctx context.Context, t *testing.T, bin string, in infra, s
 
 func (p *adapterProc) stop() {
 	p.cancel()
+	// A process already reaped by an earlier stop has drained doneCh; waiting
+	// on it again would only sit out the timeout.
+	if p.hasExited() {
+		return
+	}
 	select {
 	case <-p.doneCh:
 	case <-time.After(15 * time.Second):

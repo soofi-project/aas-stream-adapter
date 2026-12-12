@@ -72,7 +72,9 @@ func RenderLatencyReport(results []Result, c LatencyConstants) string {
 	sb.WriteString("not the same quantity, and the comparison to draw is between arms within a ")
 	sb.WriteString("transport, never across transports. MQTT sets measured before the campaign of ")
 	sb.WriteString("2026-12 ran the adapter at QoS 0, which returns on handoff ")
-	sb.WriteString("(`docs/measurement-validity.md`).\n\n")
+	sb.WriteString("(`docs/measurement-validity.md`). ")
+	sb.WriteString("Over NATS the adapter publishes through JetStream and waits for the stream's ack, ")
+	sb.WriteString("the stored write. Runs on PostgreSQL and over NATS have the adapter arm alone.\n\n")
 
 	sb.WriteString("### Which cell compares the arms\n\n")
 	sb.WriteString("**N=1 is the comparison.** There both arms deliver every committed value, so the two ")
@@ -181,8 +183,15 @@ func renderLatencyAggregate(agg LatencyAggregate) string {
 		sb.WriteString("there is no race to lose, so a non-zero defect counter there means the harness ")
 		sb.WriteString("is measuring itself. Every latency below is void until that is settled.\n\n")
 	}
-	if backend == BackendPostgres && !agg.hasArm(ArmBasyxOutbox) {
-		sb.WriteString("One arm only: BaSyx Go ships no in-request publisher to compare against. ")
+	if !agg.hasArm(ArmBasyx) && !agg.hasArm(ArmBasyxOutbox) {
+		switch {
+		case backend == BackendPostgres:
+			sb.WriteString("One arm only: BaSyx Go ships no in-request publisher to compare against. ")
+		case agg.Transport == TransportNATS:
+			sb.WriteString("One arm only: BaSyx Java ships no NATS publisher to compare against. ")
+		default:
+			sb.WriteString("One arm only: this run has no BaSyx arm. ")
+		}
 		sb.WriteString("The adapter is measured against the ground truth alone.\n\n")
 	}
 

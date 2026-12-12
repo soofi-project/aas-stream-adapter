@@ -560,3 +560,84 @@ func TestLoadConfig_RejectsAnUnreadableOptInSwitch(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadConfig_NATSRunHasTheAdapterAlone(t *testing.T) {
+	cfg, err := LoadConfig(env(map[string]string{"ORDERING_CONFIG": "mongo-nats-c2b"}))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Transport != TransportNATS {
+		t.Errorf("Transport = %q, want %q (inferred from the label)", cfg.Transport, TransportNATS)
+	}
+	if cfg.NATSURL != "nats://localhost:4222" {
+		t.Errorf("NATSURL = %q, want the default nats://localhost:4222", cfg.NATSURL)
+	}
+	if cfg.HasBasyxArm() {
+		t.Error("HasBasyxArm() = true on NATS — BaSyx Java ships no NATS publisher")
+	}
+	if got := cfg.Arms(); len(got) != 1 || got[0] != ArmAdapter {
+		t.Errorf("Arms() = %v, want [%s]", got, ArmAdapter)
+	}
+	// The backend's own arm list must not be mutated by dropping the BaSyx arm.
+	if got := BackendMongo.Arms(); len(got) != 2 {
+		t.Errorf("BackendMongo.Arms() = %v after a NATS config, want both arms", got)
+	}
+}
+
+func TestLoadConfig_ParsesTheNATSTransportExplicitly(t *testing.T) {
+	cfg, err := LoadConfig(env(map[string]string{
+		"ORDERING_CONFIG":    "mongo-c2b",
+		"ORDERING_TRANSPORT": "NATS",
+		"ORDERING_NATS_URL":  "nats://broker:4222",
+	}))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Transport != TransportNATS || cfg.NATSURL != "nats://broker:4222" {
+		t.Errorf("Transport, NATSURL = %q, %q", cfg.Transport, cfg.NATSURL)
+	}
+}
+
+func TestHasBasyxArm_OnlyBasyxJavaOverKafkaOrMQTT(t *testing.T) {
+	for _, tc := range []struct {
+		backend   Backend
+		transport Transport
+		want      bool
+	}{
+		{BackendMongo, TransportKafka, true},
+		{BackendMongo, TransportMQTT, true},
+		{BackendMongo, TransportNATS, false},
+		{BackendPostgres, TransportKafka, false},
+		{BackendPostgres, TransportMQTT, false},
+	} {
+		c := Config{Backend: tc.backend, Transport: tc.transport}
+		if got := c.HasBasyxArm(); got != tc.want {
+			t.Errorf("%s/%s: HasBasyxArm() = %v, want %v", tc.backend, tc.transport, got, tc.want)
+		}
+	}
+}
+
+func TestRenderLatencyAggregate_NamesTheMissingBasyxPublisher(t *testing.T) {
+	for _, tc := range []struct {
+		backend   Backend
+		transport Transport
+		want      string
+	}{
+		{BackendMongo, TransportNATS, "BaSyx Java ships no NATS publisher"},
+		{BackendPostgres, TransportMQTT, "BaSyx Go ships no in-request publisher"},
+		// Mongo/Kafka without BaSyx cells must not claim BaSyx Java lacks a Kafka publisher.
+		{BackendMongo, TransportKafka, "this run has no BaSyx arm"},
+	} {
+		agg := LatencyAggregate{Config: "x", Backend: tc.backend, Transport: tc.transport, GateClean: true,
+			Cells: []LatencyCell{{Arm: ArmAdapter, Concurrency: 1}}}
+		if got := renderLatencyAggregate(agg); !strings.Contains(got, tc.want) {
+			t.Errorf("%s/%s: report lacks %q:\n%s", tc.backend, tc.transport, tc.want, got)
+		}
+	}
+	// With a BaSyx arm there is nothing to explain.
+	agg := LatencyAggregate{Config: "x", Backend: BackendMongo, Transport: TransportKafka, GateClean: true,
+		Cells: []LatencyCell{{Arm: ArmBasyx, Concurrency: 1}, {Arm: ArmAdapter, Concurrency: 1}}}
+	if got := renderLatencyAggregate(agg); strings.Contains(got, "One arm only") {
+		t.Errorf("two-arm report claims one arm:\n%s", got)
+	}
+}

@@ -20,6 +20,11 @@ the observable cell on MongoDB (#312, tag `eval-2026-12-15-matrix-transports`).
 to campaign `eval-2026-12-m17`: what BaSyx Go's outbox events carry for nine
 element, submodel and shell operations (#314).
 
+[`delivery-transports-outage-results.md`](delivery-transports-outage-results.md)
+is the addendum to campaign `eval-2026-12-m17`: the adapter's delivery under load
+over NATS (MongoDB) and MQTT (PostgreSQL), and under a broker outage and a hard
+crash (#315).
+
 
 ## Payload-encoding benchmark
 

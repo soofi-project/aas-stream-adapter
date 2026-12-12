@@ -19,6 +19,9 @@ type Transport string
 const (
 	TransportKafka Transport = "kafka"
 	TransportMQTT  Transport = "mqtt"
+	// TransportNATS carries the adapter alone: BaSyx Java ships no NATS
+	// publisher, so a NATS run has no in-band arm (see Config.Arms).
+	TransportNATS Transport = "nats"
 )
 
 // ParseTransport maps a configuration string onto a Transport.
@@ -28,8 +31,10 @@ func ParseTransport(s string) (Transport, error) {
 		return TransportKafka, nil
 	case TransportMQTT:
 		return TransportMQTT, nil
+	case TransportNATS:
+		return TransportNATS, nil
 	default:
-		return "", fmt.Errorf("ordering: unknown transport %q (want %q or %q)", s, TransportKafka, TransportMQTT)
+		return "", fmt.Errorf("ordering: unknown transport %q (want %q, %q or %q)", s, TransportKafka, TransportMQTT, TransportNATS)
 	}
 }
 
@@ -161,6 +166,8 @@ type Config struct {
 	KafkaBrokers string
 	// MQTTURL is the broker URL (ORDERING_MQTT_URL).
 	MQTTURL string
+	// NATSURL is the NATS server URL (ORDERING_NATS_URL).
+	NATSURL string
 	// BasyxTopic carries BaSyx' own in-band events, AdapterTopic the
 	// adapter's IDTA events (ORDERING_BASYX_TOPIC, ORDERING_ADAPTER_TOPIC).
 	// On MQTT, BasyxTopic names the probe element and is empty here until
@@ -278,12 +285,23 @@ type Config struct {
 	OutboxTopic string
 }
 
-// Arms lists the arms this run actually measures: Backend.Arms() plus
-// ArmBridge when IncludeBridge is set. Kept separate from Backend.Arms()
-// itself so every existing arm keeps working unmodified without a bridge
-// overlay or a BasicEventElement registration — see IncludeBridge.
+// HasBasyxArm reports whether the run has an in-band BaSyx arm: BaSyx Java on
+// MongoDB over Kafka or MQTT. BaSyx Go ships no in-request publisher, and BaSyx
+// Java none for NATS, so those runs score the adapter alone.
+func (c Config) HasBasyxArm() bool {
+	return c.Backend != BackendPostgres && c.Transport != TransportNATS
+}
+
+// Arms lists the arms this run actually measures: Backend.Arms() without
+// ArmBasyx when the run has no in-band BaSyx arm (HasBasyxArm), plus ArmBridge
+// when IncludeBridge is set. Kept separate from Backend.Arms() itself so every
+// existing arm keeps working unmodified without a bridge overlay or a
+// BasicEventElement registration — see IncludeBridge.
 func (c Config) Arms() []Arm {
 	arms := c.Backend.Arms()
+	if !c.HasBasyxArm() {
+		arms = slices.DeleteFunc(slices.Clone(arms), func(a Arm) bool { return a == ArmBasyx })
+	}
 	if c.IncludeBridge {
 		arms = append(arms, ArmBridge)
 	}
@@ -338,6 +356,9 @@ func transportFromLabel(label string) string {
 	if strings.Contains(strings.ToLower(label), "-"+string(TransportMQTT)) {
 		return string(TransportMQTT)
 	}
+	if strings.Contains(strings.ToLower(label), "-"+string(TransportNATS)) {
+		return string(TransportNATS)
+	}
 	return string(TransportKafka)
 }
 
@@ -359,6 +380,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		Transport:        transport,
 		KafkaBrokers:     envString(getenv, "ORDERING_KAFKA_BROKERS", "localhost:9093"),
 		MQTTURL:          envString(getenv, "ORDERING_MQTT_URL", "tcp://localhost:1883"),
+		NATSURL:          envString(getenv, "ORDERING_NATS_URL", "nats://localhost:4222"),
 		BasyxTopic:       envString(getenv, "ORDERING_BASYX_TOPIC", defaultBasyxTopic(transport, submodelID, elementPath)),
 		AdapterTopic:     envString(getenv, "ORDERING_ADAPTER_TOPIC", DefaultAdapterTopic),
 		MongoURI:         envString(getenv, "ORDERING_MONGODB_URI", "mongodb://mongoAdmin:mongoPassword@localhost:27017/aas-env?authSource=admin&directConnection=true"),
