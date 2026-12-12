@@ -257,6 +257,8 @@ The restore now fails closed: it checks the marker before it runs, refuses on an
 
 ## Campaign `eval-2026-12-15` (#214) replaces every curated set
 
+Its MongoDB sets were later replaced by campaign `eval-2026-12-m17` (next section).
+
 All curated result sets now come from one campaign at adapter commit `401bae7` (tag `eval-2026-12-15`), run 2026-12-07/08 on BaSyx Java 2.0.0-milestone-10 and BaSyx Go 1.1.6. The protocol, each block's check and every deviation are in `campaign-runbook.md` (manifest rows 1-8) and in the campaign folder's `README.md`. Before every block the Docker VM held only the idle buildkit container.
 
 | Result set | Status |
@@ -269,6 +271,22 @@ All curated result sets now come from one campaign at adapter commit `401bae7` (
 | Commit-to-broker latency, #199 rename/delete, PCN, size axis | Rerun (B6a, B6b, B6c, B7). Unlike the write path, these PostgreSQL cells use one stack start per repeat. PCN L-off start 4 was replaced by its rerun under the rule fixed before the campaign. Replaces the 2026-08-14 and 2026-09-10 sets and the 2026-11-16 tag run. |
 
 The sections above this one describe the earlier sets and stay as history. Their statements about what "the paper quotes" applied until this campaign.
+
+## Campaign `eval-2026-12-m17` (#313) replaces the MongoDB sets
+
+The MongoDB half of `eval-2026-12-15` was rerun on BaSyx Java 2.0.0-milestone-17 as campaign `eval-2026-12-m17` at adapter commit `8b77ce4` (tag `eval-2026-12-m17`), 2026-12-12.
+Between `401bae7` and `8b77ce4` only the harness and its configuration changed: the BaSyx Java pin, the Spring Boot 4 variable names `SPRING_MONGODB_*`, the MQTT topic of the ordering arm, the rejected-publish log wording, `TestBasyxJavaPreflight` and the #312 transport cells. `git diff 401bae7 8b77ce4 -- cmd internal ':!internal/itest'` touches only `cmd/importer/roundtrip_integration_test.go`. The PostgreSQL sets (BaSyx Go 1.1.6) therefore stay on `eval-2026-12-15` unchanged.
+Protocol, blocks and deviations are in `campaign-runbook.md` (manifest of `eval-2026-12-m17`) and in the campaign folder's `README.md`. Before every block the Docker VM held only the idle buildkit container.
+
+| Result set | Status |
+|---|---|
+| Matrix S1-S9 on MongoDB, transport cells of #312, observable cell, sink smokes | Rerun (B2-mongo, 10 blocks incl. `TestBasyxJavaPreflight`), all pass. Four further BaSyx Java tests outside the queue pass as well. |
+| Event-semantics divergence | Rerun (B3), same outcome per case. Only ids, timestamps and the key order of BaSyx' `SME_UPDATED` payload differ. |
+| Write-path, MongoDB arms | Rerun (B4a), replaces the `eval-2026-12-15` MongoDB arms. The write-path snapshot is the one BaSyx Java milestone-10 seeded on 2026-11-20 (deviation 1). In-band publication now costs the client far more than capture: `C2b-C1` has the lower p50 and higher throughput at all six levels with no overlap. Capture against no eventing (`C2b-C0`) costs -0.2 to +9.4 % p50 and 0.9 to 13.3 % throughput, with the p50 ranges overlapping at five of six levels. |
+| Ordering defect counts, MongoDB | Rerun (B5), replaces the `eval-2026-12-15` sets as the source of the paper's `tab:ordering`. B5-mongo-kafka-c2b is the second rerun, curated under a rule fixed before any rerun number was read. The adapter arm is clean in every cell of the two `tab:ordering` sets (`mongo-kafka-c2b`, `mongo-mqtt-c2b`). `mongo-kafka-c2a` stays the degraded diagnostic. In those two sets the in-request baseline loses 189-248 of 500 values at N=2 and 322-399 from N=5 (medians), and over MQTT it shows inversions from N=5 in 2 of 5 sweeps. |
+| Commit-to-broker latency, MongoDB (c2b, c2a, bridge, #199 rename/delete, size axis) | Rerun (B6a, B7 on reseeded milestone-17 snapshots), replaces the `eval-2026-12-15` MongoDB sets. On Kafka, BaSyx' in-request arm has a p50 of about 6 ms at N=1, above the adapter's 1.4-1.6 ms, and the closed-loop write rate is lower than on milestone-10. An explanatory control outside the campaign ties this to the BaSyx producer's `linger.ms` of 5 ms (`basyx-java-linger-control-results.md`). The adapter arm is clean in the c2b sets and the size axis, and the bridge arm is clean. `mongo-kafka-c2a` and its rename/delete sets stay the degraded diagnostic. |
+
+`eval-2026-12-15` holds the paper's PostgreSQL numbers, `eval-2026-12-m17` its MongoDB numbers. The reports state both campaigns in their run constants.
 
 ## Where each result set lives
 

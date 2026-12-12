@@ -1,0 +1,4 @@
+	acks = -1
+	batch.size = 16384
+	enable.idempotence = true
+	linger.ms = 0

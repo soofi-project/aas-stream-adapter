@@ -72,5 +72,11 @@ The bridge's routing table is the same on both backends and over every transport
 
 Raw logs, the run header (`head.txt`) and the per-test summary are in `matrix-transports-results/`.
 
+The table records the run at `eval-2026-12-15-matrix-transports` on BaSyx Java 2.0.0-milestone-10 and stays as it is.
+Its MongoDB rows were rerun on BaSyx Java 2.0.0-milestone-17 in campaign `eval-2026-12-m17` (`8b77ce4`, 2026-12-12, group B2-mongo):
+`TestAdapterMongoMatrix`, `-NATS`, `-MQTT`, `-HTTP`, `TestBridgeMongoMatrix`, `-Kafka`, `-MQTT`, `TestBridgeMongoObservable` and `TestSinkSmokes` pass with the same subtests, and no subtest was skipped.
+The PostgreSQL rows were not rerun, since BaSyx Go is unchanged.
+Logs in `<workdir>/campaign-eval-2026-12-m17/B2-matrix-*/run.log`, manifest in `campaign-runbook.md`.
+
 Paper: covers §06 "All scenarios pass … over Kafka, NATS, MQTT, and HTTP … over Kafka, NATS, and MQTT" and the observable perspective on both backends
 (walkthrough item EA-R1 in the paper repo).
