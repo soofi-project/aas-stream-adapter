@@ -53,9 +53,9 @@ func TestOrderingRun(t *testing.T) {
 	t.Logf("workload: %s", workload.Name())
 	// Only now can the BaSyx topic be named: the MQTT feature publishes one
 	// topic per element, so the topic contains the submodel that was just
-	// discovered. On PostgreSQL there is no BaSyx arm at all, so there is no
-	// topic to derive and nothing to collide with.
-	if cfg.Backend != BackendPostgres {
+	// discovered. On PostgreSQL and on NATS there is no BaSyx arm at all, so
+	// there is no topic to derive and nothing to collide with.
+	if cfg.HasBasyxArm() {
 		if err := cfg.ResolveBasyxTopic(); err != nil {
 			t.Fatalf("resolve BaSyx topic: %v", err)
 		}
@@ -73,7 +73,11 @@ func TestOrderingRun(t *testing.T) {
 	}
 	t.Logf("backend: %s, arms: %v", cfg.Backend, cfg.Arms())
 	t.Logf("probe element: %s / %s", cfg.SubmodelID, cfg.ElementPath)
-	t.Logf("topics: basyx=%s adapter=%s", cfg.BasyxTopic, cfg.AdapterTopic)
+	if cfg.HasBasyxArm() {
+		t.Logf("topics: basyx=%s adapter=%s", cfg.BasyxTopic, cfg.AdapterTopic)
+	} else {
+		t.Logf("topics: adapter=%s", cfg.AdapterTopic)
+	}
 	if cfg.IncludeOutbox {
 		t.Logf("topics: basyx-outbox=%s", cfg.OutboxTopic)
 	}
@@ -191,7 +195,7 @@ func TestOrderingRun(t *testing.T) {
 				arm.Arm, arm.Defects, ArmBasyx, ArmAdapter)
 		}
 	}
-	t.Log("sanity gate passed: both arms clean at concurrency 1")
+	t.Logf("sanity gate passed: %v clean at concurrency 1", cfg.Arms())
 
 	// The last sweep cell is the only place the delete workload may destroy
 	// what it writes to; every earlier cell must leave it in place, or its
@@ -291,7 +295,7 @@ type armRecorder struct {
 // startRecorders opens one recorder per arm the backend has.
 //
 // On PostgreSQL that is the adapter alone: BaSyx Go ships no in-request
-// publisher. Starting a BaSyx recorder there anyway would subscribe to a topic
+// publisher. On NATS likewise: BaSyx Java ships no NATS publisher. Starting a BaSyx recorder there anyway would subscribe to a topic
 // nothing publishes to, and the soundness check would abort the run for total
 // silence on an arm that does not exist.
 func startRecorders(t *testing.T, ctx context.Context, cfg Config) []armRecorder {

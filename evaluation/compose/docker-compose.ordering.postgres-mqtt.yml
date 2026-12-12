@@ -1,0 +1,36 @@
+# Ordering evaluation — PostgreSQL over MQTT. The PostgreSQL ordering run
+# (docker-compose.ordering.postgres.yml) with the adapter's sink moved from
+# Kafka to MQTT, so loss and order under concurrent load are measured on the
+# second broker on this backend too, not only on MongoDB.
+#
+# Like the Kafka run on PostgreSQL there is one arm: BaSyx Go ships no
+# in-request publisher, so the adapter is scored against the ground truth
+# alone (the independent replication slot of ordering/truth_postgres.go).
+#
+# The sink settings mirror the MongoDB MQTT run (docker-compose.ordering.mqtt.yml):
+# QoS 1, the adapter's default, pinned, and the harness subscribes at QoS 1.
+# Kafka stays in the stack only because docker-compose.writepath.postgres-c2.yml
+# makes the adapter depend on it; nothing publishes to it in this arm.
+#
+# Layer on top of (run-ordering.sh postgres-mqtt does this):
+#
+#   -f deploy/compose/docker-compose.yml
+#   -f evaluation/compose/docker-compose.writepath.limits.yml
+#   -f evaluation/compose/docker-compose.writepath.postgres-c2.yml
+#   -f evaluation/compose/docker-compose.ordering.postgres.yml
+#   -f evaluation/compose/docker-compose.ordering.postgres-mqtt.yml
+#
+# and select `--profile aas-go-postgres --profile kafka --profile mqtt`.
+
+name: aas-stream-adapter
+
+services:
+
+  adapter-submodel:
+    environment:
+      SINK_TYPE: mqtt
+      SINK_URL: tcp://mqtt:1883
+      SINK_MQTT_QOS: "1"
+    depends_on:
+      mqtt:
+        condition: service_healthy

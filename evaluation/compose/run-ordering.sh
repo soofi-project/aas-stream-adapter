@@ -23,11 +23,11 @@
 # Usage:
 #   run-ordering.sh <arm> [submodel-id]
 #
-#   <arm>          mongo-kafka-c2a | mongo-kafka-c2b | mongo-mqtt-c2b
-#                  postgres-kafka | postgres-kafka-noindex | postgres-kafka-outbox
+#   <arm>          mongo-kafka-c2a | mongo-kafka-c2b | mongo-mqtt-c2b | mongo-nats-c2b
+#                  postgres-kafka | postgres-kafka-noindex | postgres-kafka-outbox | postgres-mqtt
 #
-#                  The arms come in pairs whose difference is a correctness
-#                  mechanism, and only the pair means anything:
+#                  The kafka arms come in pairs whose difference is a
+#                  correctness mechanism, and only the pair means anything:
 #
 #                    postgres-kafka       content from the replica (correct)
 #                    postgres-kafka-noindex  content read live     (degraded)
@@ -43,6 +43,13 @@
 #                  the adapter would see a different arrival rate in each.
 #                    mongo-kafka-c2b      pre-images on       (correct)
 #                    mongo-kafka-c2a      pre-images off      (degraded)
+#
+#                  postgres-mqtt and mongo-nats-c2b are not halves of a pair
+#                  either. postgres-mqtt is postgres-kafka with the adapter's
+#                  sink on MQTT (QoS 1), the adapter alone against the ground
+#                  truth. mongo-nats-c2b is the adapter alone over NATS
+#                  (JetStream) on MongoDB: BaSyx Java has no NATS publisher, so
+#                  there is no BaSyx arm.
 #
 #                  Run the degraded arms with ORDERING_WORKLOAD=rename or
 #                  =delete: the value sweep never renames and never deletes, so
@@ -150,7 +157,7 @@ mongo_adapter=(-f evaluation/compose/docker-compose.writepath.mongo-adapter.yml)
 bridge_base=()
 
 case "$arm" in
-  mongo-kafka-c2a|mongo-kafka-c2b|mongo-mqtt-c2b)
+  mongo-kafka-c2a|mongo-kafka-c2b|mongo-mqtt-c2b|mongo-nats-c2b)
     backend=mongo
     url="${ORDERING_BASYX_URL:-http://localhost:8081}"
     services=(mongo aas-environment kafka mongo-preimage-retention)
@@ -178,6 +185,13 @@ case "$arm" in
         adapter_base=(-f deploy/compose/docker-compose.adapter.mongo-mqtt.yml)
         ordering_file=(-f evaluation/compose/docker-compose.ordering.mqtt.yml)
         services=(mongo aas-environment mqtt mongo-preimage-retention)
+        ;;
+      mongo-nats-*)
+        transport=nats
+        profiles=(--profile aas-java-mongo --profile nats)
+        adapter_base=(-f deploy/compose/docker-compose.adapter.mongo-nats.yml)
+        ordering_file=(-f evaluation/compose/docker-compose.ordering.nats.yml)
+        services=(mongo aas-environment nats mongo-preimage-retention)
         ;;
     esac
     # shellcheck disable=SC2206  # word splitting on preimage_file is intended
@@ -207,6 +221,20 @@ case "$arm" in
       [[ "$ORDERING_WORKLOAD" == pcn ]] || die "postgres-kafka-outbox runs only ORDERING_WORKLOAD=pcn, got '$ORDERING_WORKLOAD'"
       include_outbox=1
     fi
+    ;;
+  postgres-mqtt)
+    # The PostgreSQL run over MQTT: one arm, the adapter against the ground
+    # truth, as on Kafka. Kafka still starts because the c2 overlay makes the
+    # adapter depend on it; it stays idle (docker-compose.ordering.postgres-mqtt.yml).
+    backend=postgres
+    transport=mqtt
+    url="${ORDERING_BASYX_URL:-http://localhost:8091}"
+    profiles=(--profile aas-go-postgres --profile kafka --profile mqtt)
+    services=(postgresql aas-environment-go kafka mqtt)
+    files=("${base[@]}" "${limits[@]}"
+           -f evaluation/compose/docker-compose.writepath.postgres-c2.yml
+           -f evaluation/compose/docker-compose.ordering.postgres.yml
+           -f evaluation/compose/docker-compose.ordering.postgres-mqtt.yml "${dataset[@]}")
     ;;
   *) die "unknown arm '$arm'" ;;
 esac

@@ -1,0 +1,35 @@
+# Ordering evaluation — MongoDB over NATS. The adapter alone against the ground
+# truth (the submodel collection's change stream), as on PostgreSQL: BaSyx Java
+# ships no NATS publisher, so there is no in-band arm to compare and BaSyx'
+# own eventing stays off.
+#
+# It closes the gap the Kafka and MQTT runs leave: the adapter's NATS sink was
+# covered by the scenario matrix (functional) but never under concurrent load.
+#
+# The adapter publishes through JetStream to SINK_TOPIC; the harness records the
+# subject with a core subscription (ordering/recorder_nats.go).
+#
+# Layer on top of (run-ordering.sh mongo-nats-c2b does this):
+#
+#   -f deploy/compose/docker-compose.yml
+#   -f deploy/compose/docker-compose.adapter.mongo-nats.yml
+#   -f evaluation/compose/docker-compose.writepath.limits.yml
+#   -f evaluation/compose/docker-compose.writepath.preimage-retention.yml
+#   -f evaluation/compose/docker-compose.writepath.mongo-adapter.yml
+#   -f evaluation/compose/docker-compose.writepath.mongo-c2b.yml
+#   -f evaluation/compose/docker-compose.ordering.nats.yml
+#
+# and select `--profile aas-java-mongo --profile nats`.
+
+name: aas-stream-adapter
+
+services:
+
+  adapter-submodel:
+    environment:
+      # A subject of its own, as the topic on Kafka and MQTT: the harness
+      # records it, and anything else on it would merge into the sequence.
+      SINK_TOPIC: ordering-adapter
+      # See the Kafka ordering overlay: the decomposition needs the adapter to
+      # log its spans.
+      EVENT_METRICS: ${ORDERING_EVENT_METRICS:-log}
