@@ -11,55 +11,67 @@ Without these the numbers are not reproducible and the CPU-contention threat can
 | Dataset | synthetic, 40,000 shells / 240,000 submodels (dataset seed 1; 6 submodels per shell, 3 top-level Properties, ~8.8 kB per submodel) — on PostgreSQL that is 14,640,000 submodel_element rows |
 | Host CPU headroom | 24 CPUs / 31 GiB in the Docker VM; stack capped at ~12 CPUs, load generator runs on the host |
 | Container limits | BaSyx 4 CPU / 4 GiB, database 4 CPU / 8 GiB, Kafka 2 CPU / 2 GiB, adapter 2 CPU / 1 GiB |
-| BaSyx Java (C1) | 2.0.0-milestone-10 |
-| BaSyx Go | 1.1.6 |
+| BaSyx Java (C1) | 2.0.0-milestone-17 (MongoDB arms, campaign eval-2026-12-m17) |
+| BaSyx Go | 1.1.6 (PostgreSQL arms, campaign eval-2026-12-15) |
 | Pre-image retention | expireAfterSeconds = 3600 |
-| Adapter image commit | 401bae7 (tag eval-2026-12-15), all arms |
+| Adapter image commit | MongoDB 8b77ce4 (tag eval-2026-12-m17), PostgreSQL 401bae7 (tag eval-2026-12-15), adapter and bridge code identical between the two |
 
 ## What the numbers say
 
-All eight arms ran in campaign `eval-2026-12-15` at adapter commit `401bae7`,
-MongoDB on BaSyx Java 2.0.0-milestone-10 (2026-12-07) and PostgreSQL on BaSyx Go
-1.1.6 (2026-12-07/08). Percentages below are the deltas of per-cell medians from
-the tables above.
+The eight arms come from two campaigns with the same adapter and bridge code.
+The four MongoDB arms ran in campaign `eval-2026-12-m17` at adapter commit
+`8b77ce4` on BaSyx Java 2.0.0-milestone-17 (2026-12-12). The four PostgreSQL arms
+ran in campaign `eval-2026-12-15` at adapter commit `401bae7` on BaSyx Go 1.1.6
+(2026-12-07/08). Between the two commits only the harness and its configuration
+changed. Percentages below are the deltas of per-cell medians from the tables above.
 
 ### MongoDB / BaSyx Java
 
-**The legacy in-band approach costs the client.** `C1-C0`: p50 is 5.8-27.1 %
-higher and throughput 7.3-40.3 % lower at every concurrency level. The penalty
-is worst under load (N=50: +27.1 % p50, -40.3 % throughput, +162.4 % p95).
+**The legacy in-band approach costs the client at every level.** `C1-C0`: p50 is
+61.2-146.8 % higher and throughput 34.3-58.0 % lower, and neither the p50 nor the
+throughput ranges of the two arms overlap at any level. The absolute p50 cost
+stays between 5.96 and 7.18 ms, so the relative penalty is largest at N=1
+(+146.8 % p50, -58.0 % throughput) and smallest at N=50 (+61.2 %, -34.3 %).
+The p95 penalty is largest at N=5 (+174.4 %) and smallest at N=50 (+44.5 %).
 
-**Observing is not free on this run.** `C2a-C0`: p50 is 4.2-13.6 % higher and
-throughput 5.2-14.6 % lower, with the same sign at all six levels. The reader
-does not sit in the request. Contention for the shared host and the change-stream
-work inside mongod are both open explanations; neither was measured. The previous
-curated set (in git history before this campaign) showed ±2.4 % with mixed signs,
-so this cost is new to this run and its cause is not established.
+**Observing costs little, and mostly within the spread.** `C2a-C0`: p50 is -0.1
+to +7.1 % and throughput 0.6-11.4 % lower. Throughput is lower at all six levels,
+p50 is higher at five (N=10: -0.1 %). The p50 ranges overlap at five of six
+levels (only N=2 separates), the throughput ranges at four (N=2 and N=50
+separate). The reader does not sit in the request. Contention for the shared
+host and the change-stream work inside mongod are both open explanations, and
+neither was measured.
 
-**Capture as deployed costs the writer.** `C2b-C0` (the paper's capture
-column): p50 +8.5 to +17.9 %, throughput -8.1 to -22.3 %, with the same sign at
-all six levels and no overlap of the p50 ranges at any level (table at the end).
+**Capture as deployed costs the writer some throughput, and its median latency stays mostly within the spread.** `C2b-C0` (the paper's capture
+column): p50 -0.2 to +9.4 %, throughput -0.9 to -13.3 %. Throughput is lower at
+all six levels, p50 is higher at five (N=10: -0.2 %). The p50 ranges overlap at
+five of six levels (only N=2 separates), the throughput ranges at four (N=2 and
+N=50 separate). The tail is larger at N=50: p95 +61.7 % with throughput
+-13.3 %. Table at the end.
 
-**Pre-images cost a little more on top.** `C2b-C2a`: throughput is lower at all
-six levels (-1.4 to -8.9 %) and p50 higher at all six (+1.5 to +5.8 %). The
-storage cost is exactly one pre-image per write, 7,200 for 7,200 writes,
-149.3 MB, **20,735 bytes per write**: ~2.4x the 8.8 kB serialised submodel,
-identical in all five repeats and to the previous curated set.
+**Pre-images add no measurable median latency or throughput cost here.**
+`C2b-C2a`: p50 -1.6 to +2.2 %, throughput -2.1 to +0.3 %, and the p50 and
+throughput ranges overlap at all six levels. The p95 is higher at N=1 to N=10
+(+8.2 to +28.3 %). The storage cost is exactly one pre-image per write, 7,200 for 7,200
+writes, 149.3 MB, **20,735 bytes per write**: ~2.4x the 8.8 kB serialised
+submodel, identical in all five repeats.
 
 **Out-of-band beats in-band publishing.** `C2a-C1` favours the adapter at every
-level in p50 (-0.8 to -12.5 %) and throughput (+1.8 to +42.9 %). This isolates
+level in p50 (-35.6 to -58.5 %) and throughput (+34.9 to +134.2 %). This isolates
 the mechanism (out-of-band vs. in-band publish) from the pre-image feature.
-The p50 ranges of the two arms overlap at 5 of 6 levels, and only N=1 separates. That
-arm loses values under concurrent writes (`ordering-results.md`, the
-`mongo-kafka-c2a` table), so it is a measurement arm, not a configuration the adapter ships.
+The p50 and throughput ranges separate at five of six levels. At N=50 they
+overlap through one `mongo-c2a` repeat at 2,337 ops/s and 15.37 ms p50 (the
+other four: 4,134-4,374 ops/s, 9.96-10.16 ms). That arm loses values under
+concurrent writes (`ordering-results.md`, the `mongo-kafka-c2a` table), so it is
+a measurement arm, not a configuration the adapter ships.
 
-**`C2b-C1`, the shipped configuration against in-band, is not a uniform win.**
-The adapter has the lower p50 at N=1, 2, 5 and 50 (-6.3, -3.9, -0.7, -7.8 %) and
-the higher one at N=10 and 20 (+2.5, +2.3 %). Throughput follows: higher at N=1,
-2, 5 and 50 (+8.8, +3.4, +0.1, +30.1 %), lower at N=10 and 20 (-0.8, -0.8 %).
-The p50 ranges overlap at 5 of 6 levels, and only N=1 separates. `C2b-C2a`
-overlaps at 5 of 6 as well (only N=20 separates). Quote `C2a-C1` for the
-mechanism and `C2b-C2a` for the price of granularity. `C2b-C1` mixes the two.
+**`C2b-C1`, the shipped configuration against in-band, is a win at every level.**
+The adapter has the lower p50 (-36.7 to -58.1 %) and the higher throughput
+(+32.0 to +131.2 %) at all six levels, and neither the p50 nor the throughput
+ranges overlap at any level. `C2b-C2a` overlaps at all six levels, so the
+pre-images add nothing measurable to the median and throughput difference on
+this run. Quote `C2a-C1`
+for the mechanism and `C2b-C2a` for the price of granularity.
 
 ### PostgreSQL / BaSyx Go
 
@@ -121,36 +133,41 @@ measured sweeps run back to back on the same warm process, with the min-max
 range shown alongside. Deltas are computed from medians.
 
 **One stack start per arm.** All five sweeps of an arm share one stack start, on
-both backends. `postgres-c0` ran on 2026-12-07 at 21:53, about ten hours before
+both backends. The four MongoDB arms ran back to back on 2026-12-12 between 01:56
+and 02:11. `postgres-c0` ran on 2026-12-07 at 21:53, about ten hours before
 c1-c3. On PostgreSQL the latency level differs between stack starts (see the c2 diagnosis),
 so the spread within an arm understates the spread between arms.
 
 **Dispersion is not uniform across cells.** Most p50 cells span under 15 % of
-their median across the five repeats. Four of the 48 reach more: `postgres-c2`
-97 % at N=5, `mongo-c2a` 22 % at N=50, `postgres-c0` 19 % at N=50 and `mongo-c1`
-18 % at N=50. The MongoDB claims rest on sign consistency across the six levels,
-not on any single cell. Several PostgreSQL claims quote single cells (N=1, the c2
+their median across the five repeats. Five of the 48 reach more: `postgres-c2`
+97 % at N=5, `mongo-c2a` 54 % at N=50, `mongo-c0` 23 % at N=5, `postgres-c0`
+19 % at N=50 and `mongo-c0` 16 % at N=10. Two of the three MongoDB cells
+(`mongo-c0` at N=5, `mongo-c2a` at N=50) are widened by a single repeat. The MongoDB claims rest on sign consistency across
+the six levels and on whether the ranges overlap, not on any single cell. Several PostgreSQL claims quote single cells (N=1, the c2
 N=2 outlier) and are coarse for that reason.
 
 **A full sweep is discarded per arm.** The first sweep after a container start
 is not steady state, so `run-arm.sh` runs and discards one warm-up sweep per arm.
-`mongo-c2b` p50 at N=1 per repeat is 5.06, 4.84, 4.91, 4.99, 5.00 ms. The first
-repeat is still the highest, but no trend continues after it.
+`mongo-c2b` p50 at N=1 per repeat is 4.78, 4.49, 4.50, 4.80, 4.41 ms. The first
+repeat is not the highest, and the series shows no trend.
 
 **Pre-image accumulation across repeats does not bite.** Nothing is restored
 between repeats and retention is 3,600 s, so each repeat on `mongo-c2b` runs
 against a pre-image collection that also holds the sweeps before it (7,200
 documents before the first measured repeat, 43,200 after the fifth). N=50
-throughput scatters between 3,360 and 3,939 ops/s without a trend, and
-`bytes_per_write` is identical across all five.
+throughput per repeat is 3,625, 4,068, 3,871, 4,107 and 4,312 ops/s. The series
+is not monotonic, and the first repeat, with the fewest pre-images, is the lowest,
+so the growing collection does not slow the arm. `bytes_per_write` is identical
+across all five.
 
 **Amplification denominators include the warmup ops.** The probe samples the
 database before the first warmup op and after the last measured one, so
 `write_ops` is 7,200 (6 cells x (1,000 measured + 200 warmup)), not 6,000.
 `bytes_per_write` is the figure to quote.
 
-**The working set is supplied, not discovered.** BaSyx Java cannot serve
-`GET /submodels` over 240,000 submodels. Verified against the source:
+**The working set is supplied, not discovered.** BaSyx Java 2.0.0-milestone-10
+could not serve `GET /submodels` over 240,000 submodels. Verified against the
+milestone-10 source, not re-checked on milestone-17:
 `CrudSubmodelRepository.getAllSubmodels(PaginationInfo)` calls `findAll()` and
 materialises the result twice — into a `List` and again into a sorted
 `TreeMap` — before `PaginationSupport` applies the limit in memory, so even
@@ -163,8 +180,8 @@ is unaffected, so the write path is measurable; only discovery is not.
 
 **Cross-backend numbers are observations, not one of the deltas.** The arms are
 comparable within a backend, not across: BaSyx Go on PostgreSQL is faster on
-this workload (`c0` p50 3.15 ms vs 4.24 ms at N=1), but the runtimes, schemas and
-storage engines all differ at once. The same dataset is 240,000 MongoDB
+this workload (`c0` p50 3.15 ms vs 4.35 ms at N=1), but the runtimes, schemas,
+storage engines and campaigns all differ at once. The same dataset is 240,000 MongoDB
 documents but 14,640,000 PostgreSQL `submodel_element` rows.
 
 **Why a synthetic dataset.** The measurement depends on data volume and
@@ -176,9 +193,15 @@ folder of industrial files does not allow.
 
 ## Validity
 
-All arms ran at adapter commit `401bae7` (tag `eval-2026-12-15`), from the
-campaign runner, with five sweeps each after a discarded warm-up sweep and no
-write errors. BaSyx Go is 1.1.6. Its outbox is disabled as shipped in c0 and c2
+The MongoDB arms ran at adapter commit `8b77ce4` (tag `eval-2026-12-m17`) on
+BaSyx Java 2.0.0-milestone-17, the PostgreSQL arms at `401bae7` (tag
+`eval-2026-12-15`) on BaSyx Go 1.1.6. `git diff 401bae7 8b77ce4 -- cmd internal
+':!internal/itest'` touches only an integration test, so the adapter build is the
+same. Every arm ran from its campaign runner, with five sweeps after a discarded
+warm-up sweep and no write errors. The MongoDB arms restore the
+`synthetic.mongo.archive.gz` snapshot that BaSyx Java 2.0.0-milestone-10 seeded on
+2026-11-20, reused unchanged (deviation 1 of `eval-2026-12-m17`, see
+`campaign-runbook.md`). BaSyx Go's outbox is disabled as shipped in c0 and c2
 and enabled in c1 and c3 (`docker-compose.postgres-outbox.yml`), and the bring-up
 checks before c1 and c3 (each its own stack start) recorded the database state
 (`replica 0 0` resp. `logical 1 0`: wal_level, slot count, pending outbox rows) and
@@ -193,14 +216,14 @@ Computed from `writepath-results/mongo-c0_*.json` and `mongo-c2b_*.json` the sam
 
 | N | p50 | throughput | p95 | p50 ranges overlap |
 |---:|---:|---:|---:|---|
-| 1 | +17.9 % | -12.8 % | +10.8 % | no |
-| 2 | +15.3 % | -12.9 % | +17.4 % | no |
-| 5 | +11.1 % | -9.9 % | +20.3 % | no |
-| 10 | +8.5 % | -8.1 % | +19.5 % | no |
-| 20 | +9.0 % | -9.2 % | +10.6 % | no |
-| 50 | +17.2 % | -22.3 % | +68.4 % | no |
+| 1 | +3.4 % | -3.0 % | +18.0 % | yes |
+| 2 | +9.4 % | -6.9 % | +11.3 % | no |
+| 5 | +3.9 % | -0.9 % | +25.0 % | yes |
+| 10 | -0.2 % | -1.3 % | +7.8 % | yes |
+| 20 | +4.3 % | -4.4 % | +2.2 % | yes |
+| 50 | +2.1 % | -13.3 % | +61.7 % | yes |
 
-The sign is consistent across all six levels for p50, throughput and p95, and no p50 range overlaps.
+Throughput and p95 have the same sign at all six levels. p50 is higher at five levels and 0.2 % lower at N=10. The p50 ranges overlap at five of six levels, and only N=2 separates.
 
 ## MongoDB / BaSyx Java
 
@@ -210,30 +233,30 @@ Cells are the **median of 5 repeats** of the same arm, with the min–max range 
 
 | Config | N | k | p50 (ms) | p95 (ms) | p99 (ms) | Throughput (ops/s) | Errors |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| mongo-c0 | 1 | 5 | 4.24 [4.14–4.37] | 7.14 [6.97–7.72] | 9.97 [8.73–10.39] | 220.9 [213.5–228.9] | 0 |
-| mongo-c0 | 2 | 5 | 4.65 [4.57–4.75] | 7.17 [6.96–7.19] | 9.55 [8.69–10.16] | 413.7 [410.7–416.5] | 0 |
-| mongo-c0 | 5 | 5 | 6.36 [6.31–6.45] | 8.07 [7.71–15.54] | 12.50 [10.88–17.77] | 776.9 [703.9–786.3] | 0 |
-| mongo-c0 | 10 | 5 | 7.54 [7.44–7.67] | 8.99 [8.81–13.12] | 13.25 [11.56–14.55] | 1327.4 [1298.0–1358.4] | 0 |
-| mongo-c0 | 20 | 5 | 8.21 [8.14–8.30] | 10.62 [9.61–11.02] | 13.83 [13.65–17.72] | 2380.1 [2369.7–2449.9] | 0 |
-| mongo-c0 | 50 | 5 | 9.61 [9.46–9.96] | 16.00 [14.57–17.25] | 19.47 [17.20–23.06] | 4730.2 [4551.7–4833.7] | 0 |
-| mongo-c1 | 1 | 5 | 5.33 [5.18–5.66] | 9.37 [8.13–9.87] | 12.32 [11.90–13.09] | 177.1 [165.4–182.8] | 0 |
-| mongo-c1 | 2 | 5 | 5.58 [5.36–6.05] | 8.52 [7.94–9.45] | 11.20 [9.53–11.60] | 348.5 [319.2–359.5] | 0 |
-| mongo-c1 | 5 | 5 | 7.11 [7.00–7.62] | 9.17 [8.68–12.26] | 13.79 [10.12–15.24] | 699.3 [660.1–714.0] | 0 |
-| mongo-c1 | 10 | 5 | 7.98 [7.92–8.23] | 11.57 [10.33–12.21] | 12.44 [11.19–14.05] | 1229.9 [1195.7–1240.5] | 0 |
-| mongo-c1 | 20 | 5 | 8.74 [8.67–9.66] | 11.72 [11.56–15.04] | 14.85 [12.70–23.66] | 2178.7 [1981.8–2259.6] | 0 |
-| mongo-c1 | 50 | 5 | 12.21 [11.40–13.65] | 41.98 [35.75–50.48] | 46.74 [40.03–54.13] | 2825.6 [2678.8–3308.9] | 0 |
-| mongo-c2a | 1 | 5 | 4.72 [4.58–5.02] | 7.61 [7.27–8.81] | 9.94 [9.41–10.90] | 201.9 [188.3–203.5] | 0 |
-| mongo-c2a | 2 | 5 | 5.28 [5.03–5.52] | 8.16 [7.49–9.04] | 9.95 [8.99–11.32] | 365.5 [346.2–380.4] | 0 |
-| mongo-c2a | 5 | 5 | 6.90 [6.72–7.08] | 9.79 [8.44–11.12] | 12.50 [11.06–13.67] | 721.6 [681.5–742.9] | 0 |
-| mongo-c2a | 10 | 5 | 7.92 [7.77–8.23] | 11.04 [10.14–11.99] | 13.79 [11.97–15.30] | 1251.5 [1177.6–1287.4] | 0 |
-| mongo-c2a | 20 | 5 | 8.56 [8.52–8.77] | 10.99 [10.86–12.49] | 13.25 [11.90–25.24] | 2256.3 [2153.9–2295.7] | 0 |
-| mongo-c2a | 50 | 5 | 10.68 [10.18–12.53] | 26.98 [19.27–41.50] | 32.58 [25.09–44.49] | 4037.9 [2802.9–4261.0] | 0 |
-| mongo-c2b | 1 | 5 | 4.99 [4.84–5.06] | 7.92 [7.64–8.30] | 9.94 [9.85–12.87] | 192.6 [190.0–197.9] | 0 |
-| mongo-c2b | 2 | 5 | 5.36 [5.32–5.51] | 8.42 [8.09–8.67] | 9.99 [9.69–10.62] | 360.3 [357.3–369.0] | 0 |
-| mongo-c2b | 5 | 5 | 7.06 [6.98–7.20] | 9.72 [9.30–10.17] | 11.46 [10.48–12.10] | 699.7 [695.8–706.2] | 0 |
-| mongo-c2b | 10 | 5 | 8.18 [8.05–8.58] | 10.74 [10.32–12.55] | 13.18 [12.60–14.11] | 1219.5 [1124.9–1235.4] | 0 |
-| mongo-c2b | 20 | 5 | 8.95 [8.79–9.19] | 11.75 [11.29–12.58] | 13.55 [13.03–15.21] | 2162.3 [2123.6–2223.5] | 0 |
-| mongo-c2b | 50 | 5 | 11.26 [10.51–11.42] | 26.95 [25.16–37.20] | 38.61 [29.19–43.29] | 3677.3 [3360.2–3938.9] | 0 |
+| mongo-c0 | 1 | 5 | 4.35 [4.29–4.53] | 7.48 [7.13–7.74] | 9.76 [9.31–9.95] | 215.8 [208.8–220.0] | 0 |
+| mongo-c0 | 2 | 5 | 4.59 [4.49–4.70] | 7.22 [7.04–7.92] | 9.71 [9.23–10.67] | 414.2 [404.5–421.3] | 0 |
+| mongo-c0 | 5 | 5 | 6.35 [6.04–7.48] | 8.59 [7.64–11.05] | 10.67 [10.13–17.38] | 772.6 [658.4–825.2] | 0 |
+| mongo-c0 | 10 | 5 | 7.61 [7.17–8.40] | 10.32 [8.65–12.40] | 13.15 [11.49–16.91] | 1340.3 [1136.3–1370.4] | 0 |
+| mongo-c0 | 20 | 5 | 8.10 [8.08–8.76] | 11.32 [9.97–14.03] | 13.23 [12.07–17.43] | 2400.7 [2179.9–2438.4] | 0 |
+| mongo-c0 | 50 | 5 | 9.74 [9.64–10.94] | 14.61 [13.49–15.17] | 17.27 [15.15–17.68] | 4693.2 [4432.0–4908.8] | 0 |
+| mongo-c1 | 1 | 5 | 10.73 [10.65–11.26] | 17.58 [14.37–19.57] | 22.23 [20.86–23.63] | 90.6 [86.8–91.3] | 0 |
+| mongo-c1 | 2 | 5 | 11.23 [10.98–11.68] | 17.74 [14.79–18.25] | 22.14 [21.06–22.84] | 174.5 [170.2–178.3] | 0 |
+| mongo-c1 | 5 | 5 | 13.53 [13.45–13.90] | 23.56 [22.52–24.03] | 27.03 [26.52–27.88] | 372.2 [365.9–376.5] | 0 |
+| mongo-c1 | 10 | 5 | 13.95 [13.86–14.38] | 23.16 [16.76–24.63] | 27.68 [21.66–28.53] | 712.2 [687.9–717.0] | 0 |
+| mongo-c1 | 20 | 5 | 14.64 [14.16–14.75] | 17.05 [16.64–20.16] | 21.82 [19.59–32.67] | 1347.7 [1334.8–1390.8] | 0 |
+| mongo-c1 | 50 | 5 | 15.69 [15.08–15.92] | 21.11 [20.27–23.68] | 23.81 [21.29–27.08] | 3082.5 [2978.7–3226.2] | 0 |
+| mongo-c2a | 1 | 5 | 4.45 [4.39–4.64] | 7.71 [7.15–9.19] | 10.42 [9.31–10.70] | 212.1 [203.7–212.5] | 0 |
+| mongo-c2a | 2 | 5 | 4.91 [4.91–5.04] | 7.43 [7.13–7.84] | 9.87 [8.91–18.98] | 389.0 [372.6–390.9] | 0 |
+| mongo-c2a | 5 | 5 | 6.53 [6.37–6.54] | 8.36 [8.07–10.56] | 11.23 [10.51–12.52] | 762.9 [762.3–778.1] | 0 |
+| mongo-c2a | 10 | 5 | 7.61 [7.50–7.68] | 10.18 [9.59–10.98] | 12.20 [11.26–13.44] | 1331.9 [1313.3–1345.4] | 0 |
+| mongo-c2a | 20 | 5 | 8.39 [8.25–8.46] | 11.68 [11.05–12.29] | 13.54 [13.01–20.63] | 2308.1 [2257.6–2382.8] | 0 |
+| mongo-c2a | 50 | 5 | 10.10 [9.96–15.37] | 24.31 [19.26–48.12] | 29.43 [24.62–73.57] | 4156.8 [2336.8–4374.2] | 0 |
+| mongo-c2b | 1 | 5 | 4.50 [4.41–4.80] | 8.82 [7.20–9.33] | 10.30 [9.64–12.11] | 209.4 [194.6–211.8] | 0 |
+| mongo-c2b | 2 | 5 | 5.02 [5.01–5.13] | 8.04 [7.27–8.19] | 10.20 [9.25–10.56] | 385.7 [376.8–389.0] | 0 |
+| mongo-c2b | 5 | 5 | 6.60 [6.45–6.68] | 10.73 [8.92–10.97] | 12.61 [12.35–13.64] | 765.4 [743.9–766.6] | 0 |
+| mongo-c2b | 10 | 5 | 7.59 [7.56–7.74] | 11.13 [10.32–11.55] | 12.88 [12.74–13.30] | 1322.7 [1283.0–1327.2] | 0 |
+| mongo-c2b | 20 | 5 | 8.45 [8.43–8.54] | 11.56 [11.38–11.80] | 14.59 [12.27–19.00] | 2295.7 [2247.9–2329.3] | 0 |
+| mongo-c2b | 50 | 5 | 9.94 [9.87–10.73] | 23.62 [20.68–40.38] | 36.49 [27.31–45.51] | 4068.1 [3624.8–4312.1] | 0 |
 
 ### DB-side amplification
 
@@ -266,67 +289,67 @@ Every delta is a difference of the **per-cell medians** above, not of single run
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | +1.10 | +25.9 | +2.23 | +31.2 | +2.34 | +23.5 | -19.8 |
-| 2 | +0.93 | +20.0 | +1.35 | +18.8 | +1.65 | +17.3 | -15.8 |
-| 5 | +0.75 | +11.8 | +1.10 | +13.6 | +1.29 | +10.3 | -10.0 |
-| 10 | +0.44 | +5.8 | +2.58 | +28.7 | -0.81 | -6.1 | -7.3 |
-| 20 | +0.53 | +6.5 | +1.10 | +10.4 | +1.02 | +7.4 | -8.5 |
-| 50 | +2.60 | +27.1 | +25.98 | +162.4 | +27.27 | +140.1 | -40.3 |
+| 1 | +6.38 | +146.8 | +10.10 | +135.1 | +12.47 | +127.8 | -58.0 |
+| 2 | +6.64 | +144.7 | +10.52 | +145.8 | +12.42 | +127.9 | -57.9 |
+| 5 | +7.18 | +113.1 | +14.97 | +174.4 | +16.36 | +153.4 | -51.8 |
+| 10 | +6.34 | +83.3 | +12.83 | +124.3 | +14.53 | +110.5 | -46.9 |
+| 20 | +6.54 | +80.7 | +5.73 | +50.7 | +8.59 | +64.9 | -43.9 |
+| 50 | +5.96 | +61.2 | +6.51 | +44.5 | +6.54 | +37.9 | -34.3 |
 
 **C2a-C0** — cost of merely having a change-stream reader attached (`mongo-c2a` minus `mongo-c0`; negative means faster)
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | +0.48 | +11.4 | +0.47 | +6.6 | -0.03 | -0.3 | -8.6 |
-| 2 | +0.63 | +13.6 | +0.98 | +13.7 | +0.41 | +4.3 | -11.7 |
-| 5 | +0.55 | +8.6 | +1.72 | +21.3 | +0.00 | +0.0 | -7.1 |
-| 10 | +0.37 | +5.0 | +2.05 | +22.8 | +0.53 | +4.0 | -5.7 |
-| 20 | +0.34 | +4.2 | +0.37 | +3.5 | -0.58 | -4.2 | -5.2 |
-| 50 | +1.07 | +11.2 | +10.98 | +68.6 | +13.11 | +67.4 | -14.6 |
+| 1 | +0.10 | +2.4 | +0.23 | +3.1 | +0.66 | +6.8 | -1.7 |
+| 2 | +0.32 | +7.1 | +0.21 | +2.9 | +0.16 | +1.6 | -6.1 |
+| 5 | +0.18 | +2.9 | -0.22 | -2.6 | +0.56 | +5.2 | -1.2 |
+| 10 | -0.01 | -0.1 | -0.14 | -1.4 | -0.96 | -7.3 | -0.6 |
+| 20 | +0.29 | +3.6 | +0.36 | +3.2 | +0.32 | +2.4 | -3.9 |
+| 50 | +0.37 | +3.8 | +9.70 | +66.4 | +12.16 | +70.4 | -11.4 |
 
 **C2b-C0** — cost of capture as deployed, i.e. change-stream reader plus pre-images (the paper's capture column) (`mongo-c2b` minus `mongo-c0`; negative means faster)
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | +0.76 | +17.9 | +0.78 | +10.8 | -0.04 | -0.4 | -12.8 |
-| 2 | +0.71 | +15.3 | +1.25 | +17.4 | +0.45 | +4.7 | -12.9 |
-| 5 | +0.71 | +11.1 | +1.64 | +20.3 | -1.04 | -8.3 | -9.9 |
-| 10 | +0.64 | +8.5 | +1.75 | +19.5 | -0.07 | -0.5 | -8.1 |
-| 20 | +0.74 | +9.0 | +1.13 | +10.6 | -0.28 | -2.0 | -9.2 |
-| 50 | +1.65 | +17.2 | +10.95 | +68.4 | +19.14 | +98.3 | -22.3 |
+| 1 | +0.15 | +3.4 | +1.34 | +18.0 | +0.54 | +5.5 | -3.0 |
+| 2 | +0.43 | +9.4 | +0.82 | +11.3 | +0.48 | +5.0 | -6.9 |
+| 5 | +0.25 | +3.9 | +2.15 | +25.0 | +1.95 | +18.2 | -0.9 |
+| 10 | -0.02 | -0.2 | +0.81 | +7.8 | -0.27 | -2.0 | -1.3 |
+| 20 | +0.35 | +4.3 | +0.24 | +2.2 | +1.36 | +10.3 | -4.4 |
+| 50 | +0.20 | +2.1 | +9.01 | +61.7 | +19.22 | +111.3 | -13.3 |
 
 **C2b-C2a** — price of element granularity, i.e. pre-image amplification (`mongo-c2b` minus `mongo-c2a`; negative means faster)
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | +0.27 | +5.8 | +0.30 | +4.0 | -0.00 | -0.0 | -4.6 |
-| 2 | +0.08 | +1.5 | +0.27 | +3.3 | +0.04 | +0.4 | -1.4 |
-| 5 | +0.16 | +2.3 | -0.08 | -0.8 | -1.05 | -8.4 | -3.0 |
-| 10 | +0.27 | +3.4 | -0.30 | -2.7 | -0.60 | -4.4 | -2.6 |
-| 20 | +0.39 | +4.6 | +0.76 | +6.9 | +0.30 | +2.3 | -4.2 |
-| 50 | +0.58 | +5.4 | -0.03 | -0.1 | +6.02 | +18.5 | -8.9 |
+| 1 | +0.05 | +1.0 | +1.11 | +14.4 | -0.12 | -1.2 | -1.3 |
+| 2 | +0.11 | +2.2 | +0.61 | +8.2 | +0.33 | +3.3 | -0.8 |
+| 5 | +0.06 | +1.0 | +2.37 | +28.3 | +1.39 | +12.4 | +0.3 |
+| 10 | -0.01 | -0.1 | +0.95 | +9.3 | +0.69 | +5.6 | -0.7 |
+| 20 | +0.06 | +0.7 | -0.12 | -1.0 | +1.05 | +7.7 | -0.5 |
+| 50 | -0.16 | -1.6 | -0.69 | -2.8 | +7.06 | +24.0 | -2.1 |
 
 **C2a-C1** — out-of-band vs. in-band publishing, isolated from the pre-image feature (`mongo-c2a` minus `mongo-c1`; negative means faster)
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | -0.61 | -11.5 | -1.76 | -18.7 | -2.38 | -19.3 | +14.0 |
-| 2 | -0.30 | -5.3 | -0.37 | -4.3 | -1.25 | -11.1 | +4.9 |
-| 5 | -0.20 | -2.9 | +0.62 | +6.7 | -1.29 | -9.3 | +3.2 |
-| 10 | -0.07 | -0.8 | -0.53 | -4.6 | +1.34 | +10.8 | +1.8 |
-| 20 | -0.19 | -2.2 | -0.73 | -6.3 | -1.60 | -10.8 | +3.6 |
-| 50 | -1.53 | -12.5 | -15.00 | -35.7 | -14.16 | -30.3 | +42.9 |
+| 1 | -6.28 | -58.5 | -9.87 | -56.1 | -11.81 | -53.1 | +134.2 |
+| 2 | -6.32 | -56.3 | -10.31 | -58.1 | -12.27 | -55.4 | +122.9 |
+| 5 | -7.00 | -51.7 | -15.20 | -64.5 | -15.80 | -58.5 | +105.0 |
+| 10 | -6.34 | -45.5 | -12.98 | -56.0 | -15.48 | -55.9 | +87.0 |
+| 20 | -6.25 | -42.7 | -5.37 | -31.5 | -8.27 | -37.9 | +71.3 |
+| 50 | -5.59 | -35.6 | +3.19 | +15.1 | +5.62 | +23.6 | +34.9 |
 
 **C2b-C1** — the same comparison with element granularity switched on — carries both effects at once (`mongo-c2b` minus `mongo-c1`; negative means faster)
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | -0.34 | -6.3 | -1.45 | -15.5 | -2.38 | -19.3 | +8.8 |
-| 2 | -0.22 | -3.9 | -0.10 | -1.2 | -1.21 | -10.8 | +3.4 |
-| 5 | -0.05 | -0.7 | +0.54 | +5.9 | -2.33 | -16.9 | +0.1 |
-| 10 | +0.20 | +2.5 | -0.83 | -7.2 | +0.74 | +5.9 | -0.8 |
-| 20 | +0.20 | +2.3 | +0.02 | +0.2 | -1.30 | -8.7 | -0.8 |
-| 50 | -0.95 | -7.8 | -15.03 | -35.8 | -8.13 | -17.4 | +30.1 |
+| 1 | -6.23 | -58.1 | -8.76 | -49.8 | -11.94 | -53.7 | +131.2 |
+| 2 | -6.21 | -55.3 | -9.71 | -54.7 | -11.94 | -53.9 | +121.1 |
+| 5 | -6.94 | -51.3 | -12.83 | -54.4 | -14.42 | -53.3 | +105.7 |
+| 10 | -6.35 | -45.6 | -12.03 | -51.9 | -14.79 | -53.4 | +85.7 |
+| 20 | -6.20 | -42.3 | -5.49 | -32.2 | -7.23 | -33.1 | +70.3 |
+| 50 | -5.76 | -36.7 | +2.50 | +11.9 | +12.68 | +53.3 | +32.0 |
 
 ## PostgreSQL / BaSyx Go
 

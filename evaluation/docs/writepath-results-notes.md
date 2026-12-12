@@ -1,47 +1,59 @@
 ## What the numbers say
 
-All eight arms ran in campaign `eval-2026-12-15` at adapter commit `401bae7`,
-MongoDB on BaSyx Java 2.0.0-milestone-10 (2026-12-07) and PostgreSQL on BaSyx Go
-1.1.6 (2026-12-07/08). Percentages below are the deltas of per-cell medians from
-the tables above.
+The eight arms come from two campaigns with the same adapter and bridge code.
+The four MongoDB arms ran in campaign `eval-2026-12-m17` at adapter commit
+`8b77ce4` on BaSyx Java 2.0.0-milestone-17 (2026-12-12). The four PostgreSQL arms
+ran in campaign `eval-2026-12-15` at adapter commit `401bae7` on BaSyx Go 1.1.6
+(2026-12-07/08). Between the two commits only the harness and its configuration
+changed. Percentages below are the deltas of per-cell medians from the tables above.
 
 ### MongoDB / BaSyx Java
 
-**The legacy in-band approach costs the client.** `C1-C0`: p50 is 5.8-27.1 %
-higher and throughput 7.3-40.3 % lower at every concurrency level. The penalty
-is worst under load (N=50: +27.1 % p50, -40.3 % throughput, +162.4 % p95).
+**The legacy in-band approach costs the client at every level.** `C1-C0`: p50 is
+61.2-146.8 % higher and throughput 34.3-58.0 % lower, and neither the p50 nor the
+throughput ranges of the two arms overlap at any level. The absolute p50 cost
+stays between 5.96 and 7.18 ms, so the relative penalty is largest at N=1
+(+146.8 % p50, -58.0 % throughput) and smallest at N=50 (+61.2 %, -34.3 %).
+The p95 penalty is largest at N=5 (+174.4 %) and smallest at N=50 (+44.5 %).
 
-**Observing is not free on this run.** `C2a-C0`: p50 is 4.2-13.6 % higher and
-throughput 5.2-14.6 % lower, with the same sign at all six levels. The reader
-does not sit in the request. Contention for the shared host and the change-stream
-work inside mongod are both open explanations; neither was measured. The previous
-curated set (in git history before this campaign) showed ±2.4 % with mixed signs,
-so this cost is new to this run and its cause is not established.
+**Observing costs little, and mostly within the spread.** `C2a-C0`: p50 is -0.1
+to +7.1 % and throughput 0.6-11.4 % lower. Throughput is lower at all six levels,
+p50 is higher at five (N=10: -0.1 %). The p50 ranges overlap at five of six
+levels (only N=2 separates), the throughput ranges at four (N=2 and N=50
+separate). The reader does not sit in the request. Contention for the shared
+host and the change-stream work inside mongod are both open explanations, and
+neither was measured.
 
-**Capture as deployed costs the writer.** `C2b-C0` (the paper's capture
-column): p50 +8.5 to +17.9 %, throughput -8.1 to -22.3 %, with the same sign at
-all six levels and no overlap of the p50 ranges at any level (table at the end).
+**Capture as deployed costs the writer some throughput, and its median latency stays mostly within the spread.** `C2b-C0` (the paper's capture
+column): p50 -0.2 to +9.4 %, throughput -0.9 to -13.3 %. Throughput is lower at
+all six levels, p50 is higher at five (N=10: -0.2 %). The p50 ranges overlap at
+five of six levels (only N=2 separates), the throughput ranges at four (N=2 and
+N=50 separate). The tail is larger at N=50: p95 +61.7 % with throughput
+-13.3 %. Table at the end.
 
-**Pre-images cost a little more on top.** `C2b-C2a`: throughput is lower at all
-six levels (-1.4 to -8.9 %) and p50 higher at all six (+1.5 to +5.8 %). The
-storage cost is exactly one pre-image per write, 7,200 for 7,200 writes,
-149.3 MB, **20,735 bytes per write**: ~2.4x the 8.8 kB serialised submodel,
-identical in all five repeats and to the previous curated set.
+**Pre-images add no measurable median latency or throughput cost here.**
+`C2b-C2a`: p50 -1.6 to +2.2 %, throughput -2.1 to +0.3 %, and the p50 and
+throughput ranges overlap at all six levels. The p95 is higher at N=1 to N=10
+(+8.2 to +28.3 %). The storage cost is exactly one pre-image per write, 7,200 for 7,200
+writes, 149.3 MB, **20,735 bytes per write**: ~2.4x the 8.8 kB serialised
+submodel, identical in all five repeats.
 
 **Out-of-band beats in-band publishing.** `C2a-C1` favours the adapter at every
-level in p50 (-0.8 to -12.5 %) and throughput (+1.8 to +42.9 %). This isolates
+level in p50 (-35.6 to -58.5 %) and throughput (+34.9 to +134.2 %). This isolates
 the mechanism (out-of-band vs. in-band publish) from the pre-image feature.
-The p50 ranges of the two arms overlap at 5 of 6 levels, and only N=1 separates. That
-arm loses values under concurrent writes (`ordering-results.md`, the
-`mongo-kafka-c2a` table), so it is a measurement arm, not a configuration the adapter ships.
+The p50 and throughput ranges separate at five of six levels. At N=50 they
+overlap through one `mongo-c2a` repeat at 2,337 ops/s and 15.37 ms p50 (the
+other four: 4,134-4,374 ops/s, 9.96-10.16 ms). That arm loses values under
+concurrent writes (`ordering-results.md`, the `mongo-kafka-c2a` table), so it is
+a measurement arm, not a configuration the adapter ships.
 
-**`C2b-C1`, the shipped configuration against in-band, is not a uniform win.**
-The adapter has the lower p50 at N=1, 2, 5 and 50 (-6.3, -3.9, -0.7, -7.8 %) and
-the higher one at N=10 and 20 (+2.5, +2.3 %). Throughput follows: higher at N=1,
-2, 5 and 50 (+8.8, +3.4, +0.1, +30.1 %), lower at N=10 and 20 (-0.8, -0.8 %).
-The p50 ranges overlap at 5 of 6 levels, and only N=1 separates. `C2b-C2a`
-overlaps at 5 of 6 as well (only N=20 separates). Quote `C2a-C1` for the
-mechanism and `C2b-C2a` for the price of granularity. `C2b-C1` mixes the two.
+**`C2b-C1`, the shipped configuration against in-band, is a win at every level.**
+The adapter has the lower p50 (-36.7 to -58.1 %) and the higher throughput
+(+32.0 to +131.2 %) at all six levels, and neither the p50 nor the throughput
+ranges overlap at any level. `C2b-C2a` overlaps at all six levels, so the
+pre-images add nothing measurable to the median and throughput difference on
+this run. Quote `C2a-C1`
+for the mechanism and `C2b-C2a` for the price of granularity.
 
 ### PostgreSQL / BaSyx Go
 
@@ -103,36 +115,41 @@ measured sweeps run back to back on the same warm process, with the min-max
 range shown alongside. Deltas are computed from medians.
 
 **One stack start per arm.** All five sweeps of an arm share one stack start, on
-both backends. `postgres-c0` ran on 2026-12-07 at 21:53, about ten hours before
+both backends. The four MongoDB arms ran back to back on 2026-12-12 between 01:56
+and 02:11. `postgres-c0` ran on 2026-12-07 at 21:53, about ten hours before
 c1-c3. On PostgreSQL the latency level differs between stack starts (see the c2 diagnosis),
 so the spread within an arm understates the spread between arms.
 
 **Dispersion is not uniform across cells.** Most p50 cells span under 15 % of
-their median across the five repeats. Four of the 48 reach more: `postgres-c2`
-97 % at N=5, `mongo-c2a` 22 % at N=50, `postgres-c0` 19 % at N=50 and `mongo-c1`
-18 % at N=50. The MongoDB claims rest on sign consistency across the six levels,
-not on any single cell. Several PostgreSQL claims quote single cells (N=1, the c2
+their median across the five repeats. Five of the 48 reach more: `postgres-c2`
+97 % at N=5, `mongo-c2a` 54 % at N=50, `mongo-c0` 23 % at N=5, `postgres-c0`
+19 % at N=50 and `mongo-c0` 16 % at N=10. Two of the three MongoDB cells
+(`mongo-c0` at N=5, `mongo-c2a` at N=50) are widened by a single repeat. The MongoDB claims rest on sign consistency across
+the six levels and on whether the ranges overlap, not on any single cell. Several PostgreSQL claims quote single cells (N=1, the c2
 N=2 outlier) and are coarse for that reason.
 
 **A full sweep is discarded per arm.** The first sweep after a container start
 is not steady state, so `run-arm.sh` runs and discards one warm-up sweep per arm.
-`mongo-c2b` p50 at N=1 per repeat is 5.06, 4.84, 4.91, 4.99, 5.00 ms. The first
-repeat is still the highest, but no trend continues after it.
+`mongo-c2b` p50 at N=1 per repeat is 4.78, 4.49, 4.50, 4.80, 4.41 ms. The first
+repeat is not the highest, and the series shows no trend.
 
 **Pre-image accumulation across repeats does not bite.** Nothing is restored
 between repeats and retention is 3,600 s, so each repeat on `mongo-c2b` runs
 against a pre-image collection that also holds the sweeps before it (7,200
 documents before the first measured repeat, 43,200 after the fifth). N=50
-throughput scatters between 3,360 and 3,939 ops/s without a trend, and
-`bytes_per_write` is identical across all five.
+throughput per repeat is 3,625, 4,068, 3,871, 4,107 and 4,312 ops/s. The series
+is not monotonic, and the first repeat, with the fewest pre-images, is the lowest,
+so the growing collection does not slow the arm. `bytes_per_write` is identical
+across all five.
 
 **Amplification denominators include the warmup ops.** The probe samples the
 database before the first warmup op and after the last measured one, so
 `write_ops` is 7,200 (6 cells x (1,000 measured + 200 warmup)), not 6,000.
 `bytes_per_write` is the figure to quote.
 
-**The working set is supplied, not discovered.** BaSyx Java cannot serve
-`GET /submodels` over 240,000 submodels. Verified against the source:
+**The working set is supplied, not discovered.** BaSyx Java 2.0.0-milestone-10
+could not serve `GET /submodels` over 240,000 submodels. Verified against the
+milestone-10 source, not re-checked on milestone-17:
 `CrudSubmodelRepository.getAllSubmodels(PaginationInfo)` calls `findAll()` and
 materialises the result twice — into a `List` and again into a sorted
 `TreeMap` — before `PaginationSupport` applies the limit in memory, so even
@@ -145,8 +162,8 @@ is unaffected, so the write path is measurable; only discovery is not.
 
 **Cross-backend numbers are observations, not one of the deltas.** The arms are
 comparable within a backend, not across: BaSyx Go on PostgreSQL is faster on
-this workload (`c0` p50 3.15 ms vs 4.24 ms at N=1), but the runtimes, schemas and
-storage engines all differ at once. The same dataset is 240,000 MongoDB
+this workload (`c0` p50 3.15 ms vs 4.35 ms at N=1), but the runtimes, schemas,
+storage engines and campaigns all differ at once. The same dataset is 240,000 MongoDB
 documents but 14,640,000 PostgreSQL `submodel_element` rows.
 
 **Why a synthetic dataset.** The measurement depends on data volume and
@@ -158,9 +175,15 @@ folder of industrial files does not allow.
 
 ## Validity
 
-All arms ran at adapter commit `401bae7` (tag `eval-2026-12-15`), from the
-campaign runner, with five sweeps each after a discarded warm-up sweep and no
-write errors. BaSyx Go is 1.1.6. Its outbox is disabled as shipped in c0 and c2
+The MongoDB arms ran at adapter commit `8b77ce4` (tag `eval-2026-12-m17`) on
+BaSyx Java 2.0.0-milestone-17, the PostgreSQL arms at `401bae7` (tag
+`eval-2026-12-15`) on BaSyx Go 1.1.6. `git diff 401bae7 8b77ce4 -- cmd internal
+':!internal/itest'` touches only an integration test, so the adapter build is the
+same. Every arm ran from its campaign runner, with five sweeps after a discarded
+warm-up sweep and no write errors. The MongoDB arms restore the
+`synthetic.mongo.archive.gz` snapshot that BaSyx Java 2.0.0-milestone-10 seeded on
+2026-11-20, reused unchanged (deviation 1 of `eval-2026-12-m17`, see
+`campaign-runbook.md`). BaSyx Go's outbox is disabled as shipped in c0 and c2
 and enabled in c1 and c3 (`docker-compose.postgres-outbox.yml`), and the bring-up
 checks before c1 and c3 (each its own stack start) recorded the database state
 (`replica 0 0` resp. `logical 1 0`: wal_level, slot count, pending outbox rows) and
@@ -175,11 +198,11 @@ Computed from `writepath-results/mongo-c0_*.json` and `mongo-c2b_*.json` the sam
 
 | N | p50 | throughput | p95 | p50 ranges overlap |
 |---:|---:|---:|---:|---|
-| 1 | +17.9 % | -12.8 % | +10.8 % | no |
-| 2 | +15.3 % | -12.9 % | +17.4 % | no |
-| 5 | +11.1 % | -9.9 % | +20.3 % | no |
-| 10 | +8.5 % | -8.1 % | +19.5 % | no |
-| 20 | +9.0 % | -9.2 % | +10.6 % | no |
-| 50 | +17.2 % | -22.3 % | +68.4 % | no |
+| 1 | +3.4 % | -3.0 % | +18.0 % | yes |
+| 2 | +9.4 % | -6.9 % | +11.3 % | no |
+| 5 | +3.9 % | -0.9 % | +25.0 % | yes |
+| 10 | -0.2 % | -1.3 % | +7.8 % | yes |
+| 20 | +4.3 % | -4.4 % | +2.2 % | yes |
+| 50 | +2.1 % | -13.3 % | +61.7 % | yes |
 
-The sign is consistent across all six levels for p50, throughput and p95, and no p50 range overlaps.
+Throughput and p95 have the same sign at all six levels. p50 is higher at five levels and 0.2 % lower at N=10. The p50 ranges overlap at five of six levels, and only N=2 separates.

@@ -1,0 +1,178 @@
+### mongo-kafka-c2b: stack start 1/1 (shared by all 3 repeat(s))
+### mongo-kafka-c2b: down -v (mandatory between arms: stale broker topics, leftover pre-image flags, retained checkpoints)
+### mongo-kafka-c2b: up without the adapter
+ Network aas-stream-adapter_aas-network Creating 
+ Network aas-stream-adapter_aas-network Created 
+ Network aas-stream-adapter_default Creating 
+ Network aas-stream-adapter_default Created 
+ Volume aas-stream-adapter_mongo-keyfile Creating 
+ Volume aas-stream-adapter_mongo-keyfile Created 
+ Container aas-mongo-keyfile-init Creating 
+ Container aas-kafka Creating 
+ kafka Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-kafka Created 
+ Container aas-mongo-keyfile-init Created 
+ Container aas-mongo Creating 
+ mongo Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-mongo Created 
+ Container aas-mongo-init-replicaset Creating 
+ Container aas-mongo-init-replicaset Created 
+ Container aas-mongo-preimage-retention Creating 
+ Container aas-mongo-preimage-retention Created 
+ Container aas-environment Creating 
+ aas-environment Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-environment Created 
+ Container aas-kafka Starting 
+ Container aas-mongo-keyfile-init Starting 
+ Container aas-mongo-keyfile-init Started 
+ Container aas-mongo-keyfile-init Waiting 
+ Container aas-kafka Started 
+ Container aas-mongo-keyfile-init Exited 
+ Container aas-mongo Starting 
+ Container aas-mongo Started 
+ Container aas-mongo-init-replicaset Starting 
+ Container aas-mongo-init-replicaset Started 
+ Container aas-mongo-init-replicaset Waiting 
+ Container aas-mongo-init-replicaset Exited 
+ Container aas-mongo-preimage-retention Starting 
+ Container aas-mongo-preimage-retention Started 
+ Container aas-mongo Waiting 
+ Container aas-mongo-preimage-retention Waiting 
+ Container aas-kafka Waiting 
+ Container aas-kafka Healthy 
+ Container aas-mongo-preimage-retention Exited 
+ Container aas-mongo Healthy 
+ Container aas-environment Starting 
+ Container aas-environment Started 
+### mongo-kafka-c2b: waiting for the API at http://localhost:8081
+### mongo-kafka-c2b: restoring the 'synthetic' snapshot
+seed-snapshot: restoring MongoDB database 'aas-env' into aas-mongo
+2026-12-12T04:15:10.445+0000	preparing collections to restore from
+2026-12-12T04:15:10.453+0000	reading metadata for aas-env.aas-repo from archive on stdin
+2026-12-12T04:15:10.453+0000	reading metadata for aas-env.submodel-repo from archive on stdin
+2026-12-12T04:15:10.492+0000	restoring aas-env.submodel-repo from archive on stdin
+2026-12-12T04:15:10.565+0000	restoring aas-env.aas-repo from archive on stdin
+2026-12-12T04:15:11.918+0000	finished restoring aas-env.aas-repo (40000 documents, 0 failures)
+2026-12-12T04:15:13.440+0000	aas-env.submodel-repo  334MB
+2026-12-12T04:15:16.439+0000	aas-env.submodel-repo  799MB
+2026-12-12T04:15:19.440+0000	aas-env.submodel-repo  1.23GB
+2026-12-12T04:15:22.439+0000	aas-env.submodel-repo  1.68GB
+2026-12-12T04:15:25.439+0000	aas-env.submodel-repo  2.19GB
+2026-12-12T04:15:28.440+0000	aas-env.submodel-repo  2.69GB
+2026-12-12T04:15:31.440+0000	aas-env.submodel-repo  3.17GB
+2026-12-12T04:15:34.439+0000	aas-env.submodel-repo  3.68GB
+2026-12-12T04:15:37.440+0000	aas-env.submodel-repo  4.17GB
+2026-12-12T04:15:40.133+0000	aas-env.submodel-repo  4.61GB
+2026-12-12T04:15:40.133+0000	finished restoring aas-env.submodel-repo (240000 documents, 0 failures)
+2026-12-12T04:15:40.133+0000	no indexes to restore for collection aas-env.aas-repo
+2026-12-12T04:15:40.133+0000	no indexes to restore for collection aas-env.submodel-repo
+2026-12-12T04:15:40.133+0000	280000 document(s) restored successfully. 0 document(s) failed to restore.
+seed-snapshot: restore verified: 40000 shells
+seed-snapshot: restored <workdir>/eval-snapshots-m17/synthetic.mongo.archive.gz
+### mongo-kafka-c2b: starting the adapter (only now — after the data is in place)
+ Image aas-stream-adapter:8b77ce4 Building 
+ Image aas-stream-adapter:8b77ce4 Built 
+ Container aas-kafka Running 
+ Container aas-mongo Running 
+ Container aas-adapter-submodel Creating 
+ Container aas-environment Running 
+ adapter-submodel Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap. 
+ Container aas-adapter-submodel Created 
+ Container aas-mongo-keyfile-init Starting 
+ Container aas-mongo-keyfile-init Started 
+ Container aas-mongo-keyfile-init Waiting 
+ Container aas-mongo-keyfile-init Exited 
+ Container aas-mongo Waiting 
+ Container aas-kafka Waiting 
+ Container aas-mongo-init-replicaset Starting 
+ Container aas-mongo-init-replicaset Started 
+ Container aas-mongo-init-replicaset Waiting 
+ Container aas-kafka Healthy 
+ Container aas-mongo Healthy 
+ Container aas-adapter-submodel Starting 
+ Container aas-adapter-submodel Started 
+ Container aas-mongo-init-replicaset Exited 
+ Container aas-mongo-preimage-retention Starting 
+ Container aas-mongo-preimage-retention Started 
+ Container aas-mongo-preimage-retention Waiting 
+ Container aas-kafka Waiting 
+ Container aas-mongo Waiting 
+ Container aas-kafka Healthy 
+ Container aas-mongo Healthy 
+ Container aas-mongo-preimage-retention Exited 
+### mongo-kafka-c2b: measured run 1/3
+    ordering_integration_test.go:164: spans  N=1   adapter span commits=1000 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:165: gate   N=1   basyx    commits=1000  events=1000  inversions=0/499500 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:165: gate   N=1   basyx    addressing misaddressed=0     checked=1000  unverifiable=0
+    ordering_integration_test.go:165: gate   N=1   basyx    latency n=1000  p50=7.0 ms p95=11.0 ms p99=15.0 ms min=1.6 ms max=20.4 ms negative=0 unmatched=0 readerlag_p50=3.6 ms
+    ordering_integration_test.go:165: gate   N=1   adapter  commits=1000  events=1000  inversions=0/499500 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:165: gate   N=1   adapter  addressing misaddressed=0     checked=1000  unverifiable=0
+    ordering_integration_test.go:165: gate   N=1   adapter  latency n=1000  p50=2.0 ms p95=7.0 ms p99=8.9 ms min=0.5 ms max=14.4 ms negative=0 unmatched=0 readerlag_p50=3.6 ms
+    ordering_integration_test.go:194: sanity gate passed: both arms clean at concurrency 1
+    ordering_integration_test.go:205: spans  N=1   adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:206: N=1    N=1   basyx    commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:206: N=1    N=1   basyx    addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:206: N=1    N=1   basyx    latency n=500   p50=6.3 ms p95=10.5 ms p99=12.6 ms min=1.5 ms max=14.0 ms negative=0 unmatched=0 readerlag_p50=3.4 ms
+    ordering_integration_test.go:206: N=1    N=1   adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:206: N=1    N=1   adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:206: N=1    N=1   adapter  latency n=500   p50=1.7 ms p95=6.6 ms p99=8.3 ms min=0.5 ms max=9.2 ms negative=0 unmatched=0 readerlag_p50=3.4 ms
+    ordering_integration_test.go:205: spans  N=10  adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:206: N=10   N=10  basyx    commits=500   events=500   inversions=1/8778 (0.0114%) lost=367 stale=367 unexpected=0 skipped=0
+    ordering_integration_test.go:206: N=10   N=10  basyx    addressing misaddressed=0     checked=133   unverifiable=0
+    ordering_integration_test.go:206: N=10   N=10  basyx    latency n=133   p50=2.7 ms p95=40.5 ms p99=50.0 ms min=-5.5 ms max=54.0 ms negative=38 unmatched=367 readerlag_p50=7.2 ms
+    ordering_integration_test.go:206: N=10   N=10  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:206: N=10   N=10  adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:206: N=10   N=10  adapter  latency n=500   p50=13.7 ms p95=99.5 ms p99=103.6 ms min=0.5 ms max=151.5 ms negative=0 unmatched=0 readerlag_p50=7.2 ms
+    ordering_integration_test.go:215: result written: <workdir>/campaign-eval-2026-12-m17-ctl-linger\default\results\mongo-kafka-c2b_20261212T041603Z.json
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	84.147s
+### mongo-kafka-c2b: measured run 2/3
+    ordering_integration_test.go:164: spans  N=1   adapter span commits=1000 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:165: gate   N=1   basyx    commits=1000  events=1000  inversions=0/499500 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:165: gate   N=1   basyx    addressing misaddressed=0     checked=1000  unverifiable=0
+    ordering_integration_test.go:165: gate   N=1   basyx    latency n=1000  p50=6.2 ms p95=7.9 ms p99=11.4 ms min=1.4 ms max=13.4 ms negative=0 unmatched=0 readerlag_p50=3.7 ms
+    ordering_integration_test.go:165: gate   N=1   adapter  commits=1000  events=1000  inversions=0/499500 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:165: gate   N=1   adapter  addressing misaddressed=0     checked=1000  unverifiable=0
+    ordering_integration_test.go:165: gate   N=1   adapter  latency n=1000  p50=1.5 ms p95=3.8 ms p99=6.9 ms min=0.0 ms max=8.6 ms negative=0 unmatched=0 readerlag_p50=3.7 ms
+    ordering_integration_test.go:194: sanity gate passed: both arms clean at concurrency 1
+    ordering_integration_test.go:205: spans  N=1   adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:206: N=1    N=1   basyx    commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:206: N=1    N=1   basyx    addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:206: N=1    N=1   basyx    latency n=500   p50=6.0 ms p95=7.0 ms p99=11.1 ms min=1.5 ms max=12.7 ms negative=0 unmatched=0 readerlag_p50=3.8 ms
+    ordering_integration_test.go:206: N=1    N=1   adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:206: N=1    N=1   adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:206: N=1    N=1   adapter  latency n=500   p50=1.4 ms p95=2.6 ms p99=6.5 ms min=0.5 ms max=7.9 ms negative=0 unmatched=0 readerlag_p50=3.8 ms
+    ordering_integration_test.go:205: spans  N=10  adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:206: N=10   N=10  basyx    commits=500   events=500   inversions=0/6555 (0.0000%) lost=385 stale=385 unexpected=0 skipped=0
+    ordering_integration_test.go:206: N=10   N=10  basyx    addressing misaddressed=0     checked=115   unverifiable=0
+    ordering_integration_test.go:206: N=10   N=10  basyx    latency n=115   p50=0.0 ms p95=3.7 ms p99=4.2 ms min=-5.3 ms max=4.4 ms negative=52 unmatched=385 readerlag_p50=6.6 ms
+    ordering_integration_test.go:206: N=10   N=10  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:206: N=10   N=10  adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:206: N=10   N=10  adapter  latency n=500   p50=5.6 ms p95=84.2 ms p99=109.9 ms min=1.0 ms max=113.9 ms negative=0 unmatched=0 readerlag_p50=6.6 ms
+    ordering_integration_test.go:215: result written: <workdir>/campaign-eval-2026-12-m17-ctl-linger\default\results\mongo-kafka-c2b_20261212T041727Z.json
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	80.013s
+### mongo-kafka-c2b: measured run 3/3
+    ordering_integration_test.go:164: spans  N=1   adapter span commits=1000 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:165: gate   N=1   basyx    commits=1000  events=1000  inversions=0/499500 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:165: gate   N=1   basyx    addressing misaddressed=0     checked=1000  unverifiable=0
+    ordering_integration_test.go:165: gate   N=1   basyx    latency n=1000  p50=6.0 ms p95=7.2 ms p99=10.9 ms min=1.6 ms max=13.2 ms negative=0 unmatched=0 readerlag_p50=3.9 ms
+    ordering_integration_test.go:165: gate   N=1   adapter  commits=1000  events=1000  inversions=0/499500 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:165: gate   N=1   adapter  addressing misaddressed=0     checked=1000  unverifiable=0
+    ordering_integration_test.go:165: gate   N=1   adapter  latency n=1000  p50=1.4 ms p95=3.3 ms p99=6.3 ms min=0.5 ms max=8.4 ms negative=0 unmatched=0 readerlag_p50=3.9 ms
+    ordering_integration_test.go:194: sanity gate passed: both arms clean at concurrency 1
+    ordering_integration_test.go:205: spans  N=1   adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:206: N=1    N=1   basyx    commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:206: N=1    N=1   basyx    addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:206: N=1    N=1   basyx    latency n=500   p50=6.1 ms p95=6.8 ms p99=10.4 ms min=0.0 ms max=11.1 ms negative=0 unmatched=0 readerlag_p50=3.9 ms
+    ordering_integration_test.go:206: N=1    N=1   adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:206: N=1    N=1   adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:206: N=1    N=1   adapter  latency n=500   p50=1.4 ms p95=2.6 ms p99=5.7 ms min=0.0 ms max=6.5 ms negative=0 unmatched=0 readerlag_p50=3.9 ms
+    ordering_integration_test.go:205: spans  N=10  adapter span commits=500 unmatched=0 orphans=0 duplicates=0
+    ordering_integration_test.go:206: N=10   N=10  basyx    commits=500   events=500   inversions=0/5151 (0.0000%) lost=398 stale=398 unexpected=0 skipped=0
+    ordering_integration_test.go:206: N=10   N=10  basyx    addressing misaddressed=0     checked=102   unverifiable=0
+    ordering_integration_test.go:206: N=10   N=10  basyx    latency n=102   p50=0.0 ms p95=3.8 ms p99=4.5 ms min=-15.2 ms max=4.8 ms negative=46 unmatched=398 readerlag_p50=7.1 ms
+    ordering_integration_test.go:206: N=10   N=10  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
+    ordering_integration_test.go:206: N=10   N=10  adapter  addressing misaddressed=0     checked=500   unverifiable=0
+    ordering_integration_test.go:206: N=10   N=10  adapter  latency n=500   p50=5.6 ms p95=9.5 ms p99=12.9 ms min=-8.4 ms max=14.7 ms negative=10 unmatched=0 readerlag_p50=7.1 ms
+    ordering_integration_test.go:215: result written: <workdir>/campaign-eval-2026-12-m17-ctl-linger\default\results\mongo-kafka-c2b_20261212T041848Z.json
+ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	79.648s
+### mongo-kafka-c2b: done — 3 measured run(s) in <workdir>/campaign-eval-2026-12-m17-ctl-linger/default/results

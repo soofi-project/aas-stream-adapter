@@ -25,6 +25,17 @@ is the addendum to campaign `eval-2026-12-m17`: the adapter's delivery under loa
 over NATS (MongoDB) and MQTT (PostgreSQL), and under a broker outage and a hard
 crash (#315).
 
+The curated result sets come from two campaigns with the same adapter and bridge
+code: the MongoDB sets from `eval-2026-12-m17` (`8b77ce4`, BaSyx Java
+2.0.0-milestone-17), the PostgreSQL sets from `eval-2026-12-15` (`401bae7`,
+BaSyx Go 1.1.6). [`campaign-runbook.md`](campaign-runbook.md) holds both
+manifests.
+
+[`basyx-java-linger-control-results.md`](basyx-java-linger-control-results.md)
+is an explanatory control beside campaign `eval-2026-12-m17`, not campaign
+data: BaSyx Java milestone-17's Kafka producer with `linger.ms` 5 (as shipped)
+against 0, on the ordering arm `mongo-kafka-c2b` at N=1 and N=10.
+
 
 ## Payload-encoding benchmark
 
@@ -222,8 +233,8 @@ arms costs ~25 minutes when the snapshots already exist.
 
 Read the resulting deltas against the ranges: dispersion is not uniform. In
 the 2026-09-09 set `mongo-c2b` spanned ~30% of its median at N=10 and N=20, in
-the campaign set (2026-12-07) at most 8%, while `postgres-c2` spans 97% at
-N=5. A few-percent delta against a wide spread is only believable if its sign
+the current set (2026-12-12, campaign `eval-2026-12-m17`) at most 9% in p50 (8.7% at
+N=1, 8.6% at N=50), while `postgres-c2` spans 97% at N=5. A few-percent delta against a wide spread is only believable if its sign
 holds across all six concurrency levels.
 
 One caveat before publishing a range as "run-to-run noise": nothing is
@@ -233,19 +244,22 @@ accumulated pre-images. Look at the per-repeat series first — if it trends
 monotonically rather than scattering, the min–max is a drift range and the
 median is biased toward the middle of the drift. Lowering
 `WRITEPATH_PREIMAGE_RETENTION_SEC` toward the sweep duration is the lever.
-Checked for the current set (campaign `eval-2026-12-15`): the series scatters
-as the collection grows from 7,200 documents before the first measured repeat
-to 43,200 after the fifth, so the range is genuine dispersion.
+Checked for the current set (campaign `eval-2026-12-m17`): the series does not
+trend monotonically as the collection grows from 7,200 documents before the
+first measured repeat to 43,200 after the fifth, so the range is genuine
+dispersion.
 
 **Quote `C2a-C1`, not `C2b-C1`, for the mechanism.** The evaluation's question
 is what publishing out of band rather than inside the request costs the
 client. `C2a-C1` answers exactly that and is a win at every level. `C2b-C1`
-adds the pre-image write on top, and since that write costs throughput, the
-combined delta changes sign between concurrency levels — it is reported, but
-it is two effects at once, not a headline.
+adds the pre-image write on top, so it is two effects at once. In the current
+set it is a win at every level as well, because `C2b-C2a` stays within the
+spread, but on the 2026-12-07 set the combined delta changed sign between
+concurrency levels. Report it, but do not make it the headline.
 
-**Supply the targets, do not discover them.** BaSyx Java cannot serve
-`GET /submodels` at 240k submodels. `CrudSubmodelRepository.getAllSubmodels(PaginationInfo)`
+**Supply the targets, do not discover them.** BaSyx Java 2.0.0-milestone-10
+could not serve `GET /submodels` at 240k submodels (milestone-10 source, not
+re-checked on milestone-17). `CrudSubmodelRepository.getAllSubmodels(PaginationInfo)`
 calls `findAll()` and materialises the result twice — into a `List` and again
 into a sorted `TreeMap` — before the limit is applied in memory, so even
 `limit=1` never returns and the JVM is eventually killed. It sits in the
