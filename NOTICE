@@ -1,0 +1,17 @@
+AAS Stream Adapter
+Copyright 2026 DFKI GmbH
+
+third_party/basyx-go-components contains a subset of Eclipse BaSyx Go
+Components (https://github.com/eclipse-basyx/basyx-go-components), release
+v1.1.6, Copyright (c) 2025 AAS Hub and Copyright (C) 2026 the Eclipse BaSyx
+Authors and Fraunhofer IESE, licensed under the MIT License (see
+third_party/basyx-go-components/LICENSE and the file headers).
+
+That subset includes the OpenAPI documents of the Specification of the Asset
+Administration Shell, Parts 1 and 2, and code generated from them, Copyright
+Industrial Digital Twin Association (IDTA), licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).
+
+The copy is modified by DFKI GmbH: the patches in scripts/vendor-basyx/patches/
+and the package pkg/readapi are additions, licensed under the Apache License,
+Version 2.0.
