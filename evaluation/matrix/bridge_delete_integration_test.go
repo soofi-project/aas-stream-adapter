@@ -11,7 +11,7 @@ import (
 
 // These tests delete a submodel whose BasicEventElement observes one of its
 // own elements, against a live BaSyx stack, and check that the delete reaches
-// the BEE's topic exactly once (#291). The bridge routes the delete from the
+// the BEE's topic exactly once. The bridge routes the delete from the
 // prior image the source attaches (MongoDB pre-image, PostgreSQL replica)
 // and takes only foreign registrations from its index, so the delete must
 // neither be lost nor go out twice when the index still holds the BEE.

@@ -18,7 +18,7 @@ import (
 // router_perspective_test.go.
 //
 // Registrations (all placed in one dedicated "Subscriptions" submodel, the
-// paper's own placement option for collecting event elements):
+// Discussion Paper's own placement option for collecting event elements):
 //
 //   - PRN: intra-submodel -- observes its own containing submodel
 //     (Sec. 5.3.2's procurement-workflow pattern: an event fires when a PRN

@@ -237,7 +237,7 @@ func TestDrainWakeDeliversBeforeFallbackPoll(t *testing.T) {
 	}
 }
 
-// #248: the drain hands each row's ChangesRegistrations mark on as the item's.
+// The drain hands each row's ChangesRegistrations mark on as the item's.
 func TestDrainCarriesRegistrationMark(t *testing.T) {
 	rows := outboxRows(t, 2, 1)
 	rows[0].changesRegistrations, rows[1].changesRegistrations = true, true

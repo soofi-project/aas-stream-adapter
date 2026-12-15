@@ -9,7 +9,7 @@ import (
 )
 
 // Perspective selects what the bridge delivers per matched registration
-// (SPEC-observable-perspective-eventing.md).
+// (docs/bridge.md, "Event perspectives").
 type Perspective string
 
 const (
@@ -18,7 +18,8 @@ const (
 	// actually changed element, source at the registered BasicEventElement.
 	PerspectiveChange Perspective = "change"
 	// PerspectiveObservable (opt-in): a translation stage derives the
-	// registered observable's lifecycle from the SPEC's case matrix;
+	// registered observable's lifecycle from the case matrix on
+	// translateObservable;
 	// observableReference points at the registered observable. Documented
 	// deviation from the Discussion Paper.
 	PerspectiveObservable Perspective = "observable"
@@ -55,7 +56,7 @@ func sourceReference(reg scanner.DiscoveredEventElement) (aastypes.IReference, e
 // and would therefore land under the same index key as a genuine
 // whole-submodel observation (ObservedKind == "Submodel", also empty path) —
 // they must never occupy entries/byTargetID. The observable perspective must
-// not paper over that gap: a registration this reports true for does not
+// not hide that gap: a registration this reports true for does not
 // observe reg.SubmodelID at all, so it must be skipped like matrix cases 8/12,
 // not translated into a well-formed but false SmCreated/SmUpdated/SmDeleted
 // for that submodel.
@@ -118,10 +119,31 @@ func changeKindOf(t event.SubmodelEventType) changeKind {
 }
 
 // translateObservable derives the registered observable's lifecycle event from
-// a change event, per the SPEC's 12-case matrix (observable
-// perspective). changePath is the event's path within the submodel ("" for
-// submodel-level events). It returns nil when the observable emits no event
-// (cases 8 and 12).
+// a change event (observable perspective). changePath is the event's path
+// within the submodel ("" for submodel-level events). It returns nil when the
+// observable emits no event (cases 8 and 12).
+//
+// Case matrix, with p_C the changed path and p_O the observed path:
+//
+//	#   p_C relative to p_O        change   check (post-image)  lifecycle of O
+//	1   equal                      created  -                   created
+//	2   equal                      updated  -                   updated
+//	3   equal                      deleted  -                   deleted
+//	4   below (O is a container)   created  -                   updated
+//	5   below                      updated  -                   updated
+//	6   below                      deleted  -                   updated
+//	7   above (parent/ancestor)    created  O present           created
+//	8   above                      created  O absent            no event
+//	9   above                      updated  O present           updated
+//	10  above                      updated  O absent            deleted
+//	11  above                      deleted  -                   deleted
+//	12  foreign branch             any      -                   no event
+//
+// Submodel-level events have p_C = "", above every observable: SmDeleted is
+// case 11, SmCreated case 7/8, SmUpdated case 9/10. A BasicEventElement with
+// an empty observed path (the whole submodel) falls into cases 4-6 for element
+// events and 1-3 for submodel events. Case 10 is the spurious delete: without
+// a pre-image "just deleted" and "never existed" look the same.
 //
 // Payload of the synthesized event (design point): the observable's state as
 // the event's own commit left it, never a state read elsewhere.
@@ -180,7 +202,7 @@ func translateObservable(sme *event.SubmodelEvent, submodelID, changePath string
 		default:
 			// Case 10: parent updated, observable absent. Without a pre-image
 			// "just deleted" and "never existed" are indistinguishable; the
-			// SPEC mandates emitting deleted so a real deletion is never lost.
+			// matrix emits deleted so a real deletion is never lost.
 			// A BEE observing a not-(yet-)existing path therefore sees a
 			// spurious delete on every parent update — documented contract;
 			// consumers must treat deletes idempotently.

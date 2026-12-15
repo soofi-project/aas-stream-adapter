@@ -171,7 +171,7 @@ func TestCodecRefusesOtherVersion(t *testing.T) {
 
 // TestCodecRoundTripPriorSubmodel: an SmUpdated keeps its PriorSubmodel
 // through the outbox, so the bridge can diff a PostgreSQL submodel update
-// against it (#264). The field is additive: a row without it decodes with
+// against it. The field is additive: a row without it decodes with
 // PriorSubmodel nil, so codecVersion stays and the golden is unchanged.
 func TestCodecRoundTripPriorSubmodel(t *testing.T) {
 	sm := fromJSON(t, fullSubmodelJSON, jsonization.SubmodelFromJsonable)
@@ -203,7 +203,7 @@ func TestCodecRoundTripPriorSubmodel(t *testing.T) {
 		t.Fatalf("round trip changed the encoding\n first %s\nsecond %s", b1, b2)
 	}
 
-	// A row of a build before #264 has no priorSubmodel key.
+	// A row of an older build has no priorSubmodel key.
 	old, err := Encode(&SubmodelEvent{Type: SmUpdated, Submodel: sm, Timestamp: ev.Timestamp})
 	if err != nil {
 		t.Fatal(err)
@@ -227,7 +227,7 @@ func TestCodecRoundTripPriorSubmodel(t *testing.T) {
 }
 
 // A PostgreSQL delete carries its pre-commit state in PriorSubmodel next to an
-// id-only Submodel (#291). The outbox keeps both.
+// id-only Submodel. The outbox keeps both.
 func TestCodecRoundTripDeleteWithPriorSubmodel(t *testing.T) {
 	prior := fromJSON(t, `{"modelType": "Submodel", "id": "urn:codec:gone",
 		"submodelElements": [{"modelType": "Property", "idShort": "p", "valueType": "xs:string", "value": "old"}]}`,

@@ -42,7 +42,7 @@ separate). The reader does not sit in the request. Contention for the shared
 host and the change-stream work inside mongod are both open explanations, and
 neither was measured.
 
-**Capture as deployed costs the writer some throughput, and its median latency stays mostly within the spread.** `C2b-C0` (the paper's capture
+**Capture as deployed costs the writer some throughput, and its median latency stays mostly within the spread.** `C2b-C0` (the headline capture
 column): p50 -0.2 to +9.4 %, throughput -0.9 to -13.3 %. Throughput is lower at
 all six levels, p50 is higher at five (N=10: -0.2 %). The p50 ranges overlap at
 five of six levels (only N=2 separates), the throughput ranges at four (N=2 and
@@ -210,7 +210,7 @@ the evidence for an active outbox is the drain step, which ran and passed. No ot
 container was running before any block (docker stats in the campaign folder's
 `head.txt`), which covers containers only.
 
-## Capture against no eventing (C2b-C0), as quoted in the paper
+## Capture against no eventing (C2b-C0)
 
 Computed from `writepath-results/mongo-c0_*.json` and `mongo-c2b_*.json` the same way as the other deltas (median of five sweeps per cell, delta of medians).
 
@@ -307,7 +307,7 @@ Every delta is a difference of the **per-cell medians** above, not of single run
 | 20 | +0.29 | +3.6 | +0.36 | +3.2 | +0.32 | +2.4 | -3.9 |
 | 50 | +0.37 | +3.8 | +9.70 | +66.4 | +12.16 | +70.4 | -11.4 |
 
-**C2b-C0** — cost of capture as deployed, i.e. change-stream reader plus pre-images (the paper's capture column) (`mongo-c2b` minus `mongo-c0`; negative means faster)
+**C2b-C0** — cost of capture as deployed, i.e. change-stream reader plus pre-images (the headline capture column) (`mongo-c2b` minus `mongo-c0`; negative means faster)
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|

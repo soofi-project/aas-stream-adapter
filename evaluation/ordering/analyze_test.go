@@ -199,7 +199,7 @@ func TestSplitTruth_PreservesCommitOrder(t *testing.T) {
 
 // TestAnalyze_InversionCountMatchesBruteForce guards the fast inversion count
 // against the obvious O(n^2) definition on random permutations. The fast path
-// is what runs at evaluation scale; this pins it to the definition the paper
+// is what runs at evaluation scale; this pins it to the definition the evaluation
 // states.
 func TestAnalyze_InversionCountMatchesBruteForce(t *testing.T) {
 	rng := rand.New(rand.NewSource(20260810))

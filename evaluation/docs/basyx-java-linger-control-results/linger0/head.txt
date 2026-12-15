@@ -1,4 +1,4 @@
-8b77ce4 eval: Pin BaSyx Java 2.0.0-milestone-17 for the MongoDB rerun (#313)
+8b77ce4 eval: Pin BaSyx Java 2.0.0-milestone-17 for the MongoDB rerun
  evaluation/compose/docker-compose.ordering.kafka.yml | 2 ++
  1 file changed, 2 insertions(+)
 aas-adapter-submodel 0.09%

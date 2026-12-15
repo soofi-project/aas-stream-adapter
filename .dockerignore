@@ -1,11 +1,5 @@
-.git/
-.gitignore
-.gitlab/
-.gitlab-ci.yml
-.local-tools/
-.local-tools/
-.vscode/
-.idea/
+# Hidden files and directories: VCS, CI and local tool or editor state
+.*
 
 deploy/
 chart/
@@ -17,5 +11,4 @@ chart/
 
 *.exe
 adapter.exe
-local-tools.sh
 coverage.*

@@ -8,8 +8,7 @@ import (
 )
 
 // pathRelation classifies where a change path lies relative to an observed
-// path — the left column of the SPEC's case matrix
-// (SPEC-observable-perspective-eventing.md, "Fallmatrix").
+// path — the left column of the case matrix on translateObservable.
 type pathRelation int
 
 const (

@@ -125,7 +125,7 @@ seed-snapshot: restored <workdir>/eval-snapshots/synthetic.postgres.dump
     ordering_integration_test.go:210: N=50   N=50  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
     ordering_integration_test.go:210: N=50   N=50  adapter  addressing misaddressed=0     checked=500   unverifiable=0
     ordering_integration_test.go:210: N=50   N=50  adapter  latency n=500   p50=12.4 ms p95=16.6 ms p99=17.8 ms min=3.9 ms max=22.5 ms negative=0 unmatched=0 readerlag_p50=1.3 ms
-    ordering_integration_test.go:219: result written: <workdir>/campaign-eval-2026-12-m17-gaps\ordering-postgres-mqtt\results\postgres-mqtt_20261212T044150Z.json
+    ordering_integration_test.go:219: result written: <workdir>\campaign-eval-2026-12-m17-gaps\ordering-postgres-mqtt\results\postgres-mqtt_20261212T044150Z.json
 ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	138.305s
 ### postgres-mqtt: stack start 2/3
 ### postgres-mqtt: down -v (mandatory between arms: stale broker topics, leftover pre-image flags, retained checkpoints)
@@ -254,7 +254,7 @@ seed-snapshot: restored <workdir>/eval-snapshots/synthetic.postgres.dump
     ordering_integration_test.go:210: N=50   N=50  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
     ordering_integration_test.go:210: N=50   N=50  adapter  addressing misaddressed=0     checked=500   unverifiable=0
     ordering_integration_test.go:210: N=50   N=50  adapter  latency n=500   p50=19.5 ms p95=23.0 ms p99=25.8 ms min=5.5 ms max=30.2 ms negative=0 unmatched=0 readerlag_p50=2.7 ms
-    ordering_integration_test.go:219: result written: <workdir>/campaign-eval-2026-12-m17-gaps\ordering-postgres-mqtt\results\postgres-mqtt_20261212T045133Z.json
+    ordering_integration_test.go:219: result written: <workdir>\campaign-eval-2026-12-m17-gaps\ordering-postgres-mqtt\results\postgres-mqtt_20261212T045133Z.json
 ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	141.198s
 ### postgres-mqtt: stack start 3/3
 ### postgres-mqtt: down -v (mandatory between arms: stale broker topics, leftover pre-image flags, retained checkpoints)
@@ -383,6 +383,6 @@ seed-snapshot: restored <workdir>/eval-snapshots/synthetic.postgres.dump
     ordering_integration_test.go:210: N=50   N=50  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
     ordering_integration_test.go:210: N=50   N=50  adapter  addressing misaddressed=0     checked=500   unverifiable=0
     ordering_integration_test.go:210: N=50   N=50  adapter  latency n=500   p50=12.7 ms p95=17.2 ms p99=20.5 ms min=3.8 ms max=60.6 ms negative=0 unmatched=0 readerlag_p50=1.9 ms
-    ordering_integration_test.go:219: result written: <workdir>/campaign-eval-2026-12-m17-gaps\ordering-postgres-mqtt\results\postgres-mqtt_20261212T050114Z.json
+    ordering_integration_test.go:219: result written: <workdir>\campaign-eval-2026-12-m17-gaps\ordering-postgres-mqtt\results\postgres-mqtt_20261212T050114Z.json
 ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	138.316s
 ### postgres-mqtt: done — 3 measured run(s) in <workdir>/campaign-eval-2026-12-m17-gaps/ordering-postgres-mqtt/results

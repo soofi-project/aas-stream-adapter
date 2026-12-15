@@ -45,7 +45,7 @@ func preWithTypes() *fakeState {
 	return pre
 }
 
-// #248: an element commit that adds, removes or changes a BasicEventElement
+// An element commit that adds, removes or changes a BasicEventElement
 // is marked, also when only the semanticId of an existing one changes; one
 // that writes only other elements is not.
 func TestChangesBasicEventElement(t *testing.T) {

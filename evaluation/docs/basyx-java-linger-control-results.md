@@ -1,6 +1,6 @@
 # BaSyx Java producer linger.ms — control run beside campaign eval-2026-12-m17
 
-**Not campaign data.** This is an explanatory control. None of its numbers feed a curated report or the paper's tables.
+**Not campaign data.** This is an explanatory control. None of its numbers feed a curated report or a published table.
 
 ## Question
 

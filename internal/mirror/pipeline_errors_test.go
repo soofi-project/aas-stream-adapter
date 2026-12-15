@@ -175,7 +175,7 @@ func (b *itemRecordingBarrier) Await(_ context.Context, it StreamItem) error {
 }
 
 // Run hands Await the whole item, so the barrier sees the commit's
-// ChangesRegistrations mark (#248) next to its CommitID.
+// ChangesRegistrations mark next to its CommitID.
 func TestRunPassesItemToBarrier(t *testing.T) {
 	src := &scriptedSource{items: []StreamItem{
 		{Event: ev("SME_UPDATED"), Checkpoint: Checkpoint("cp-1"), CommitID: "7", ChangesRegistrations: true},

@@ -5,8 +5,8 @@
 //	cd evaluation && go test ./benchmark/ -bench=. -benchmem -benchtime=2s
 //
 // Each sub-benchmark is one (fixture, mode) cell. SetBytes is used so Go also
-// reports MB/s for encode and decode throughput, which is the number the paper
-// cites alongside the absolute message size.
+// reports MB/s for encode and decode throughput, which is the number the evaluation
+// reports alongside the absolute message size.
 //
 // The benchmarks measure pure CPU/allocation cost in-process — no network,
 // no Kafka. End-to-end publish latency (producer → Kafka ack) is measured
@@ -78,7 +78,7 @@ func BenchmarkDecode(b *testing.B) {
 
 // BenchmarkEncodeSizeSweep varies the Submodel element count to show how the
 // two modes scale with payload size. The output is directly plottable as a
-// size/throughput curve for the paper.
+// size/throughput curve.
 func BenchmarkEncodeSizeSweep(b *testing.B) {
 	for _, n := range []int{0, 1, 5, 10, 25, 50, 100, 200} {
 		body := SubmodelFixture(n)

@@ -8,7 +8,7 @@ import (
 	pgSubmodel "github.com/soofi-project/aas-stream-adapter/internal/source/postgres/submodel"
 )
 
-// The prior image (#264) is set on the submodel stream's deriver only, and
+// The prior image is set on the submodel stream's deriver only, and
 // never with SOURCE_CONTENT_READ=live, where the read would already see the
 // commit. The maintainer stream is whole-entity and never needs it.
 func TestPGStreamAttachesPriorImage(t *testing.T) {
@@ -40,7 +40,7 @@ func TestPGStreamAttachesPriorImage(t *testing.T) {
 }
 
 // The shell stream skips a side row whose shell is gone only with
-// SOURCE_CONTENT_READ=live; on the replica that is divergence (#277).
+// SOURCE_CONTENT_READ=live; on the replica that is divergence.
 func TestPGStreamAASReadsLive(t *testing.T) {
 	for read, want := range map[config.ContentRead]bool{
 		config.ContentReadLive: true, config.ContentReadReplica: false, "": false,

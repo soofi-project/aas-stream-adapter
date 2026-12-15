@@ -123,7 +123,7 @@ seed-snapshot: restored <workdir>/eval-snapshots-m17/synthetic.mongo.archive.gz
     ordering_integration_test.go:206: N=10   N=10  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
     ordering_integration_test.go:206: N=10   N=10  adapter  addressing misaddressed=0     checked=500   unverifiable=0
     ordering_integration_test.go:206: N=10   N=10  adapter  latency n=500   p50=13.7 ms p95=99.5 ms p99=103.6 ms min=0.5 ms max=151.5 ms negative=0 unmatched=0 readerlag_p50=7.2 ms
-    ordering_integration_test.go:215: result written: <workdir>/campaign-eval-2026-12-m17-ctl-linger\default\results\mongo-kafka-c2b_20261212T041603Z.json
+    ordering_integration_test.go:215: result written: <workdir>\campaign-eval-2026-12-m17-ctl-linger\default\results\mongo-kafka-c2b_20261212T041603Z.json
 ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	84.147s
 ### mongo-kafka-c2b: measured run 2/3
     ordering_integration_test.go:164: spans  N=1   adapter span commits=1000 unmatched=0 orphans=0 duplicates=0
@@ -148,7 +148,7 @@ ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	84.147s
     ordering_integration_test.go:206: N=10   N=10  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
     ordering_integration_test.go:206: N=10   N=10  adapter  addressing misaddressed=0     checked=500   unverifiable=0
     ordering_integration_test.go:206: N=10   N=10  adapter  latency n=500   p50=5.6 ms p95=84.2 ms p99=109.9 ms min=1.0 ms max=113.9 ms negative=0 unmatched=0 readerlag_p50=6.6 ms
-    ordering_integration_test.go:215: result written: <workdir>/campaign-eval-2026-12-m17-ctl-linger\default\results\mongo-kafka-c2b_20261212T041727Z.json
+    ordering_integration_test.go:215: result written: <workdir>\campaign-eval-2026-12-m17-ctl-linger\default\results\mongo-kafka-c2b_20261212T041727Z.json
 ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	80.013s
 ### mongo-kafka-c2b: measured run 3/3
     ordering_integration_test.go:164: spans  N=1   adapter span commits=1000 unmatched=0 orphans=0 duplicates=0
@@ -173,6 +173,6 @@ ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	80.013s
     ordering_integration_test.go:206: N=10   N=10  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
     ordering_integration_test.go:206: N=10   N=10  adapter  addressing misaddressed=0     checked=500   unverifiable=0
     ordering_integration_test.go:206: N=10   N=10  adapter  latency n=500   p50=5.6 ms p95=9.5 ms p99=12.9 ms min=-8.4 ms max=14.7 ms negative=10 unmatched=0 readerlag_p50=7.1 ms
-    ordering_integration_test.go:215: result written: <workdir>/campaign-eval-2026-12-m17-ctl-linger\default\results\mongo-kafka-c2b_20261212T041848Z.json
+    ordering_integration_test.go:215: result written: <workdir>\campaign-eval-2026-12-m17-ctl-linger\default\results\mongo-kafka-c2b_20261212T041848Z.json
 ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	79.648s
 ### mongo-kafka-c2b: done — 3 measured run(s) in <workdir>/campaign-eval-2026-12-m17-ctl-linger/default/results

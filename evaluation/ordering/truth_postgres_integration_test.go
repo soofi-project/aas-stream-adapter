@@ -282,8 +282,8 @@ func settle(t *testing.T, truth *PostgresTruth, cfg Config, consumed *int, expec
 	}
 }
 
-// TestPostgresTruthRecordsPCNInserts proves the yardstick for the PCN workload
-// (#302): a record POST writes new rows instead of updating one, so the slot
+// TestPostgresTruthRecordsPCNInserts proves the yardstick for the PCN workload:
+// a record POST writes new rows instead of updating one, so the slot
 // must turn each record's ManufacturerChangeID INSERT into one entry, in
 // commit order, across every PCN submodel. Same stack and environment as
 // TestPostgresTruthRecordsCommitSequence.

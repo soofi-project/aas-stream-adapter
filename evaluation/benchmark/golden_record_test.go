@@ -4,7 +4,7 @@
 // internal/sink/kafka plus the IDTAEventPayload shape from internal/event. The
 // duplication is deliberate — the evaluation module is black-box-only and must
 // not import internal/* — but its whole point is the claim that the bytes come
-// out identical to what the adapter publishes. The paper's wire-size table
+// out identical to what the adapter publishes. The reported wire-size table
 // rests on that claim, and a reordered struct field is enough to break it,
 // since field order determines JSON key order.
 //
@@ -80,7 +80,7 @@ type GoldenSubject struct {
 //
 // full-envelope and delete-no-payload exist to close exactly those two holes.
 // They are deliberately *not* in AllFixtures: that slice drives the published
-// measurements, and adding entries to it would silently change the paper's
+// measurements, and adding entries to it would silently change the reported
 // wire-size table. TestGoldenPinsEveryEnvelopeField enforces the coverage this
 // function is supposed to provide, so a field added later cannot slip through
 // on the same trick.

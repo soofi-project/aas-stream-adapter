@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// A docker logs dump with the adapter's drop reports (#294): the 8-byte log
+// A docker logs dump with the adapter's drop reports: the 8-byte log
 // header, a running report and the final one at Close, each carrying the
 // process's cumulative count.
 const spanDropLog = "\x01\x00\x00\x00\x00\x00\x00\x7f" +

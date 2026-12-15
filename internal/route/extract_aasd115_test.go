@@ -71,7 +71,7 @@ func TestDiscoverFromSubmodel_AASd115ListItemSemanticID(t *testing.T) {
 	}
 }
 
-// The two consequences issue #263 names, end to end through the router: a
+// The two consequences of AASd-115, end to end through the router: a
 // BEE list whose semanticIdListElement is a change-type IRI restricts its
 // items to that kind, and their events carry it as sourceSemanticId.
 func TestRouter_ListItemBEEInheritsChangeTypeRestriction(t *testing.T) {

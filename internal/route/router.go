@@ -346,7 +346,7 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 		case isCreateOrUpdate && barrierTimedOut:
 			// Already warned about in Await (reason=barrier_timeout); do not
 			// double-log the same drop under a second reason. Not reached
-			// since #290: a create or update declaring an active BEE fails
+			// a create or update declaring an active BEE fails
 			// in Await instead of proceeding. Kept so a later change to that
 			// rule cannot double-log.
 			log.DebugContext(ctx, "route: no subscription, dropping submodel event",
@@ -380,7 +380,7 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 }
 
 // deleteRegistrations returns the registrations a whole-submodel delete of
-// submodelID is routed to (#291). With a prior image (deletedPriorImage), the
+// submodelID is routed to. With a prior image (deletedPriorImage), the
 // BasicEventElements inside the deleted submodel that observe it come from
 // the image, filtered as the index files them, and the index contributes
 // only registrations whose BasicEventElement lives in another submodel. The

@@ -254,7 +254,7 @@ func (s *mongoScanner) Scan(ctx context.Context) ([]scanner.DiscoveredEventEleme
 // cover a write whose oplog slot is reserved but not yet visible (an oplog
 // hole), and a default read would miss it. The route index Maintainer skips
 // replayed changes at or before the seed, because the scan is expected to
-// hold them (#290), so such a write would otherwise lose its registration
+// hold them, so such a write would otherwise lose its registration
 // until the next restart. The server waits until its majority-committed
 // snapshot reaches the seed. The cursor is drained inside the session, which
 // its getMore calls need.

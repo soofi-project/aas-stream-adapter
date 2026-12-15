@@ -1,3 +1,3 @@
-9a5ba3a eval: Measure delivery over NATS and MQTT and under broker outage and crash (#315)
+9a5ba3a eval: Measure delivery over NATS and MQTT and under broker outage and crash
 SNAPSHOT_DIR=<workdir>/eval-snapshots-m17
 buildx_buildkit_soofi-multiarch0 0.02%

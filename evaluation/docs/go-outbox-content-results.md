@@ -1,13 +1,13 @@
-# What BaSyx Go's outbox events carry — addendum to campaign eval-2026-12-m17 (#314)
+# What BaSyx Go's outbox events carry — addendum to campaign eval-2026-12-m17
 
-The paper states that BaSyx Go's outbox event names the changed entity but carries neither the written value nor the
+Claim under test: BaSyx Go's outbox event names the changed entity but carries neither the written value nor the
 changed element's path. The campaign measured this for a value PATCH. This addendum measures it for nine element, submodel and
 shell operations (one element creation, five updates, three deletes). The creations of the seeded submodels and
 shells are only counted (column Seed of the generated report), not searched. Not covered are, among others, element
 PATCH without `$value`, nested element POST/PUT/DELETE, submodel PATCH, and submodel-reference, asset-information,
 attachment and concept-description operations. It is not part of the tagged campaign.
 
-- **Commit:** `fb7bc39` (branch `feature/314-go-outbox-event-content`), one commit on top of the campaign tag
+- **Commit:** `fb7bc39`, one commit on top of the campaign tag
   `eval-2026-12-m17` (`8b77ce4`). It changes files under `evaluation/` only.
 - **System:** unmodified BaSyx Go 1.1.6 image on PostgreSQL, outbox enabled as in `withGoOutboxKafka`
   (`BASYX_EVENTING_*`: CloudEvents, Kafka sink, outbox on), history mode at its default.

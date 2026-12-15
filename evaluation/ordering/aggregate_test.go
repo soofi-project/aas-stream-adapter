@@ -318,7 +318,7 @@ func pgRun(start string, p50 time.Duration) Result {
 }
 
 // TestAggregateLatencyCountsStackStarts: on PostgreSQL the latency varies per
-// stack start (the replica's COMMIT, #225), so the unit of replication is the
+// stack start (the replica's COMMIT), so the unit of replication is the
 // start. One repeat per start gives as many starts as repeats, and the report
 // carries no warning.
 func TestAggregateLatencyCountsStackStarts(t *testing.T) {
@@ -342,7 +342,7 @@ func TestAggregateLatencyCountsStackStarts(t *testing.T) {
 	}
 }
 
-// TestAggregateLatencyFlagsRepeatsSharingAStackStart is the #225 gate: three
+// TestAggregateLatencyFlagsRepeatsSharingAStackStart is the shared-stack-start gate: three
 // repeats on one stack look like k=3 but are one replicate, and the range
 // cannot show the start-to-start variance.
 func TestAggregateLatencyFlagsRepeatsSharingAStackStart(t *testing.T) {

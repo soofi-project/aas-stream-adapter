@@ -7,7 +7,7 @@
 //
 // Every case shares one MongoDB container and isolates itself by database name
 // instead — starting a container per case is what makes the integration suite
-// fall over under container load on the Rancher/WSL host (see the development notes).
+// fall over under container load on a Rancher Desktop / WSL Docker host.
 package mongo_test
 
 import (

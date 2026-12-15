@@ -1,6 +1,6 @@
 # Evaluation
 
-Evaluation code: cross-backend test
+Evaluation code for the adapter and bridge: cross-backend test
 matrix, the dual-write comparison, and payload-encoding benchmarks. This is a
 **separate Go module** from the adapter/bridge — it is not part of the
 adapter's release surface and is not built or tested by the root
@@ -21,7 +21,7 @@ imports `internal/*` packages from the root module.
   against BaSyx Java's own repository eventing, over Kafka and over MQTT
 - `writepath/` — client-observed AAS REST write latency across the compose arms
 - `benchmark/` — payload encoding size/throughput benchmark
-- `docs/` — paper-input writeups, e.g. the edge-case catalogue
+- `docs/` — writeups of the evaluation results, e.g. the edge-case catalogue
 - `compose/` — docker-compose overlays for evaluation runs, layered on top
   of `../deploy/compose/`
 
@@ -61,8 +61,7 @@ Run **one cell at a time**, not `go test -tags=integration ./...` over the
 whole tree. Running everything in one invocation puts enough container
 pressure on Rancher/WSL that testcontainers' Docker network creation can
 intermittently panic (`StartNetwork`) — an environmental resource issue,
-not a test defect. See the "Known environment quirks" section in the repo
-root's development notes.
+not a test defect. If it happens, rerun the affected package on its own.
 
 ```bash
 # adapter × MongoDB (BaSyx Java) → Kafka — S1–S9 change-type, key,
@@ -157,7 +156,7 @@ Run modes:
 cd evaluation && go test ./benchmark/ -v
 cd evaluation && go test ./benchmark/ -bench=. -benchmem -benchtime=2s
 
-# One-shot paper artifact: size table + encode/decode throughput as JSON
+# One-shot result artifact: size table + encode/decode throughput as JSON
 cd evaluation && go test ./benchmark/ -run=TestEncodingComparison -v
 # → writes results/benchmark_<ts>.json (override dir with BENCH_OUT=...)
 

@@ -100,7 +100,7 @@ func TestBridgePostgresSkipsInactiveBEEs(t *testing.T) {
 	// Switch EventOff on while the bridge is down, then restart. The element
 	// is deleted and re-created rather than PUT: BaSyx Go 1.1.5 rejected a PUT
 	// of a BasicEventElement with state "on" ("Missing Field 'State'"), which
-	// 1.1.6 accepts (upstream #932). Delete and create work on both. Neither
+	// 1.1.6 accepts (upstream issue https://github.com/eclipse-basyx/basyx-go-components/issues/932). Delete and create work on both. Neither
 	// write touches PropA, so neither emits.
 	must(st.API.DeleteElement(smID, "EventOff"))
 	must(st.API.CreateElement(smID, "", modeBEE(smID, "EventOff", "output", "on", topic)))

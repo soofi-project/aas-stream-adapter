@@ -1,4 +1,4 @@
-# Dual-write loss and ordering: paper table
+# Dual-write loss and ordering: summary table
 
 **Generated — do not hand-edit.** Rendered by `ordering.RenderOrderingTable` via `TestRenderOrderingReport`. The per-run defect tables are in each curated directory's JSONs; `ordering.RenderReport` prints them.
 

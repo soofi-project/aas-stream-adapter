@@ -43,5 +43,3 @@ Before the cases, a gate checks that one ordinary PATCH yields exactly one
 outbox event, so an event after G1 belongs to the no-op. The outbox delivers
 different submodels concurrently (four workers), so each case ends only once
 `event_outbox` is empty after a barrier write.
-
-Finding: `docs/knowledge/findings/postgresql/basyx-go-outbox-noop-event.md`.

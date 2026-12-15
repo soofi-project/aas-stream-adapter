@@ -362,7 +362,7 @@ func (e *Engine) processCommit(ctx context.Context, tx *Tx, tg cdc.TxGroup, out 
 	ctg, changed := withoutUnchanged(tg, unchanged)
 	if !changed {
 		// The commit leaves every row's content as it was: apply it, advance
-		// past it, derive nothing (#239).
+		// past it, derive nothing.
 		e.log.Debug("replica: commit leaves content unchanged, no events", "commit_id", r.commitID,
 			"changes", len(tg.Changes))
 		e.withoutTruncates(tg) // only for its warning about a TRUNCATE

@@ -1,4 +1,4 @@
-# Matrix over every transport — addendum to campaign eval-2026-12-15 (#312)
+# Matrix over every transport — addendum to campaign eval-2026-12-15
 
 The campaign `eval-2026-12-15` (`401bae7`) and its MQTT addendum (`eval-2026-12-15-bridge-mqtt`)
 covered the matrix only in part:
@@ -7,7 +7,7 @@ covered the matrix only in part:
 - the bridge ran over NATS and MQTT, but not over Kafka,
 - the observable perspective ran on PostgreSQL only.
 
-#312 adds the missing cells.
+This addendum adds the missing cells.
 It changes only `evaluation/matrix/*_test.go` and the runbook.
 `git diff --stat 401bae7..609cccf -- cmd internal` is empty, so the adapter and the bridge are the build of the campaign.
 
@@ -78,5 +78,4 @@ Its MongoDB rows were rerun on BaSyx Java 2.0.0-milestone-17 in campaign `eval-2
 The PostgreSQL rows were not rerun, since BaSyx Go is unchanged.
 Logs in `<workdir>/campaign-eval-2026-12-m17/B2-matrix-*/run.log`, manifest in `campaign-runbook.md`.
 
-Paper: covers §06 "All scenarios pass … over Kafka, NATS, MQTT, and HTTP … over Kafka, NATS, and MQTT" and the observable perspective on both backends
-(walkthrough item EA-R1 in the paper repo).
+Shows that "all scenarios pass … over Kafka, NATS, MQTT, and HTTP … over Kafka, NATS, and MQTT" and the observable perspective on both backends.

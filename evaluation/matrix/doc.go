@@ -1,4 +1,4 @@
-// Package matrix implements the paper's cross-backend test matrix: a
+// Package matrix implements the evaluation's cross-backend test matrix: a
 // shared scenario table (Scenarios, MatrixScenario, ExpectedEvent) and a
 // BasyxAPI helper that drive the adapter/bridge binaries against MongoDB
 // and PostgreSQL backends and observe sink output, black-box.

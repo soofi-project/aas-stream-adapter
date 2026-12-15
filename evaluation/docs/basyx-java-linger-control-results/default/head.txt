@@ -1,2 +1,2 @@
-8b77ce4 eval: Pin BaSyx Java 2.0.0-milestone-17 for the MongoDB rerun (#313)
+8b77ce4 eval: Pin BaSyx Java 2.0.0-milestone-17 for the MongoDB rerun
 buildx_buildkit_soofi-multiarch0 0.03%

@@ -262,7 +262,7 @@ func TestLogRecorderSinkAttributeOnlyWhenSet(t *testing.T) {
 	}
 }
 
-// The first drop is reported while the process still runs (#294): the
+// The first drop is reported while the process still runs: the
 // ordering harness reads the log during the run, so a report that waits for
 // 100 drops or for Close would leave a run with a few lost spans looking
 // complete, and a lost span counts as zero time in the decomposition.
@@ -308,7 +308,7 @@ func (b *syncBuffer) String() string {
 }
 
 // Drops after the first report are reported within dropReportInterval even
-// when fewer than dropReportEvery follow (#294 review): a later cell with a
+// when fewer than dropReportEvery follow: a later cell with a
 // few drops must not read as clean.
 func TestAsyncRecorderReportsLaterFewDrops(t *testing.T) {
 	inner := newBlockingRecorder(64)

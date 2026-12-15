@@ -25,10 +25,10 @@ this directory is re-rendered on every run; this file is hand-maintained.
 | `mongo-kafka-c2b_20261212T011214Z/` | commit-to-broker latency at N=1 and N=10, block B6a-lat | `8b77ce4` |
 | `mongo-kafka-c2a_20261212T012013Z/` | no-pre-image arm, latency at N=1 and N=10, block B6a-lat | `8b77ce4` |
 | `mongo-kafka-c2b-bridge_20261212T012946Z/` | latency with `cmd/bridge` as third arm, block B6a-lat | `8b77ce4` |
-| `mongo-kafka-c2b-rename_20261212T023255Z/` | #199 rename at 1, 2, 5, 10, 20, 50, 500 ops, block B6a-f199 | `8b77ce4` |
-| `mongo-kafka-c2b-delete_20261212T024633Z/` | #199 delete, same protocol, block B6a-f199 | `8b77ce4` |
-| `mongo-kafka-c2a-rename_20261212T030003Z/` | #199 rename, no-pre-image arm (degraded), block B6a-f199 | `8b77ce4` |
-| `mongo-kafka-c2a-delete_20261212T031341Z/` | #199 delete, no-pre-image arm (degraded), block B6a-f199 | `8b77ce4` |
+| `mongo-kafka-c2b-rename_20261212T023255Z/` | rename at 1, 2, 5, 10, 20, 50, 500 ops, block B6a-f199 | `8b77ce4` |
+| `mongo-kafka-c2b-delete_20261212T024633Z/` | delete, same protocol, block B6a-f199 | `8b77ce4` |
+| `mongo-kafka-c2a-rename_20261212T030003Z/` | rename, no-pre-image arm (degraded), block B6a-f199 | `8b77ce4` |
+| `mongo-kafka-c2a-delete_20261212T031341Z/` | delete, no-pre-image arm (degraded), block B6a-f199 | `8b77ce4` |
 | `mongo-kafka-c2b-8.8k_20261212T014237Z/` | size axis, MongoDB top-level, axis-8.8k reseeded on milestone-17, block B7 | `8b77ce4` |
 | `mongo-kafka-c2b-nested-8.8k_20261212T015005Z/` | size axis, MongoDB nested, axis-8.8k, block B7 | `8b77ce4` |
 | `mongo-kafka-c2b-50k_20261212T015740Z/` | size axis, MongoDB top-level, axis-50k, block B7 | `8b77ce4` |
@@ -36,8 +36,8 @@ this directory is re-rendered on every run; this file is hand-maintained.
 | `mongo-kafka-c2b-200k_20261212T021320Z/` | size axis, MongoDB top-level, axis-200k, block B7 | `8b77ce4` |
 | `mongo-kafka-c2b-nested-200k_20261212T022214Z/` | size axis, MongoDB nested, axis-200k, block B7 | `8b77ce4` |
 | `postgres-kafka_20261207T210246Z/` | PostgreSQL latency at N=1 and N=10, 5 stack starts with `wal-<i>.txt`, block B6b-lat | `401bae7` |
-| `postgres-kafka-rename_20261207T214544Z/` | #199 rename on PostgreSQL, 5 stack starts, block B6b-f199 | `401bae7` |
-| `postgres-kafka-delete_20261207T223435Z/` | #199 delete on PostgreSQL, 5 stack starts, block B6b-f199 | `401bae7` |
+| `postgres-kafka-rename_20261207T214544Z/` | rename on PostgreSQL, 5 stack starts, block B6b-f199 | `401bae7` |
+| `postgres-kafka-delete_20261207T223435Z/` | delete on PostgreSQL, 5 stack starts, block B6b-f199 | `401bae7` |
 | `postgres-kafka-pcn-r30-100_20261207T200809Z/` | PCN L-off (adapter alone) at 30/100 writes/s, K=10, 5 stack starts: starts 1-3 and 5 of block B6c-pcn-loff plus the rerun of start 4 (block B6c-pcn-loff-rerun1, 2026-12-08, its `wal-1.txt` renamed `wal-4.txt`, its harness README as `README-rerun1.md`). The missed start 4 and its `wal-4.txt` are in `superseded/` | `401bae7` |
 | `postgres-kafka-outbox-pcn-r30-100_20261208T075740Z/` | PCN L-on (adapter and BaSyx Go's outbox on the same commits), same rates, 5 stack starts, block B6c-pcn-lon | `401bae7` |
 | `postgres-kafka-8.8k_20261208T001524Z/` | size axis, PostgreSQL top-level, axis-8.8k, 5 stack starts, block B7 | `401bae7` |
@@ -47,13 +47,13 @@ this directory is re-rendered on every run; this file is hand-maintained.
 | `postgres-kafka-200k_20261208T003451Z/` | size axis, PostgreSQL top-level, axis-200k, 5 stack starts, block B7 | `401bae7` |
 | `postgres-kafka-nested-200k_20261208T010645Z/` | size axis, PostgreSQL nested, axis-200k, 5 stack starts, block B7 | `401bae7` |
 
-The MongoDB sets of campaign `eval-2026-12-m17` (`8b77ce4`, BaSyx Java 2.0.0-milestone-17, 2026-12-12) replace those of campaign `eval-2026-12-15` (`401bae7`, BaSyx Java 2.0.0-milestone-10, run directories dated 2026-12-07/08), which were removed from this directory and stay in git history. Adapter and bridge code are identical between the two commits. The two pre-image sets `mongo-kafka-c2b_20261212T034327Z` and `mongo-mqtt-c2b_20261212T004457Z` are the source of the paper's `tab:ordering`. With `mongo-kafka-c2a_20261212T003126Z` they are rendered to `../../docs/ordering-results.md`. The campaign's no-pre-image set is a diagnostic that the paper does not quote. In the MQTT set the harness counts the baseline's rejected publishes (BaSyx log lines "Could not send mqtt message", mostly a full QoS 1 in-flight window), which is the table's extra column. In the c2a table the pipeline arm's worst defect count adds `Lost` and `Stale`, which are equal there, so it can exceed the 500 commits.
+The MongoDB sets of campaign `eval-2026-12-m17` (`8b77ce4`, BaSyx Java 2.0.0-milestone-17, 2026-12-12) replace those of campaign `eval-2026-12-15` (`401bae7`, BaSyx Java 2.0.0-milestone-10, run directories dated 2026-12-07/08), which were removed from this directory and stay in git history. Adapter and bridge code are identical between the two commits. The two pre-image sets `mongo-kafka-c2b_20261212T034327Z` and `mongo-mqtt-c2b_20261212T004457Z` are the source of the summary ordering table. With `mongo-kafka-c2a_20261212T003126Z` they are rendered to `../../docs/ordering-results.md`. The campaign's no-pre-image set is a diagnostic that the summary table does not include. In the MQTT set the harness counts the baseline's rejected publishes (BaSyx log lines "Could not send mqtt message", mostly a full QoS 1 in-flight window), which is the table's extra column. In the c2a table the pipeline arm's worst defect count adds `Lost` and `Stale`, which are equal there, so it can exceed the 500 commits.
 
 `mongo-kafka-c2b_20261212T034327Z` is the second rerun of block B5-mongo-kafka-c2b. The block's first run overlapped with `go vet` and `go test` on the host during its first repeat, and the first rerun overlapped with `go vet` during its fourth repeat. Before any rerun number was read, the campaign log fixed that the second rerun is curated unconditionally. The campaign log's only entry stamped inside it (04:50, a subagent computing write rates) is misdated: that work's output files are dated 04:30-04:31, inside the first rerun. No other host work is recorded for the second rerun's window. The first run and the first rerun stay in the campaign folders as raw data (`campaign-runbook.md`, manifest of `eval-2026-12-m17`).
 
 The 2026-11-16 sets stay here as history (`mongo-kafka-c2b_20261116T122508Z` was a latency set and is replaced by the B6a latency runs).
 
-The 2026-11-16 sets were run with `GOFLAGS=-count=1`. A first attempt that day without it produced only 1 (Kafka) and 2 (MQTT) result files instead of 5, because `run-ordering.sh` called `go test` without `-count=1` and Go served the repeats from its test cache while the script still reported "5 measured run(s)". Those partial sets were discarded and `-count=1` is now in the script. The `soofi-agent` stack was live in the Docker VM during the 2026-11-16 runs. During the campaign runs no other container was running (`head.txt` per block).
+The 2026-11-16 sets were run with `GOFLAGS=-count=1`. A first attempt that day without it produced only 1 (Kafka) and 2 (MQTT) result files instead of 5, because `run-ordering.sh` called `go test` without `-count=1` and Go served the repeats from its test cache while the script still reported "5 measured run(s)". Those partial sets were discarded and `-count=1` is now in the script. Another stack was live in the Docker VM during the 2026-11-16 runs. During the campaign runs no other container was running (`head.txt` per block).
 
 All rows dated 2026-12-12 without a block name come from campaign `eval-2026-12-m17` (blocks B6a, B7), all rows dated 2026-12-07/08 without a block name from campaign `eval-2026-12-15` (blocks B6b, B6c, B7). The commit-to-broker latency report (`../../docs/latency-results.md`) renders from the B6/B7 run directories above, whose JSONs are copied flat into `../../docs/latency-results/` (the missed PCN start 4 into its `superseded/`). The paragraphs below describe the earlier sets, kept as history.
 
@@ -150,7 +150,7 @@ Identical across both runs except for the transport and the topics it implies.
 | Settle | 15 s |
 | Topics (Kafka) | `submodel-events` (BaSyx), `ordering-adapter` (adapter), one partition each |
 | Topics (MQTT) | `sm-repository/sm-repo/submodels/dXJuOnN5bnRoZXRpYzp3cml0ZXBhdGg6c3VibW9kZWw6MDAwMDAwOjAw/submodelElements/OrderingProbe/updated` (BaSyx, derived from the probe), `ordering-adapter` (adapter) |
-| QoS (MQTT) | Adapter pinned to 0 via `SINK_MQTT_QOS`, BaSyx at 1. The pin rested on the premise that BaSyx publishes at 0, which was a misreading: BaSyx sets no QoS, so Paho's default of 1 applies, and the check had subscribed at QoS 0. Corrected in #289: the overlay now pins the adapter to 1, and result sets from then on run both arms at 1 (`../../docs/measurement-validity.md`) |
+| QoS (MQTT) | Adapter pinned to 0 via `SINK_MQTT_QOS`, BaSyx at 1. The pin rested on the premise that BaSyx publishes at 0, which was a misreading: BaSyx sets no QoS, so Paho's default of 1 applies, and the check had subscribed at QoS 0. Corrected: the overlay now pins the adapter to 1, and result sets from then on run both arms at 1 (`../../docs/measurement-validity.md`) |
 
 ## Protocol notes
 
@@ -170,5 +170,5 @@ Identical across both runs except for the transport and the topics it implies.
 - MQTT delivered fewer events than commits in the two densest cells (486/500
   at 20 sessions, 455/500 at 50). This was first read as QoS 0 drops. It is
   BaSyx's own client rejecting publishes while its window of QoS 1 publishes
-  in flight is full, which BaSyx only logs (#289; these runs did not count
+  in flight is full, which BaSyx only logs (these runs did not count
   them). The rendered report states how it bounds those cells' numbers.

@@ -36,7 +36,7 @@ func upd(id string, vals map[string]*string) cdc.Change {
 func sp(s string) *string { return &s }
 
 // TestUnchangedComparesWithTheReplica runs Unchanged against a real table and
-// checks each rule of #239 against what the database would store.
+// checks each unchanged-content rule against what the database would store.
 func TestUnchangedComparesWithTheReplica(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()

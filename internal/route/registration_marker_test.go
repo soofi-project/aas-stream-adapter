@@ -27,7 +27,7 @@ func routeAfterAwait(t *testing.T, r *BasicEventElementRouter, it mirror.StreamI
 	return routed
 }
 
-// #248, change perspective: commit 2 writes a BasicEventElement observing
+// Change perspective: commit 2 writes a BasicEventElement observing
 // Temp into an existing submodel together with a change of Temp (one commit,
 // the source marks it). The pipeline reaches it before the Maintainer applied
 // it. Held until the Maintainer applied commit 2, the change is routed to the

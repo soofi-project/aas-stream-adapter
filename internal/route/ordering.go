@@ -6,8 +6,8 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 )
 
-// Hierarchical lifecycle ordering for fan-out events (SPEC
-// "Event-Reihenfolge"): when one DB event fans out into multiple delivered
+// Hierarchical lifecycle ordering for fan-out events (docs/bridge.md,
+// "Emission order"): when one DB event fans out into multiple delivered
 // events, they are emitted so a consumer never sees a child event for a
 // container it does not know yet:
 //

@@ -29,13 +29,13 @@ type goldenFile struct {
 	Cases []goldenCase `json:"cases"`
 }
 
-// TestWireFormatMatchesEvaluationCopy is the guard on a claim the paper
-// depends on.
+// TestWireFormatMatchesEvaluationCopy is the guard on a claim the encoding
+// results depend on.
 //
 // evaluation/benchmark/encoders.go re-implements the four encoders of
 // internal/sink/wire because the evaluation module is black-box-only and must
 // not import internal/*. Its doc comment claims the resulting bytes are
-// identical to what this package publishes, and the paper's wire-size table is quoted
+// identical to what this package publishes, and the reported wire-size table is quoted
 // from measurements of that copy. Nothing enforced the claim: a reordered
 // struct field is enough to break it, since field order decides JSON key
 // order, and no test would have failed.
@@ -116,8 +116,8 @@ func loadGolden(t *testing.T) []goldenCase {
 
 // TestWireFormatGoldenCoversAllEncoders keeps the guard honest about its own
 // coverage: a record listing only "json" would pass the test above while
-// leaving the other encoders — including the base64 wrapping the paper is
-// actually about — entirely unpinned.
+// leaving the other encoders — including the base64 wrapping the
+// encoding comparison is actually about — entirely unpinned.
 func TestWireFormatGoldenCoversAllEncoders(t *testing.T) {
 	seen := map[string]bool{}
 	for _, c := range loadGolden(t) {

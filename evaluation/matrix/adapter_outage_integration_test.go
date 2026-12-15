@@ -33,7 +33,7 @@ const (
 	outageCatchUp = 4 * time.Minute
 )
 
-// TestAdapterMongoBrokerOutageAndCrash drives the failure modes the paper
+// TestAdapterMongoBrokerOutageAndCrash drives the failure modes the evaluation
 // contrasts with the dual write: the broker becoming unreachable while the
 // database keeps committing, and the adapter process dying while writes go on.
 //

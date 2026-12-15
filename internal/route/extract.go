@@ -1,7 +1,6 @@
 // Package route hosts the BasicEventElement routing infrastructure: the
 // observed-path index built from scanner results and kept current from the
-// change stream, and — later — the Router implementations that consult
-// it (see the development notes "Architecture & Project Split").
+// change stream, and the Router implementations that consult it.
 package route
 
 import (

@@ -14,7 +14,7 @@ import (
 )
 
 // These tests pin the commit-boundary contract between the route index
-// Maintainer and the submodel Pipeline (#241). One database commit can yield
+// Maintainer and the submodel Pipeline. One database commit can yield
 // several stream items sharing a CommitID. Both cross-stream signals -- the
 // Maintainer's Applied watermark and the Pipeline's ConfirmRouted -- must mean
 // "the whole commit is done", so they fire only on the item with
@@ -568,7 +568,7 @@ func awaitBarrierFailure(t *testing.T, h *bridgeHarness) {
 	}
 }
 
-// Create direction, cross-submodel, slow Maintainer (#290): X is inserted
+// Create direction, cross-submodel, slow Maintainer: X is inserted
 // with a BEE that observes Z, and Z is updated afterwards. MongoDB does not
 // mark the insert as changing registrations. The Maintainer withholds the
 // insert beyond the barrier bound. Before the fix the Pipeline routed past
@@ -613,7 +613,7 @@ func TestCommitBoundary_SlowMaintainerOnCrossUpdateStopsPipeline(t *testing.T) {
 	}
 }
 
-// Restart after a barrier failure (#290): the first run stops at the insert
+// Restart after a barrier failure: the first run stops at the insert
 // of X, whose BEE observes Z, with the Pipeline's checkpoint unchanged. The
 // restart scans an index that holds X's BEE, seeds Applied past the insert,
 // and replays from the Pipeline's old checkpoint: Z's update is delivered
@@ -653,7 +653,7 @@ func TestCommitBoundary_RestartAfterBarrierFailureDeliversOnce(t *testing.T) {
 	}
 }
 
-// Replay after a restart must not roll the index back (#290): the
+// Replay after a restart must not roll the index back: the
 // Maintainer's persisted position lies before C0, which left A without its
 // BEE, while the scan already holds C1, which added it back. The barrier is
 // open for C1 through the scan seed, so if the Maintainer re-applied C0
@@ -682,7 +682,7 @@ func TestCommitBoundary_ReplayBeforeScanSeedDoesNotRollBackIndex(t *testing.T) {
 	}
 }
 
-// A two-item commit without any marker (#290 review): it creates A without a
+// A two-item commit without any marker: it creates A without a
 // BEE and B, whose BEE observes A. The Maintainer withholds the commit. The
 // Pipeline must stop at A, the first item, before it stores a checkpoint
 // inside the commit: had it published A against the stale index and stored
@@ -704,7 +704,7 @@ func TestCommitBoundary_SlowMaintainerStopsAtFirstItemOfCommit(t *testing.T) {
 	}
 }
 
-// Delete direction, slow Pipeline (#291): the Maintainer's delete wait times
+// Delete direction, slow Pipeline: the Maintainer's delete wait times
 // out and it removes X's registration before the Pipeline routes the delete
 // of X. Before the fix the delete then reached no one. Now it is routed from
 // the prior image the event carries: the MongoDB pre-image in Submodel, or

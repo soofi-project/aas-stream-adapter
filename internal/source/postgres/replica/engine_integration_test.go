@@ -191,7 +191,7 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 	if got[0].CommitID == "" || got[0].CommitID == got[1].CommitID {
 		t.Fatalf("commit ids %q %q", got[0].CommitID, got[1].CommitID)
 	}
-	// The derivation's RegistrationChanger answer survives the outbox (#248).
+	// The derivation's RegistrationChanger answer survives the outbox.
 	if got[0].ChangesRegistrations || !got[1].ChangesRegistrations {
 		t.Fatalf("ChangesRegistrations %v, %v; want false, true", got[0].ChangesRegistrations, got[1].ChangesRegistrations)
 	}
@@ -336,7 +336,7 @@ func TestEngineDerivesFromBothStatesAndSurvivesCrashes(t *testing.T) {
 }
 
 // TestEngineDerivesNothingForUnchangedContent: a PATCH that writes the value
-// an element already holds produces no event (#239); a real change still
+// an element already holds produces no event; a real change still
 // does, judged against the state its own predecessor left — also when both
 // sit in one replica transaction — and in SOURCE_CONTENT_READ=live mode,
 // whose reads see the primary.
@@ -442,7 +442,7 @@ func (d commitDerivation) Derive(context.Context, pgq.Querier) ([]event.Event, e
 // TestEngineIgnoresARepeatedPreload: BaSyx Go imports its preconfiguration
 // folder at every start. Over files it has already loaded it rewrites the
 // concept descriptions unchanged (a new db_updated_at, measured on 1.1.6).
-// No commit of that second import may reach the derivers (#239).
+// No commit of that second import may reach the derivers.
 func TestEngineIgnoresARepeatedPreload(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()

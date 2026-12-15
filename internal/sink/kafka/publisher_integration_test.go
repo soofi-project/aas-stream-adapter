@@ -130,7 +130,7 @@ func TestPublisher_Integration_Encodings(t *testing.T) {
 // untouched. It tests the bare publisher, which relies on broker auto-create:
 // the first produce fails with "Unknown Topic Or Partition", hence Eventually.
 // The bridge calls EnsureRoutedTopic first, see
-// TestPublisher_Integration_EnsureRoutedTopic (#266).
+// TestPublisher_Integration_EnsureRoutedTopic.
 func TestPublisher_Integration_PublishTo(t *testing.T) {
 	ctx := context.Background()
 	brokers := itest.StartKafka(ctx, t)
@@ -178,7 +178,7 @@ func TestPublisher_Integration_PublishTo(t *testing.T) {
 }
 
 // TestPublisher_Integration_EnsureRoutedTopic is the bridge's path for a new
-// routed topic (#266): after EnsureRoutedTopic the very first PublishTo to a
+// routed topic: after EnsureRoutedTopic the very first PublishTo to a
 // topic that never existed succeeds, without a retry. A second
 // EnsureRoutedTopic on the existing topic succeeds too.
 func TestPublisher_Integration_EnsureRoutedTopic(t *testing.T) {

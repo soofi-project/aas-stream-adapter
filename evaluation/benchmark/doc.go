@@ -1,6 +1,6 @@
 // Package benchmark measures message size, encode/decode throughput, and
 // end-to-end publish latency across the adapter's four payload encoding modes
-// (json, json+string, json+base64, and json+blob), for the
+// (json, json+string, json+base64, and json+blob), for the adapter's
 // evaluation.
 //
 // The size and throughput benchmarks are pure in-process Go micro-benchmarks

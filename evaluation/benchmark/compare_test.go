@@ -1,5 +1,5 @@
 // Comparison runner: one entry point that records the size table, runs the
-// encode/decode benchmarks programmatically, and writes a paper-artifact JSON
+// encode/decode benchmarks programmatically, and writes a results JSON
 // to BENCH_OUT (default ./results). Run with:
 //
 //	cd evaluation && go test ./benchmark/ -run=TestEncodingComparison -v
@@ -21,7 +21,7 @@ import (
 )
 
 // TestEncodingComparison records the headline size table and runs the
-// encode/decode benchmarks in-process, writing a results JSON for the paper.
+// encode/decode benchmarks in-process, writing a results JSON.
 // It is a *test* (not a Benchmark) so it can be invoked with a plain
 // `go test -run=` and still produce a stable artifact.
 func TestEncodingComparison(t *testing.T) {

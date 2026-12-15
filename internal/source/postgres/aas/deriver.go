@@ -252,7 +252,7 @@ func (m *mixedDerivation) Derive(ctx context.Context, q pgq.Querier) ([]event.Ev
 // "aas", the shell's surrogate. pk is the table's primary key column.
 //
 // Every table here is one a REST write of BaSyx Go 1.1.5 can change without
-// the aas row (measured for #277): asset-information and thumbnail PUT and
+// the aas row (measured): asset-information and thumbnail PUT and
 // DELETE, submodel-reference POST and DELETE, and a shell PUT that changes
 // only a specificAssetId or a reference's referredSemanticId.
 type sideLink struct{ pk, parent, up string }

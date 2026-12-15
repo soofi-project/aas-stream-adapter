@@ -298,7 +298,7 @@ type RoutedEvent struct {
 // (cmd/bridge) filters events based on the AAS model and resolves each match's
 // destination from the subscribing BasicEventElement. Both
 // flavours share the identical source/publisher plumbing — only the Router
-// policy differs (see the development notes "Architecture & Project Split").
+// policy differs.
 type Router interface {
 	// Route derives the outgoing events for ev. They are published in order
 	// before the source checkpoint advances, so an expanded change keeps

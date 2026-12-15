@@ -119,7 +119,7 @@ func TestSemanticsDivergence(t *testing.T) {
 		t.Logf("report written: %s", out)
 	}
 
-	// The paper's claim is specifically that the divergence goes BOTH ways —
+	// The claim under test is specifically that the divergence goes BOTH ways —
 	// one direction alone would read as a feature gap. Counting divergences
 	// would not distinguish that, so the directions are counted separately, and
 	// from the measurement rather than from the predictions.

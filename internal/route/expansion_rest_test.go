@@ -14,9 +14,9 @@ import (
 )
 
 // These tests pin SME expansion of an update that changes the submodel
-// outside its elements (#264, walkthrough B3-F31/F33): the element events go
+// outside its elements: the element events go
 // out first, then the SmUpdated itself, exactly as the MongoDB pre-image diff
-// emits the same change. Before #264 the non-element part of a mixed update
+// emits the same change. Previously the non-element part of a mixed update
 // was dropped.
 
 func withDescription(sm aastypes.ISubmodel, text string) aastypes.ISubmodel {
@@ -39,7 +39,7 @@ func delivered(out []mirror.RoutedEvent) []string {
 }
 
 // A whole-submodel observer receives the element change and, after it, the
-// submodel-level change; before #264 only the element change arrived.
+// submodel-level change; previously only the element change arrived.
 func TestSMEExpansion_MixedUpdateEmitsTrailingSmUpdated(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(mkElem("urn:sm:1", "", "submodel-observer"))}
 	routeAll(t, r, smCreatedOf(smWithTwoProperties("urn:sm:1", "Prop_A", "a", "Prop_B", "old")))
@@ -83,7 +83,7 @@ func TestSMEExpansion_MixedUpdateAdvancesSnapshot(t *testing.T) {
 }
 
 // An update that changes only the submodel outside its elements stays one
-// submodel-level SmUpdated, as before #264.
+// submodel-level SmUpdated, as before.
 func TestSMEExpansion_RestOnlyUpdateIsOneSmUpdated(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(
 		mkElem("urn:sm:1", "", "submodel-observer"),
@@ -98,8 +98,8 @@ func TestSMEExpansion_RestOnlyUpdateIsOneSmUpdated(t *testing.T) {
 }
 
 // Deliberate: an update that changes nothing at all still goes out as one
-// submodel-level SmUpdated. PostgreSQL reports every executed write (paper
-// S7), and the bridge does not suppress what the source reported; MongoDB
+// submodel-level SmUpdated. PostgreSQL reports every executed write (matrix
+// scenario S7), and the bridge does not suppress what the source reported; MongoDB
 // leaves no oplog entry for such a write, so nothing reaches the router.
 func TestSMEExpansion_NoOpUpdateStaysSubmodelLevel(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(mkElem("urn:sm:1", "", "submodel-observer"))}
@@ -112,7 +112,7 @@ func TestSMEExpansion_NoOpUpdateStaysSubmodelLevel(t *testing.T) {
 
 // The expanded element events come in the MongoDB pre-image diff's order:
 // deletions, creations, updates, each by idShort. Repeated runs give the same
-// order (before #264 it followed Go's map iteration).
+// order (it used to follow Go's map iteration).
 func TestSnapshotDiffer_ExpandOrderIsDeterministic(t *testing.T) {
 	pre := submodelOf("urn:sm:1",
 		propertyNamed("Upd_Z", "1"), propertyNamed("Del_Z", "1"), propertyNamed("Upd_A", "1"), propertyNamed("Del_A", "1"), propertyNamed("Keep", "k"))

@@ -25,7 +25,7 @@ import (
 // The MongoDB submodel source rebuilds AAS JSON from the document BaSyx Java
 // stores. These tests run against BaSyx Java itself, so they see its stored
 // shape (Java enum names, Spring _class hints, a Blob's bytes as BSON Binary),
-// which no handwritten document would show (#280, walkthrough B5-F1/F2).
+// which no handwritten document would show.
 
 const allKindsID = "urn:mongo-parity:allkinds"
 
@@ -214,7 +214,7 @@ func TestAllKindsMatchRESTOnBasyxJava(t *testing.T) {
 	})
 
 	// A guard: the scanner never went through the SDK, so it found the BEE
-	// before #280 too.
+	// before the decoder fix too.
 	t.Run("scanner finds the BEE", func(t *testing.T) {
 		s, err := mongoscanner.New(ctx, mongoscanner.Config{URI: b.uri, DatabaseName: itest.BasyxDatabase, CollectionName: itest.BasyxSubmodelCollection})
 		if err != nil {
@@ -231,7 +231,7 @@ func TestAllKindsMatchRESTOnBasyxJava(t *testing.T) {
 }
 
 // A change to any element of a submodel that holds a Blob reaches the
-// stream as an event whose element and post-image match REST. Before #280
+// stream as an event whose element and post-image match REST. Before the decoder fix
 // the SDK rejected the decoded document and the change was dropped.
 func TestStreamEmitsChangesOfSubmodelWithBlob(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

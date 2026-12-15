@@ -30,7 +30,7 @@
 #
 #   <arm>           mongo-c0 | mongo-c1 | mongo-c2a | mongo-c2b
 #                   postgres-c0 | postgres-c1 | postgres-c2 | postgres-c3
-#                   (C3 = C2 plus BaSyx Go's outbox on its own topic, #302)
+#                   (C3 = C2 plus BaSyx Go's outbox on its own topic)
 #   <targets-file>  JSON working set, see ../dataset (WriteTargets). Discovery
 #                   is not usable at evaluation scale on MongoDB.
 #

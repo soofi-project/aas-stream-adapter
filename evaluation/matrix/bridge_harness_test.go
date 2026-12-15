@@ -40,7 +40,7 @@ func beeToJSON(submodelID string, b beeDef) map[string]any {
 			})
 		}
 	}
-	// direction/state carry the SPEC-conformant lowercase enum values
+	// direction/state carry the specification-conformant lowercase enum values
 	// ("output"/"on", AAS Part 1 V3). BaSyx Java tolerates the uppercase Java
 	// constant names the MongoDB fixture originally used; BaSyx Go does not —
 	// it rejects the POST with
@@ -312,7 +312,7 @@ func runBridgeScenario(t *testing.T, api *BasyxAPI, p *bridgeProc, feed bridgeFe
 	// ---- Wait for the expected events, then settle ----
 	// Poll the subjects that should fire until they do, instead of assuming a
 	// fixed delay covers the pipeline's latency. On the Rancher/WSL Docker
-	// this suite runs against (the development notes, "Known environment quirks") the
+	// this suite runs against, the
 	// PostgreSQL bridge drives two replication slots plus the index maintainer
 	// in one process; an event landing at 5.2s would otherwise read as
 	// "expected event, got none".

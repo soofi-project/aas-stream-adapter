@@ -1,7 +1,7 @@
-# Bridge matrix over MQTT — addendum to campaign eval-2026-12-15 (#309)
+# Bridge matrix over MQTT — addendum to campaign eval-2026-12-15
 
 The campaign `eval-2026-12-15` (`401bae7`) ran the bridge's S1–S9 matrix over NATS only.
-The MQTT cells (`TestBridgeMongoMatrixMQTT`, `TestBridgePostgresMatrixMQTT`) came with #307,
+The MQTT cells (`TestBridgeMongoMatrixMQTT`, `TestBridgePostgresMatrixMQTT`) came later,
 merged as `c84d293`, which changes only `evaluation/matrix/*_test.go`. The adapter code is
 therefore the same as at `401bae7`.
 
@@ -23,5 +23,5 @@ Raw logs and the run header are in `matrix-bridge-mqtt-results/`.
 `TestBridgeMongoMatrixMQTT` was rerun on BaSyx Java 2.0.0-milestone-17 in campaign `eval-2026-12-m17`
 (`8b77ce4`, 2026-12-12, block B2-matrix-BridgeMongoMQTT), S1–S9 PASS. The table above stays the milestone-10 run.
 
-Paper: covers §06 "All nine scenarios pass … the bridge over NATS and MQTT, on MongoDB and
-PostgreSQL" (walkthrough item D3-E1 in the paper repo).
+Shows that "all nine scenarios pass … the bridge over NATS and MQTT, on MongoDB and
+PostgreSQL".

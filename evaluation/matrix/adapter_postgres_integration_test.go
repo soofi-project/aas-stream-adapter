@@ -101,7 +101,7 @@ func TestAdapterPostgresConceptDescriptionSmoke(t *testing.T) {
 // S7 (NoOpWrite): BaSyx Go's UpdateValueOnly issues an unconditional UPDATE
 // (it only stamps db_updated_at anew), so the WAL carries the write. The
 // adapter compares every UPDATE with the replica's state before the commit
-// and derives no event when the content stays the same (#239), so S7 emits
+// and derives no event when the content stays the same, so S7 emits
 // nothing, as on MongoDB, where an identical document write leaves no oplog
 // entry at all.
 //
@@ -178,7 +178,7 @@ var adapterPostgresExpectations = map[string]adapterExpectation{
 // runAdapterPostgresScenario drives one scenario through the PostgreSQL cell.
 // The per-scenario work lives in the shared runAdapterScenario; this wrapper
 // only binds the cell's expectation table and id namespace. S7 takes the
-// shared runner's noEvent branch (#239).
+// shared runner's noEvent branch.
 func runAdapterPostgresScenario(ctx context.Context, t *testing.T, api *BasyxAPI, p *adapterProc, in pgInfra, eventTopic string, sc MatrixScenario) {
 	t.Helper()
 	runAdapterScenario(t, api, p, kafkaAdapterFeed{ctx: ctx, brokers: in.brokers, topic: eventTopic}, "matrix-pg", adapterPostgresExpectations, sc)

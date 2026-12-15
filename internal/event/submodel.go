@@ -75,7 +75,7 @@ type SubmodelEvent struct {
 	// the pre-commit state (the PostgreSQL replica, for the bridge): the
 	// bridge's SME expansion diffs an update against it instead of its own
 	// snapshot, which is empty after a start, and the bridge routes a delete
-	// from the BasicEventElements it declares (#291). It never becomes
+	// from the BasicEventElements it declares. It never becomes
 	// payload or reaches the wire.
 	PriorSubmodel aastypes.ISubmodel
 

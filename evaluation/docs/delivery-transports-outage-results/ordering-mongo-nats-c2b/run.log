@@ -125,7 +125,7 @@ seed-snapshot: restored <workdir>/eval-snapshots-m17/synthetic.mongo.archive.gz
     ordering_integration_test.go:210: N=50   N=50  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
     ordering_integration_test.go:210: N=50   N=50  adapter  addressing misaddressed=0     checked=500   unverifiable=0
     ordering_integration_test.go:210: N=50   N=50  adapter  latency n=500   p50=170.8 ms p95=213.5 ms p99=217.7 ms min=3.7 ms max=218.8 ms negative=0 unmatched=0 readerlag_p50=24.7 ms
-    ordering_integration_test.go:219: result written: <workdir>/campaign-eval-2026-12-m17-gaps\ordering-mongo-nats-c2b\results\mongo-nats-c2b_20261212T042736Z.json
+    ordering_integration_test.go:219: result written: <workdir>\campaign-eval-2026-12-m17-gaps\ordering-mongo-nats-c2b\results\mongo-nats-c2b_20261212T042736Z.json
 ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	137.629s
 ### mongo-nats-c2b: measured run 2/3
     ordering_integration_test.go:168: spans  N=1   adapter span commits=1000 unmatched=0 orphans=0 duplicates=0
@@ -157,7 +157,7 @@ ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	137.629s
     ordering_integration_test.go:210: N=50   N=50  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
     ordering_integration_test.go:210: N=50   N=50  adapter  addressing misaddressed=0     checked=500   unverifiable=0
     ordering_integration_test.go:210: N=50   N=50  adapter  latency n=500   p50=173.0 ms p95=282.1 ms p99=294.3 ms min=1.1 ms max=298.9 ms negative=0 unmatched=0 readerlag_p50=61.4 ms
-    ordering_integration_test.go:219: result written: <workdir>/campaign-eval-2026-12-m17-gaps\ordering-mongo-nats-c2b\results\mongo-nats-c2b_20261212T042955Z.json
+    ordering_integration_test.go:219: result written: <workdir>\campaign-eval-2026-12-m17-gaps\ordering-mongo-nats-c2b\results\mongo-nats-c2b_20261212T042955Z.json
 ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	136.118s
 ### mongo-nats-c2b: measured run 3/3
     ordering_integration_test.go:168: spans  N=1   adapter span commits=1000 unmatched=0 orphans=0 duplicates=0
@@ -189,6 +189,6 @@ ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	136.118s
     ordering_integration_test.go:210: N=50   N=50  adapter  commits=500   events=500   inversions=0/124750 (0.0000%) lost=0 stale=0 unexpected=0 skipped=0
     ordering_integration_test.go:210: N=50   N=50  adapter  addressing misaddressed=0     checked=500   unverifiable=0
     ordering_integration_test.go:210: N=50   N=50  adapter  latency n=500   p50=153.3 ms p95=267.5 ms p99=278.6 ms min=1.4 ms max=282.2 ms negative=0 unmatched=0 readerlag_p50=95.2 ms
-    ordering_integration_test.go:219: result written: <workdir>/campaign-eval-2026-12-m17-gaps\ordering-mongo-nats-c2b\results\mongo-nats-c2b_20261212T043212Z.json
+    ordering_integration_test.go:219: result written: <workdir>\campaign-eval-2026-12-m17-gaps\ordering-mongo-nats-c2b\results\mongo-nats-c2b_20261212T043212Z.json
 ok  	github.com/soofi-project/aas-stream-adapter/evaluation/ordering	134.825s
 ### mongo-nats-c2b: done — 3 measured run(s) in <workdir>/campaign-eval-2026-12-m17-gaps/ordering-mongo-nats-c2b/results

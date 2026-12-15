@@ -50,7 +50,7 @@ func collectItems(ctx context.Context, t *testing.T, p *Process, stream string, 
 // tuple), and the BasicEventElement row (which marks the commit as changing
 // registrations). Each yields A's submodel event and B's element event in
 // the submodel stream, and both submodels whole in the maintainer stream.
-// A fourth commit writes the BEE state it already holds: since #239 only A's
+// A fourth commit writes the BEE state it already holds: since unchanged content yields no event, only A's
 // events remain. A fifth commit, touching only A, stands where a leaked B
 // event would, so both streams prove that B's event is absent.
 func TestMixedCommitEmitsBothSubmodels(t *testing.T) {
@@ -84,7 +84,7 @@ func TestMixedCommitEmitsBothSubmodels(t *testing.T) {
 		{"submodel_element tuple", `UPDATE submodel_element SET category = 'PARAMETER' WHERE id = ` + fmt.Sprintf(elementOfB, "top"), "top", false},
 		// The BEE is created on (StateOfEventOn = 0). Writing the state it
 		// holds would leave the content unchanged, and the replica check
-		// (#239) would rightly derive no event for B.
+		// would rightly derive no event for B.
 		{"BasicEventElement row", `UPDATE basic_event_element SET state = 1 WHERE id = ` + fmt.Sprintf(elementOfB, "Evt"), "Evt", true},
 	}
 	for i, c := range commits {
@@ -101,7 +101,7 @@ func TestMixedCommitEmitsBothSubmodels(t *testing.T) {
 	}
 	// A fourth mixed commit whose part in B writes the state the BEE now
 	// holds: only A's events remain, and nothing marks the commit as
-	// changing registrations (#239).
+	// changing registrations.
 	tx, err := primary.Begin(ctx)
 	must(t, err)
 	_, err = tx.Exec(ctx, `UPDATE submodel SET id_short = 'renamedAnoop' WHERE submodel_identifier = $1`, smA)

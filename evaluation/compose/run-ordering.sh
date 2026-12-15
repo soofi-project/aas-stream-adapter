@@ -34,7 +34,7 @@
 #
 #                  postgres-kafka-outbox is not half of a pair: it adds BaSyx
 #                  Go's own outbox (topic basyx-outbox-events) as a second arm
-#                  next to the adapter, under the PCN workload (L-on, #302).
+#                  next to the adapter, under the PCN workload (L-on).
 #                  Its baseline is postgres-kafka with ORDERING_WORKLOAD=pcn
 #                  (L-off): the adapter alone on the same workload. Run both
 #                  at the same fixed write rate (ORDERING_RATE, one value per
@@ -65,7 +65,7 @@
 # On PostgreSQL every repeat gets its own stack start (STACK_PER_REPEAT=1, the
 # default there): the whole sequence above runs once per repeat. The latency
 # of the PostgreSQL arms varies per stack start, in the replica's COMMIT and
-# its fsync time (#225 diagnosis). Repeats on one stack share that start, so
+# its fsync time (diagnosed earlier). Repeats on one stack share that start, so
 # k repeats on one stack are one replicate and their range cannot show it.
 # Each result file records its start (ORDERING_STACK_START), and the
 # aggregated report flags a PostgreSQL label whose repeats shared one.

@@ -106,7 +106,7 @@ type deltaSpec struct {
 var DeltaSpecs = []deltaSpec{
 	{"C1-C0", "mongo-c1", "mongo-c0", "cost of the legacy in-band eventing approach"},
 	{"C2a-C0", "mongo-c2a", "mongo-c0", "cost of merely having a change-stream reader attached"},
-	{"C2b-C0", "mongo-c2b", "mongo-c0", "cost of capture as deployed, i.e. change-stream reader plus pre-images (the paper's capture column)"},
+	{"C2b-C0", "mongo-c2b", "mongo-c0", "cost of capture as deployed, i.e. change-stream reader plus pre-images (the headline capture column)"},
 	{"C2b-C2a", "mongo-c2b", "mongo-c2a", "price of element granularity, i.e. pre-image amplification"},
 	{"C2a-C1", "mongo-c2a", "mongo-c1", "out-of-band vs. in-band publishing, isolated from the pre-image feature"},
 	{"C2b-C1", "mongo-c2b", "mongo-c1", "the same comparison with element granularity switched on — carries both effects at once"},
@@ -129,7 +129,7 @@ func findDeltaSpec(specs []deltaSpec, name string) (deltaSpec, bool) {
 // the MongoDB specs because a name must identify one comparison
 // (mustDeltaSpec): "Outbox" is postgres-c1. There is no C2a/C2b split, because
 // pre-images are a MongoDB mechanism. C3 (postgres-c3) runs the outbox and the
-// adapter together on one stack (#302).
+// adapter together on one stack.
 var PostgresDeltaSpecs = []deltaSpec{
 	{"Outbox-C0", "postgres-c1", "postgres-c0", "cost of BaSyx Go's own transactional outbox as the writer sees it: the insert inside every write plus its delivery workers' claim, Kafka publish and DELETE on the same database (its events carry no value, except for PCN records)"},
 	{"C2-C0", "postgres-c2", "postgres-c0", "cost of logical decoding plus the adapter"},

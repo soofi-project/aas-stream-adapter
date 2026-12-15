@@ -10,7 +10,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
 
-// These tests pin how a whole-submodel delete finds its registrations (#291).
+// These tests pin how a whole-submodel delete finds its registrations.
 // The Maintainer removes a deleted submodel's own BasicEventElements from the
 // index, at the latest after the delete barrier timed out. A delete that
 // carries the submodel's prior image routes those BEEs from the image, so it
@@ -78,7 +78,7 @@ func TestRouteDelete_FromPriorImage(t *testing.T) {
 }
 
 // Without a prior image (an id-only delete) the index is all there is, as
-// before #291.
+// before.
 func TestRouteDelete_WithoutPriorImageUsesIndex(t *testing.T) {
 	for _, p := range perspectives {
 		t.Run(string(p), func(t *testing.T) {

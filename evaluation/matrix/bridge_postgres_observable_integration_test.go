@@ -15,8 +15,8 @@ import (
 // translation stage (internal/route/perspective.go) live inside the real
 // process over a real WAL source.
 //
-// The observable perspective is unit-tested down to all twelve cases of the
-// SPEC matrix, but until this cell no matrix cell ever ran the observable
+// The observable perspective is unit-tested down to all twelve cases of its
+// case matrix (internal/route translateObservable), but until this cell no matrix cell ever ran the observable
 // perspective against real infrastructure. This test closes
 // that gap. It is deliberately a SUBSET, not a second full catalogue: the
 // case matrix is pinned on the unit level, so what is worth paying container
@@ -26,8 +26,8 @@ import (
 //	S1 — exact match. Both perspectives must look identical; the control.
 //	S2 — child inside a container. The case where the perspectives diverge,
 //	     and the core assertion of this test (see below).
-//	S6 — delete. Exercises the case-10 edge case from
-//	     SPEC-observable-perspective-eventing.md.
+//	S6 — delete. Exercises the case-10 edge case of the case matrix
+//	     (the spurious delete).
 //
 // The core assertion is S2/R2. PostgreSQL collapses the change onto the
 // container (root_sme_id, see bridgePostgresExpectations), so the event
@@ -104,7 +104,7 @@ func runBridgeObservableCell(t *testing.T, api *BasyxAPI, p *bridgeProc, natsURL
 // observableExpectation describes one registration level's expected translated
 // event in the observable perspective.
 type observableExpectation struct {
-	// changeType is the lifecycle the SPEC matrix derives for the registered
+	// changeType is the lifecycle the case matrix derives for the registered
 	// observable, as the trailing segment of changeType.
 	changeType string
 	// observedPath is the registered observable's idShort path; "" means the
@@ -131,7 +131,7 @@ var bridgeObservableExpectations = map[string]map[RegistrationLevel]observableEx
 		},
 	},
 	// The divergence. R2 observes below the (collapsed) change path, so the
-	// change is ABOVE the observable — SPEC case 9: the observable is present
+	// change is ABOVE the observable — case 9: the observable is present
 	// in the post-image, so it is reported as updated with the observable
 	// itself as payload, NOT the container the change arrived on.
 	"S2": {
@@ -147,7 +147,7 @@ var bridgeObservableExpectations = map[string]map[RegistrationLevel]observableEx
 	// Delete. The leaf is gone, but both backends report the change on the
 	// surviving container (PostgreSQL by its root_sme_id collapse, MongoDB by
 	// its top-level diff), so the event arrives as an UPDATE at "Container". For R2 the
-	// observable is absent from the post-image — SPEC case 10, the
+	// observable is absent from the post-image — case 10, the
 	// spurious/real-delete edge case: emit deleted, without payload. R3
 	// observes the container itself, which was updated.
 	"S6": {
@@ -277,7 +277,7 @@ func waitForNewNATSMessages(t *testing.T, url, subject string, baseline int, tim
 }
 
 // assertObservablePayload checks the three things the observable perspective
-// promises per SPEC-observable-perspective-eventing.md: observableReference
+// promises (docs/bridge.md, "Event perspectives"): observableReference
 // names the REGISTERED observable (not the changed element), source names the
 // registered BasicEventElement, and the payload carries the observable's state
 // — or nothing at all for a deleted lifecycle.

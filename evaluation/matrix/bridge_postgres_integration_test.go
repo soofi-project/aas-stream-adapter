@@ -64,7 +64,7 @@ func TestBridgePostgresMatrix(t *testing.T) {
 // S7 (NoOpWrite) routes nothing, as on MongoDB. BaSyx Go still writes the
 // identical value (a WAL record with a new db_updated_at), but the source
 // compares it with the replica's state before the commit and derives no
-// event for unchanged content (#239). Until then this row was the one
+// event for unchanged content. Until then this row was the one
 // divergence between the backends.
 //
 // S8 (NonElementChange) expects no routed events, matching MongoDB, but for a

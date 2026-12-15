@@ -18,7 +18,7 @@ import (
 
 // The scanner builds the bridge's route index once, at startup. A read it
 // cannot complete must fail the scan: a partial index lets the bridge report
-// ready and silently drop every event of the BEEs it skipped (#279). These
+// ready and silently drop every event of the BEEs it skipped. These
 // tests break one read at a time in BaSyx' own schema (itest.StartBasyxGoSchema)
 // and expect Scan to fail at that read. Guards pin what must stay a non-error,
 // so that a BEE deleted between the main query and its follow-up queries
@@ -126,7 +126,7 @@ func wantOneBEE(ctx context.Context, t *testing.T, s *postgresScanner) scanner.D
 	if len(got) != 1 || got[0].EventElementIDShortPath != "Coll.BEE" {
 		t.Fatalf("Scan = %+v, want one BEE at Coll.BEE", got)
 	}
-	// The route index barrier is seeded from this (#290): without it a
+	// The route index barrier is seeded from this: without it a
 	// restart after a barrier failure would time out on the replay again.
 	if s.LastScanCommitID() == "" {
 		t.Error("LastScanCommitID after Scan is empty, want the captured LSN")
@@ -200,7 +200,7 @@ func TestScanFailsOnReadErrors(t *testing.T) {
 		}
 	})
 
-	// B4-F46: undefined enum values are errors, as in the stream's
+	// Undefined enum values are errors, as in the stream's
 	// reconstruction, not marker strings.
 	t.Run("unknown key type", func(t *testing.T) {
 		seedScanFixture(ctx, t, pool)
@@ -212,14 +212,14 @@ func TestScanFailsOnReadErrors(t *testing.T) {
 		seedSemanticID(ctx, t, pool, 7, globalRef, "")
 		wantScanError(ctx, t, newScanner(ctx, t, uri), "semanticId:")
 	})
-	// B4-F46: a payload that is valid JSON but no Reference object stops the
+	// A payload that is valid JSON but no Reference object stops the
 	// stream's reconstruction; the scan must not fall back to the key tables.
 	t.Run("non-object semanticId payload", func(t *testing.T) {
 		seedScanFixture(ctx, t, pool)
 		seedSemanticID(ctx, t, pool, extRef, globalRef, `[]`)
 		wantScanError(ctx, t, newScanner(ctx, t, uri), "semanticId:")
 	})
-	// B4-F46: a key row that cannot be scanned was skipped, leaving a shorter
+	// A key row that cannot be scanned was skipped, leaving a shorter
 	// key list.
 	t.Run("semanticId key row scan error", func(t *testing.T) {
 		seedScanFixture(ctx, t, pool)
@@ -232,21 +232,21 @@ func TestScanFailsOnReadErrors(t *testing.T) {
 		exec(ctx, t, pool, `UPDATE submodel_element_semantic_id_reference_key SET type = 'x'`)
 		wantScanError(ctx, t, newScanner(ctx, t, uri), "semanticId:")
 	})
-	// B4-F48: the key chain query reads model_type, the main JOIN does not.
+	// The key chain query reads model_type, the main JOIN does not.
 	t.Run("key chain scan error", func(t *testing.T) {
 		seedScanFixture(ctx, t, pool)
 		alterColumnToText(ctx, t, pool, "submodel_element", "model_type", scanCollID, int(aastypes.ModelTypeSubmodelElementCollection))
 		wantScanError(ctx, t, newScanner(ctx, t, uri), "key chain: scan model_type")
 	})
-	// B4-F43, a guard: a row of the main query that cannot be scanned. pgx
+	// A guard: a row of the main query that cannot be scanned. pgx
 	// makes a scan error fatal for the result set and rows.Err returns it, so
-	// this failed the scan before #279 too; it pins that behaviour.
+	// this already failed the scan; it pins that behaviour.
 	t.Run("row scan error", func(t *testing.T) {
 		seedScanFixture(ctx, t, pool)
 		alterColumnToText(ctx, t, pool, "basic_event_element", "direction", scanBEEID, int(aastypes.DirectionOutput))
 		wantScanError(ctx, t, newScanner(ctx, t, uri), "scan row")
 	})
-	// B4-F46: any read error of the semanticId, here a missing table the main
+	// Any read error of the semanticId, here a missing table the main
 	// JOIN does not touch. Last, since the table stays dropped.
 	t.Run("semanticId read error", func(t *testing.T) {
 		seedScanFixture(ctx, t, pool)

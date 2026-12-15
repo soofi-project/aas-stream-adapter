@@ -8,7 +8,7 @@ import (
 
 // BaSyx Java stores Blob.value (Java byte[]) as BSON Binary. The SDK expects
 // a base64 string, so the decoder must convert it, or every document holding
-// a Blob fails the SDK (#280, walkthrough B5-F1).
+// a Blob fails the SDK.
 func TestNormalizeBSONValue_ConvertsBinaryToBase64(t *testing.T) {
 	for _, c := range []struct {
 		subtype byte
@@ -69,7 +69,7 @@ func TestDecodeDocument_BlobValueBecomesBase64(t *testing.T) {
 
 // Qualifier.type is free text (QualifierType is a NameType). Only a
 // Reference's type and its keys' types are enums, so a qualifier type that
-// happens to spell an enum value must stay as written (#280, B5-F2).
+// happens to spell an enum value must stay as written.
 func TestDecodeDocument_LeavesQualifierTypeAsWritten(t *testing.T) {
 	doc := jsonToBSONDoc(`{
 		"_id": "x",

@@ -13,7 +13,7 @@ import (
 )
 
 // These tests restart the bridge against a live BaSyx stack and check what
-// changes made while it was down reach a subscriber (#290). The restart keeps
+// changes made while it was down reach a subscriber. The restart keeps
 // both checkpoints, as a deployment with a volume and a broker does: the
 // pipeline's in the NATS checkpoint bucket, the index maintainer's in the file
 // INDEX_CHECKPOINT_PATH names. While the bridge is down:

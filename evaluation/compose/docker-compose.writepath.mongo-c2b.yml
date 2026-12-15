@@ -7,7 +7,7 @@
 # reuse a checkpoint or volume from a C2a run: required images do not exist for
 # those writes and the adapter would stop, hence `down -v` between arms.
 #
-# This is the arm that puts a number on the paper's §6.2 claim that pre-images
+# This is the arm that puts a number on the claim that pre-images
 # cost "retention plus a one-time administrative privilege". Retention is fixed
 # at 3600 s by docker-compose.writepath.preimage-retention.yml.
 #

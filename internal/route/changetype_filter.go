@@ -36,8 +36,8 @@ func newChangeTypeVocabulary(sem event.ChangeTypeSemantics) changeTypeVocabulary
 // restriction reports the kind of change a registration is restricted to.
 // AAS Part 1 gives the BasicEventElement no attribute that selects a kind of
 // change, so a BEE reports every change of its observed element -- unless its
-// semanticId is one of the recognised change-type IRIs, the Discussion
-// Paper's way of modelling a BEE per change type. Then the BEE reports only
+// semanticId is one of the recognised change-type IRIs, the way the
+// Discussion Paper models a BEE per change type. Then the BEE reports only
 // that kind, so an event never carries a sourceSemanticId that names a
 // different kind than its changeType. Any other semanticId (a domain meaning,
 // a typo) restricts nothing.

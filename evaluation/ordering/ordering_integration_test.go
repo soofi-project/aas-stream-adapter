@@ -597,7 +597,7 @@ func waitQuiet(t *testing.T, cfg Config, cur *cursor) {
 // Every check here separates a broken measurement from a publisher defect,
 // because the two look alike in the output: a recorder that died reports the
 // same near-total loss that a catastrophically broken publisher would. Silence
-// on any of these would turn a harness failure into a paper claim.
+// on any of these would turn a harness failure into a reported result.
 func assertCellSound(t *testing.T, cell CellResult, cur *cursor) {
 	t.Helper()
 	if err := cur.truth.Err(); err != nil {

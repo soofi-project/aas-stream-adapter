@@ -1,8 +1,13 @@
 # Evaluation docs
 
-Paper-input writeups produced by the evaluation runs, starting with the
+Writeups produced by the evaluation runs, starting with the
 FINDINGS.md-style edge-case catalogue on element granularity and
 registration semantics.
+
+Recorded logs and run notes name machine-local directories (snapshots, run
+folders, worktrees) as `<workdir>/…`; the prefix was replaced before
+publication, and ticket references in quoted commit subjects were removed.
+Nothing else in the records changed.
 
 [`measurement-validity.md`](measurement-validity.md) is the ledger over every
 result set: which commit produced it and whether later adapter changes
@@ -10,20 +15,20 @@ invalidate it.
 
 [`matrix-bridge-mqtt-results.md`](matrix-bridge-mqtt-results.md) is the addendum
 to campaign `eval-2026-12-15`: the bridge's S1–S9 matrix over MQTT on both
-backends (#309, tag `eval-2026-12-15-bridge-mqtt`).
+backends (tag `eval-2026-12-15-bridge-mqtt`).
 
 [`matrix-transports-results.md`](matrix-transports-results.md) is the second
 addendum: every matrix cell over every transport each publisher supports, and
-the observable cell on MongoDB (#312, tag `eval-2026-12-15-matrix-transports`).
+the observable cell on MongoDB (tag `eval-2026-12-15-matrix-transports`).
 
 [`go-outbox-content-results.md`](go-outbox-content-results.md) is the addendum
 to campaign `eval-2026-12-m17`: what BaSyx Go's outbox events carry for nine
-element, submodel and shell operations (#314).
+element, submodel and shell operations.
 
 [`delivery-transports-outage-results.md`](delivery-transports-outage-results.md)
 is the addendum to campaign `eval-2026-12-m17`: the adapter's delivery under load
 over NATS (MongoDB) and MQTT (PostgreSQL), and under a broker outage and a hard
-crash (#315).
+crash.
 
 The curated result sets come from two campaigns with the same adapter and bridge
 code: the MongoDB sets from `eval-2026-12-m17` (`8b77ce4`, BaSyx Java
@@ -93,18 +98,18 @@ string and the report renders without its caveats.
 
 `encoding-results-notes.md` is the interpretation the report carries at the
 end. It is kept as a file because the report is overwritten on every render:
-regenerating without it silently drops the caveats from the artifact the paper
+regenerating without it silently drops the caveats from the published report
 cites, leaving the tables looking more conclusive than they are.
 
 `BENCH_WARMUP` (default 50) and `BENCH_OPS` (default 500) set the discarded and
-measured publish counts per cell. `TESTCONTAINERS_RYUK_DISABLED=true` is
-mandatory on this machine (the repository's development notes' ryuk note).
+measured publish counts per cell. On Rancher Desktop / WSL, where the
+Testcontainers ryuk reaper fails to start, set `TESTCONTAINERS_RYUK_DISABLED=true`.
 
 ### Four things that are not optional
 
 **`BENCH_RUN=1`.** `TestPublishLatency` skips without it, and a skip reports
 `PASS`. Copying a run command that omits it is exactly how this benchmark went
-unrun long enough for the paper to promise a metric no result file carried.
+unrun long enough for the docs to list a metric no result file carried.
 
 **k = 5 per set, and a second set to confirm.** The size figures are
 deterministic to the byte, but the `ns_per_op` timings scatter 10–49 % between

@@ -6,11 +6,11 @@ import (
 	"strings"
 )
 
-// RenderOrderingTable renders the paper's ordering table from a set of repeats
+// RenderOrderingTable renders the summary ordering table from a set of repeats
 // of one run label: per concurrency level, the baseline's loss and inversions
 // over the repeats, and the worst defect count of the pipeline arm.
 //
-// It is the single source of the paper's tab:ordering. Every figure is a
+// It is the single source of the summary ordering table. Every figure is a
 // median over the repeats, with the min-max range in parentheses when the
 // repeats disagree, because the Kafka baseline is deterministic enough to
 // quote as one number and the MQTT baseline (its client rejects publishes

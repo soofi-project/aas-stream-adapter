@@ -21,8 +21,7 @@ import (
 // inside the statements: it is published as its top-level element, the
 // Entity, which must still carry every statement, a BasicEventElement among
 // them. A statement-less Entity there would make the bridge replace its
-// subtree with the truncated one and drop that BEE from its routing index
-// (#234).
+// subtree with the truncated one and drop that BEE from its routing index.
 //
 // The test writes both kinds, then changes a value inside the statements, and
 // requires each event to equal BaSyx' REST representation at that commit.
