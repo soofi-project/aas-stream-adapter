@@ -16,6 +16,7 @@ authors:
 repository-code: "https://github.com/soofi-project/aas-stream-adapter"
 license: Apache-2.0
 version: v1.4.0
+date-released: "2026-12-15"
 keywords:
   - Asset Administration Shell
   - digital twin
