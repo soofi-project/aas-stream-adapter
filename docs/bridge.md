@@ -74,6 +74,22 @@ consumers must accept:
   lifecycle translation for them. The bridge drops those events with a debug
   log.
 
+How a change maps onto the observable's lifecycle, with the changed path
+relative to the observed path:
+
+| Changed path | Change | Observable in the post-image | Delivered |
+|---|---|---|---|
+| the observable itself | created / updated / deleted | — | the same |
+| below the observable (a container) | created / updated / deleted | — | updated |
+| above (a parent) | created | present / absent | created / no event |
+| above | updated | present / absent | updated / deleted (spurious delete) |
+| above | deleted | — | deleted |
+| in another branch | any | — | no event |
+
+A submodel-level change counts as a change above every observable in the
+submodel. A BasicEventElement that observes the whole submodel sees element
+changes as changes below it.
+
 **Payload.** The observable as the event's commit left it, never read back from
 the database:
 

@@ -319,7 +319,7 @@ func TestTranslate_Case10_ParentUpdated_ObservableAbsent_SpuriousDelete(t *testi
 	reg := regObserving("SMC_1.P")
 	parent := buildSMC("SMC_1", buildProp("Other"))
 	got := translateT(t, smeChange(event.SmeUpdated, "SMC_1", parent), "urn:sm:1", "SMC_1", reg)
-	// SPEC "Randfall 10": absent from the post-image on an update emits
+	// Case 10: absent from the post-image on an update emits
 	// deleted — a real deletion must never be lost; consumers treat deletes
 	// idempotently.
 	wantType(t, got, event.SmeDeleted, reg)

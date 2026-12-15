@@ -40,7 +40,7 @@ func beeToJSON(submodelID string, b beeDef) map[string]any {
 			})
 		}
 	}
-	// direction/state carry the SPEC-conformant lowercase enum values
+	// direction/state carry the specification-conformant lowercase enum values
 	// ("output"/"on", AAS Part 1 V3). BaSyx Java tolerates the uppercase Java
 	// constant names the MongoDB fixture originally used; BaSyx Go does not —
 	// it rejects the POST with
