@@ -10,10 +10,11 @@ Runs the test suite with the race detector inside a `golang` Docker image
 
 ## check-publication-hygiene.sh
 
-Fails when a file that ships to the public GitHub mirror carries a reference
-only a reader of the private tracker could resolve: a ticket number, a link
-into the development-only `docs/` trees (by path or by bare finding filename),
-or a plan-step reference. IEC CDD identifiers are excluded. Run it before
-opening an MR.
+Fails when a file that ships in the public copy carries something its readers
+cannot resolve or should not see: a ticket number, a pointer into the
+development-only paths (by path or by file name), a plan-step reference, a
+mention of AI tooling, an internal host name, a machine-local path, or a
+mention of the accompanying paper before it is published. IEC CDD identifiers
+and the IDTA "Discussion Paper" are allowed. Run it before opening an MR.
 
 Exit codes: `0` clean, `1` violations found, `2` the check itself failed.
