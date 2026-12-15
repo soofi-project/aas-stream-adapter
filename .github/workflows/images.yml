@@ -5,8 +5,9 @@
 #   ghcr.io/soofi-project/aas-stream-bridge
 #   ghcr.io/soofi-project/aas-stream-importer
 #
-# A release tag vX.Y.Z pushes X.Y.Z, X.Y and latest; a push to main pushes
-# main and sha-<short>. Each image carries the license texts of everything
+# A release tag vX.Y.Z pushes X.Y.Z, X.Y, latest and sha-<short>; a push to
+# main pushes main and sha-<short>. The building runner needs no QEMU: the
+# Dockerfile cross-compiles and runs nothing on the target platform. Each image carries the license texts of everything
 # linked into it under /licenses (see the Dockerfile's licenses stage).
 # Actions are pinned to commit SHAs (release in the comment).
 name: images
@@ -48,6 +49,18 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=ref,event=branch
             type=sha,format=short
+          # metadata-action derives title and description from the repository;
+          # name each image after its binary instead.
+          labels: |
+            org.opencontainers.image.title=aas-stream-${{ matrix.binary }}
+            org.opencontainers.image.description=AAS Stream Adapter (${{ matrix.binary }}): AAS database change streams to message brokers
+            org.opencontainers.image.vendor=DFKI GmbH
+          annotations: |
+            org.opencontainers.image.title=aas-stream-${{ matrix.binary }}
+            org.opencontainers.image.description=AAS Stream Adapter (${{ matrix.binary }}): AAS database change streams to message brokers
+            org.opencontainers.image.vendor=DFKI GmbH
+        env:
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
 
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -60,5 +73,6 @@ jobs:
             REVISION=${{ github.sha }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
           cache-from: type=gha,scope=${{ matrix.binary }}
           cache-to: type=gha,mode=max,scope=${{ matrix.binary }}
