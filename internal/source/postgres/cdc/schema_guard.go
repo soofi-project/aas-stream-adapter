@@ -59,7 +59,7 @@ const (
 // upgrade the adapter is therefore stopped before the upgrade, replaced by the
 // build for the new release, and the replica is re-seeded
 // (SOURCE_REPLICA_RESEED=1) rather than migrated in place and resumed
-// (README, "Supported BaSyx Go versions").
+// (docs/postgresql.md, "Upgrading BaSyx Go").
 var SupportedSchemaVersions = []string{"v1.2.4"}
 
 // ErrUnsupportedSchema is returned when the database's schema version is not

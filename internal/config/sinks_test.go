@@ -424,7 +424,7 @@ func TestLoad_WithoutSinksFileKeepsSingleSink(t *testing.T) {
 	}
 }
 
-// The example the README points to loads as documented.
+// The example docs/bridge.md points to loads as documented.
 func TestLoadSinksFile_ShippedExample(t *testing.T) {
 	c, err := config.LoadSinksFile(filepath.Join("..", "..", "deploy", "compose", "sinks.example.yaml"))
 	if err != nil {

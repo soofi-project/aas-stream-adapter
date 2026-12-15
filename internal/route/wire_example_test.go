@@ -11,7 +11,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 )
 
-// TestWireExample_SoftwareNameplate runs the README's example end to end --
+// TestWireExample_SoftwareNameplate runs the example of docs/events.md end to end --
 // a Software Nameplate whose InstalledVersion changes, observed by one
 // BasicEventElement -- through discovery, routing and the payload mapper, and
 // pins the wire references in both perspectives: one key per level with
