@@ -275,7 +275,7 @@ The sections above this one describe the earlier sets and stay as history. Their
 ## Campaign `eval-2026-12-m17` replaces the MongoDB sets
 
 The MongoDB half of `eval-2026-12-15` was rerun on BaSyx Java 2.0.0-milestone-17 as campaign `eval-2026-12-m17` at adapter commit `8b77ce4` (tag `eval-2026-12-m17`), 2026-12-12.
-Between `401bae7` and `8b77ce4` only the harness and its configuration changed: the BaSyx Java pin, the Spring Boot 4 variable names `SPRING_MONGODB_*`, the MQTT topic of the ordering arm, the rejected-publish log wording, `TestBasyxJavaPreflight` and the transport cells. `git diff 401bae7 8b77ce4 -- cmd internal ':!internal/itest'` touches only `cmd/importer/roundtrip_integration_test.go`. The PostgreSQL sets (BaSyx Go 1.1.6) therefore stay on `eval-2026-12-15` unchanged.
+Between `401bae7` and `8b77ce4` only the harness and its configuration changed: the BaSyx Java pin, the Spring Boot 4 variable names `SPRING_MONGODB_*`, the MQTT topic of the ordering arm, the rejected-publish log wording, `TestBasyxJavaPreflight` and the transport cells. `git diff eval-2026-12-15 eval-2026-12-m17 -- cmd internal ':!internal/itest'` touches only `cmd/importer/roundtrip_integration_test.go`. The PostgreSQL sets (BaSyx Go 1.1.6) therefore stay on `eval-2026-12-15` unchanged.
 Protocol, blocks and deviations are in `campaign-runbook.md` (manifest of `eval-2026-12-m17`) and in the campaign folder's `README.md`. Before every block the Docker VM held only the idle buildkit container.
 
 | Result set | Status |

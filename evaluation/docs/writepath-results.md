@@ -195,7 +195,7 @@ folder of industrial files does not allow.
 
 The MongoDB arms ran at adapter commit `8b77ce4` (tag `eval-2026-12-m17`) on
 BaSyx Java 2.0.0-milestone-17, the PostgreSQL arms at `401bae7` (tag
-`eval-2026-12-15`) on BaSyx Go 1.1.6. `git diff 401bae7 8b77ce4 -- cmd internal
+`eval-2026-12-15`) on BaSyx Go 1.1.6. `git diff eval-2026-12-15 eval-2026-12-m17 -- cmd internal
 ':!internal/itest'` touches only an integration test, so the adapter build is the
 same. Every arm ran from its campaign runner, with five sweeps after a discarded
 warm-up sweep and no write errors. The MongoDB arms restore the

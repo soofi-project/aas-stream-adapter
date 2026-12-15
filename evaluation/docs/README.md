@@ -9,6 +9,17 @@ folders, worktrees) as `<workdir>/…`; the prefix was replaced before
 publication, and ticket references in quoted commit subjects were removed.
 Nothing else in the records changed.
 
+Commit IDs in the records refer to the repository before publication; the
+published history has new IDs. Each cited ID is published as a ref of its
+own, which resolves it to the published commit:
+
+```sh
+git fetch origin 'refs/pre-publication/*:refs/pre-publication/*'
+git show --stat refs/pre-publication/8b77ce4
+```
+
+The measured campaigns are also tagged (`eval-*`).
+
 [`measurement-validity.md`](measurement-validity.md) is the ledger over every
 result set: which commit produced it and whether later adapter changes
 invalidate it.
