@@ -1,0 +1,54 @@
+# Prunes old versions of the adapter, bridge and importer images on the
+# GitHub Container Registry.
+#
+# Every images run adds five package versions per image: the multi-arch index,
+# one manifest per platform and one provenance attestation per platform. The
+# cleanup action treats the platform manifests and attestations as children of
+# their index and deletes them only together with it, so the multi-arch tags
+# stay pullable. (A plain "delete untagged versions" would see the children as
+# orphans and break every tag.)
+#
+# Kept: release tags (X.Y.Z, X.Y, latest), main, and the newest sha-<short>
+# images. Deleted: older sha-<short> images and untagged images that no
+# remaining tag needs. A public version with more than 5,000 downloads cannot be
+# deleted through the API; the action then reports an error for it.
+#
+# The GITHUB_TOKEN may delete a package version only if the package grants
+# this repository the Admin role (package settings, "Manage Actions access").
+# Actions are pinned to commit SHAs (release in the comment).
+name: image-cleanup
+
+on:
+  workflow_run:
+    workflows: [images]
+    types: [completed]
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only report what would be deleted
+        type: boolean
+        default: true
+
+permissions:
+  packages: write
+
+# The action is not safe to run twice against the same package at once.
+concurrency:
+  group: image-cleanup
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    steps:
+      - uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+        with:
+          packages: aas-stream-adapter,aas-stream-bridge,aas-stream-importer
+          exclude-tags: latest,main,*.*
+          delete-tags: sha-*
+          keep-n-tagged: 10
+          delete-untagged: true
+          delete-partial-images: true
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
