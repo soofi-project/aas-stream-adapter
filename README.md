@@ -62,8 +62,8 @@ serves from a file backend, so there is no database change feed to observe.
 ## Quickstart
 
 Requires a git clone of this repository, Docker with Compose v2 and Bash (Git
-Bash works on Windows). No prebuilt images are published yet; the first run
-builds them from source, which takes a few minutes.
+Bash works on Windows). The stack builds the adapter images from the checked-out
+source, so the first run takes a few minutes.
 
 ```sh
 cd deploy/compose

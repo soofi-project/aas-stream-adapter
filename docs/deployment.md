@@ -5,7 +5,26 @@ a Helm chart for Kubernetes are included.
 
 ## Container images
 
-All three binaries are built from the one `Dockerfile`; the `BINARY` build
+Prebuilt images for linux/amd64 and linux/arm64 are published on the GitHub
+Container Registry:
+
+| Binary | Image |
+|---|---|
+| adapter | `ghcr.io/soofi-project/aas-stream-adapter` |
+| bridge | `ghcr.io/soofi-project/aas-stream-bridge` |
+| importer | `ghcr.io/soofi-project/aas-stream-importer` |
+
+A release `vX.Y.Z` is tagged `X.Y.Z`, `X.Y` and `latest`; the `main` tag
+follows the main branch. The Helm chart uses the adapter image at the chart's
+`appVersion` unless `image.tag` is set.
+
+Each image contains the license texts and notices of everything linked into the
+binary under `/licenses`: this project's `LICENSE` and `NOTICE` at the top,
+the third-party modules under `/licenses/third_party/go/`. The Eclipse Paho MQTT
+clients are dual-licensed EPL-2.0 / EDL-1.0 and are distributed under the
+Eclipse Distribution License 1.0.
+
+To build an image yourself, use the one `Dockerfile`; the `BINARY` build
 argument selects the entry point:
 
 ```sh
