@@ -88,7 +88,7 @@ relative to the observed path:
 
 A submodel-level change counts as a change above every observable in the
 submodel. A BasicEventElement that observes the whole submodel sees element
-changes as changes below it.
+changes as changes below it, and submodel changes as changes to itself.
 
 **Payload.** The observable as the event's commit left it, never read back from
 the database:

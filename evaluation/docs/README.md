@@ -6,7 +6,8 @@ registration semantics.
 
 Recorded logs and run notes name machine-local directories (snapshots, run
 folders, worktrees) as `<workdir>/…`; the prefix was replaced before
-publication, nothing else in the records changed.
+publication, and ticket references in quoted commit subjects were removed.
+Nothing else in the records changed.
 
 [`measurement-validity.md`](measurement-validity.md) is the ledger over every
 result set: which commit produced it and whether later adapter changes
@@ -97,7 +98,7 @@ string and the report renders without its caveats.
 
 `encoding-results-notes.md` is the interpretation the report carries at the
 end. It is kept as a file because the report is overwritten on every render:
-regenerating without it silently drops the caveats from the artifact the evaluation
+regenerating without it silently drops the caveats from the published report
 cites, leaving the tables looking more conclusive than they are.
 
 `BENCH_WARMUP` (default 50) and `BENCH_OPS` (default 500) set the discarded and
@@ -108,7 +109,7 @@ Testcontainers ryuk reaper fails to start, set `TESTCONTAINERS_RYUK_DISABLED=tru
 
 **`BENCH_RUN=1`.** `TestPublishLatency` skips without it, and a skip reports
 `PASS`. Copying a run command that omits it is exactly how this benchmark went
-unrun long enough for the evaluation to promise a metric no result file carried.
+unrun long enough for the docs to list a metric no result file carried.
 
 **k = 5 per set, and a second set to confirm.** The size figures are
 deterministic to the byte, but the `ns_per_op` timings scatter 10–49 % between

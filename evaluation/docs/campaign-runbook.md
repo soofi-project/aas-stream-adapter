@@ -7,7 +7,7 @@ Run it from the commit tagged `eval-2026-12-15`, the default of `CAMPAIGN_TAG`. 
 ## Fixed environment
 
 - BaSyx Java `2.0.0-milestone-10` everywhere for `eval-2026-12-15`: compose (`deploy/compose/.env`), and the testcontainers harness (`internal/itest/basyx.go`, `evaluation/matrix/integration_harness_test.go`).
-  Since then all three pin `2.0.0-milestone-17`, and the MongoDB half was rerun on it as campaign `eval-2026-12-m17` (manifest below). Since milestone-12 (Spring Boot 4) BaSyx reads `SPRING_MONGODB_*`, not `SPRING_DATA_MONGODB_*`. Run `TestBasyxJavaPreflight` before any MongoDB cell.
+  After that campaign all three pin `2.0.0-milestone-17`, and the MongoDB half was rerun on it as campaign `eval-2026-12-m17` (manifest below). Since milestone-12 (Spring Boot 4) BaSyx reads `SPRING_MONGODB_*`, not `SPRING_DATA_MONGODB_*`. Run `TestBasyxJavaPreflight` before any MongoDB cell.
 - Docker VM 24 CPU / 31 GiB; ports 8081, 27017, 9093 free; `TESTCONTAINERS_RYUK_DISABLED=true`; `SEED_DIR` empty.
 - Rules for every run: `down -v` between arms; discard one sweep, then k=5 (write path); adapter started after the snapshot restore; MQTT at QoS 1 in both arms (BaSyx publishes at Paho's default of 1, the overlay pins the adapter to 1) and never compared with Kafka; a failed sanity gate is a harness bug.
 - PostgreSQL latency cells: the stack start is the replication unit. Their latency varies per stack start (the replica's COMMIT and its fsync time per sync), so repeats on one stack are pseudo-replicates. `run-ordering.sh` therefore restarts the stack (down -v, restore, adapter start) before every repeat, records the start in each result file (`stack_start`), and writes the replica's `pg_stat_wal` delta per repeat beside it (`wal-<i>.txt`, with `track_wal_io_timing` switched on at runtime). The latency report flags a PostgreSQL label whose repeats shared a start. MongoDB arms keep one stack per invocation.
@@ -142,7 +142,7 @@ Its MongoDB rows (3, 4, the MongoDB parts of 5-8) are superseded by the manifest
 
 The MongoDB half of `eval-2026-12-15` rerun on BaSyx Java 2.0.0-milestone-17. The PostgreSQL rows above stay valid: between `401bae7` and `8b77ce4` only the harness and its configuration changed (`git diff 401bae7 8b77ce4 -- cmd internal ':!internal/itest'` touches only `cmd/importer/roundtrip_integration_test.go`).
 
-- Adapter commit / tag: `8b77ce4` / `eval-2026-12-m17`, run tree a worktree at `<workdir>/aas-eval-m17` (branch `feature/313-basyx-java-milestone-17`). Raw data in `<workdir>/campaign-eval-2026-12-m17` (README, `NIGHT-LOG.md`, `progress.md`, `RATES.md`), the B5 reruns in `campaign-eval-2026-12-m17-b5rerun` and `-b5rerun2`.
+- Adapter commit / tag: `8b77ce4` / `eval-2026-12-m17`, run tree a worktree at `<workdir>/aas-eval-m17`. Raw data in `<workdir>/campaign-eval-2026-12-m17` (README, `NIGHT-LOG.md`, `progress.md`, `RATES.md`), the B5 reruns in `campaign-eval-2026-12-m17-b5rerun` and `-b5rerun2`.
 - Harness and configuration against `401bae7`:
   - BaSyx Java pinned to `2.0.0-milestone-17` in all three places.
   - `SPRING_MONGODB_*` instead of `SPRING_DATA_MONGODB_*`. With the old names milestone-17 answers a POST with HTTP 500.

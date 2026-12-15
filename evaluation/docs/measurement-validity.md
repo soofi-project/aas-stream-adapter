@@ -119,7 +119,7 @@ misaddressed, zero inversions). Stands.
 | Matrix S1-S9, sinks, observable cell | Rerun, all pass. |
 | Encoding benchmark | Rerun on the current encoder (`json` 650 / 3,285 / 21,768 B), isolated (only three idle containers live) after a first contended set the same day whose ranges were about five times wider. Not comparable cell by cell with the 2026-08-28 and 2026-08-11 sets. The runs used the tag tree plus an uncommitted `compare_test.go` (sizes for all four modes). |
 | Write-path (2026-09-09, `117a1c7`) | Not rerun. Between `117a1c7` and the tag the adapter changed only on the reader and event-content side (among others: the MongoDB sources now fail fast without pre-images, and the EventPayload carries spec-conformant references). The measurement is client-observed REST latency with the adapter off the request path, and the pre-image switch on the collection is unchanged, so the figures stand. |
-| Commit-to-broker latency (2026-08-14, `8a32e7d`/`d447314`) | The curated report is not rerun. The EventPayload was changed to spec-conformant references after it. An isolated run of the pre-image arm at the tag (`ordering/results/mongo-kafka-c2b_20261116T122508Z`, only three idle containers live) gave N=1 p50 1.6 ms (1.3-1.7) and N=10 p50 123.7 ms (29.3-153.9) with pipeline p50 2.2 ms at N=10, against 1.5 / 132.2 / 2.2 ms in the curated set. The reported figures came from the tag run until campaign `eval-2026-12-15` (below). A contended run the same day (soofi-agent live) gave 2.1 / 193.9 / 2.7 ms and is not quoted. |
+| Commit-to-broker latency (2026-08-14, `8a32e7d`/`d447314`) | The curated report is not rerun. The EventPayload was changed to spec-conformant references after it. An isolated run of the pre-image arm at the tag (`ordering/results/mongo-kafka-c2b_20261116T122508Z`, only three idle containers live) gave N=1 p50 1.6 ms (1.3-1.7) and N=10 p50 123.7 ms (29.3-153.9) with pipeline p50 2.2 ms at N=10, against 1.5 / 132.2 / 2.2 ms in the curated set. The reported figures came from the tag run until campaign `eval-2026-12-15` (below). A contended run the same day (another stack live on the host) gave 2.1 / 193.9 / 2.7 ms and is not quoted. |
 | Size axis (2026-09-10) | Not rerun. Same payload change applies. |
 | BaSyx versions | Pinned and stated: BaSyx Java milestone-10, BaSyx Go 1.0.0-rc.6 (no eventing), as at the tag `eval-2026-11`. The pin moved to 1.1.5 only on 2026-11-25 and to 1.1.6 for the campaign (below). |
 
@@ -159,7 +159,7 @@ The ordering and write-path runs kept no adapter logs, so for them this rests on
 ## S7 on PostgreSQL: no event for unchanged content
 
 In the 2026-11-16 matrix logs S7 (NoOpWrite) passes on PostgreSQL against the expectation of that time: the adapter emits `SmeUpdated(Prop1)`, and the bridge routes it to R1 and R4.
-Since then, the PostgreSQL source compares every UPDATE with the replica's state before the commit and derives no event for unchanged content; both PostgreSQL cells expect no event for S7, as on MongoDB.
+Later, the PostgreSQL source compares every UPDATE with the replica's state before the commit and derives no event for unchanged content; both PostgreSQL cells expect no event for S7, as on MongoDB.
 No other matrix cell changes. The campaign matrix on 1.1.6 is the source of the reported results.
 
 ## Sink review fixes after the 2026-11-16 reruns

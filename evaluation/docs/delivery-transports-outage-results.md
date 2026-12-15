@@ -3,7 +3,7 @@
 This addendum adds two load arms on transport–backend combinations the campaign's ordering runs did not cover
 (NATS on MongoDB, MQTT on PostgreSQL), and a fault test. It is not part of the tagged campaign.
 
-- **Commit:** `9a5ba3a` (branch `feature/315-nats-mqtt-load-and-outage`), one commit on top of the campaign tag
+- **Commit:** `9a5ba3a`, one commit on top of the campaign tag
   `eval-2026-12-m17` (`8b77ce4`). It changes files under `evaluation/` only, so the adapter code is the tagged one.
 - **Systems:** BaSyx Java `2.0.0-milestone-17` on MongoDB, BaSyx Go 1.1.6 on PostgreSQL.
 - **Run:** 2026-12-12, from a checkout at `9a5ba3a`, on the campaign's host. The load arms ran the adapter image

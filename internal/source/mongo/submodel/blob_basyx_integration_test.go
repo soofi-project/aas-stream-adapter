@@ -25,7 +25,7 @@ import (
 // The MongoDB submodel source rebuilds AAS JSON from the document BaSyx Java
 // stores. These tests run against BaSyx Java itself, so they see its stored
 // shape (Java enum names, Spring _class hints, a Blob's bytes as BSON Binary),
-// which no handwritten document would show (walkthrough B5-F1/F2).
+// which no handwritten document would show.
 
 const allKindsID = "urn:mongo-parity:allkinds"
 

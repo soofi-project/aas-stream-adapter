@@ -768,7 +768,7 @@ overlays and neither caused by them:
 
 ## Known snags
 
-- **Port conflicts.** Other projects on this host (e.g. `soofi-agent`) bind
+- **Port conflicts.** Other stacks on this host may bind
   8081 / 27017 / 9093. Check `docker ps` before bringing an arm up.
 - **Seeding cost.** Neither database has a data volume, so the ~40k-shell
   dataset is discarded on every `down -v` (see "Seed once per backend, not

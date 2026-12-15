@@ -1,9 +1,5 @@
-.git/
-.gitignore
-.gitlab/
-.gitlab-ci.yml
-.vscode/
-.idea/
+# Hidden files and directories: VCS, CI and local tool or editor state
+.*
 
 deploy/
 chart/

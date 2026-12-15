@@ -11,7 +11,7 @@ import (
 )
 
 // These tests pin SME expansion against the PriorSubmodel a PostgreSQL
-// submodel update carries (walkthrough B3-F32). Without it the first
+// submodel update carries. Without it the first
 // such update after a start had no snapshot to diff against and went out as
 // SM_UPDATED alone: no observer learned which elements changed, while
 // MongoDB reports the same change as element events plus SM_UPDATED.

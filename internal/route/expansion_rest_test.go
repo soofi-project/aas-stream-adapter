@@ -14,7 +14,7 @@ import (
 )
 
 // These tests pin SME expansion of an update that changes the submodel
-// outside its elements (walkthrough B3-F31/F33): the element events go
+// outside its elements: the element events go
 // out first, then the SmUpdated itself, exactly as the MongoDB pre-image diff
 // emits the same change. Previously the non-element part of a mixed update
 // was dropped.

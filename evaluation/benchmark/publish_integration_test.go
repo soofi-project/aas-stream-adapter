@@ -11,7 +11,7 @@
 //
 // BENCH_RUN=1 is not optional: TestPublishLatency skips without it, and a
 // skip still reports PASS. Omitting it is why this benchmark went unrun long
-// enough for the evaluation to promise a metric no result file carried.
+// enough for the docs to list a metric no result file carried.
 //
 // or as a benchmark (BenchmarkPublishLatency has no BENCH_RUN gate — -bench
 // already selects it explicitly):
