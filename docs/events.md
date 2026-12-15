@@ -1,0 +1,123 @@
+# Event format
+
+Events follow the `EventPayload` of the IDTA AAS specification Part 1, with two
+extension fields (`changeType`, `commitId`). One database change becomes one or
+more events; one event is one broker message.
+
+## Example
+
+A Software Nameplate submodel `urn:ex:sm:swn` holds a collection
+`SoftwareNameplateInstance` with a property `InstalledVersion`, and a
+BasicEventElement `OnChange` that observes `InstalledVersion` and declares the
+`messageTopic` `swn`. A client changes the version, and the AAS server writes
+the whole collection. In the default `change` perspective the bridge delivers
+the collection update, the change as the database recorded it:
+
+```json
+{
+  "source": {
+    "type": "ModelReference",
+    "keys": [
+      { "type": "Submodel", "value": "urn:ex:sm:swn" },
+      { "type": "BasicEventElement", "value": "OnChange" }
+    ]
+  },
+  "sourceSemanticId": {
+    "type": "ExternalReference",
+    "keys": [{ "type": "GlobalReference", "value": "urn:sem:SoftwareUpdateEvent" }]
+  },
+  "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Updated",
+  "observableReference": {
+    "type": "ModelReference",
+    "keys": [
+      { "type": "Submodel", "value": "urn:ex:sm:swn" },
+      { "type": "SubmodelElementCollection", "value": "SoftwareNameplateInstance" }
+    ]
+  },
+  "observableSemanticId": {
+    "type": "ExternalReference",
+    "keys": [{ "type": "GlobalReference", "value": "urn:sem:SoftwareNameplateInstance" }]
+  },
+  "topic": "swn",
+  "commitId": "1786386845_3",
+  "timestamp": "2026-08-10T18:34:15.533Z",
+  "payload": {
+    "idShort": "SoftwareNameplateInstance",
+    "modelType": "SubmodelElementCollection",
+    "value": [ ... ]
+  }
+}
+```
+
+In the `observable` perspective the same change is delivered as an update of
+`InstalledVersion` itself: `observableReference` ends with the key
+`{ "type": "Property", "value": "InstalledVersion" }` and the payload is the
+property. See [bridge.md](bridge.md#event-perspectives).
+
+The passthrough adapter publishes the same change without a BasicEventElement,
+so its events carry neither `source` nor `sourceSemanticId`.
+
+## Fields
+
+- **`source`** — a `ModelReference` to the BasicEventElement whose registration
+  the event fulfils (bridge only).
+- **`sourceSemanticId`** — the BasicEventElement's own semanticId, copied
+  verbatim; omitted when it has none (bridge only).
+- **`changeType`** (adapter extension) — what happened, from a fixed
+  vocabulary: `https://fai2.cos.dfki.de/aas/ChangeType/Created`, `…/Updated`,
+  `…/Deleted`. Configurable through `AAS_EVENT_SEMID_CREATED`,
+  `AAS_EVENT_SEMID_UPDATED` and `AAS_EVENT_SEMID_DELETED`. Part 1 gives the
+  BasicEventElement no attribute that selects a kind of change, so a
+  BasicEventElement reports all changes of its observed element and consumers
+  filter on this field. The one exception follows the IDTA Discussion Paper
+  "Understanding AAS Events": a BasicEventElement whose semanticId is a
+  change-type IRI (one of the three above, or
+  `https://www.AAS.io/Event/{create,update,delete}`) reports only that kind of
+  change.
+- **`observableReference`** — the element the event is about: the changed
+  element in the `change` perspective and in the adapter, the registered
+  observable in the `observable` perspective. References carry one key per level
+  of the AAS hierarchy, each with its concrete key type; below a
+  `SubmodelElementList` key, the next key's value is the item's position.
+- **`observableSemanticId`** — the semanticId of the element
+  `observableReference` names, as a Reference.
+- **`topic`** — the topic the event is delivered to: the BasicEventElement's
+  `messageTopic`, else the sink's configured topic. Empty for the HTTP sink.
+- **`subjectId`** — not set. The database logs do not record who initiated a
+  change.
+- **`commitId`** (adapter extension) — identifies the database commit (MongoDB
+  cluster time, PostgreSQL commit LSN). All events of one commit share it, and a
+  replay of the same commit yields the same value, so consumers can group and
+  deduplicate by it.
+- **`timestamp`** — commit time in UTC, RFC 3339 with `Z` suffix.
+- **`payload`** — the changed element after the change; deletes carry none.
+
+## Payload encoding
+
+`PAYLOAD_ENCODING` selects how the `payload` field is written. The envelope is
+JSON in every case.
+
+| Value | `payload` on the wire |
+|---|---|
+| `json` (default) | the element as a native JSON object |
+| `json+string` | the element's JSON text as a JSON string (matches Part 1's OpenAPI `payload: type: string`) |
+| `json+base64` | the element's JSON bytes as a bare base64 string (Part 1's metamodel types `payload` as `BlobType`, base64 in JSON) |
+| `json+blob` | a `Blob`-shaped object, `contentType` `application/json` and base64 `value`, following the Discussion Paper's Blob mapping |
+
+`json` is the smallest and the only one a consumer can read without a second
+decoding step. The other three exist for consumers that follow one of the
+specification readings literally.
+
+## Delivery guarantees
+
+- **Order.** Events are published in the database's commit order, per source.
+  The bridge additionally orders the events of one commit hierarchically (see
+  [bridge.md](bridge.md#emission-order)). Order holds per topic; no broker keeps
+  it across topics.
+- **At least once.** With NATS, MQTT and Kafka the checkpoint, stored in the
+  broker, advances only after the broker has acknowledged the publish. After a
+  crash the adapter resumes from the last checkpoint, so a consumer can see an
+  event again and must apply events idempotently; `commitId` is stable across
+  such a replay. MQTT with `SINK_MQTT_QOS=0` is at most once.
+- **HTTP sink.** Fire-and-forget: retried with backoff, but without a
+  checkpoint and without a delivery guarantee.
