@@ -85,7 +85,7 @@ func TestAdapterMongoMatrix(t *testing.T) {
 // emits it. See the test header for the rationale.
 type adapterExpectation struct {
 	// changeType is the suffix of the payload's changeType after the last '/'
-	// ("Created" / "Updated" / "Deleted"). Empty for noEvent scenarios.
+	// ("create" / "update" / "delete"). Empty for noEvent scenarios.
 	changeType string
 	// keySuffix is appended to the submodelID to form the Kafka key of the
 	// mutate event (e.g. "/Container"). Empty means whole-submodel event
@@ -121,15 +121,15 @@ type adapterExpectation struct {
 // tryDiff and watching S7 stay green). That suppression is pinned by the unit
 // test TestDiff_NoOpWriteEmitsNoEvent; this cell pins the observable promise.
 var adapterMongoExpectations = map[string]adapterExpectation{
-	"S1": {changeType: "Updated", keySuffix: "/Prop1", elementIDShort: "Prop1"},
-	"S2": {changeType: "Updated", keySuffix: "/Container", elementIDShort: "Container"},
-	"S3": {changeType: "Updated", keySuffix: "/Container", elementIDShort: "Container"},
-	"S4": {changeType: "Updated", keySuffix: "/Container", elementIDShort: "Container"},
-	"S5": {changeType: "Created", keySuffix: ""}, // bare smID; payload = whole submodel
-	"S6": {changeType: "Updated", keySuffix: "/Container", elementIDShort: "Container"},
+	"S1": {changeType: "update", keySuffix: "/Prop1", elementIDShort: "Prop1"},
+	"S2": {changeType: "update", keySuffix: "/Container", elementIDShort: "Container"},
+	"S3": {changeType: "update", keySuffix: "/Container", elementIDShort: "Container"},
+	"S4": {changeType: "update", keySuffix: "/Container", elementIDShort: "Container"},
+	"S5": {changeType: "create", keySuffix: ""}, // bare smID; payload = whole submodel
+	"S6": {changeType: "update", keySuffix: "/Container", elementIDShort: "Container"},
 	"S7": {noEvent: true},
-	"S8": {changeType: "Updated", keySuffix: ""}, // bare smID; non-element change → SmUpdated whole submodel
-	"S9": {changeType: "Updated", keySuffix: "/UnwatchedProp", elementIDShort: "UnwatchedProp"},
+	"S8": {changeType: "update", keySuffix: ""}, // bare smID; non-element change → SmUpdated whole submodel
+	"S9": {changeType: "update", keySuffix: "/UnwatchedProp", elementIDShort: "UnwatchedProp"},
 }
 
 // runAdapterMongoScenario drives one scenario through the MongoDB cell. The

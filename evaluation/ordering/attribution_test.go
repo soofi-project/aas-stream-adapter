@@ -16,7 +16,7 @@ func adapterRecordsEvent(submodel string, values ...int64) []byte {
 		records[i] = fmt.Sprintf(`{"idShort": "R%d", "modelType": "SubmodelElementCollection", "value": [
 		  {"idShort": "ManufacturerChangeID", "modelType": "Property", "value": "%d", "valueType": "xs:string"}]}`, v, v)
 	}
-	return []byte(fmt.Sprintf(`{"changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Updated",
+	return []byte(fmt.Sprintf(`{"changeType": "https://www.AAS.io/Event/update",
 	  "observableReference": {"type": "ModelReference", "keys": [
 	    {"type": "Submodel", "value": %q}, {"type": "SubmodelElementCollection", "value": "Records"}]},
 	  "payload": {"idShort": "Records", "modelType": "SubmodelElementCollection", "value": [%s]}}`,

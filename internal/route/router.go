@@ -75,7 +75,7 @@ type BasicEventElementRouter struct {
 
 	// ChangeTypes is the adapter's change-type vocabulary. A BasicEventElement
 	// whose semanticId is one of these IRIs (or one of the Discussion Paper's
-	// DiscussionPaperEvent* IRIs) reports only that kind of change; every other
+	// IRIs, the defaults) reports only that kind of change; every other
 	// BEE reports all changes. Zero loads the vocabulary from the environment
 	// (event.LoadChangeTypeSemantics), as the publishers do.
 	ChangeTypes event.ChangeTypeSemantics

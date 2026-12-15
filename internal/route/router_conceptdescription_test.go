@@ -203,11 +203,11 @@ func TestConceptDescriptionRouter_DropsOtherEvents(t *testing.T) {
 // kind: each kind reaches exactly its own BEE.
 func TestRoute_CdEvent_ChangeTypeRestriction(t *testing.T) {
 	onCreate := cdBeeElem("urn:sm:A", "urn:cd:1", "OnCreate", "cd/topic")
-	onCreate.SemanticID = semRefMap(DiscussionPaperEventCreate)
+	onCreate.SemanticID = semRefMap(event.IRIChangeTypeCreated)
 	onUpdate := cdBeeElem("urn:sm:A", "urn:cd:1", "OnUpdate", "cd/topic")
-	onUpdate.SemanticID = semRefMap(DiscussionPaperEventUpdate)
+	onUpdate.SemanticID = semRefMap(event.IRIChangeTypeUpdated)
 	onDelete := cdBeeElem("urn:sm:A", "urn:cd:1", "OnDelete", "cd/topic")
-	onDelete.SemanticID = semRefMap(DiscussionPaperEventDelete)
+	onDelete.SemanticID = semRefMap(event.IRIChangeTypeDeleted)
 	r := &ConceptDescriptionRouter{Index: indexWith(onCreate, onUpdate, onDelete)}
 
 	for typ, want := range map[event.ConceptDescriptionEventType]string{

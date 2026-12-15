@@ -107,7 +107,7 @@ An update of a submodel element collection, delivered by the bridge for a
   "source": { "type": "ModelReference", "keys": [
     { "type": "Submodel", "value": "urn:ex:sm:swn" },
     { "type": "BasicEventElement", "value": "OnChange" } ] },
-  "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Updated",
+  "changeType": "https://www.AAS.io/Event/update",
   "observableReference": { "type": "ModelReference", "keys": [
     { "type": "Submodel", "value": "urn:ex:sm:swn" },
     { "type": "SubmodelElementCollection", "value": "SoftwareNameplateInstance" } ] },

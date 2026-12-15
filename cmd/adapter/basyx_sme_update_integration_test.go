@@ -127,7 +127,7 @@ func TestBasyxSubmodelElementUpdate(t *testing.T) {
 	if err := json.Unmarshal(updateMsg.Value, &payload); err != nil {
 		t.Fatalf("decode IDTA payload: %v", err)
 	}
-	if !strings.HasSuffix(payload.ChangeType, "/Updated") {
+	if !strings.HasSuffix(payload.ChangeType, "/update") {
 		t.Errorf("ChangeType = %q, want the Updated change-type IRI", payload.ChangeType)
 	}
 	keys, _ := payload.ObservableReference["keys"].([]any)

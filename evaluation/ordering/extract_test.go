@@ -52,7 +52,7 @@ const basyxMQTTSubmodelCreated = `{
 // idtaSmeUpdated is the adapter's IDTAEventPayload for an element update: the
 // changed SubmodelElement sits in "payload".
 const idtaSmeUpdated = `{
-  "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Updated",
+  "changeType": "https://www.AAS.io/Event/update",
   "observableReference": {"type": "ModelReference", "keys": [
     {"type": "Submodel", "value": "urn:submodel:probe"},
     {"type": "Property", "value": "OrderingProbe"}]},
@@ -174,7 +174,7 @@ func TestExtractValue_IDTAWholeSubmodelPayload(t *testing.T) {
 }
 
 func TestExtractValue_IDTADeleteWithoutPayloadIsSkipped(t *testing.T) {
-	raw := `{"changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Deleted",
+	raw := `{"changeType": "https://www.AAS.io/Event/delete",
 	         "observableReference": {"type": "ModelReference", "keys": []}}`
 
 	_, ok, err := ExtractValue(SchemaIDTA, "OrderingProbe", []byte(raw))

@@ -29,7 +29,7 @@ import (
 //     writing a barrier submodel and asserting the mutated submodel's event
 //     count did not grow.
 //
-//   - changeType == "Deleted": deleted events carry no payload body — the
+//   - changeType == "delete": deleted events carry no payload body — the
 //     adapter never re-queries a deleted row.
 func runAdapterScenario(t *testing.T, api *BasyxAPI, p *adapterProc, feed adapterFeed, idPrefix string, expectations map[string]adapterExpectation, sc MatrixScenario) {
 	t.Helper()
@@ -137,7 +137,7 @@ func runAdapterScenario(t *testing.T, api *BasyxAPI, p *adapterProc, feed adapte
 		}
 	}
 
-	if exp.changeType == "Deleted" {
+	if exp.changeType == "delete" {
 		// Deleted events carry no payload body — the adapter never
 		// re-queries a deleted row.
 		if payload.Payload != nil {
@@ -185,7 +185,7 @@ func mutateEvent(matched []adapterEvent, wantCount int) adapterEvent {
 		return matched[0]
 	}
 	for _, e := range matched {
-		if p, ok := tryDecodePayload(e.body); ok && !strings.HasSuffix(p.ChangeType, "/Created") {
+		if p, ok := tryDecodePayload(e.body); ok && !strings.HasSuffix(p.ChangeType, "/create") {
 			return e
 		}
 	}

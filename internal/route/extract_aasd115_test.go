@@ -83,7 +83,7 @@ func TestRouter_ListItemBEEInheritsChangeTypeRestriction(t *testing.T) {
 	item.SetMessageTopic(strptr("on-update"))
 	hooks := aastypes.NewSubmodelElementList(aastypes.AASSubmodelElementsBasicEventElement)
 	hooks.SetIDShort(strptr("Hooks"))
-	hooks.SetSemanticIDListElement(globalRef(DiscussionPaperEventUpdate))
+	hooks.SetSemanticIDListElement(globalRef(event.IRIChangeTypeUpdated))
 	hooks.SetValue([]aastypes.ISubmodelElement{item})
 	sm := submodelOf("urn:sm:1", propertyNamed("Prop_A", "a"), hooks)
 
@@ -102,7 +102,7 @@ func TestRouter_ListItemBEEInheritsChangeTypeRestriction(t *testing.T) {
 	if len(out) != 1 || out[0].Topic != "on-update" {
 		t.Fatalf("SmeUpdated delivered %v, want one event to on-update", routedTopics(out))
 	}
-	if got := refMap(out[0].Envelope.SourceSemanticID); !reflect.DeepEqual(got, semRefMap(DiscussionPaperEventUpdate)) {
+	if got := refMap(out[0].Envelope.SourceSemanticID); !reflect.DeepEqual(got, semRefMap(event.IRIChangeTypeUpdated)) {
 		t.Errorf("sourceSemanticId = %v, want the list's semanticIdListElement", got)
 	}
 }

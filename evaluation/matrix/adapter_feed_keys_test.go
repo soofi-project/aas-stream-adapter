@@ -29,9 +29,9 @@ func TestEventKeyFromPayload(t *testing.T) {
 		want    string
 		wantErr bool
 	}{
-		{"whole submodel", eventBody("Updated", [2]string{"Submodel", sm}), sm, false},
-		{"element", eventBody("Updated", [2]string{"Submodel", sm}, [2]string{"Property", "Prop1"}), sm + "/Prop1", false},
-		{"no keys", eventBody("Updated"), "", true},
+		{"whole submodel", eventBody("update", [2]string{"Submodel", sm}), sm, false},
+		{"element", eventBody("update", [2]string{"Submodel", sm}, [2]string{"Property", "Prop1"}), sm + "/Prop1", false},
+		{"no keys", eventBody("update"), "", true},
 		{"not json", []byte("checkpoint"), "", true},
 	}
 	for _, tc := range tests {
@@ -66,8 +66,8 @@ func TestCountSubmodelEvents(t *testing.T) {
 
 func TestMutateEventPicksByContent(t *testing.T) {
 	sm := [2]string{"Submodel", "https://example.com/sm/a"}
-	created := adapterEvent{key: sm[1], body: eventBody("Created", sm)}
-	updated := adapterEvent{key: sm[1], body: eventBody("Updated", sm)}
+	created := adapterEvent{key: sm[1], body: eventBody("create", sm)}
+	updated := adapterEvent{key: sm[1], body: eventBody("update", sm)}
 
 	// The pick is by content, so the order of the two must not matter.
 	for _, order := range [][]adapterEvent{{created, updated}, {updated, created}} {

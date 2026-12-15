@@ -5,7 +5,7 @@
       "fixture": "small-property",
       "mode": "json",
       "payload": {
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -47,14 +47,14 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 650,
-      "sha256": "3408a0b45b8c63cf94d56cf01a4f352a1ea7f0362350df49f5ec65e22ec20407"
+      "bytes": 634,
+      "sha256": "70feb2dea5578f6eabd877e5613f4de3163137acbe1df7fc17d74bdc2c1bed8b"
     },
     {
       "fixture": "small-property",
       "mode": "json+string",
       "payload": {
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -96,14 +96,14 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 684,
-      "sha256": "99ec04b896c1e539d412dac92f53d5173083b6a456bd0f50b99932d566db6708"
+      "bytes": 668,
+      "sha256": "4fe69634dcc8d6eb8788eb98907859fd4b626d470c7f3c57f1ff81ca782348c0"
     },
     {
       "fixture": "small-property",
       "mode": "json+base64",
       "payload": {
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -145,14 +145,14 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 722,
-      "sha256": "2651a75b656b5f3852f81bef97496a967b5299065eb175222aac21d5bd3a2312"
+      "bytes": 706,
+      "sha256": "6ce780c5f4d8926585efcbf1e7527e059fd7d7b0f56e69da494e931a684a81cf"
     },
     {
       "fixture": "small-property",
       "mode": "json+blob",
       "payload": {
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -194,14 +194,14 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 765,
-      "sha256": "20a95dbe9d664e06c531a17e3fb69ca6e2fbb8a144e85e6167fcdd67b6c3f96a"
+      "bytes": 749,
+      "sha256": "e25b55fc70e18387ca0dd67967441b2ce1087fbea0f5db29c00ba28105841d55"
     },
     {
       "fixture": "medium-submodel",
       "mode": "json",
       "payload": {
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -432,14 +432,14 @@
           ]
         }
       },
-      "bytes": 3285,
-      "sha256": "d5bef163e62336a650e554018b830c19645e3c668f2469144769434308f0f761"
+      "bytes": 3269,
+      "sha256": "291e0d45cff228c3089ba4fb181b3a2e649ef8bd1befe119a441a0489090b752"
     },
     {
       "fixture": "medium-submodel",
       "mode": "json+string",
       "payload": {
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -670,14 +670,14 @@
           ]
         }
       },
-      "bytes": 3705,
-      "sha256": "2d1ae95779f7c7bbc76c6ea49a8f4e8fe5da098109714e116db669bd83372166"
+      "bytes": 3689,
+      "sha256": "70f946ee0fba8114019f7b9a69b736c3c1f8c391d66012ac27785dba5b01bc3f"
     },
     {
       "fixture": "medium-submodel",
       "mode": "json+base64",
       "payload": {
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -908,14 +908,14 @@
           ]
         }
       },
-      "bytes": 4242,
-      "sha256": "5b18f8f42f5e9ca3f44f07b3e413e2909a17aab1da78e6e64e95187f7643217f"
+      "bytes": 4226,
+      "sha256": "6a268d29445f55513d1bdecd10504512c8946dd03c5e286414b8930d4bdbec44"
     },
     {
       "fixture": "medium-submodel",
       "mode": "json+blob",
       "payload": {
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -1146,14 +1146,14 @@
           ]
         }
       },
-      "bytes": 4285,
-      "sha256": "7393746d669acaa61cc610c698b0844d1992cdb7a832014d5d88c87b2a8166cd"
+      "bytes": 4269,
+      "sha256": "9299b9b6600e922ce2d05c50d7247b825f0bb7e6b9e6eb5233b2eb44fc68a360"
     },
     {
       "fixture": "large-submodel",
       "mode": "json",
       "payload": {
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -2734,14 +2734,14 @@
           ]
         }
       },
-      "bytes": 21768,
-      "sha256": "cf0192c01d8e00d007fe47f4241c27c16d45f4cb630db26cb91a3c4cfec62a30"
+      "bytes": 21752,
+      "sha256": "7f297192801813d9e229fb6852edef463dcace4416deb6938ca3cc9ab4bdbe66"
     },
     {
       "fixture": "large-submodel",
       "mode": "json+string",
       "payload": {
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -4322,14 +4322,14 @@
           ]
         }
       },
-      "bytes": 24888,
-      "sha256": "4491e8de94c25bee1daca9bb60c5b07e351c479d08a3e23882444e562a5f8808"
+      "bytes": 24872,
+      "sha256": "3bac38dd3e77c2ef57efefd26729f7046a1869f640650cca8115c94bcb093b5e"
     },
     {
       "fixture": "large-submodel",
       "mode": "json+base64",
       "payload": {
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -5910,14 +5910,14 @@
           ]
         }
       },
-      "bytes": 28886,
-      "sha256": "60d9526a5b5c73178e7ed02b87816fbd2ffcd92bbeb2db4b28a4a68be53de16a"
+      "bytes": 28870,
+      "sha256": "645528ff117a31072c605505da3a58581a90f7819a1238a85951f476333a84a4"
     },
     {
       "fixture": "large-submodel",
       "mode": "json+blob",
       "payload": {
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -7498,8 +7498,8 @@
           ]
         }
       },
-      "bytes": 28929,
-      "sha256": "09f6b328bcc9e4469399bc5ac45d40eaa299e71ed545436d1a1e1229acf8a4b7"
+      "bytes": 28913,
+      "sha256": "f10a4635af3f6190f552c10780c4b5ea4f39fdfa257fc54cd69a5d77d5c55094"
     },
     {
       "fixture": "full-envelope",
@@ -7527,7 +7527,7 @@
           ],
           "type": "ExternalReference"
         },
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -7578,8 +7578,8 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 1047,
-      "sha256": "506ea7e2808175125f7a3aa9a4805c55063888b848dbb1c1d0d0255dcf033f95"
+      "bytes": 1031,
+      "sha256": "08534da0a5c4237a638a08573bdcbdb415b2b471e73e40aefcf1cbffb8b7c6d4"
     },
     {
       "fixture": "full-envelope",
@@ -7607,7 +7607,7 @@
           ],
           "type": "ExternalReference"
         },
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -7658,8 +7658,8 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 1081,
-      "sha256": "918bcb9498e5e0f6bf7c07be73236b25d0c063f8d71298c9ad9ea8ce1354f459"
+      "bytes": 1065,
+      "sha256": "7ddb1b01e5c9c9a848890cbd5872ce39cc83be28a426cb37328553dcb013a8d3"
     },
     {
       "fixture": "full-envelope",
@@ -7687,7 +7687,7 @@
           ],
           "type": "ExternalReference"
         },
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -7738,8 +7738,8 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 1119,
-      "sha256": "9f36eefef808513dd2623ad3f5c460598175f162f1b810db684e5b68f0d96f14"
+      "bytes": 1103,
+      "sha256": "68a0b13fc8d0b534bc219dc3a36273b85df9eb43825fc230be4c12b9730cf33c"
     },
     {
       "fixture": "full-envelope",
@@ -7767,7 +7767,7 @@
           ],
           "type": "ExternalReference"
         },
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -7818,8 +7818,8 @@
           "valueType": "xs:string"
         }
       },
-      "bytes": 1162,
-      "sha256": "1cb4c758b3e61bbd1cb660740325ac230fc8a546c6789f465ff029c3bf08f839"
+      "bytes": 1146,
+      "sha256": "975f61e1c838a2de47b05b5cb18901102f2a213930a4a2e825e26d23d77b6b0c"
     },
     {
       "fixture": "delete-no-payload",
@@ -7847,7 +7847,7 @@
           ],
           "type": "ExternalReference"
         },
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -7883,8 +7883,8 @@
         "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z"
       },
-      "bytes": 826,
-      "sha256": "22ed056afb0beeed1d69d46ff5c8c3a6b174bee16bdd5f7fea724d74989165ce"
+      "bytes": 810,
+      "sha256": "d442cc307350aad987e01094c4750844a7ce41cc4c455965b4452c11fd0a591b"
     },
     {
       "fixture": "delete-no-payload",
@@ -7912,7 +7912,7 @@
           ],
           "type": "ExternalReference"
         },
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -7948,8 +7948,8 @@
         "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z"
       },
-      "bytes": 826,
-      "sha256": "22ed056afb0beeed1d69d46ff5c8c3a6b174bee16bdd5f7fea724d74989165ce"
+      "bytes": 810,
+      "sha256": "d442cc307350aad987e01094c4750844a7ce41cc4c455965b4452c11fd0a591b"
     },
     {
       "fixture": "delete-no-payload",
@@ -7977,7 +7977,7 @@
           ],
           "type": "ExternalReference"
         },
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -8013,8 +8013,8 @@
         "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z"
       },
-      "bytes": 826,
-      "sha256": "22ed056afb0beeed1d69d46ff5c8c3a6b174bee16bdd5f7fea724d74989165ce"
+      "bytes": 810,
+      "sha256": "d442cc307350aad987e01094c4750844a7ce41cc4c455965b4452c11fd0a591b"
     },
     {
       "fixture": "delete-no-payload",
@@ -8042,7 +8042,7 @@
           ],
           "type": "ExternalReference"
         },
-        "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+        "changeType": "https://www.AAS.io/Event/create",
         "observableReference": {
           "keys": [
             {
@@ -8078,8 +8078,8 @@
         "commitId": "1700000000_1",
         "timestamp": "2023-11-14T22:13:20Z"
       },
-      "bytes": 826,
-      "sha256": "22ed056afb0beeed1d69d46ff5c8c3a6b174bee16bdd5f7fea724d74989165ce"
+      "bytes": 810,
+      "sha256": "d442cc307350aad987e01094c4750844a7ce41cc4c455965b4452c11fd0a591b"
     }
   ]
 }

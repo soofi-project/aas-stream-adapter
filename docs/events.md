@@ -27,7 +27,7 @@ contains the property:
     "type": "ExternalReference",
     "keys": [{ "type": "GlobalReference", "value": "urn:sem:SoftwareUpdateEvent" }]
   },
-  "changeType": "https://fai2.cos.dfki.de/aas/ChangeType/Updated",
+  "changeType": "https://www.AAS.io/Event/update",
   "observableReference": {
     "type": "ModelReference",
     "keys": [
@@ -64,17 +64,16 @@ so its events carry neither `source` nor `sourceSemanticId`.
   the event fulfils (bridge only).
 - **`sourceSemanticId`** — the BasicEventElement's own semanticId, copied
   verbatim; omitted when it has none (bridge only).
-- **`changeType`** (adapter extension) — what happened, from a fixed
-  vocabulary: `https://fai2.cos.dfki.de/aas/ChangeType/Created`, `…/Updated`,
-  `…/Deleted`. Configurable through `AAS_EVENT_SEMID_CREATED`,
-  `AAS_EVENT_SEMID_UPDATED` and `AAS_EVENT_SEMID_DELETED`. Part 1 gives the
-  BasicEventElement no attribute that selects a kind of change, so a
-  BasicEventElement reports all changes of its observed element and consumers
-  filter on this field. The one exception follows the IDTA Discussion Paper
-  "Understanding AAS Events": a BasicEventElement whose semanticId is a
-  change-type IRI (one of the three above, or
-  `https://www.AAS.io/Event/{create,update,delete}`) reports only that kind of
-  change.
+- **`changeType`** (adapter extension) — what happened, as one of the IRIs the
+  IDTA Discussion Paper "Understanding AAS Events" uses for the kinds of
+  change: `https://www.AAS.io/Event/create`, `…/update`, `…/delete`.
+  Configurable through `AAS_EVENT_SEMID_CREATED`, `AAS_EVENT_SEMID_UPDATED`
+  and `AAS_EVENT_SEMID_DELETED`. Part 1 gives the BasicEventElement no
+  attribute that selects a kind of change, so a BasicEventElement reports all
+  changes of its observed element and consumers filter on this field. The one
+  exception follows the Discussion Paper: a BasicEventElement whose semanticId
+  is a change-type IRI (one of the three above, or a configured replacement)
+  reports only that kind of change.
 - **`observableReference`** — the element the event is about: in the adapter
   and in the `change` perspective the changed element at the sources'
   granularity (the submodel, or the top-level submodel element that contains

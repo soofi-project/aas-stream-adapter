@@ -102,7 +102,7 @@ func TestAdapterMongoConceptDescriptionPut(t *testing.T) {
 // real delete: a PUT must never surface as a delete.
 func assertPutLifecycle(t *testing.T, types []string) {
 	t.Helper()
-	want := []string{"Created", "Updated", "Deleted"}
+	want := []string{"create", "update", "delete"}
 	if len(types) != len(want) {
 		t.Fatalf("change types = %v, want %v", types, want)
 	}
