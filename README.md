@@ -163,6 +163,7 @@ appear here with the next publication.
 
 ## License
 
-Apache License 2.0, Copyright DFKI GmbH. `third_party/basyx-go-components` is a
-modified copy of [Eclipse BaSyx Go Components](https://github.com/eclipse-basyx/basyx-go-components)
-under the MIT License.
+Copyright 2026 DFKI GmbH. Licensed under the [Apache License 2.0](LICENSE); see
+[NOTICE](NOTICE). `third_party/basyx-go-components` contains a modified copy of
+parts of [Eclipse BaSyx Go Components](https://github.com/eclipse-basyx/basyx-go-components),
+licensed under the [MIT License](third_party/basyx-go-components/LICENSE).
