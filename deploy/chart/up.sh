@@ -169,7 +169,7 @@ fi
 # change streams only exist on a replica set)
 if [ "$SOURCE" = "mongo" ] && [ -z "${SOURCE_URI:-}" ]; then
   DEPLOY_MONGO="true"
-  SOURCE_URI="mongodb://mongoAdmin:mongoPassword@${RELEASE_NAME}-mongodb.${NAMESPACE}.svc.cluster.local:27017/aas-env?authSource=admin"
+  SOURCE_URI="mongodb://mongoAdmin:mongoPassword@${RELEASE_NAME}-mongodb-headless.${NAMESPACE}.svc.cluster.local:27017/aas-env?authSource=admin&replicaSet=rs0"
 fi
 
 # NATS → deploy if SINK_URL not set
@@ -373,7 +373,7 @@ if [ -z "$DRY_RUN" ]; then
   INGRESS_HOST="${INGRESS_HOST:-localhost}"
   [ -n "$DEPLOY_POSTGRES" ] && echo "  PostgreSQL:       postgresql://postgres:postgresPassword@${RELEASE_NAME}-postgresql.${NAMESPACE}.svc.cluster.local:5432/aas-env"
   [ -n "$DEPLOY_POSTGRES" ] && echo "  BaSyx Go env:     http://${RELEASE_NAME}-basyx-aas-environment:8082/aas-environment (in-cluster, port-forward to POST/GET)"
-  [ -n "$DEPLOY_MONGO" ] && echo "  MongoDB:          mongodb://mongoAdmin:mongoPassword@${RELEASE_NAME}-mongodb.${NAMESPACE}.svc.cluster.local:27017/aas-env?authSource=admin"
+  [ -n "$DEPLOY_MONGO" ] && echo "  MongoDB:          mongodb://mongoAdmin:mongoPassword@${RELEASE_NAME}-mongodb-headless.${NAMESPACE}.svc.cluster.local:27017/aas-env?authSource=admin&replicaSet=rs0"
   [ -n "$DEPLOY_NATS" ] && echo "  NATS:             nats://${RELEASE_NAME}-nats.${NAMESPACE}.svc.cluster.local:4222"
   [ -n "$DEPLOY_NATS" ] && [ "$SINK" = "mqtt" ] && echo "  MQTT (via NATS):  tcp://${RELEASE_NAME}-nats.${NAMESPACE}.svc.cluster.local:1883"
   [ -n "$DEPLOY_KAFKA" ] && echo "  Kafka:            ${RELEASE_NAME}-kafka-kafka-bootstrap.${NAMESPACE}.svc.cluster.local:9092"
