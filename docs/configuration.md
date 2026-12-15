@@ -45,7 +45,7 @@ senders, and a replica database per process. See [postgresql.md](postgresql.md).
 | `SOURCE_TYPE`       | yes      | —             | Backend database: `mongodb` or `postgresql`. |
 | `SOURCE_ENTITY`     | yes      | —             | AAS entity to watch: `aas`, `submodel` or `conceptdescription`. The bridge requires `submodel`. |
 | `SOURCE_URI`        | yes      | —             | Backend connection string (e.g. `mongodb://user:pass@host:27017/db`), or the PostgreSQL DSN of the primary. |
-| `SOURCE_DATABASE`   | no       | derived       | Database name. Empty: derived from the URI / source default. |
+| `SOURCE_DATABASE`   | no       | derived       | MongoDB only: database name. Empty: derived from the URI / source default. |
 | `SOURCE_AAS_COLLECTION`, `SOURCE_SM_COLLECTION`, `SOURCE_CD_COLLECTION` | no | source default | MongoDB collection of the AAS, submodel and concept-description source (defaults `aas-repo`, `submodel-repo`, `cd-repo`). The bridge runs all three sources in one process, so each has its own setting. For the standalone BaSyx `submodel-service` use `SOURCE_SM_COLLECTION=submodel-service`. Ignored with PostgreSQL (fixed tables). |
 | `SOURCE_COLLECTION` | no       | source default| Alias for the setting of the entity named by `SOURCE_ENTITY` (for the bridge: the submodel collection). Never applies to the other entities. If both are set to different values, the process refuses to start (MongoDB only). |
 | `SOURCE_REPLICA_URI` | PostgreSQL | —          | DSN of the replica database the PostgreSQL source applies every commit to and reads event content from. See [postgresql.md](postgresql.md#replica-database). Ignored with MongoDB. |
@@ -60,7 +60,7 @@ senders, and a replica database per process. See [postgresql.md](postgresql.md).
 | `SINK_HTTP_MAX_ATTEMPTS` | no  | `4`           | HTTP sink only: POST attempts per event, retries included. A network error, 429 or 5xx is retried with backoff; `Retry-After` is honoured up to 5 s. |
 | `SINK_KAFKA_MAX_MESSAGE_BYTES` | no | `10485760` | Kafka sink only: largest message the producer sends, in bytes. Must not exceed the broker's `message.max.bytes`. See [Message size](deployment.md#message-size). |
 | `CHECKPOINT_TYPE`   | no       | = `SINK_TYPE` | Checkpoint store backend (`nats`/`mqtt`/`kafka`). The store lives in the broker, so it defaults to the sink's broker. Must stay unset for `http`, which keeps no checkpoint. |
-| `CHECKPOINT_TOPIC`  | no       | store default | Subject/topic/stream checkpoints are stored in. Empty: the checkpoint store's default. The checkpoint key is the source kind only (e.g. `mongodb-submodel-repo`), so two deployments that share a broker must each set their own `CHECKPOINT_TOPIC`, or one resumes from the other's position. This includes an adapter and a bridge watching the same submodel collection. |
+| `CHECKPOINT_TOPIC`  | no       | store default | Subject/topic/stream checkpoints are stored in. Empty: the checkpoint store's default. The adapter's checkpoint key is the source kind only (e.g. `mongodb-submodel-repo`), so two adapter deployments that share a broker must each set their own `CHECKPOINT_TOPIC`, or one resumes from the other's position. The bridge's keys carry a `-bridge` suffix and do not collide with an adapter's. |
 | `PAYLOAD_ENCODING`  | no       | `json`        | Wire encoding of the event payload: `json`, `json+string`, `json+base64` or `json+blob`. See [events.md](events.md#payload-encoding). |
 | `AAS_EVENT_SEMID_CREATED`, `AAS_EVENT_SEMID_UPDATED`, `AAS_EVENT_SEMID_DELETED` | no | built-in IRIs | Override the `changeType` vocabulary, see [events.md](events.md#fields). |
 | `EVENT_PERSPECTIVE` | no       | `change`      | `cmd/bridge` only: what is delivered per matched BasicEventElement, `change` or `observable`. See [Event perspectives](bridge.md#event-perspectives). |
@@ -75,10 +75,14 @@ Enum values (`*_TYPE`, `SOURCE_ENTITY`, `PAYLOAD_ENCODING`, `EVENT_PERSPECTIVE`,
 `EVENT_METRICS`, `LOG_LEVEL`) are matched case-insensitively, and surrounding
 whitespace is trimmed from every value.
 
-Removed settings are rejected at startup with an explanation rather than
-silently ignored: `SOURCE_MONGO_PRE_IMAGES` (pre-images are now required),
-`IDENTITY_INDEX` and `IDENTITY_INDEX_DIR` (replaced by the PostgreSQL replica).
+Removed settings are reported with an explanation rather than silently
+ignored: `SOURCE_MONGO_PRE_IMAGES` (pre-images are now required) stops a MongoDB
+source at startup, and `IDENTITY_INDEX` / `IDENTITY_INDEX_DIR` (replaced by the
+replica) stop a PostgreSQL source; elsewhere they are warned about.
 `EVENT_PERSPECTIVE_CACHE` is ignored with a warning.
+
+`EVALUATION_ONLY_LOSSY_NO_PRE_IMAGES` and `SOURCE_CONTENT_READ=live` exist only
+for measurements. They lose or falsify values; never set them in a deployment.
 
 ## Example
 

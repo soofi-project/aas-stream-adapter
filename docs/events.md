@@ -9,9 +9,10 @@ more events; one event is one broker message.
 A Software Nameplate submodel `urn:ex:sm:swn` holds a collection
 `SoftwareNameplateInstance` with a property `InstalledVersion`, and a
 BasicEventElement `OnChange` that observes `InstalledVersion` and declares the
-`messageTopic` `swn`. A client changes the version, and the AAS server writes
-the whole collection. In the default `change` perspective the bridge delivers
-the collection update, the change as the database recorded it:
+`messageTopic` `swn`. A client changes the version. Both sources report
+changes inside a submodel per top-level submodel element, so in the default
+`change` perspective the bridge delivers an update of the collection that
+contains the property:
 
 ```json
 {
@@ -74,9 +75,10 @@ so its events carry neither `source` nor `sourceSemanticId`.
   change-type IRI (one of the three above, or
   `https://www.AAS.io/Event/{create,update,delete}`) reports only that kind of
   change.
-- **`observableReference`** — the element the event is about: the changed
-  element in the `change` perspective and in the adapter, the registered
-  observable in the `observable` perspective. References carry one key per level
+- **`observableReference`** — the element the event is about: in the adapter
+  and in the `change` perspective the changed element at the sources'
+  granularity (the submodel, or the top-level submodel element that contains
+  the change), in the `observable` perspective the registered observable. References carry one key per level
   of the AAS hierarchy, each with its concrete key type; below a
   `SubmodelElementList` key, the next key's value is the item's position.
 - **`observableSemanticId`** — the semanticId of the element
@@ -113,7 +115,11 @@ specification readings literally.
 - **Order.** Events are published in the database's commit order, per source.
   The bridge additionally orders the events of one commit hierarchically (see
   [bridge.md](bridge.md#emission-order)). Order holds per topic; no broker keeps
-  it across topics.
+  it across topics. On Kafka, messages are keyed by element and spread over the
+  topic's partitions, so on a topic with several partitions order holds per
+  element only. The adapter creates its default topic with one partition; the
+  bridge creates routed topics with the broker's `num.partitions`, so set that
+  to 1 or create the topics beforehand if the order across elements matters.
 - **At least once.** With NATS, MQTT and Kafka the checkpoint, stored in the
   broker, advances only after the broker has acknowledged the publish. After a
   crash the adapter resumes from the last checkpoint, so a consumer can see an

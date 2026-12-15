@@ -4,8 +4,9 @@
 model subscribes to, addressed at the `messageTopic` the element declares. It
 runs on MongoDB and PostgreSQL.
 
-The bridge watches the submodel collection (`SOURCE_ENTITY=submodel`) and
-maintains a live index of BasicEventElement registrations: an initial scan plus
+The bridge watches submodels (`SOURCE_ENTITY=submodel`) and, in the same
+process, shells and concept descriptions, so BasicEventElements can observe
+any of them. It maintains a live index of BasicEventElement registrations: an initial scan plus
 the change stream. The index maintainer persists its stream position to
 `INDEX_CHECKPOINT_PATH`. On a restart the index is rebuilt from a fresh scan,
 and replayed changes that the scan already holds are not applied again.
@@ -41,8 +42,10 @@ matches a BasicEventElement registration.
 
 The observed change is delivered at its native granularity, as the IDTA
 Discussion Paper "Understanding AAS Events" describes it:
-`observableReference` points at the element that actually changed, and `source`
-at the registered BasicEventElement.
+`observableReference` points at the element that changed, and `source` at the
+registered BasicEventElement. Changes inside a submodel are reported per
+top-level submodel element, so a change of a nested property arrives as an
+update of the top-level collection or list that contains it.
 
 Events are deduplicated per (BasicEventElement, destination): two distinct
 BasicEventElements sharing a `messageTopic` each emit their own event with their
@@ -77,7 +80,8 @@ the database:
 - on an exact match it is the event's own post-image;
 - for a change below the observable it is extracted from the submodel
   post-image the source attaches to every element event in this perspective
-  (the whole submodel for a submodel-level BasicEventElement);
+  (the whole submodel for a BasicEventElement that observes a submodel, which
+  may be a different submodel than its own);
 - for a change above it, it is extracted from the changed parent's post-image;
 - deletes carry no payload.
 
@@ -104,9 +108,12 @@ child event for a container it does not know yet:
 - deleted: child before parent (path depth descending);
 - at equal depth: lexicographic by path.
 
-This order reaches consumers only **per topic** (and per partition or broker).
+This order reaches consumers only **per topic** and, on Kafka, per partition.
 If parent and child BasicEventElements declare different `messageTopic`s, no
-broker preserves the order across topics. This is a documented limit.
+broker preserves the order across topics. On Kafka the bridge creates routed
+topics with the broker's `num.partitions`; with more than one partition, parent
+and child events can land on different partitions (see
+[events.md](events.md#delivery-guarantees)).
 
 ## Commit barrier
 

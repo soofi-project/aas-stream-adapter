@@ -14,8 +14,8 @@ write, the server publishes what it believes it wrote. Under concurrent writes o
 with several server replicas, the published order can differ from the order in
 which the database committed the changes, and an event can be lost when the
 process stops between commit and publish. The database log has neither problem:
-it holds every committed change exactly once, in commit order. Reading it also
-needs no change to the AAS server.
+it holds every committed change exactly once, in commit order. Reading it needs
+no change to the AAS server's code.
 
 ## Three binaries
 

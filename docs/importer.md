@@ -12,6 +12,14 @@ with an adapter on the source side, it mirrors one AAS environment into another.
   target, which ends the loop.
 - **Stateless.** The consumer offset is checkpointed in the source broker.
 
+## Requirements on the adapter
+
+- `PAYLOAD_ENCODING=json` (the default): the importer sends the payload object
+  back as the REST request body.
+- The same change-type vocabulary: if the adapter overrides
+  `AAS_EVENT_SEMID_CREATED`, `…_UPDATED` or `…_DELETED`, set the same values on
+  the importer. Events with an unknown `changeType` are skipped.
+
 ## Configuration
 
 The configuration mirrors the adapter's with the roles reversed:

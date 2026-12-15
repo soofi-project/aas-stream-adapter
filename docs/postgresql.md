@@ -14,6 +14,10 @@ changed shells, submodels and elements from it, using BaSyx Go's own read path.
   publication and replication slot itself, so the role in `SOURCE_URI` needs
   the `REPLICATION` attribute and the right to create a publication for BaSyx
   Go's tables (PostgreSQL requires ownership of the tables, or superuser).
+- The source sets `REPLICA IDENTITY FULL` on BaSyx Go's tables if they do not
+  have it yet, so that a delete in the log identifies the deleted row. The
+  `ALTER TABLE` takes an `ACCESS EXCLUSIVE` lock once, on the first start;
+  later starts check and skip it.
 - Set `max_slot_wal_keep_size`. PostgreSQL's default (unlimited) lets a stopped
   adapter's slot pin WAL until the volume is full and the database stops
   accepting writes. With a bound, the slot is invalidated instead, the database
@@ -68,7 +72,7 @@ refuses every other schema at startup.
 
 1. Build the adapter for the new release: `scripts/vendor-basyx.sh <tag>`,
    `go mod tidy`, then move `cdc.SupportedSchemaVersions` and re-run the REST
-   parity tests.
+   parity tests. Bump `BASYX_GO_VERSION` in `deploy/compose/.env`.
 2. Stop the old adapter **before** BaSyx Go's configuration service migrates the
    primary. A schema migration is DDL and does not reach the replica through the
    log, while the rows a migration rewrites do. An adapter running across the
