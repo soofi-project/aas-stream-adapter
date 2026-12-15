@@ -4,6 +4,10 @@ Paper-input writeups produced by the evaluation runs, starting with the
 FINDINGS.md-style edge-case catalogue on element granularity and
 registration semantics.
 
+Recorded logs and run notes name machine-local directories (snapshots, run
+folders, worktrees) as `<workdir>/…`; the prefix was replaced before
+publication, nothing else in the records changed.
+
 [`measurement-validity.md`](measurement-validity.md) is the ledger over every
 result set: which commit produced it and whether later adapter changes
 invalidate it.
