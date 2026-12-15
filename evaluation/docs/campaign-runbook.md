@@ -140,7 +140,7 @@ Its MongoDB rows (3, 4, the MongoDB parts of 5-8) are superseded by the manifest
 
 ## Manifest of `eval-2026-12-m17`
 
-The MongoDB half of `eval-2026-12-15` rerun on BaSyx Java 2.0.0-milestone-17. The PostgreSQL rows above stay valid: between `401bae7` and `8b77ce4` only the harness and its configuration changed (`git diff 401bae7 8b77ce4 -- cmd internal ':!internal/itest'` touches only `cmd/importer/roundtrip_integration_test.go`).
+The MongoDB half of `eval-2026-12-15` rerun on BaSyx Java 2.0.0-milestone-17. The PostgreSQL rows above stay valid: between `401bae7` and `8b77ce4` only the harness and its configuration changed (`git diff eval-2026-12-15 eval-2026-12-m17 -- cmd internal ':!internal/itest'` touches only `cmd/importer/roundtrip_integration_test.go`).
 
 - Adapter commit / tag: `8b77ce4` / `eval-2026-12-m17`, run tree a worktree at `<workdir>/aas-eval-m17`. Raw data in `<workdir>/campaign-eval-2026-12-m17` (README, `NIGHT-LOG.md`, `progress.md`, `RATES.md`), the B5 reruns in `campaign-eval-2026-12-m17-b5rerun` and `-b5rerun2`.
 - Harness and configuration against `401bae7`:
