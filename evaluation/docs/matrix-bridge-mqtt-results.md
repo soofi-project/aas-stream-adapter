@@ -1,7 +1,7 @@
-# Bridge matrix over MQTT — addendum to campaign eval-2026-12-15 (#309)
+# Bridge matrix over MQTT — addendum to campaign eval-2026-12-15
 
 The campaign `eval-2026-12-15` (`401bae7`) ran the bridge's S1–S9 matrix over NATS only.
-The MQTT cells (`TestBridgeMongoMatrixMQTT`, `TestBridgePostgresMatrixMQTT`) came with #307,
+The MQTT cells (`TestBridgeMongoMatrixMQTT`, `TestBridgePostgresMatrixMQTT`) came later,
 merged as `c84d293`, which changes only `evaluation/matrix/*_test.go`. The adapter code is
 therefore the same as at `401bae7`.
 

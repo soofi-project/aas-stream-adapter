@@ -8,7 +8,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 )
 
-// These tests pin two SME-expansion bugs (#246): an update of an unobserved
+// These tests pin two SME-expansion bugs: an update of an unobserved
 // element must not reach observers of other elements, and an element new in
 // the update is a creation, not an update.
 

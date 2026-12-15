@@ -948,7 +948,7 @@ func TestRoute_Cache_LastRegistrationRemovedEvicts(t *testing.T) {
 }
 
 // The router's Await fails on a timeout for an item the source marked as
-// changing registrations (#290), so mirror.Run stops before routing it.
+// changing registrations, so mirror.Run stops before routing it.
 func TestAwait_MarkedItemTimeoutReturnsErrBarrierTimeout(t *testing.T) {
 	r := &BasicEventElementRouter{
 		Index: NewIndex(), Barrier: NewWatermark(numericCompare), BarrierTimeout: 20 * time.Millisecond,

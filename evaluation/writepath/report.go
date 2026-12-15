@@ -129,7 +129,7 @@ func findDeltaSpec(specs []deltaSpec, name string) (deltaSpec, bool) {
 // the MongoDB specs because a name must identify one comparison
 // (mustDeltaSpec): "Outbox" is postgres-c1. There is no C2a/C2b split, because
 // pre-images are a MongoDB mechanism. C3 (postgres-c3) runs the outbox and the
-// adapter together on one stack (#302).
+// adapter together on one stack.
 var PostgresDeltaSpecs = []deltaSpec{
 	{"Outbox-C0", "postgres-c1", "postgres-c0", "cost of BaSyx Go's own transactional outbox as the writer sees it: the insert inside every write plus its delivery workers' claim, Kafka publish and DELETE on the same database (its events carry no value, except for PCN records)"},
 	{"C2-C0", "postgres-c2", "postgres-c0", "cost of logical decoding plus the adapter"},

@@ -387,8 +387,8 @@ const routedTopicTimeout = 15 * time.Second
 // messageTopic) with the broker's default partition count and replication
 // factor, exactly what broker auto-create would apply, and then waits until
 // its partition leader answers. Without it the first produce to a new topic
-// fails with "Unknown Topic Or Partition", which kafka-go does not retry
-// (#266). A topic
+// fails with "Unknown Topic Or Partition", which kafka-go does not retry.
+// A topic
 // that already exists counts as success and is waited on too, so a caller
 // that lost a concurrent create does not publish before the leader is up.
 // Any other create error (for example a missing CreateTopics permission)

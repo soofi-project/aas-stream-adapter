@@ -91,7 +91,7 @@ type Deriver struct {
 	// instead of a submodel-level update alone. It also sets the state
 	// before the commit on the SmDeleted of a deleted submodel (Submodel
 	// stays id-only), so the bridge routes the delete from the
-	// BasicEventElements it declared (#291). It costs one more
+	// BasicEventElements it declared. It costs one more
 	// reconstruction per such commit, deletes included, read from the
 	// replica before the apply, and an outbox row that carries the whole
 	// prior submodel. Leave it unset with SOURCE_CONTENT_READ=live: that mode
@@ -500,7 +500,7 @@ func classifySubmodels(ctx context.Context, pre stateReader, changes []cdc.Chang
 // priorSubmodels reads, with AttachPriorImage set, the state before the
 // commit of every submodel the commit updates or deletes, keyed by
 // identifier. The bridge diffs an update against it and routes a delete from
-// it (#291). pre is
+// it. pre is
 // the replica before the apply. It reads past the commit memo on purpose:
 // the memo holds post-commit states only (readPostSubmodel), and the engine
 // installs it after the apply, so a prior state can never be mistaken for a

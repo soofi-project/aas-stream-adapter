@@ -141,7 +141,7 @@ type SpanStats struct {
 	// SpansDropped is how many spans the process's span buffer dropped during
 	// the cell (measure.AsyncRecorder's "dropped" reports). Above zero the
 	// decomposition is not recorded: a commit's missing phase would count as
-	// zero time and lower its pipeline total (#294).
+	// zero time and lower its pipeline total.
 	SpansDropped int64 `json:"spans_dropped,omitempty"`
 	// Commits is the number of ground-truth commits matched to at least one
 	// span; UnmatchedCommits the rest.

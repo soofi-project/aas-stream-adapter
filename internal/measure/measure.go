@@ -261,7 +261,7 @@ func (r *AsyncRecorder) Dropped() int64 { return r.dropped.Load() }
 // commit's missing phase as zero time. The first drop is reported at once,
 // later ones every dropReportEvery, and any increase not yet reported is
 // reported within dropReportInterval, so a later cell with a few drops is not
-// read as clean (#294).
+// read as clean.
 func (r *AsyncRecorder) write() {
 	defer close(r.done)
 	var reported int64

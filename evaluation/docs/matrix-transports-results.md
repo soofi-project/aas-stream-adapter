@@ -1,4 +1,4 @@
-# Matrix over every transport — addendum to campaign eval-2026-12-15 (#312)
+# Matrix over every transport — addendum to campaign eval-2026-12-15
 
 The campaign `eval-2026-12-15` (`401bae7`) and its MQTT addendum (`eval-2026-12-15-bridge-mqtt`)
 covered the matrix only in part:
@@ -7,7 +7,7 @@ covered the matrix only in part:
 - the bridge ran over NATS and MQTT, but not over Kafka,
 - the observable perspective ran on PostgreSQL only.
 
-#312 adds the missing cells.
+This addendum adds the missing cells.
 It changes only `evaluation/matrix/*_test.go` and the runbook.
 `git diff --stat 401bae7..609cccf -- cmd internal` is empty, so the adapter and the bridge are the build of the campaign.
 

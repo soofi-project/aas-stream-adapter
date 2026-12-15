@@ -84,7 +84,7 @@ func TestProvisioningPublisherRetriesFailedProvisioning(t *testing.T) {
 }
 
 // fakeKafkaTopicPublisher records publishes and calls of the Kafka sink's
-// provisioning hook, EnsureRoutedTopic (#266). It has no EnsureSubjectStream.
+// provisioning hook, EnsureRoutedTopic. It has no EnsureSubjectStream.
 type fakeKafkaTopicPublisher struct {
 	ensured   []string
 	ensureErr error

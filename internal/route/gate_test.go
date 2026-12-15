@@ -216,8 +216,8 @@ func withBEEState(sm aastypes.ISubmodel, state aastypes.StateOfEvent) aastypes.I
 }
 
 // A held event whose commit may change the registrations must not be routed
-// against an index that has not applied that commit: on timeout await fails
-// (#290), so mirror.Run stops before Route and the restart routes the event
+// against an index that has not applied that commit: on timeout await fails,
+// so mirror.Run stops before Route and the restart routes the event
 // against a fresh scan. This covers a commit the source marked, and a
 // whole-submodel create or update whose document or prior document declares
 // an active BasicEventElement, whatever it observes (the sources do not mark
@@ -286,7 +286,7 @@ func TestCommitGate_TimeoutProceedsWhenRegistrationsCannotChange(t *testing.T) {
 }
 
 // A whole-submodel create or update that is not the last item of its commit
-// fails on timeout even without a BEE (#290 review): a later item of the same
+// fails on timeout even without a BEE: a later item of the same
 // commit may add a registration observing it. An element event of such a
 // commit still proceeds, so the observable perspective does not restart on
 // every slow multi-element commit.

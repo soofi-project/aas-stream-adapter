@@ -18,7 +18,7 @@ import (
 
 // The scanner builds the bridge's route index once, at startup. A read it
 // cannot complete must fail the scan: a partial index lets the bridge report
-// ready and silently drop every event of the BEEs it skipped (#279). These
+// ready and silently drop every event of the BEEs it skipped. These
 // tests break one read at a time in BaSyx' own schema (itest.StartBasyxGoSchema)
 // and expect Scan to fail at that read. Guards pin what must stay a non-error,
 // so that a BEE deleted between the main query and its follow-up queries
@@ -126,7 +126,7 @@ func wantOneBEE(ctx context.Context, t *testing.T, s *postgresScanner) scanner.D
 	if len(got) != 1 || got[0].EventElementIDShortPath != "Coll.BEE" {
 		t.Fatalf("Scan = %+v, want one BEE at Coll.BEE", got)
 	}
-	// The route index barrier is seeded from this (#290): without it a
+	// The route index barrier is seeded from this: without it a
 	// restart after a barrier failure would time out on the replay again.
 	if s.LastScanCommitID() == "" {
 		t.Error("LastScanCommitID after Scan is empty, want the captured LSN")
@@ -240,7 +240,7 @@ func TestScanFailsOnReadErrors(t *testing.T) {
 	})
 	// B4-F43, a guard: a row of the main query that cannot be scanned. pgx
 	// makes a scan error fatal for the result set and rows.Err returns it, so
-	// this failed the scan before #279 too; it pins that behaviour.
+	// this failed the scan before too; it pins that behaviour.
 	t.Run("row scan error", func(t *testing.T) {
 		seedScanFixture(ctx, t, pool)
 		alterColumnToText(ctx, t, pool, "basic_event_element", "direction", scanBEEID, int(aastypes.DirectionOutput))

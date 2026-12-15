@@ -1,4 +1,4 @@
-# BaSyx Go's own outbox next to the adapter, on one stack (#302).
+# BaSyx Go's own outbox next to the adapter, on one stack.
 #
 # Used by the write-path cell C3 (run-arm.sh postgres-c3, on top of the C2
 # overlay) and by the latency arm postgres-kafka-outbox (run-ordering.sh, on

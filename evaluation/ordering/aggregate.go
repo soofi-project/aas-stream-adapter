@@ -298,7 +298,7 @@ func aggregateLatencyLabel(label string, runs []Result) LatencyAggregate {
 // have shared a stack start: fewer distinct starts than repeats that recorded
 // one. The median is then taken over pseudo-replicates, and the per-start
 // variance of the replica's COMMIT is invisible to the range. Only PostgreSQL
-// is checked: that is where the per-start variance was found (#225), and
+// is checked: that is where the per-start variance was found, and
 // run-ordering.sh gives each repeat its own start only there.
 func (a LatencyAggregate) SharesStackStarts() bool {
 	return a.Backend == BackendPostgres && a.StackStarts < a.Repeats-a.UnknownStackStarts

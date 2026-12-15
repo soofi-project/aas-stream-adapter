@@ -10,20 +10,20 @@ invalidate it.
 
 [`matrix-bridge-mqtt-results.md`](matrix-bridge-mqtt-results.md) is the addendum
 to campaign `eval-2026-12-15`: the bridge's S1–S9 matrix over MQTT on both
-backends (#309, tag `eval-2026-12-15-bridge-mqtt`).
+backends (tag `eval-2026-12-15-bridge-mqtt`).
 
 [`matrix-transports-results.md`](matrix-transports-results.md) is the second
 addendum: every matrix cell over every transport each publisher supports, and
-the observable cell on MongoDB (#312, tag `eval-2026-12-15-matrix-transports`).
+the observable cell on MongoDB (tag `eval-2026-12-15-matrix-transports`).
 
 [`go-outbox-content-results.md`](go-outbox-content-results.md) is the addendum
 to campaign `eval-2026-12-m17`: what BaSyx Go's outbox events carry for nine
-element, submodel and shell operations (#314).
+element, submodel and shell operations.
 
 [`delivery-transports-outage-results.md`](delivery-transports-outage-results.md)
 is the addendum to campaign `eval-2026-12-m17`: the adapter's delivery under load
 over NATS (MongoDB) and MQTT (PostgreSQL), and under a broker outage and a hard
-crash (#315).
+crash.
 
 The curated result sets come from two campaigns with the same adapter and bridge
 code: the MongoDB sets from `eval-2026-12-m17` (`8b77ce4`, BaSyx Java

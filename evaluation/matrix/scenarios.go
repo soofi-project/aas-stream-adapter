@@ -37,7 +37,7 @@ func regs(r1, r2, r3, r4, r5 ExpectedEvent) []RegistrationExpectation {
 //
 // The integration cells do NOT assert straight against this table. Backends
 // settle granularity and presence empirically — e.g. the PostgreSQL cells
-// emitted on S7 (NoOpWrite) until #239, where this catalogue predicts silence —
+// emitted on S7 (NoOpWrite) until the replica compared content, where this catalogue predicts silence —
 // so each cell
 // carries its own expectation table (adapterMongoExpectations,
 // adapterPostgresExpectations, bridgeMongoExpectations,

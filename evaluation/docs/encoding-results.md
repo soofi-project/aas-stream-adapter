@@ -128,7 +128,7 @@ publish-latency benchmark on 2026-12-07 (campaign `eval-2026-12-15`, blocks
 B1-encoding and B1-publish), covering all four payload encodings (`json`,
 `json+string`, `json+base64`, `json+blob`). Wire sizes are exact and identical
 across all fifteen runs, and identical to the 2026-11-16 set: the three
-fixtures' wire bytes did not change. The #237 change of `subjectId` to an object
+fixtures' wire bytes did not change. The change of `subjectId` to an object
 does not reach them because no fixture sets it.
 
 **Wire size.** Over `json` on the small, medium and large fixture:

@@ -1,4 +1,4 @@
-# Delivery over NATS and MQTT, and under broker outage and crash — addendum to campaign eval-2026-12-m17 (#315)
+# Delivery over NATS and MQTT, and under broker outage and crash — addendum to campaign eval-2026-12-m17
 
 This addendum adds two load arms on transport–backend combinations the campaign's ordering runs did not cover
 (NATS on MongoDB, MQTT on PostgreSQL), and a fault test. It is not part of the tagged campaign.

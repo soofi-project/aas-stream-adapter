@@ -52,7 +52,7 @@ func mapMarked(t *testing.T, pre, post string) ([]*event.SubmodelEvent, bool, []
 	return out, changed, cdc.ChangeItems(evs, mirror.Checkpoint("tok-2"), mirror.Checkpoint("tok-1"), "7_1", changed)
 }
 
-// #248: one write adds a BasicEventElement to the existing container
+// One write adds a BasicEventElement to the existing container
 // Z_Events and changes A_Temp, which it observes. The diff orders A_Temp
 // first, so the whole commit is marked, and every item carries the mark.
 func TestRegistrationsChanged_BEEAddedToContainerWithSiblingChange(t *testing.T) {

@@ -15,7 +15,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/replica"
 )
 
-// These tests pin Deriver.AttachPriorImage (#264): a commit on the submodel
+// These tests pin Deriver.AttachPriorImage: a commit on the submodel
 // row (a PUT that changes the submodel itself) carries the submodel's
 // pre-commit state on its SmUpdated, read from the replica before the apply,
 // so the bridge can break the update down even with no snapshot held.
@@ -105,7 +105,7 @@ func TestDerivePriorImageNotOnCreate(t *testing.T) {
 }
 
 // A deleted submodel carries its pre-commit state as PriorSubmodel, so the
-// bridge routes the delete from the BasicEventElements it declared (#291).
+// bridge routes the delete from the BasicEventElements it declared.
 // Submodel stays id-only: the wire payload of a delete does not change.
 func TestDerivePriorImageOnDelete(t *testing.T) {
 	pre, post := newState("pre"), newState("post")

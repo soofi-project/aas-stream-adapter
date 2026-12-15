@@ -347,7 +347,7 @@ func TestRenderReportPostgresOutboxDeltas(t *testing.T) {
 	}
 }
 
-// C3 (outbox and adapter together, #302) adds two delta tables when present.
+// C3 (outbox and adapter together) adds two delta tables when present.
 func TestRenderReportPostgresC3Deltas(t *testing.T) {
 	results := []Result{
 		{Config: "postgres-c0", Cells: []CellResult{cell(1, 4*time.Millisecond, 6*time.Millisecond, 8*time.Millisecond, 200)}},

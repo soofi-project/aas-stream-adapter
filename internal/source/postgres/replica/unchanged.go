@@ -11,7 +11,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/source/postgres/cdc"
 )
 
-// No event for unchanged content (#239).
+// No event for unchanged content.
 //
 // BaSyx Go writes a row even when its content stays the same: a PATCH of the
 // value a property already holds is an UPDATE of property_element, and a

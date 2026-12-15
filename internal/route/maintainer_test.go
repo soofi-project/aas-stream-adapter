@@ -740,7 +740,7 @@ func TestRun_DeleteBarrierTimeout_ProceedsAndCounts(t *testing.T) {
 	awaitErr(t, errCh)
 }
 
-// TestRun_SkipsItemsAtOrBeforeScanSeed pins the replay rule of #290: an item
+// TestRun_SkipsItemsAtOrBeforeScanSeed pins the replay rule: an item
 // whose commit is at or before the scan seed is already in the scan, so the
 // Maintainer only stores and confirms its checkpoint and leaves the index as
 // scanned. Applying it would roll the index back to an older state while the
@@ -786,7 +786,7 @@ func TestRun_SkipsItemsAtOrBeforeScanSeed(t *testing.T) {
 }
 
 // Without a seed (a scanner that is no scanner.CommitIDCapturer) every item
-// is applied, as before #290.
+// is applied, as before.
 func TestRun_WithoutSeedAppliesEveryItem(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

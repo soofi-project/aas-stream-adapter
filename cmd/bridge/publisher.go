@@ -94,7 +94,7 @@ type subjectStreamProvisioner interface {
 // routedTopicProvisioner is the Kafka publisher's per-destination hook: the
 // first produce to a topic that does not exist yet fails with "Unknown Topic
 // Or Partition" and is not retried, so EnsureRoutedTopic creates the topic and
-// waits for its leader (#266). MQTT needs no per-destination provisioning.
+// waits for its leader. MQTT needs no per-destination provisioning.
 type routedTopicProvisioner interface {
 	EnsureRoutedTopic(ctx context.Context, topic string) error
 }

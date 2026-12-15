@@ -22,8 +22,8 @@ const (
 	priorSlot = "prior_slot"
 )
 
-// priorImageStreams are the bridge's submodel streams with the prior image
-// (#264): the submodel stream and the whole-entity maintainer.
+// priorImageStreams are the bridge's submodel streams with the prior image:
+// the submodel stream and the whole-entity maintainer.
 func priorImageStreams() []Stream {
 	log := gateLogger()
 	d := pgSubmodel.NewDeriver(false, log)
@@ -155,7 +155,7 @@ func TestPriorImagePerCommit(t *testing.T) {
 	}
 }
 
-// TestPriorImageOnDelete (#291): deleting a submodel whose BasicEventElement
+// TestPriorImageOnDelete: deleting a submodel whose BasicEventElement
 // observes one of its own elements yields, on the bridge's submodel stream, a
 // SmDeleted with an id-only Submodel and the pre-commit state, BEE included,
 // as PriorSubmodel. A bridge router whose index no longer holds the BEE (the

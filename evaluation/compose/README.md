@@ -30,7 +30,7 @@ run itself sit on top of these overlays.
 | C0 | `wal_level=replica`, no adapter | limits, `postgres-c0` |
 | C1 | `wal_level=replica`, BaSyx Go's own transactional outbox + Kafka sink, no adapter | limits, `postgres-c1` |
 | C2 | `wal_level=logical` + slot + adapter | limits, `postgres-c2` |
-| C3 | C2 plus BaSyx Go's outbox with a Kafka sink on its own topic `basyx-outbox-events` (#302) | limits, `postgres-c2`, `postgres-outbox` |
+| C3 | C2 plus BaSyx Go's outbox with a Kafka sink on its own topic `basyx-outbox-events` | limits, `postgres-c2`, `postgres-outbox` |
 
 **C1 is BaSyx Go's own eventing** (since release 1.1.0, off by default). Each
 write enqueues a CloudEvent in `event_outbox` inside its transaction, and a
@@ -53,7 +53,7 @@ mechanism.
 | `docker-compose.writepath.postgres-c0.yml` | postgres-C0 | `wal_level=replica` |
 | `docker-compose.writepath.postgres-c1.yml` | postgres-C1 | `wal_level=replica` + BaSyx Go eventing with outbox and Kafka sink |
 | `docker-compose.writepath.postgres-c2.yml` | postgres-C2 | Introduces the PostgreSQL adapter service |
-| `docker-compose.postgres-outbox.yml` | postgres-C3, `postgres-kafka-outbox` | BaSyx Go's outbox with a Kafka sink on its own topic, next to the adapter (#302); keeps `wal_level=logical`. Run it and its baseline `postgres-kafka` (`ORDERING_WORKLOAD=pcn`) at the same `ORDERING_RATE` (campaign: `30,100`, #304) |
+| `docker-compose.postgres-outbox.yml` | postgres-C3, `postgres-kafka-outbox` | BaSyx Go's outbox with a Kafka sink on its own topic, next to the adapter; keeps `wal_level=logical`. Run it and its baseline `postgres-kafka` (`ORDERING_WORKLOAD=pcn`) at the same `ORDERING_RATE` (campaign: `30,100`) |
 | `docker-compose.writepath.dataset.yml` | all eight, opt-in | Mounts `${WRITEPATH_DATASET_DIR}` as the AASX seed |
 | `docker-compose.ordering.kafka.yml` | ordering run | BaSyx Kafka eventing **and** the adapter, on separate topics |
 | `docker-compose.ordering.mqtt.yml` | ordering run | The same over MQTT |
