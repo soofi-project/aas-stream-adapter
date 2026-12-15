@@ -271,6 +271,15 @@ seed_aas() {
   wait "$pf" 2>/dev/null || true
 }
 
+# Helm 4's default --wait (the kstatus watcher) can hang on the cert-manager
+# chart well past --timeout although every pod is ready; its legacy mode
+# behaves like Helm 3's --wait, which has no mode argument.
+if helm version --short 2>/dev/null | grep -q '^v3\.'; then
+  HELM_WAIT="--wait"
+else
+  HELM_WAIT="--wait=legacy"
+fi
+
 # ── Build helm install command ───────────────────────────────────────────
 HELM_ARGS=(
   upgrade --install "$RELEASE_NAME" "$CHART_DIR"
@@ -280,7 +289,7 @@ HELM_ARGS=(
   --set "config.sink.url=$SINK_URL"
   --namespace "$NAMESPACE"
   --create-namespace
-  --wait
+  "$HELM_WAIT"
 )
 
 [ "$SOURCE" = "postgres" ] && [ -n "${SOURCE_REPLICA_URI:-}" ] && HELM_ARGS+=(--set "config.source.replicaUri=$SOURCE_REPLICA_URI")
@@ -355,7 +364,7 @@ if [ -n "$DEPLOY_POSTGRES" ] && [ -z "$DRY_RUN" ]; then
   helm upgrade --install cert-manager "$CHART_DIR/charts/cert-manager-v1.17.2.tgz" \
     --namespace cert-manager --create-namespace \
     --set crds.enabled=true \
-    --wait --timeout 10m
+    "$HELM_WAIT" --timeout 10m
   set +x
 fi
 
@@ -384,5 +393,7 @@ if [ -z "$DRY_RUN" ]; then
   # Seed the AAS environment once the adapter is streaming. The environment
   # starts empty and the adapter streams only changes after its slot position,
   # so a POST after the stack is up is what turns data into real WAL events.
-  [ -n "$DEPLOY_POSTGRES" ] && seed_aas
+  if [ -n "$DEPLOY_POSTGRES" ]; then
+    seed_aas
+  fi
 fi

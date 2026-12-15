@@ -40,6 +40,12 @@ basyx:
       password: postgresPassword
   configurationService:
     enabled: true
+    # Run the schema migration as a plain Job, not as the chart's default
+    # post-install hook: Helm runs post-install hooks only once --wait sees
+    # every resource ready, and the AAS environment never becomes ready
+    # without the migrated schema, so install would deadlock.
+    hook:
+      enabled: false
   aasEnvironment:
     enabled: true
     ingress:
