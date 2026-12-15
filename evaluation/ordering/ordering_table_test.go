@@ -64,7 +64,7 @@ func TestRenderOrderingTableNotesTheOutboxOnlyWhenPresent(t *testing.T) {
 
 // An MQTT run that counted BaSyx' rejected publishes shows them in their own
 // column next to the loss, so the part of the loss that is not the re-read is
-// visible in the paper table.
+// visible in the summary table.
 func TestRenderOrderingTableShowsRejectedPublishes(t *testing.T) {
 	mk := func(lost, rejected int) Result {
 		return Result{Config: "mongo-mqtt", Transport: TransportMQTT, Cells: []CellResult{{
@@ -84,8 +84,8 @@ func TestRenderOrderingTableShowsRejectedPublishes(t *testing.T) {
 }
 
 // TestRenderOrderingReport renders docs/ordering-results.md: the full
-// per-run report for each curated directory followed by the table the paper
-// quotes. Skips unless ORDERING_TABLE_IN (comma-separated curated directories,
+// per-run report for each curated directory followed by the summary
+// table. Skips unless ORDERING_TABLE_IN (comma-separated curated directories,
 // one run label each) is set:
 //
 //	cd evaluation && ORDERING_TABLE_IN=ordering/results/<set1>,ordering/results/<set2> \
@@ -100,7 +100,7 @@ func TestRenderOrderingReport(t *testing.T) {
 		out = filepath.Join("..", "docs", "ordering-results.md")
 	}
 	var sb strings.Builder
-	sb.WriteString("# Dual-write loss and ordering: paper table\n\n**Generated — do not hand-edit.** Rendered by `ordering.RenderOrderingTable` via `TestRenderOrderingReport`. The per-run defect tables are in each curated directory's JSONs; `ordering.RenderReport` prints them.\n\n")
+	sb.WriteString("# Dual-write loss and ordering: summary table\n\n**Generated — do not hand-edit.** Rendered by `ordering.RenderOrderingTable` via `TestRenderOrderingReport`. The per-run defect tables are in each curated directory's JSONs; `ordering.RenderReport` prints them.\n\n")
 	for _, dir := range strings.Split(in, ",") {
 		results, err := LoadResults(strings.TrimSpace(dir))
 		if err != nil {

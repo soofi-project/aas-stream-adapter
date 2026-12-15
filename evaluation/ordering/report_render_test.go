@@ -48,7 +48,7 @@ func TestRenderLatencyReport(t *testing.T) {
 	t.Logf("loaded %d result files from %s", len(results), inDir)
 	// A size-axis cell fed by two run sets (a diagnostic or a degraded arm
 	// beside the curated one) has no single answer. Refuse rather than write a
-	// report the paper's ratios would be read from.
+	// report the published ratios would be read from.
 	if conflicts := SizeAxisConflicts(results); len(conflicts) > 0 {
 		t.Fatalf("the curated directory holds more than one run set per size-axis cell; keep one each:\n%s",
 			strings.Join(conflicts, "\n"))

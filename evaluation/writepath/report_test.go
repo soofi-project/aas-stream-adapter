@@ -225,7 +225,7 @@ func TestDeltaSpecsIsolateTheMechanismFromThePreImageFeature(t *testing.T) {
 	}
 }
 
-// The paper's capture column is the adapter as deployed (pre-images on) against
+// The headline capture column is the adapter as deployed (pre-images on) against
 // no eventing. It must come out of the renderer, not be computed by hand from
 // the medians.
 func TestComputeDeltasCaptureIsC2bMinusC0(t *testing.T) {

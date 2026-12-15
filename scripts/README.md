@@ -14,7 +14,7 @@ Fails when a file that ships in the public copy carries something its readers
 cannot resolve or should not see: a ticket number, a pointer into the
 development-only paths (by path or by file name), a plan-step reference, a
 mention of AI tooling, an internal host name, a machine-local path, or a
-mention of the accompanying paper before it is published. IEC CDD identifiers
+mention of an accompanying publication before it is published. IEC CDD identifiers
 and the IDTA "Discussion Paper" are allowed. Run it before opening an MR.
 
 Exit codes: `0` clean, `1` violations found, `2` the check itself failed.

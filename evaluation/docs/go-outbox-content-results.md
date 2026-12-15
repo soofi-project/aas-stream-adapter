@@ -1,6 +1,6 @@
 # What BaSyx Go's outbox events carry — addendum to campaign eval-2026-12-m17
 
-The paper states that BaSyx Go's outbox event names the changed entity but carries neither the written value nor the
+The evaluation states that BaSyx Go's outbox event names the changed entity but carries neither the written value nor the
 changed element's path. The campaign measured this for a value PATCH. This addendum measures it for nine element, submodel and
 shell operations (one element creation, five updates, three deletes). The creations of the seeded submodels and
 shells are only counted (column Seed of the generated report), not searched. Not covered are, among others, element

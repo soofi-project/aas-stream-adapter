@@ -44,7 +44,7 @@
 // this harness measured exactly that collapse before the sources were
 // switched. Under CDC the recorded image makes fidelity reachable; the
 // in-request decorator has no equivalent without a transaction. That is the
-// stronger claim for the paper: under CDC, ordering is free and fidelity is
+// stronger claim of the evaluation: under CDC, ordering is free and fidelity is
 // reachable; under dual-write, fidelity is not. Any loss or staleness this
 // arm still shows is a publisher defect and is reported as one.
 //

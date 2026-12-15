@@ -23,5 +23,5 @@ Raw logs and the run header are in `matrix-bridge-mqtt-results/`.
 `TestBridgeMongoMatrixMQTT` was rerun on BaSyx Java 2.0.0-milestone-17 in campaign `eval-2026-12-m17`
 (`8b77ce4`, 2026-12-12, block B2-matrix-BridgeMongoMQTT), S1–S9 PASS. The table above stays the milestone-10 run.
 
-Paper: covers §06 "All nine scenarios pass … the bridge over NATS and MQTT, on MongoDB and
-PostgreSQL" (walkthrough item D3-E1 in the paper repo).
+Covers the claim "All nine scenarios pass … the bridge over NATS and MQTT, on MongoDB and
+PostgreSQL".

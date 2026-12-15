@@ -21,7 +21,7 @@ import (
 // into its events for each kind of change, on one PostgreSQL stack with the
 // outbox as shipped (CloudEvents to Kafka, history mode at its default).
 //
-// The paper claims the outbox names only the changed shell or submodel, not
+// The evaluation claims the outbox names only the changed shell or submodel, not
 // what changed in it. G1/G2 of TestSemanticsDivergenceGoOutbox measured that
 // for value PATCHes only; this test covers the other repository operations.
 // Every case writes a value that occurs nowhere else (contentMarker), so an

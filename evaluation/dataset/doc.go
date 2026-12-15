@@ -9,7 +9,7 @@
 // actually depends on is data *volume* and document *size* — pre-image bytes
 // per write in MongoDB and WAL bytes per write in PostgreSQL scale with those,
 // not with how realistic the content is. A parameterised generator therefore
-// reproduces the scaling effect while being an artifact of the paper. The real
+// reproduces the scaling effect while being a synthetic artifact. The real
 // dataset stays as a confirmation run, for external validity and for
 // comparability with the event-pipeline measurement of the event-pipeline evaluation.
 //

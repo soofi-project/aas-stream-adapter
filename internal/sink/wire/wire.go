@@ -35,8 +35,8 @@ const (
 	EncodingJSONBase64 Encoding = "json+base64"
 	// EncodingJSONBlob serialises the outer envelope as JSON but wraps the
 	// Payload field as a Blob object (contentType=application/json,
-	// base64-encoded JSON bytes as value), following the IDTA Discussion
-	// Paper (05/2025) Blob mapping rule. Note this models the `Blob`
+	// base64-encoded JSON bytes as value), following the Blob mapping rule
+	// of the IDTA Discussion Paper (05/2025). Note this models the `Blob`
 	// SubmodelElement *class* shape, which is not what EventPayload.payload
 	// is actually typed as (BlobType, the primitive) — kept as the reading
 	// an implementer following the Discussion Paper's prose is likely to

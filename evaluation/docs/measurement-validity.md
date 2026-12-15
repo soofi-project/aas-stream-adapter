@@ -115,11 +115,11 @@ misaddressed, zero inversions). Stands.
 
 | Result set | Status |
 |---|---|
-| Ordering (three MongoDB arms, six levels, 5 repeats) | Rerun at `1aaa9ac` (tag `eval-2026-11`), replaces the single 2026-08-10 sweep as the source of the paper's table. Zero adapter defects with pre-images in every cell. Without pre-images the adapter loses 420-481 of 500 at N=10. A first attempt the same day served repeats from the Go test cache (`run-ordering.sh` lacked `-count=1`) and was discarded. |
+| Ordering (three MongoDB arms, six levels, 5 repeats) | Rerun at `1aaa9ac` (tag `eval-2026-11`), replaces the single 2026-08-10 sweep as the source of the summary table. Zero adapter defects with pre-images in every cell. Without pre-images the adapter loses 420-481 of 500 at N=10. A first attempt the same day served repeats from the Go test cache (`run-ordering.sh` lacked `-count=1`) and was discarded. |
 | Matrix S1-S9, sinks, observable cell | Rerun, all pass. |
 | Encoding benchmark | Rerun on the current encoder (`json` 650 / 3,285 / 21,768 B), isolated (only three idle containers live) after a first contended set the same day whose ranges were about five times wider. Not comparable cell by cell with the 2026-08-28 and 2026-08-11 sets. The runs used the tag tree plus an uncommitted `compare_test.go` (sizes for all four modes). |
 | Write-path (2026-09-09, `117a1c7`) | Not rerun. Between `117a1c7` and the tag the adapter changed only on the reader and event-content side (among others: the MongoDB sources now fail fast without pre-images, and the EventPayload carries spec-conformant references). The measurement is client-observed REST latency with the adapter off the request path, and the pre-image switch on the collection is unchanged, so the figures stand. |
-| Commit-to-broker latency (2026-08-14, `8a32e7d`/`d447314`) | The curated report is not rerun. The EventPayload was changed to spec-conformant references after it. An isolated run of the pre-image arm at the tag (`ordering/results/mongo-kafka-c2b_20261116T122508Z`, only three idle containers live) gave N=1 p50 1.6 ms (1.3-1.7) and N=10 p50 123.7 ms (29.3-153.9) with pipeline p50 2.2 ms at N=10, against 1.5 / 132.2 / 2.2 ms in the curated set. The paper quoted the tag run until campaign `eval-2026-12-15` (below). A contended run the same day (soofi-agent live) gave 2.1 / 193.9 / 2.7 ms and is not quoted. |
+| Commit-to-broker latency (2026-08-14, `8a32e7d`/`d447314`) | The curated report is not rerun. The EventPayload was changed to spec-conformant references after it. An isolated run of the pre-image arm at the tag (`ordering/results/mongo-kafka-c2b_20261116T122508Z`, only three idle containers live) gave N=1 p50 1.6 ms (1.3-1.7) and N=10 p50 123.7 ms (29.3-153.9) with pipeline p50 2.2 ms at N=10, against 1.5 / 132.2 / 2.2 ms in the curated set. The reported figures came from the tag run until campaign `eval-2026-12-15` (below). A contended run the same day (soofi-agent live) gave 2.1 / 193.9 / 2.7 ms and is not quoted. |
 | Size axis (2026-09-10) | Not rerun. Same payload change applies. |
 | BaSyx versions | Pinned and stated: BaSyx Java milestone-10, BaSyx Go 1.0.0-rc.6 (no eventing), as at the tag `eval-2026-11`. The pin moved to 1.1.5 only on 2026-11-25 and to 1.1.6 for the campaign (below). |
 
@@ -160,7 +160,7 @@ The ordering and write-path runs kept no adapter logs, so for them this rests on
 
 In the 2026-11-16 matrix logs S7 (NoOpWrite) passes on PostgreSQL against the expectation of that time: the adapter emits `SmeUpdated(Prop1)`, and the bridge routes it to R1 and R4.
 Since then, the PostgreSQL source compares every UPDATE with the replica's state before the commit and derives no event for unchanged content; both PostgreSQL cells expect no event for S7, as on MongoDB.
-No other matrix cell changes. The campaign matrix on 1.1.6 is the source for the paper.
+No other matrix cell changes. The campaign matrix on 1.1.6 is the source of the reported results.
 
 ## Sink review fixes after the 2026-11-16 reruns
 
@@ -196,7 +196,7 @@ The campaign regenerates `ordering-results.md` and `latency-results.md`, and the
 
 The span recorder drops a span when its buffer is full, so that it never blocks the pipeline.
 The pipeline decomposition joins a commit as soon as one of its spans arrived, and a phase without a span counts as zero time.
-A dropped publish or store span therefore lowers that commit's pipeline total, which is the figure the paper prints as time inside the pipeline.
+A dropped publish or store span therefore lowers that commit's pipeline total, which is the figure reported as time inside the pipeline.
 Before the fix, the recorder reported drops only every 100 and at shutdown, and the harness read neither report.
 
 Now the recorder reports the first drop at once, and the harness reads the reports per cell.
@@ -217,12 +217,12 @@ The size-axis table therefore showed two MongoDB top-level 200 kB rows, and the 
 The diagnostic files are now out of `latency-results/` (identical copies stay in `../ordering/results/mongo-kafka-c2b-200k-bigbatch/`), and the renderer refuses a cell fed by two run labels.
 
 Every size-axis figure still holds.
-The doubled row was not the base of its group, and the PostgreSQL nested ratio the paper quotes (26.46× at N=1) renders unchanged from the remaining set.
+The doubled row was not the base of its group, and the reported PostgreSQL nested ratio (26.46× at N=1) renders unchanged from the remaining set.
 `latency-results.md` keeps the doubled row until the campaign regenerates it.
 
 ## Write-path capture column rendered
 
-The paper's capture column (the adapter with pre-images against no eventing) had no delta table and was computed by hand from the per-arm medians.
+The headline capture column (the adapter with pre-images against no eventing) had no delta table and was computed by hand from the per-arm medians.
 The report now renders it as `C2b-C0`.
 
 Every write-path figure still holds.
@@ -232,11 +232,11 @@ Rendering `writepath-results/` reproduces the twelve hand-computed values exactl
 ## BaSyx Go pin moves to 1.1.6 for the campaign
 
 The 2026-11-16 reruns above ran on BaSyx Go 1.0.0-rc.6, the pin at the tag `eval-2026-11`, and their rows keep that version. The pin moved to 1.1.5 only on 2026-11-25.
-The campaign and the paper move to 1.1.6 (schema v1.2.4).
+The campaign moves to 1.1.6 (schema v1.2.4).
 BaSyx Go runs with its own eventing off, as shipped (`eventing.enabled`, `eventing.feed.enabled`, `history.mode` and `rebac.enabled` all off), except in the outbox arm C1. Every mutating write still upserts `resource_revision` in its transaction.
 Its only schema change stores `xs:date`, `xs:time` and `xs:dateTime` values of Property and Range as text and drops the typed columns.
 No evaluation scenario writes a temporal value, so the change does not touch any measured quantity.
-PostgreSQL figures are valid for the paper only once the campaign has rerun them on 1.1.6, which it has (below).
+PostgreSQL figures are valid for reporting only once the campaign has rerun them on 1.1.6, which it has (below).
 The report renderers now default to 1.1.6. To re-render an older result set, set `WRITEPATH_REPORT_BASYX_GO` or `ORDERING_REPORT_BASYX_GO` to its version.
 
 ## PostgreSQL snapshot migrated to schema v1.2.4
@@ -267,10 +267,10 @@ All curated result sets now come from one campaign at adapter commit `401bae7` (
 | Matrix S1-S9, sinks, observable cell | Rerun (B2), all pass. |
 | Event-semantics divergence | Rerun (B3), same outcome per case. |
 | Write-path | Rerun (B4a/B4b), now with the PostgreSQL arms on the replica build and BaSyx Go's outbox (c0-c3). Replaces the 2026-09-09 MongoDB arms and the 2026-08-11 PostgreSQL arms (`2ea1fcf`). Each write-path arm is one stack start. The replica's commit fsync on the disk it shares with BaSyx' database is the likely mechanism of most of the PostgreSQL adapter cost at low concurrency (diagnosis in the campaign folder, `diag-c2-n2/FINDING.md`). |
-| Ordering defect counts | Rerun (B5). Replaces the 2026-11-16 sets as the source of the paper's `tab:ordering`. The MQTT table now counts the baseline's rejected publishes. |
+| Ordering defect counts | Rerun (B5). Replaces the 2026-11-16 sets as the source of the summary ordering table. The MQTT table now counts the baseline's rejected publishes. |
 | Commit-to-broker latency, rename/delete, PCN, size axis | Rerun (B6a, B6b, B6c, B7). Unlike the write path, these PostgreSQL cells use one stack start per repeat. PCN L-off start 4 was replaced by its rerun under the rule fixed before the campaign. Replaces the 2026-08-14 and 2026-09-10 sets and the 2026-11-16 tag run. |
 
-The sections above this one describe the earlier sets and stay as history. Their statements about what "the paper quotes" applied until this campaign.
+The sections above this one describe the earlier sets and stay as history. Their statements about which figures are reported applied until this campaign.
 
 ## Campaign `eval-2026-12-m17` replaces the MongoDB sets
 
@@ -283,10 +283,10 @@ Protocol, blocks and deviations are in `campaign-runbook.md` (manifest of `eval-
 | Matrix S1-S9 on MongoDB, transport cells, observable cell, sink smokes | Rerun (B2-mongo, 10 blocks incl. `TestBasyxJavaPreflight`), all pass. Four further BaSyx Java tests outside the queue pass as well. |
 | Event-semantics divergence | Rerun (B3), same outcome per case. Only ids, timestamps and the key order of BaSyx' `SME_UPDATED` payload differ. |
 | Write-path, MongoDB arms | Rerun (B4a), replaces the `eval-2026-12-15` MongoDB arms. The write-path snapshot is the one BaSyx Java milestone-10 seeded on 2026-11-20 (deviation 1). In-band publication now costs the client far more than capture: `C2b-C1` has the lower p50 and higher throughput at all six levels with no overlap. Capture against no eventing (`C2b-C0`) costs -0.2 to +9.4 % p50 and 0.9 to 13.3 % throughput, with the p50 ranges overlapping at five of six levels. |
-| Ordering defect counts, MongoDB | Rerun (B5), replaces the `eval-2026-12-15` sets as the source of the paper's `tab:ordering`. B5-mongo-kafka-c2b is the second rerun, curated under a rule fixed before any rerun number was read. The adapter arm is clean in every cell of the two `tab:ordering` sets (`mongo-kafka-c2b`, `mongo-mqtt-c2b`). `mongo-kafka-c2a` stays the degraded diagnostic. In those two sets the in-request baseline loses 189-248 of 500 values at N=2 and 322-399 from N=5 (medians), and over MQTT it shows inversions from N=5 in 2 of 5 sweeps. |
+| Ordering defect counts, MongoDB | Rerun (B5), replaces the `eval-2026-12-15` sets as the source of the summary ordering table. B5-mongo-kafka-c2b is the second rerun, curated under a rule fixed before any rerun number was read. The adapter arm is clean in every cell of the two summary-table sets (`mongo-kafka-c2b`, `mongo-mqtt-c2b`). `mongo-kafka-c2a` stays the degraded diagnostic. In those two sets the in-request baseline loses 189-248 of 500 values at N=2 and 322-399 from N=5 (medians), and over MQTT it shows inversions from N=5 in 2 of 5 sweeps. |
 | Commit-to-broker latency, MongoDB (c2b, c2a, bridge, rename/delete, size axis) | Rerun (B6a, B7 on reseeded milestone-17 snapshots), replaces the `eval-2026-12-15` MongoDB sets. On Kafka, BaSyx' in-request arm has a p50 of about 6 ms at N=1, above the adapter's 1.4-1.6 ms, and the closed-loop write rate is lower than on milestone-10. An explanatory control outside the campaign ties this to the BaSyx producer's `linger.ms` of 5 ms (`basyx-java-linger-control-results.md`). The adapter arm is clean in the c2b sets and the size axis, and the bridge arm is clean. `mongo-kafka-c2a` and its rename/delete sets stay the degraded diagnostic. |
 
-`eval-2026-12-15` holds the paper's PostgreSQL numbers, `eval-2026-12-m17` its MongoDB numbers. The reports state both campaigns in their run constants.
+`eval-2026-12-15` holds the reported PostgreSQL numbers, `eval-2026-12-m17` the MongoDB numbers. The reports state both campaigns in their run constants.
 
 ## Where each result set lives
 

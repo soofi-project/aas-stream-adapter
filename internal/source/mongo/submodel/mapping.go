@@ -167,7 +167,7 @@ func tryDiff(ce cdc.ChangeEvent, post aastypes.ISubmodel, ts time.Time, log *slo
 	// documents are byte-identical at the SDK-visible level (no element diff
 	// AND no non-element diff): a true no-op. Returning an empty slice here
 	// (rather than nil) tells the caller to emit nothing — see the comment
-	// on mapChangeEvents for why this is the paper-correct behaviour.
+	// on mapChangeEvents for why this is the correct behaviour.
 	if events == nil {
 		return []event.Event{}, false
 	}

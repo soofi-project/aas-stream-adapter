@@ -18,7 +18,7 @@ import (
 // for the same mutation on one PostgreSQL stack, both live at once on separate
 // topics.
 //
-// The question is the one the paper's S7 cell raises for BaSyx Java: does the
+// The question is the one the matrix's S7 cell raises for BaSyx Java: does the
 // server's own eventing report the operation it executed or the content it
 // stored? On MongoDB the answer came from BaSyx Java's decorator. This run asks
 // the outbox, which BaSyx Go writes in the model transaction.

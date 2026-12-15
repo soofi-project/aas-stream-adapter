@@ -6,7 +6,7 @@
 // black-box-only (never imports internal/*), so the encoders are duplicated
 // here against an equivalent local type. The wire bytes produced are byte-for-byte
 // identical to what the real adapter publishes, which is what makes the size
-// and throughput numbers paper-relevant.
+// and throughput numbers meaningful.
 //
 // Keep this file in sync with internal/sink/wire/wire.go and
 // internal/event/idta_payload.go if the wire format ever changes. That is no

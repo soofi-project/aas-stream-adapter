@@ -2,7 +2,7 @@
 //
 // Three sizes are exposed, matching the task brief: a small Property,
 // a medium Submodel with a handful of SubmodelElements, and a large Submodel
-// with many SubmodelElements. Sizes are parameterisable so the paper can also
+// with many SubmodelElements. Sizes are parameterisable so the results can also
 // show a curve across element counts.
 //
 // The fixtures are synthetic but shape-realistic: they mirror the structure

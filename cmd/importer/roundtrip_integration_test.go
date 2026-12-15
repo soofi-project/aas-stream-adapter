@@ -675,7 +675,7 @@ type measurement struct {
 // TestRoundtripEvaluationHarness measures end-to-end throughput, latency
 // distribution, and ordering correctness across N sequential creates followed
 // by the round-trip through OUT → Kafka → IN → target. Results are logged so
-// they can be extracted for the paper.
+// they can be extracted for the evaluation.
 func TestRoundtripEvaluationHarness(t *testing.T) {
 	ctx := context.Background()
 	nw := itest.StartNetwork(ctx, t)

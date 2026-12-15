@@ -6,7 +6,7 @@
 # therefore nothing to compare here, and this run does not try to: it measures
 # the adapter against the ground truth alone.
 #
-# That is still worth measuring. The paper claims delivery of every committed
+# That is still worth measuring. The evaluation claims delivery of every committed
 # value in commit order, exactly once, without naming a backend, and on
 # MongoDB that claim rests on a sweep while on PostgreSQL it rests only on the
 # scenario matrix — functional correctness, not behaviour under concurrency.

@@ -1,6 +1,6 @@
 # Event-semantics divergence: BaSyx native eventing vs. CDC adapter
 
-Paper input for the claim that the two mechanisms answer different questions.
+Evidence for the claim that the two mechanisms answer different questions.
 BaSyx Java implements eventing as a decorator around the repository operation,
 so it fires when an **API call** happened; the adapter reads the oplog, so it
 fires when **persisted state** changed.

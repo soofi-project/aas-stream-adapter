@@ -83,7 +83,7 @@ func TestDivergentIsMeasuredNotPredicted(t *testing.T) {
 
 func TestRenderDivergenceReportFlagsARefutedPrediction(t *testing.T) {
 	c := DivergenceCase{ID: "D1", Name: "NoOpWrite", ExpectNative: true, ExpectCDC: false}
-	// BaSyx did NOT emit on the no-op: the deduction behind the paper's claim
+	// BaSyx did NOT emit on the no-op: the deduction behind the evaluated claim
 	// is wrong and the report has to say so rather than absorb it.
 	out := RenderDivergenceReport([]CaseResult{result(c, 0, 0)})
 	if !strings.Contains(out, "refutes prediction") {
@@ -190,7 +190,7 @@ func TestMessagesAboutMatchesKeyOrValue(t *testing.T) {
 
 // TestSummarizePreservesNumbersAndKeyOrder pins the reason Summarize compacts
 // rather than round-tripping through map[string]any: that would reorder keys
-// and turn a large integer into 1.78e+18 in a document that backs a paper.
+// and turn a large integer into 1.78e+18 in a document that backs a reported result.
 func TestSummarizePreservesNumbersAndKeyOrder(t *testing.T) {
 	raw := `{"zeta": 1, "seq": 1786385872957117300, "alpha": 2}`
 	got := Summarize(msg(0, "k", raw))

@@ -20,7 +20,7 @@ func TestWriteWireGolden(t *testing.T) {
 	if !*regenGolden {
 		t.Skip("pass -regen-golden to rewrite " + GoldenPath + " — but only after re-syncing " +
 			"encoders.go with internal/sink/kafka. Regenerating first launders a real drift into " +
-			"the contract, and the paper's wire-size table quotes these byte counts.")
+			"the contract, and the reported wire-size table quotes these byte counts.")
 	}
 	g, err := BuildGolden()
 	if err != nil {
@@ -59,7 +59,7 @@ func TestWireGoldenMatchesThisModule(t *testing.T) {
 		if got.SHA256 != want.SHA256 || got.Bytes != want.Bytes {
 			t.Errorf("%s/%s: this module now encodes %d bytes (%s), golden records %d bytes (%s).\n"+
 				"If the wire format changed on purpose, regenerate the golden file AND re-sync "+
-				"internal/sink/kafka — the paper's size table quotes these byte counts.",
+				"internal/sink/kafka — the reported size table quotes these byte counts.",
 				got.Fixture, got.Mode, got.Bytes, got.SHA256[:12], want.Bytes, want.SHA256[:12])
 		}
 	}

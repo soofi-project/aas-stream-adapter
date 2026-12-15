@@ -11,7 +11,7 @@
 //
 // BENCH_RUN=1 is not optional: TestPublishLatency skips without it, and a
 // skip still reports PASS. Omitting it is why this benchmark went unrun long
-// enough for the paper to promise a metric no result file carried.
+// enough for the evaluation to promise a metric no result file carried.
 //
 // or as a benchmark (BenchmarkPublishLatency has no BENCH_RUN gate — -bench
 // already selects it explicitly):
@@ -241,7 +241,7 @@ func measurePublishLatencyPair(ctx context.Context, t testing.TB, brokers string
 
 // summarizeLatency computes mean + nearest-rank p50/p95/p99 of the recorded
 // latencies. Mirrors evaluation/writepath/stats.go's nearest-rank method so
-// the percentile definitions are consistent across the paper.
+// the percentile definitions are consistent across the evaluation.
 func summarizeLatency(fix Fixture, mode Mode, latencies []time.Duration) LatencyPoint {
 	if len(latencies) == 0 {
 		return LatencyPoint{Fixture: fix.Name, Size: string(fix.Size), Mode: string(mode)}

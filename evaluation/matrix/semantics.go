@@ -37,7 +37,7 @@ const (
 //
 // The expectations are predictions the run either confirms or refutes. A
 // refutation is a result, not a test bug: if BaSyx turns out not to emit on a
-// no-op the deduction behind the paper's claim is wrong and has to be recorded
+// no-op the deduction behind the evaluated claim is wrong and has to be recorded
 // as prominently as a confirmation would be.
 type DivergenceCase struct {
 	ID          string
@@ -160,7 +160,7 @@ func (r CaseResult) Confirmed() bool {
 }
 
 // Divergent reports whether the two observers disagreed about this mutation —
-// one emitted and the other did not. This is the quantity the paper claims, so
+// one emitted and the other did not. This is the quantity the evaluation claims, so
 // it is derived from what was measured rather than from the prediction.
 func (r CaseResult) Divergent() bool {
 	return (r.Native.Count > 0) != (r.CDC.Count > 0)
@@ -252,7 +252,7 @@ func ObservedAfter(o Observer, msgs []kafka.Message, after int64) ObservedEvent 
 //
 // The payload is compacted, not re-marshalled: a decode/encode round trip
 // through map[string]any reorders keys and turns every number into a float64,
-// so a large integer would appear in a paper artifact as 1.786e+18. This is
+// so a large integer would appear in a result artifact as 1.786e+18. This is
 // primary evidence — it gets whitespace removed and nothing else.
 func Summarize(m kafka.Message) string {
 	const max = 400

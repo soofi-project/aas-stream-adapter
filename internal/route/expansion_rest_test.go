@@ -98,8 +98,8 @@ func TestSMEExpansion_RestOnlyUpdateIsOneSmUpdated(t *testing.T) {
 }
 
 // Deliberate: an update that changes nothing at all still goes out as one
-// submodel-level SmUpdated. PostgreSQL reports every executed write (paper
-// S7), and the bridge does not suppress what the source reported; MongoDB
+// submodel-level SmUpdated. PostgreSQL reports every executed write (matrix
+// scenario S7), and the bridge does not suppress what the source reported; MongoDB
 // leaves no oplog entry for such a write, so nothing reaches the router.
 func TestSMEExpansion_NoOpUpdateStaysSubmodelLevel(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(mkElem("urn:sm:1", "", "submodel-observer"))}

@@ -1,6 +1,6 @@
 # Evaluation
 
-Evaluation code: cross-backend test
+Evaluation code for the adapter and bridge: cross-backend test
 matrix, the dual-write comparison, and payload-encoding benchmarks. This is a
 **separate Go module** from the adapter/bridge — it is not part of the
 adapter's release surface and is not built or tested by the root
@@ -21,7 +21,7 @@ imports `internal/*` packages from the root module.
   against BaSyx Java's own repository eventing, over Kafka and over MQTT
 - `writepath/` — client-observed AAS REST write latency across the compose arms
 - `benchmark/` — payload encoding size/throughput benchmark
-- `docs/` — paper-input writeups, e.g. the edge-case catalogue
+- `docs/` — writeups of the evaluation results, e.g. the edge-case catalogue
 - `compose/` — docker-compose overlays for evaluation runs, layered on top
   of `../deploy/compose/`
 
@@ -156,7 +156,7 @@ Run modes:
 cd evaluation && go test ./benchmark/ -v
 cd evaluation && go test ./benchmark/ -bench=. -benchmem -benchtime=2s
 
-# One-shot paper artifact: size table + encode/decode throughput as JSON
+# One-shot result artifact: size table + encode/decode throughput as JSON
 cd evaluation && go test ./benchmark/ -run=TestEncodingComparison -v
 # → writes results/benchmark_<ts>.json (override dir with BENCH_OUT=...)
 

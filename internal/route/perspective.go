@@ -56,7 +56,7 @@ func sourceReference(reg scanner.DiscoveredEventElement) (aastypes.IReference, e
 // and would therefore land under the same index key as a genuine
 // whole-submodel observation (ObservedKind == "Submodel", also empty path) —
 // they must never occupy entries/byTargetID. The observable perspective must
-// not paper over that gap: a registration this reports true for does not
+// not hide that gap: a registration this reports true for does not
 // observe reg.SubmodelID at all, so it must be skipped like matrix cases 8/12,
 // not translated into a well-formed but false SmCreated/SmUpdated/SmDeleted
 // for that submodel.

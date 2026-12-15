@@ -78,5 +78,4 @@ Its MongoDB rows were rerun on BaSyx Java 2.0.0-milestone-17 in campaign `eval-2
 The PostgreSQL rows were not rerun, since BaSyx Go is unchanged.
 Logs in `<workdir>/campaign-eval-2026-12-m17/B2-matrix-*/run.log`, manifest in `campaign-runbook.md`.
 
-Paper: covers §06 "All scenarios pass … over Kafka, NATS, MQTT, and HTTP … over Kafka, NATS, and MQTT" and the observable perspective on both backends
-(walkthrough item EA-R1 in the paper repo).
+Covers the claims "All scenarios pass … over Kafka, NATS, MQTT, and HTTP … over Kafka, NATS, and MQTT" and the observable perspective on both backends.

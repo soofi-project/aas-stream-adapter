@@ -1,6 +1,6 @@
 # Evaluation campaign: runbook and manifest
 
-Two pinned campaigns produce every number the paper cites: `eval-2026-12-15` (`401bae7`) for the PostgreSQL half on BaSyx Go 1.1.6, and `eval-2026-12-m17` (`8b77ce4`) for the MongoDB half on BaSyx Java 2.0.0-milestone-17.
+Two pinned campaigns produce every reported number: `eval-2026-12-15` (`401bae7`) for the PostgreSQL half on BaSyx Go 1.1.6, and `eval-2026-12-m17` (`8b77ce4`) for the MongoDB half on BaSyx Java 2.0.0-milestone-17.
 The adapter and bridge code are identical between the two commits.
 Run it from the commit tagged `eval-2026-12-15`, the default of `CAMPAIGN_TAG`. `source evaluation/compose/campaign-env.sh` enforces that and exports the commit to the image tag and to every report renderer. For the MongoDB half, export `CAMPAIGN_TAG=eval-2026-12-m17` first, as its runner does.
 
@@ -24,7 +24,7 @@ Each step names where the curated output goes.
 | 3 | Matrix S1-S9, sinks, observable cell | `go test ./matrix/ -tags=integration -run '^<T>$'` for each T in `Test{Adapter,Bridge}{Mongo,Postgres}Matrix`, one at a time (anchored: the transport cells share the prefix) | log into the manifest below |
 | 4 | Semantics divergence | `go test ./matrix/ -tags=integration -run TestSemanticsDivergence` | `docs/semantics-divergence-generated.md`; Java version in `-measured.md` |
 | 5 | Write-path, 8 arms (`mongo-c0`, `-c1`, `-c2a`, `-c2b`, `postgres-c0`, `-c1`, `-c2`, `-c3`; C3 = adapter plus BaSyx Go's outbox) | `compose/run-arm.sh <arm> <targets>`, `REPEATS=5`; before `postgres-c1` and `postgres-c3`, the bring-up check below | `docs/writepath-results/`, `TestRenderCuratedReport` |
-| 6 | Dual-write loss and ordering | `ORDERING_CONCURRENCY=1,2,5,10,20,50 ORDERING_OPS=500 REPEATS=5 compose/run-ordering.sh <arm> <probe>` for `mongo-kafka-c2b`, `mongo-kafka-c2a`, `mongo-mqtt-c2b` | `ordering/results/`; paper table: `ORDERING_TABLE_IN=results/<kafka-set>,results/<mqtt-set> go test ./ordering -run TestRenderOrderingReport` writes `docs/ordering-results.md` (paths relative to `evaluation/ordering/`) |
+| 6 | Dual-write loss and ordering | `ORDERING_CONCURRENCY=1,2,5,10,20,50 ORDERING_OPS=500 REPEATS=5 compose/run-ordering.sh <arm> <probe>` for `mongo-kafka-c2b`, `mongo-kafka-c2a`, `mongo-mqtt-c2b` | `ordering/results/`; summary table: `ORDERING_TABLE_IN=results/<kafka-set>,results/<mqtt-set> go test ./ordering -run TestRenderOrderingReport` writes `docs/ordering-results.md` (paths relative to `evaluation/ordering/`) |
 | 7 | Commit-to-broker latency incl. bridge | `compose/run-ordering.sh`, `REPEATS=5` (default concurrency 1,10). PostgreSQL arms: 5 stack starts per cell, one repeat each (`STACK_PER_REPEAT=1`, default there), ~10 min per start. PCN delivery: L-off = `ORDERING_WORKLOAD=pcn ORDERING_RATE=30,100 compose/run-ordering.sh postgres-kafka <probe>`, L-on = `ORDERING_RATE=30,100 compose/run-ordering.sh postgres-kafka-outbox <probe>` (adapter and BaSyx Go's outbox under one load; both arms at the same fixed write rate per level, 30/s at N=1 and 100/s at N=10: in closed loop the outbox slows every POST, so L-on would write at a lower rate than L-off; every cell must show "rate held" and the report's "Client write time" table gives the POST times; `ORDERING_PCN_SUBMODELS` defaults to the highest concurrency, record it) | `docs/latency-results/`, `TestRenderLatencyReport` |
 | 8 | Size axis | below | `docs/latency-results/`, same renderer |
 
@@ -38,7 +38,7 @@ Before its first measured sweep, confirm that its events reach the broker. A wri
 3. PATCH one value, e.g. `BatteryLevel` of `urn:submodel:mir100:001:operationaldata` via `/submodels/{id}/submodel-elements/BatteryLevel/$value`.
 4. `docker exec aas-kafka kafka-console-consumer --bootstrap-server localhost:9092 --topic submodel-events --from-beginning --timeout-ms 8000 --property print.headers=true` shows a record with header `content-type:application/cloudevents+json` and `type` `io.admin-shell.submodel.updated.v1` for that submodel.
 
-Observed on 2026-12-03 (BaSyx Go 1.1.6): the PATCH produced exactly that record. Its `data` holds `submodelId` and `globalAssetIds` only, no value. The report's Outbox-C0 description says so. The paper's table caption still has to (paper-side follow-up list).
+Observed on 2026-12-03 (BaSyx Go 1.1.6): the PATCH produced exactly that record. Its `data` holds `submodelId` and `globalAssetIds` only, no value. The report's Outbox-C0 description says so.
 After every measured `postgres-c1` run, `run-arm.sh` waits for `event_outbox` to drain and fails the arm otherwise.
 
 `postgres-c3` runs the same outbox next to the adapter, on its own topic (`docker-compose.postgres-outbox.yml`). Before its first measured sweep, repeat steps 1 to 4 with these differences: `kafka-topics-outbox` must log `Created topic basyx-outbox-events`, step 2 gives `logical`, `1` (the adapter's slot, expected, to confirm at the first C3 bring-up check) and `0`, and step 4 reads `--topic basyx-outbox-events`. `run-arm.sh` checks the drain after `postgres-c3` as after `postgres-c1`.
