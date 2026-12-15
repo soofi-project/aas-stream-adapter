@@ -53,8 +53,8 @@ func TestAdapterPostgresAASPut(t *testing.T) {
 	msg := pickNthEventByKey(ctx, t, in.brokers, topic, shellID, 2, 30*time.Second)
 
 	payload := decodePayload(t, msg)
-	if !strings.HasSuffix(payload.ChangeType, "/Updated") {
-		t.Errorf("changeType = %q, want suffix /Updated\nstderr: %s", payload.ChangeType, p.stderrForDiagnostics())
+	if !strings.HasSuffix(payload.ChangeType, "/update") {
+		t.Errorf("changeType = %q, want suffix /update\nstderr: %s", payload.ChangeType, p.stderrForDiagnostics())
 	}
 	if payload.Payload == nil {
 		t.Errorf("payload is nil, want the shell read back after the PUT")
@@ -65,8 +65,8 @@ func TestAdapterPostgresAASPut(t *testing.T) {
 		t.Fatalf("DELETE shell: %v", err)
 	}
 	del := decodePayload(t, pickNthEventByKey(ctx, t, in.brokers, topic, shellID, 3, 30*time.Second))
-	if !strings.HasSuffix(del.ChangeType, "/Deleted") {
-		t.Errorf("changeType after DELETE = %q, want suffix /Deleted", del.ChangeType)
+	if !strings.HasSuffix(del.ChangeType, "/delete") {
+		t.Errorf("changeType after DELETE = %q, want suffix /delete", del.ChangeType)
 	}
 	if n := countKey(drainKafkaMessages(ctx, in.brokers, topic, 1*time.Second), shellID); n != 3 {
 		t.Errorf("events with key %s = %d, want exactly 3 (create, PUT, DELETE)", shellID, n)
@@ -109,8 +109,8 @@ func TestAdapterPostgresConceptDescriptionPut(t *testing.T) {
 	msg := pickNthEventByKey(ctx, t, in.brokers, topic, cdID, 2, 30*time.Second)
 
 	payload := decodePayload(t, msg)
-	if !strings.HasSuffix(payload.ChangeType, "/Updated") {
-		t.Errorf("changeType = %q, want suffix /Updated\nstderr: %s", payload.ChangeType, p.stderrForDiagnostics())
+	if !strings.HasSuffix(payload.ChangeType, "/update") {
+		t.Errorf("changeType = %q, want suffix /update\nstderr: %s", payload.ChangeType, p.stderrForDiagnostics())
 	}
 	if payload.Payload == nil {
 		t.Errorf("payload is nil, want the concept description read back after the PUT")
@@ -121,8 +121,8 @@ func TestAdapterPostgresConceptDescriptionPut(t *testing.T) {
 		t.Fatalf("DELETE concept description: %v", err)
 	}
 	del := decodePayload(t, pickNthEventByKey(ctx, t, in.brokers, topic, cdID, 3, 30*time.Second))
-	if !strings.HasSuffix(del.ChangeType, "/Deleted") {
-		t.Errorf("changeType after DELETE = %q, want suffix /Deleted", del.ChangeType)
+	if !strings.HasSuffix(del.ChangeType, "/delete") {
+		t.Errorf("changeType after DELETE = %q, want suffix /delete", del.ChangeType)
 	}
 	if n := countKey(drainKafkaMessages(ctx, in.brokers, topic, 1*time.Second), cdID); n != 3 {
 		t.Errorf("events with key %s = %d, want exactly 3 (create, PUT, DELETE)", cdID, n)
@@ -164,7 +164,7 @@ func TestAdapterPostgresSubmodelLifecycle(t *testing.T) {
 		}
 		return api.CreateSubmodel(submodel("One"))
 	})
-	wantSuffix := []string{"/Created", "/Updated", "/Updated", "/Deleted"}
+	wantSuffix := []string{"/create", "/update", "/update", "/delete"}
 	step := []func() error{
 		nil,
 		func() error { return api.CreateSubmodel(submodel("Two")) },
@@ -244,7 +244,7 @@ func TestAdapterPostgresPutWhileAdapterIsDown(t *testing.T) {
 			if string(m.Key) != shellID {
 				continue
 			}
-			if got := decodePayload(t, m); strings.HasSuffix(got.ChangeType, "/Updated") {
+			if got := decodePayload(t, m); strings.HasSuffix(got.ChangeType, "/update") {
 				updated = &got
 				return nil
 			}
@@ -255,7 +255,7 @@ func TestAdapterPostgresPutWhileAdapterIsDown(t *testing.T) {
 		t.Errorf("payload is nil, want the shell as it is after the PUT\nstderr: %s", second.stderrForDiagnostics())
 	}
 	for _, m := range drainKafkaMessages(ctx, in.brokers, topic, 1*time.Second) {
-		if string(m.Key) == shellID && strings.HasSuffix(decodePayload(t, m).ChangeType, "/Deleted") {
+		if string(m.Key) == shellID && strings.HasSuffix(decodePayload(t, m).ChangeType, "/delete") {
 			t.Errorf("a Deleted event was emitted for a shell that still exists")
 		}
 	}

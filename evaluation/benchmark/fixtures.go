@@ -59,7 +59,7 @@ func (f Fixture) Envelope() Payload {
 		semID = m
 	}
 	return Payload{
-		ChangeType:           "https://fai2.cos.dfki.de/aas/ChangeType/Created",
+		ChangeType:           "https://www.AAS.io/Event/create",
 		ObservableReference:  observableReferenceFor(f.Body),
 		ObservableSemanticID: semID,
 		Topic:                "aas.events.submodel",

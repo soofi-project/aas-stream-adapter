@@ -6,24 +6,18 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
 )
 
-// Change-type IRIs the IDTA Discussion Paper "Understanding AAS Events" uses
-// as a BasicEventElement's semanticId to name the kind of change it is meant
-// to report. They are recognised in addition to the adapter's own,
-// configurable vocabulary (event.ChangeTypeSemantics).
-const (
-	DiscussionPaperEventCreate = "https://www.AAS.io/Event/create"
-	DiscussionPaperEventUpdate = "https://www.AAS.io/Event/update"
-	DiscussionPaperEventDelete = "https://www.AAS.io/Event/delete"
-)
-
-// changeTypeVocabulary maps every recognised change-type IRI to its kind.
+// changeTypeVocabulary maps every recognised change-type IRI to its kind: the
+// IRIs of the IDTA Discussion Paper "Understanding AAS Events" (the defaults,
+// event.IRIChangeType*), which a BasicEventElement uses as its semanticId to
+// name the kind of change it is meant to report, and the configured
+// vocabulary if it overrides them (event.ChangeTypeSemantics).
 type changeTypeVocabulary map[string]changeKind
 
 func newChangeTypeVocabulary(sem event.ChangeTypeSemantics) changeTypeVocabulary {
 	v := changeTypeVocabulary{
-		DiscussionPaperEventCreate: kindCreated,
-		DiscussionPaperEventUpdate: kindUpdated,
-		DiscussionPaperEventDelete: kindDeleted,
+		event.IRIChangeTypeCreated: kindCreated,
+		event.IRIChangeTypeUpdated: kindUpdated,
+		event.IRIChangeTypeDeleted: kindDeleted,
 	}
 	for iri, k := range map[string]changeKind{sem.Created: kindCreated, sem.Updated: kindUpdated, sem.Deleted: kindDeleted} {
 		if iri != "" {

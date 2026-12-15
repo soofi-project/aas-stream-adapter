@@ -2,15 +2,17 @@ package event
 
 import "os"
 
+// The default change-type IRIs are the ones the IDTA Discussion Paper
+// "Understanding AAS Events" uses for the kinds of change.
 const (
 	// IRIChangeTypeCreated is the semantic ID for element creation.
-	IRIChangeTypeCreated = "https://fai2.cos.dfki.de/aas/ChangeType/Created"
+	IRIChangeTypeCreated = "https://www.AAS.io/Event/create"
 
 	// IRIChangeTypeUpdated is the semantic ID for element modification.
-	IRIChangeTypeUpdated = "https://fai2.cos.dfki.de/aas/ChangeType/Updated"
+	IRIChangeTypeUpdated = "https://www.AAS.io/Event/update"
 
 	// IRIChangeTypeDeleted is the semantic ID for element deletion.
-	IRIChangeTypeDeleted = "https://fai2.cos.dfki.de/aas/ChangeType/Deleted"
+	IRIChangeTypeDeleted = "https://www.AAS.io/Event/delete"
 )
 
 // ChangeTypeSemantics holds the change-type IRIs used to populate

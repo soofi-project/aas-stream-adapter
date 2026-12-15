@@ -126,7 +126,7 @@ var bridgeObservableExpectations = map[string]map[RegistrationLevel]observableEx
 	// Control: exact match, identical in both perspectives.
 	"S1": {
 		R1ExactElement: {
-			changeType: "Updated", observedPath: "Prop1", beeIDShort: "BEE_R1",
+			changeType: "update", observedPath: "Prop1", beeIDShort: "BEE_R1",
 			payloadIDShort: "Prop1",
 		},
 	},
@@ -136,11 +136,11 @@ var bridgeObservableExpectations = map[string]map[RegistrationLevel]observableEx
 	// itself as payload, NOT the container the change arrived on.
 	"S2": {
 		R2DeepPath: {
-			changeType: "Updated", observedPath: "Container.Prop1", beeIDShort: "BEE_R2",
+			changeType: "update", observedPath: "Container.Prop1", beeIDShort: "BEE_R2",
 			payloadIDShort: "Prop1",
 		},
 		R3ParentContainer: {
-			changeType: "Updated", observedPath: "Container", beeIDShort: "BEE_R3",
+			changeType: "update", observedPath: "Container", beeIDShort: "BEE_R3",
 			payloadIDShort: "Container",
 		},
 	},
@@ -152,10 +152,10 @@ var bridgeObservableExpectations = map[string]map[RegistrationLevel]observableEx
 	// observes the container itself, which was updated.
 	"S6": {
 		R2DeepPath: {
-			changeType: "Deleted", observedPath: "Container.Prop1", beeIDShort: "BEE_R2",
+			changeType: "delete", observedPath: "Container.Prop1", beeIDShort: "BEE_R2",
 		},
 		R3ParentContainer: {
-			changeType: "Updated", observedPath: "Container", beeIDShort: "BEE_R3",
+			changeType: "update", observedPath: "Container", beeIDShort: "BEE_R3",
 			payloadIDShort: "Container",
 		},
 	},

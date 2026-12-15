@@ -239,9 +239,9 @@ func TestRoute_SourceSemanticIDIsTheBEEsInBothPerspectives(t *testing.T) {
 func dpBEEs(observedPath string) []scanner.DiscoveredEventElement {
 	var regs []scanner.DiscoveredEventElement
 	for _, c := range []struct{ bee, iri string }{
-		{"OnCreate", DiscussionPaperEventCreate},
-		{"OnUpdate", DiscussionPaperEventUpdate},
-		{"OnDelete", DiscussionPaperEventDelete},
+		{"OnCreate", event.IRIChangeTypeCreated},
+		{"OnUpdate", event.IRIChangeTypeUpdated},
+		{"OnDelete", event.IRIChangeTypeDeleted},
 	} {
 		reg := beeElem("urn:sm:1", observedPath, c.bee, "t")
 		reg.SemanticID = semRefMap(c.iri)

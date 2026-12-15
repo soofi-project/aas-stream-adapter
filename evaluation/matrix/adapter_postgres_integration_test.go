@@ -162,17 +162,17 @@ func TestAdapterPostgresMatrix(t *testing.T) {
 // PostgreSQL + BaSyx-Go + passthrough-adapter cell. See the TestAdapterPostgresMatrix
 // doc comment for the S1-S6/S8/S9-vs-S7 rationale.
 var adapterPostgresExpectations = map[string]adapterExpectation{
-	"S1": {changeType: "Updated", keySuffix: "/Prop1", elementIDShort: "Prop1"},
-	"S2": {changeType: "Updated", keySuffix: "/Container", elementIDShort: "Container"},
-	"S3": {changeType: "Updated", keySuffix: "/Container", elementIDShort: "Container"},
-	"S4": {changeType: "Updated", keySuffix: "/Container", elementIDShort: "Container"},
-	"S5": {changeType: "Created", keySuffix: ""},
-	"S6": {changeType: "Updated", keySuffix: "/Container", elementIDShort: "Container"},
+	"S1": {changeType: "update", keySuffix: "/Prop1", elementIDShort: "Prop1"},
+	"S2": {changeType: "update", keySuffix: "/Container", elementIDShort: "Container"},
+	"S3": {changeType: "update", keySuffix: "/Container", elementIDShort: "Container"},
+	"S4": {changeType: "update", keySuffix: "/Container", elementIDShort: "Container"},
+	"S5": {changeType: "create", keySuffix: ""},
+	"S6": {changeType: "update", keySuffix: "/Container", elementIDShort: "Container"},
 	"S7": {noEvent: true},
 	// S8: a PUT is DELETE+INSERT of the root row in one transaction; the net
 	// effect per business identifier is an update.
-	"S8": {changeType: "Updated", keySuffix: ""},
-	"S9": {changeType: "Updated", keySuffix: "/UnwatchedProp", elementIDShort: "UnwatchedProp"},
+	"S8": {changeType: "update", keySuffix: ""},
+	"S9": {changeType: "update", keySuffix: "/UnwatchedProp", elementIDShort: "UnwatchedProp"},
 }
 
 // runAdapterPostgresScenario drives one scenario through the PostgreSQL cell.

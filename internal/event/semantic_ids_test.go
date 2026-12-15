@@ -16,7 +16,7 @@ func TestIRIChangeTypeConstants(t *testing.T) {
 		{"IRIChangeTypeUpdated", IRIChangeTypeUpdated},
 		{"IRIChangeTypeDeleted", IRIChangeTypeDeleted},
 	}
-	const expectedPrefix = "https://fai2.cos.dfki.de/aas/ChangeType/"
+	const expectedPrefix = "https://www.AAS.io/Event/"
 	for _, c := range cases {
 		if c.iri == "" {
 			t.Errorf("%s is empty", c.name)

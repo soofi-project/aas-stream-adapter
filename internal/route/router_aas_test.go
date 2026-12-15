@@ -234,9 +234,9 @@ func TestAasChangeKindOf(t *testing.T) {
 // so sourceSemanticId and changeType agree.
 func TestRoute_AasEvent_SubmodelRefAddedIsAnUpdate(t *testing.T) {
 	onUpdate := aasBeeElem("urn:sm:A", "urn:aas:1", "OnUpdate", "aas/topic")
-	onUpdate.SemanticID = semRefMap(DiscussionPaperEventUpdate)
+	onUpdate.SemanticID = semRefMap(event.IRIChangeTypeUpdated)
 	onCreate := aasBeeElem("urn:sm:A", "urn:aas:1", "OnCreate", "aas/topic")
-	onCreate.SemanticID = semRefMap(DiscussionPaperEventCreate)
+	onCreate.SemanticID = semRefMap(event.IRIChangeTypeCreated)
 	r := &AasRouter{Index: indexWith(onUpdate, onCreate)}
 
 	out := routeDests(t, r, aasEv("urn:aas:1", event.SmRefAdded))
@@ -254,9 +254,9 @@ func TestRoute_AasEvent_SubmodelRefAddedIsAnUpdate(t *testing.T) {
 // deletes does not.
 func TestRoute_AasEvent_ChangeTypeRestrictionUsesWireKind(t *testing.T) {
 	onUpdate := aasBeeElem("urn:sm:A", "urn:aas:1", "OnUpdate", "aas/topic")
-	onUpdate.SemanticID = semRefMap(DiscussionPaperEventUpdate)
+	onUpdate.SemanticID = semRefMap(event.IRIChangeTypeUpdated)
 	onDelete := aasBeeElem("urn:sm:A", "urn:aas:1", "OnDelete", "aas/topic")
-	onDelete.SemanticID = semRefMap(DiscussionPaperEventDelete)
+	onDelete.SemanticID = semRefMap(event.IRIChangeTypeDeleted)
 	r := &AasRouter{Index: indexWith(onUpdate, onDelete)}
 
 	out := routeDests(t, r, aasEv("urn:aas:1", event.SmRefDeleted))

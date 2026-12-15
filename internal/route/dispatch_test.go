@@ -95,7 +95,7 @@ func TestDispatcher_ChangeFiltersBeforeDedup(t *testing.T) {
 	d := newTestDispatcher()
 	log, _ := bufLogger()
 	createOnly := bee("urn:sm:1", "Evt", "Prop_A", "t")
-	createOnly.SemanticID = semRefMap(DiscussionPaperEventCreate)
+	createOnly.SemanticID = semRefMap(event.IRIChangeTypeCreated)
 	plain := bee("urn:sm:1", "Evt", "Prop_A", "t")
 
 	// The two registrations tie on every sort key, so both input orders are
@@ -122,7 +122,7 @@ func TestDispatcher_ChangeFiltersOnWireKindAndOrdersBySortKind(t *testing.T) {
 	d := newTestDispatcher()
 	log, _ := bufLogger()
 	updateOnly := bee("urn:sm:1", "Evt", "", "t")
-	updateOnly.SemanticID = semRefMap(DiscussionPaperEventUpdate)
+	updateOnly.SemanticID = semRefMap(event.IRIChangeTypeUpdated)
 	out := d.change(context.Background(), &event.AasEvent{Type: event.SmRefDeleted}, "urn:aas:1",
 		[]scanner.DiscoveredEventElement{updateOnly}, log, kindDeleted, kindUpdated, "")
 	if len(out) != 1 {
@@ -360,10 +360,10 @@ func TestDispatcher_ObservableFiltersOnTranslatedKind(t *testing.T) {
 	d := newTestDispatcher()
 	log, _ := bufLogger()
 	updateOnly := regObserving("SMC")
-	updateOnly.SemanticID = semRefMap(DiscussionPaperEventUpdate)
+	updateOnly.SemanticID = semRefMap(event.IRIChangeTypeUpdated)
 	updateOnly.MessageTopic = "upd"
 	deleteOnly := regObserving("SMC")
-	deleteOnly.SemanticID = semRefMap(DiscussionPaperEventDelete)
+	deleteOnly.SemanticID = semRefMap(event.IRIChangeTypeDeleted)
 	deleteOnly.MessageTopic = "del"
 
 	sme := smeChange(event.SmeDeleted, "SMC.P", nil)
@@ -381,7 +381,7 @@ func TestRouterSetupWiresDispatcher(t *testing.T) {
 		ChangeTypes: event.ChangeTypeSemantics{Created: "urn:ct:c", Updated: "urn:ct:u", Deleted: "urn:ct:d"},
 	}
 	r.setup()
-	if r.disp.vocab["urn:ct:u"] != kindUpdated || r.disp.vocab[DiscussionPaperEventCreate] != kindCreated {
+	if r.disp.vocab["urn:ct:u"] != kindUpdated || r.disp.vocab[event.IRIChangeTypeCreated] != kindCreated {
 		t.Errorf("vocabulary = %v, want the configured and the Discussion Paper IRIs", r.disp.vocab)
 	}
 	if r.log == nil {

@@ -98,10 +98,10 @@ func TestSMEExpansion_AddedElementIsCreated(t *testing.T) {
 func TestSMEExpansion_AddedElementReachesCreateOnlyBEE(t *testing.T) {
 	onCreate := mkElem("urn:sm:1", "", "on-create")
 	onCreate.EventElementIDShortPath = "OnCreate"
-	onCreate.SemanticID = semRefMap(DiscussionPaperEventCreate)
+	onCreate.SemanticID = semRefMap(event.IRIChangeTypeCreated)
 	onUpdate := mkElem("urn:sm:1", "", "on-update")
 	onUpdate.EventElementIDShortPath = "OnUpdate"
-	onUpdate.SemanticID = semRefMap(DiscussionPaperEventUpdate)
+	onUpdate.SemanticID = semRefMap(event.IRIChangeTypeUpdated)
 	r := &BasicEventElementRouter{Index: indexWith(onCreate, onUpdate)}
 
 	out := routeAll(t, r,
