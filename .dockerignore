@@ -2,8 +2,6 @@
 .gitignore
 .gitlab/
 .gitlab-ci.yml
-.local-tools/
-.local-tools/
 .vscode/
 .idea/
 
@@ -17,5 +15,4 @@ chart/
 
 *.exe
 adapter.exe
-local-tools.sh
 coverage.*

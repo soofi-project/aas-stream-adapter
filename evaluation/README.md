@@ -61,8 +61,7 @@ Run **one cell at a time**, not `go test -tags=integration ./...` over the
 whole tree. Running everything in one invocation puts enough container
 pressure on Rancher/WSL that testcontainers' Docker network creation can
 intermittently panic (`StartNetwork`) — an environmental resource issue,
-not a test defect. See the "Known environment quirks" section in the repo
-root's development notes.
+not a test defect. If it happens, rerun the affected package on its own.
 
 ```bash
 # adapter × MongoDB (BaSyx Java) → Kafka — S1–S9 change-type, key,

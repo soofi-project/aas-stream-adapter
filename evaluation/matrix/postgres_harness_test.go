@@ -162,8 +162,7 @@ func startHostKafka(ctx context.Context, t *testing.T) string {
 //
 // The bridge cells publish to NATS and never touch Kafka, and on this
 // machine container pressure is a documented stability problem (the
-// StartNetwork panic under Rancher/WSL, see the development notes "Known environment
-// quirks"), so an unused broker container is a cost worth avoiding. Kafka
+// StartNetwork panic under Rancher/WSL), so an unused broker container is a cost worth avoiding. Kafka
 // therefore lives in startPostgresInfra, which keeps its original signature
 // so the adapter cells are unaffected.
 //

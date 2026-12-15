@@ -1,6 +1,3 @@
-# Local tool settings (per-machine)
-.local-tools/settings.local.json
-
 # Go build artifacts
 /bin/
 /dist/
@@ -11,8 +8,6 @@
 # Local AASX test files (drop your own here for the aas-java-mongo profile)
 /deploy/compose/aasx/*
 !/deploy/compose/aasx/.gitkeep
-
-local-tools.sh
 !/deploy/compose/aasx/event-subscriptions.json
 
 

@@ -97,8 +97,8 @@ regenerating without it silently drops the caveats from the artifact the paper
 cites, leaving the tables looking more conclusive than they are.
 
 `BENCH_WARMUP` (default 50) and `BENCH_OPS` (default 500) set the discarded and
-measured publish counts per cell. `TESTCONTAINERS_RYUK_DISABLED=true` is
-mandatory on this machine (the repository's development notes' ryuk note).
+measured publish counts per cell. On Rancher Desktop / WSL, where the
+Testcontainers ryuk reaper fails to start, set `TESTCONTAINERS_RYUK_DISABLED=true`.
 
 ### Four things that are not optional
 

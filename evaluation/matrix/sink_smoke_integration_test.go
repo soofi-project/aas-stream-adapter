@@ -39,7 +39,7 @@ import (
 // and one Mongo change stream's worth of container load; each starts its own
 // adapter process, since the sink half of the config differs. Sharing matters
 // on the Rancher/WSL dev setup, where container pressure is the usual cause of
-// flakes (the development notes → "Known environment quirks").
+// flakes.
 func TestSinkSmokes(t *testing.T) {
 	ctx := context.Background()
 

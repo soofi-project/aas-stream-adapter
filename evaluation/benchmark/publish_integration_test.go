@@ -19,8 +19,7 @@
 //	cd evaluation && TESTCONTAINERS_RYUK_DISABLED=true \
 //	  go test ./benchmark/ -tags=integration -bench=BenchmarkPublishLatency -benchtime=10x
 //
-// The development notes' entry on ryuk applies: on Rancher Desktop / WSL the ryuk
-// reaper fails to start, so TESTCONTAINERS_RYUK_DISABLED=true is required.
+// On Rancher Desktop / WSL the Testcontainers ryuk reaper fails to start, so TESTCONTAINERS_RYUK_DISABLED=true is required.
 // Per-test t.Cleanup still tears down the containers it started.
 
 package benchmark
