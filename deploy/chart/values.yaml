@@ -5,7 +5,7 @@
 replicaCount: 1
 
 image:
-  repository: aas-stream-adapter
+  repository: ghcr.io/soofi-project/aas-stream-adapter
   tag: ""
   pullPolicy: IfNotPresent
 
