@@ -15,8 +15,10 @@ Container Registry:
 | importer | `ghcr.io/soofi-project/aas-stream-importer` |
 
 A release `vX.Y.Z` is tagged `X.Y.Z`, `X.Y` and `latest`; the `main` tag
-follows the main branch, and every image is also tagged `sha-<commit>`. The Helm chart uses the adapter image at the chart's
-`appVersion` unless `image.tag` is set.
+follows the main branch, and every image is also tagged `sha-<commit>`. Release
+tags and `main` are kept for good; other `sha-<commit>` images are pruned beyond
+the ten newest, so pin a release rather than a commit. The Helm chart uses the adapter image at the
+chart's `appVersion` unless `image.tag` is set.
 
 Each image contains the license texts and notices of everything linked into the
 binary under `/licenses`: this project's `LICENSE` and `NOTICE` at the top,
