@@ -138,12 +138,9 @@ as they pass through:
 |--------|-------------|-------|-----------------------------------------|
 | `kafka`| AKHQ        | 8086  | Browse topics, view message payloads    |
 | `mqtt` | MQTTUI      | 8088  | Subscribe to topics, inspect live MQTT  |
+| `nats` | NUI         | 31311 | Browse streams and subjects, view message payloads |
 | `nats` | NATS monitor| 8222  | Server metrics and account stats        |
-| `http` | http-echo   | 8089  | `docker logs -f aas-http-echo` oder curl direkt – jeder POST wird als JSON geloggt |
-
-For a full agent-platform setup with end-to-end monitoring (including
-OpenWebUI, LiteLLM, and LangGraph agents) see the
-[**soofi-agent**](<internal-gitlab>) project.
+| `http` | http-echo   | 8089  | `docker logs -f aas-http-echo` or curl directly; every POST is logged as JSON |
 
 ## AASX Files
 
