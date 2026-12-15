@@ -17,7 +17,7 @@ with a warning:
 
 ## Prerequisites on the database
 
-**MongoDB** (BaSyx Java V2, BaSyx Go with MongoDB):
+**MongoDB** (BaSyx Java V2):
 
 - MongoDB 6.0 or newer, running as a replica set (change streams need the
   oplog).

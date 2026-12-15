@@ -39,7 +39,11 @@ them anywhere else.
 ## Kubernetes (Helm)
 
 ```sh
-helm install aas-stream-adapter ./deploy/chart -f values.yaml
+helm upgrade --install adapter deploy/chart \
+  -f deploy/chart/values-mongo.yaml \
+  -f deploy/chart/values-nats.yaml \
+  --set config.source.uri="mongodb://db:27017" \
+  --set config.sink.url="nats://broker:4222"
 ```
 
 One release runs one adapter for one AAS entity. By default the chart expects

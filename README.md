@@ -15,14 +15,15 @@ with several server replicas, the published order can differ from the order in
 which the database committed the changes, and an event can be lost when the
 process stops between commit and publish. The database log has neither problem:
 it holds every committed change exactly once, in commit order. Reading it needs
-no change to the AAS server's code.
+no change to the AAS server's code. Delivery to the broker is at least once; the
+`commitId` in every event lets consumers recognise a redelivered change.
 
 ## Three binaries
 
 | Binary | Direction | What it does |
 |---|---|---|
 | `cmd/adapter` | out | Passthrough mirror: publishes every change of one AAS entity (shells, submodels or concept descriptions). |
-| `cmd/bridge` | out | Model-driven routing: publishes only what a `BasicEventElement` in the AAS model subscribes to, on the `messageTopic` it declares. See [docs/bridge.md](docs/bridge.md). |
+| `cmd/bridge` | out | Model-driven routing: publishes only what a `BasicEventElement` in the AAS model subscribes to, on the `messageTopic` it declares. A BasicEventElement is the AAS model element that declares an event: which element it observes and on which topic its events appear. See [docs/bridge.md](docs/bridge.md). |
 | `cmd/importer` | in | Consumes the adapter's events and applies them to a second AAS environment through its REST API. See [docs/importer.md](docs/importer.md). |
 
 All three share the sources, sinks, checkpoints and event model, and are built
@@ -39,14 +40,19 @@ from the same `Dockerfile` (build argument `BINARY`).
 
 | Source | Mechanism | AAS server |
 |---|---|---|
-| MongoDB 6.0+ | change streams with pre-images | BaSyx Java V2, BaSyx Go with MongoDB |
-| PostgreSQL | logical replication (`pgoutput`) into a replica database | BaSyx Go 1.1.6 (one version per adapter build, see [docs/postgresql.md](docs/postgresql.md)) |
+| MongoDB 6.0+ (replica set) | change streams | BaSyx Java V2 |
+| PostgreSQL | logical replication (`pgoutput`) | BaSyx Go 1.1.6 (one version per adapter build) |
+
+The PostgreSQL source additionally needs an empty database of its own, in which
+it keeps a private copy of BaSyx Go's tables to rebuild events from, and a role
+with the `REPLICATION` attribute. See [docs/postgresql.md](docs/postgresql.md)
+and the [database prerequisites](docs/configuration.md#prerequisites-on-the-database).
 
 | Sink | Notes |
 |---|---|
-| NATS | JetStream; recommended |
+| NATS | JetStream |
 | MQTT | QoS 0, 1 or 2 |
-| Kafka | |
+| Kafka | order per partition, see [docs/events.md](docs/events.md#delivery-guarantees) |
 | HTTP | `cmd/adapter` only: POSTs every event to one endpoint, without checkpoint or delivery guarantee |
 
 BaSyx .NET is not supported: it implements only version 1 of the AAS API and
@@ -55,7 +61,9 @@ serves from a file backend, so there is no database change feed to observe.
 
 ## Quickstart
 
-Requires Docker with Compose v2 and Bash (Git Bash works on Windows).
+Requires a git clone of this repository, Docker with Compose v2 and Bash (Git
+Bash works on Windows). No prebuilt images are published yet; the first run
+builds them from source, which takes a few minutes.
 
 ```sh
 cd deploy/compose
@@ -72,16 +80,20 @@ http://localhost:31311. `./down.sh` stops everything. The
 ## Configuration
 
 Each binary is configured through environment variables and validates them at
-startup. A minimal adapter:
+startup. A minimal adapter against your own MongoDB replica set and NATS server:
 
 ```sh
 export SOURCE_TYPE=mongodb
 export SOURCE_ENTITY=submodel
-export SOURCE_URI="mongodb://user:pass@localhost:27017/aas-env?authSource=admin"
+export SOURCE_URI="mongodb://user:pass@mongo-host:27017/aas-env?authSource=admin"
 export SINK_TYPE=nats
-export SINK_URL="nats://localhost:4222"
+export SINK_URL="nats://nats-host:4222"
+export CHECKPOINT_TOPIC=my-adapter-checkpoints
 go run ./cmd/adapter
 ```
+
+`CHECKPOINT_TOPIC` keeps its position apart from other adapters on the same
+broker.
 
 All variables are listed in [docs/configuration.md](docs/configuration.md).
 
@@ -113,7 +125,7 @@ The fields, payload encodings and delivery guarantees are described in
 
 - [Configuration](docs/configuration.md): environment variables, database prerequisites, readiness
 - [Events](docs/events.md): event format, payload encodings, ordering and delivery guarantees
-- [Bridge](docs/bridge.md): sink map, event perspectives, emission order, commit barrier
+- [Bridge](docs/bridge.md): routing to several brokers, what an event refers to, order of the events of one change, changes that add subscriptions
 - [Importer](docs/importer.md): mirroring events into a second AAS environment
 - [Deployment](docs/deployment.md): container images, Docker Compose, Helm, checkpoints, message size
 - [PostgreSQL](docs/postgresql.md): replica database, supported BaSyx Go version, upgrades
