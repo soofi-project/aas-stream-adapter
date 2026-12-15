@@ -16,8 +16,8 @@ Container Registry:
 
 A release `vX.Y.Z` is tagged `X.Y.Z`, `X.Y` and `latest`; the `main` tag
 follows the main branch, and every image is also tagged `sha-<commit>`. Release
-tags and `main` are kept; only the ten newest `sha-<commit>` images are, so pin
-a release rather than a commit. The Helm chart uses the adapter image at the
+tags and `main` are kept for good; other `sha-<commit>` images are pruned beyond
+the ten newest, so pin a release rather than a commit. The Helm chart uses the adapter image at the
 chart's `appVersion` unless `image.tag` is set.
 
 Each image contains the license texts and notices of everything linked into the

@@ -8,9 +8,11 @@
 # stay pullable. (A plain "delete untagged versions" would see the children as
 # orphans and break every tag.)
 #
-# Kept: release tags (X.Y.Z, X.Y, latest), main, and the newest sha-<short>
-# images. Deleted: older sha-<short> images and untagged images that no
-# remaining tag needs. A public version with more than 5,000 downloads cannot be
+# Kept: release tags (X.Y.Z, X.Y, latest), main, the ten newest other
+# sha-<short> images and everything younger than an hour. Deleted: older
+# sha-<short> images and untagged images that no remaining tag needs. An image
+# built by a manual run on another branch keeps its branch tag and is not
+# pruned; delete it by hand. A public version with more than 5,000 downloads cannot be
 # deleted through the API; the action then reports an error for it.
 #
 # The GITHUB_TOKEN may delete a package version only if the package grants
@@ -51,4 +53,9 @@ jobs:
           keep-n-tagged: 10
           delete-untagged: true
           delete-partial-images: true
+          # buildx pushes the platform manifests before their index. A run that
+          # overlaps another images run (main and a release tag pushed close
+          # together) would see them as untagged and delete them; the age
+          # cutoff leaves anything that recent alone.
+          older-than: 1 hour
           dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
