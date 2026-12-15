@@ -136,11 +136,11 @@ The fields, payload encodings and delivery guarantees are described in
 cross-backend integration matrix, the comparison of event order and fidelity
 against BaSyx's own eventing, write-path latency and payload-encoding
 benchmarks, with the recorded results and the instructions to rerun them. It is
-a separate Go module and drives the adapter only as a black box. The results
-were recorded at the tags `eval-2026-12-15` (BaSyx Go on PostgreSQL) and
-`eval-2026-12-m17` (BaSyx Java on MongoDB);
-[evaluation/docs/README.md](evaluation/docs/README.md) maps each result set to
-its tag.
+a separate Go module and drives the adapter only as a black box. The curated
+result sets were recorded at the tags `eval-2026-12-15` (BaSyx Go on PostgreSQL)
+and `eval-2026-12-m17` (BaSyx Java on MongoDB), with addenda at further
+`eval-*` tags; [evaluation/docs/README.md](evaluation/docs/README.md) maps each
+result set to its tag.
 
 ## Building and testing
 

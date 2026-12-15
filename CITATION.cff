@@ -6,8 +6,9 @@ abstract: >-
   Publishes the changes of an Asset Administration Shell (AAS) server as
   events, read from the change log of its database. Attaches to MongoDB change
   streams or PostgreSQL logical replication behind an Eclipse BaSyx server and
-  publishes every change, in commit order, as an IDTA EventPayload to NATS,
-  MQTT, Kafka or HTTP.
+  publishes the changes, in commit order, as IDTA EventPayloads to NATS, MQTT,
+  Kafka or HTTP: every change, or only those an AAS BasicEventElement
+  subscribes to.
 authors:
   - family-names: Sonnenberg
     given-names: Gerhard
