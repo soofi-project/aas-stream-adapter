@@ -190,17 +190,22 @@ func deref(s *string) string {
 	return *s
 }
 
-// The expected events, each with the state of its own commit.
+// The expected events, each with the state of its own commit. Each change is
+// reported at the element that changed, so the renaming PUT of op 2 is four
+// events of one commit: the old children deleted, the new ones created.
 var (
 	wantSubmodel = []string{
-		"SME_UPDATED urn:gate:sm/Coll [a1=p1,b1=v-b1]",
-		"SME_UPDATED urn:gate:sm/Coll [a2=v-a2,b2=v-b2]",
-		"SME_UPDATED urn:gate:sm/Coll [a2=p2,b2=v-b2]",
+		"SME_UPDATED urn:gate:sm/Coll.a1 p1",
+		"SME_DELETED urn:gate:sm/Coll.a1",
+		"SME_DELETED urn:gate:sm/Coll.b1",
+		"SME_CREATED urn:gate:sm/Coll.a2 v-a2",
+		"SME_CREATED urn:gate:sm/Coll.b2 v-b2",
+		"SME_UPDATED urn:gate:sm/Coll.a2 p2",
 		"SME_UPDATED urn:gate:sm/top t1",
-		"SME_UPDATED urn:gate:sm/Coll [a2=p2]",
+		"SME_DELETED urn:gate:sm/Coll.b2",
 		"SME_DELETED urn:gate:sm/top",
 		"SM_CREATED urn:gate:sm2",
-		"SME_UPDATED urn:gate:sm2/Coll2 [x2=x1]",
+		"SME_UPDATED urn:gate:sm2/Coll2.x2 x1",
 		"SM_DELETED urn:gate:sm2",
 	}
 	wantAAS = []string{"AAS_UPDATED urn:gate:aas renamedShell", "AAS_DELETED urn:gate:aas "}

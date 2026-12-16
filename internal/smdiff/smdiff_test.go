@@ -399,3 +399,84 @@ func TestFindElement(t *testing.T) {
 		t.Error("FindElement(SMC.Leaf) != nil")
 	}
 }
+
+// smcList is a SubmodelElementList of collections, one per item, each holding
+// the Property p with the given value.
+func smcList(idShort string, vals ...string) aastypes.ISubmodelElement {
+	l := aastypes.NewSubmodelElementList(aastypes.AASSubmodelElementsSubmodelElementCollection)
+	l.SetIDShort(strptr(idShort))
+	var items []aastypes.ISubmodelElement
+	for _, v := range vals {
+		c := aastypes.NewSubmodelElementCollection()
+		c.SetValue([]aastypes.ISubmodelElement{prop("p", v)})
+		items = append(items, c)
+	}
+	l.SetValue(items)
+	return l
+}
+
+// A collection inside a list item is part of the atomic list: a change of
+// its property, a deleted item and a prepended item that shifts every
+// position are each one update of the list, and nothing below the list is
+// reported (#333).
+func TestCompare_CollectionInsideListIsPartOfTheList(t *testing.T) {
+	pre := take(t, submodel(smcList("L", "a", "b")))
+	for name, post := range map[string]aastypes.ISubmodel{
+		"item property":  submodel(smcList("L", "x", "b")),
+		"item deleted":   submodel(smcList("L", "b")),
+		"item prepended": submodel(smcList("L", "z", "a", "b")),
+		"item appended":  submodel(smcList("L", "a", "b", "c")),
+	} {
+		if c := Compare(pre, take(t, post)); !reflect.DeepEqual(c, Changes{Updated: []string{"L"}}) {
+			t.Errorf("%s: Compare = %+v, want L updated only", name, c)
+		}
+	}
+}
+
+// A list inside a collection is reported at the list, not at the collection
+// around it.
+func TestCompare_ListInsideCollectionAtTheList(t *testing.T) {
+	pre := take(t, submodel(collection("C", prop("x", "1"), smcList("L", "a"))))
+	post := take(t, submodel(collection("C", prop("x", "1"), smcList("L", "a", "b"))))
+	if c := Compare(pre, post); !reflect.DeepEqual(c, Changes{Updated: []string{"C.L"}}) {
+		t.Fatalf("Compare = %+v, want C.L updated only", c)
+	}
+}
+
+// An empty collection is created as itself; its first child is later a
+// create at the child, not an update of the collection.
+func TestCompare_EmptyCollectionThenFirstChild(t *testing.T) {
+	none, empty := take(t, submodel()), take(t, submodel(collection("C")))
+	if c := Compare(none, empty); !reflect.DeepEqual(c, Changes{Created: []string{"C"}}) {
+		t.Errorf("empty collection = %+v, want C created", c)
+	}
+	first := take(t, submodel(collection("C", prop("x", "1"))))
+	if c := Compare(empty, first); !reflect.DeepEqual(c, Changes{Created: []string{"C.x"}}) {
+		t.Errorf("first child = %+v, want C.x created only", c)
+	}
+}
+
+// A collection replaced by a list of the same idShort changes its type: it
+// is deleted and created, not updated.
+func TestCompare_CollectionReplacedByList(t *testing.T) {
+	pre := take(t, submodel(collection("C", prop("p", "1"))))
+	post := take(t, submodel(smcList("C", "1")))
+	want := Changes{Deleted: []string{"C"}, Created: []string{"C"}}
+	if c := Compare(pre, post); !reflect.DeepEqual(c, want) {
+		t.Fatalf("Compare = %+v, want %+v", c, want)
+	}
+}
+
+// A leaf two collection levels deep is typed below both collections.
+func TestAncestorKeyTypes_TwoCollections(t *testing.T) {
+	sm := submodel(collection("A", collection("B", prop("p", "1"))))
+	want := []string{"SubmodelElementCollection", "SubmodelElementCollection"}
+	if got := take(t, sm).AncestorKeyTypes("A.B.p"); !reflect.DeepEqual(got, want) {
+		t.Errorf("AncestorKeyTypes = %v, want %v", got, want)
+	}
+	pre := take(t, sm)
+	post := take(t, submodel(collection("A", collection("B", prop("p", "2")))))
+	if c := Compare(pre, post); !reflect.DeepEqual(c, Changes{Updated: []string{"A.B.p"}}) {
+		t.Errorf("Compare = %+v, want A.B.p updated only", c)
+	}
+}

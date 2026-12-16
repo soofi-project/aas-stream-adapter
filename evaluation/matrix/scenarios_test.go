@@ -63,7 +63,11 @@ func TestScenarios_GranularityEmptyIffAbsent(t *testing.T) {
 	}
 }
 
-func TestScenarios_R2S2IsDescendantContainer(t *testing.T) {
+// S2 is the flagship of element granularity (#333): the leaf patched inside
+// the container is reported at the leaf, so R2 matches it exactly. Before,
+// both backends reported it at the container, and R2 matched as a
+// descendant.
+func TestScenarios_R2S2IsExactNative(t *testing.T) {
 	for _, s := range Scenarios {
 		if s.ID != "S2" {
 			continue
@@ -75,11 +79,11 @@ func TestScenarios_R2S2IsDescendantContainer(t *testing.T) {
 			if !reg.Expected.Present {
 				t.Fatal("S2/R2: want Present=true")
 			}
-			if reg.Expected.Match != MatchDescendant {
-				t.Errorf("S2/R2: Match = %q, want %q", reg.Expected.Match, MatchDescendant)
+			if reg.Expected.Match != MatchExact {
+				t.Errorf("S2/R2: Match = %q, want %q", reg.Expected.Match, MatchExact)
 			}
-			if reg.Expected.Granularity != GranularityContainer {
-				t.Errorf("S2/R2: Granularity = %q, want %q", reg.Expected.Granularity, GranularityContainer)
+			if reg.Expected.Granularity != GranularityNative {
+				t.Errorf("S2/R2: Granularity = %q, want %q", reg.Expected.Granularity, GranularityNative)
 			}
 			return
 		}

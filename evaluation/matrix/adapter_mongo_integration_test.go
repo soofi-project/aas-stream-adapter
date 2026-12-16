@@ -91,12 +91,13 @@ type adapterExpectation struct {
 	// mutate event (e.g. "/Container"). Empty means whole-submodel event
 	// (key == submodelID).
 	keySuffix string
-	// elementIDShort, when non-empty, asserts the ObservableReference ends
-	// with a key of the element's concrete type carrying this idShort and the payload is
-	// the single element (no submodelElements wrapper). Empty means
-	// whole-submodel event: ObservableReference is just the Submodel key,
-	// payload carries submodelElements.
-	elementIDShort string
+	// elementPath, when non-empty, is the dotted idShort path of the changed
+	// element: the ObservableReference carries one key per segment after the
+	// Submodel key, each of the segment's concrete type, and the payload is
+	// the single element named by the last segment (no submodelElements
+	// wrapper). Empty means whole-submodel event: ObservableReference is just
+	// the Submodel key, payload carries submodelElements.
+	elementPath string
 	// noEvent signals the mutate is expected to produce NO Kafka event
 	// (S7 NoOpWrite). The test writes a barrier submodel after the mutate
 	// and asserts the mutated submodel's key count did not grow.
@@ -105,12 +106,13 @@ type adapterExpectation struct {
 
 // adapterMongoExpectations is the per-scenario expectation table for the
 // MongoDB + BaSyx-Java + passthrough-adapter cell, derived from the
-// top-level-idShort diff granularity of internal/source/mongo/submodel/diff.go.
-//
-// S4 (ElementCreate) settles empirically here: MongoDB diff is top-level
-// only, so adding a child inside Container emits SmeUpdated(Container), not
-// SmeCreated(NewProp). The PostgreSQL cell must mirror the equivalent behaviour for
-// PostgreSQL to keep the two cells uniform.
+// element-granular diff of internal/source/mongo/submodel/diff.go (#333): a
+// change inside Container is reported at the changed child. S2 is an update
+// of Container.Prop1, S4 a create of Container.NewProp, S6 a delete of
+// Container.Prop1. S3 (PUT of the container with Prop1 changed and Prop2
+// added) emits two events, Prop1 updated and Prop2 created; the row pins
+// the update, and the create arrives under its own key. Until #333 all four
+// arrived as one update of Container.
 //
 // S7 (NoOpWrite) settles empirically here: a no-op emits no event. Note what
 // this cell does and does not prove — a PATCH writing back an identical value
@@ -121,15 +123,15 @@ type adapterExpectation struct {
 // tryDiff and watching S7 stay green). That suppression is pinned by the unit
 // test TestDiff_NoOpWriteEmitsNoEvent; this cell pins the observable promise.
 var adapterMongoExpectations = map[string]adapterExpectation{
-	"S1": {changeType: "update", keySuffix: "/Prop1", elementIDShort: "Prop1"},
-	"S2": {changeType: "update", keySuffix: "/Container", elementIDShort: "Container"},
-	"S3": {changeType: "update", keySuffix: "/Container", elementIDShort: "Container"},
-	"S4": {changeType: "update", keySuffix: "/Container", elementIDShort: "Container"},
+	"S1": {changeType: "update", keySuffix: "/Prop1", elementPath: "Prop1"},
+	"S2": {changeType: "update", keySuffix: "/Container/Prop1", elementPath: "Container.Prop1"},
+	"S3": {changeType: "update", keySuffix: "/Container/Prop1", elementPath: "Container.Prop1"},
+	"S4": {changeType: "create", keySuffix: "/Container/NewProp", elementPath: "Container.NewProp"},
 	"S5": {changeType: "create", keySuffix: ""}, // bare smID; payload = whole submodel
-	"S6": {changeType: "update", keySuffix: "/Container", elementIDShort: "Container"},
+	"S6": {changeType: "delete", keySuffix: "/Container/Prop1", elementPath: "Container.Prop1"},
 	"S7": {noEvent: true},
 	"S8": {changeType: "update", keySuffix: ""}, // bare smID; non-element change → SmUpdated whole submodel
-	"S9": {changeType: "update", keySuffix: "/UnwatchedProp", elementIDShort: "UnwatchedProp"},
+	"S9": {changeType: "update", keySuffix: "/UnwatchedProp", elementPath: "UnwatchedProp"},
 }
 
 // runAdapterMongoScenario drives one scenario through the MongoDB cell. The

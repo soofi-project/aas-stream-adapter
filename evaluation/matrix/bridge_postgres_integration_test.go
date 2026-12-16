@@ -49,17 +49,14 @@ func TestBridgePostgresMatrix(t *testing.T) {
 // receive a routed event on the PostgreSQL cell.
 //
 // The headline result is GRANULARITY EQUIVALENCE with MongoDB: every row
-// matches bridgeMongoExpectations. This CONTRADICTS the premise in
-// this cell's original premise ("the WAL source emits natively deep element
-// paths, so exact-match cases fire more often than on MongoDB"). The adapter
-// cell already showed why: the PostgreSQL source collapses a commit's
-// SubmodelElement-family row changes onto their top-level ancestor via
-// root_sme_id,
-// which lands on the same top-level-idShort granularity MongoDB's pre-image
-// diff produces — a different mechanism, the same observable granularity.
+// matches bridgeMongoExpectations. The two sources reach the same
+// granularity by different mechanisms: MongoDB by diffing the pre- and
+// post-image of the submodel document, PostgreSQL by mapping each changed
+// row of the commit to the element it belongs to.
 // This cell confirms the equivalence one layer higher, through the routing
-// index: S2/S3/S4/S6 deliver to R2 (descendant match on the collapsed
-// container event) and R3/R4, not to a hypothetical exact R2 match.
+// index: the PostgreSQL source reports at the changed element too (#333),
+// so S2/S3/S6 deliver to R2 by an exact match and to R3/R4 as ancestors, and
+// S4 (a new sibling of R2's Prop1) reaches only R3/R4.
 //
 // S7 (NoOpWrite) routes nothing, as on MongoDB. BaSyx Go still writes the
 // identical value (a WAL record with a new db_updated_at), but the source
@@ -79,7 +76,7 @@ var bridgePostgresExpectations = map[string]map[RegistrationLevel]bool{
 	"S1": {R1ExactElement: true, R4WholeSubmodel: true},
 	"S2": {R2DeepPath: true, R3ParentContainer: true, R4WholeSubmodel: true},
 	"S3": {R2DeepPath: true, R3ParentContainer: true, R4WholeSubmodel: true},
-	"S4": {R2DeepPath: true, R3ParentContainer: true, R4WholeSubmodel: true},
+	"S4": {R3ParentContainer: true, R4WholeSubmodel: true},
 	"S5": {},
 	"S6": {R2DeepPath: true, R3ParentContainer: true, R4WholeSubmodel: true},
 	"S7": {},

@@ -132,6 +132,22 @@ func (a *Applier) Unchanged(ctx context.Context, conn *pgconn.PgConn, changes []
 	return unchanged, nil
 }
 
+// emptyEquivalent reports whether a column holds one of BaSyx Go's payload
+// lists (jsonb columns named *_payload: description, displayName,
+// qualifiers, extensions, ...), whose absence BaSyx writes as NULL, JSON
+// null, [] or {} alike. Its read path renders all four as "not set", so a
+// write that only switches between them leaves the content unchanged; a
+// container PUT does exactly that to the element's payload row.
+func emptyEquivalent(name, typ string) bool {
+	return typ == "jsonb" && strings.HasSuffix(name, "_payload")
+}
+
+// emptyAsNull renders the text of a jsonb expression with null, [] and {}
+// as SQL NULL.
+func emptyAsNull(expr string) string {
+	return fmt.Sprintf("NULLIF(NULLIF(NULLIF(%s, 'null'), '[]'), '{}')", expr)
+}
+
 func (a *Applier) metaCached(table string) *tableMeta {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -186,6 +202,11 @@ func buildCompare(table string, m *tableMeta, ch cdc.Change) (sql string, params
 		}
 		params = append(params, v)
 		col := pgx.Identifier{name}.Sanitize()
+		if emptyEquivalent(name, m.types[name]) {
+			conds = append(conds, fmt.Sprintf("%s IS NOT DISTINCT FROM %s",
+				emptyAsNull(col+"::text"), emptyAsNull(fmt.Sprintf("($%d::jsonb)::text", len(params)))))
+			continue
+		}
 		conds = append(conds, fmt.Sprintf("%s::text IS NOT DISTINCT FROM ($%d::%s)::text", col, len(params), m.types[name]))
 	}
 	if len(conds) == 0 {
@@ -210,14 +231,16 @@ func buildCompare(table string, m *tableMeta, ch cdc.Change) (sql string, params
 //
 // A commit with a DELETE keeps every change: a delete always emits, and the
 // derivers may place a deleted row through another row of the same commit
-// (a key-only delete tuple names no owner).
+// (a key-only delete tuple names no owner). The unchanged ones are marked
+// (cdc.Change.Unchanged), so a deriver that reports at element granularity
+// does not report them; so is an unchanged root-table row that stays.
 func withoutUnchanged(tg cdc.TxGroup, unchanged map[int]bool) (cdc.TxGroup, bool) {
 	if len(unchanged) == 0 {
 		return tg, true
 	}
 	for _, ch := range tg.Changes {
 		if ch.Type == cdc.Delete && !Excluded(ch.Table) {
-			return tg, true
+			return markUnchanged(tg, unchanged), true
 		}
 	}
 	left := 0
@@ -233,11 +256,27 @@ func withoutUnchanged(tg cdc.TxGroup, unchanged map[int]bool) (cdc.TxGroup, bool
 	out.Changes = make([]cdc.Change, 0, len(tg.Changes))
 	out.Tables = make(map[string]bool, len(tg.Tables))
 	for i, ch := range tg.Changes {
-		if unchanged[i] && !rootTables[ch.Table] {
-			continue
+		if unchanged[i] {
+			if !rootTables[ch.Table] {
+				continue
+			}
+			ch.Unchanged = true
 		}
 		out.Changes = append(out.Changes, ch)
 		out.Tables[ch.Table] = true
 	}
 	return out, true
+}
+
+// markUnchanged returns tg with every change kept and the unchanged ones
+// marked (cdc.Change.Unchanged), on a copy: the apply still needs the
+// commit as it came.
+func markUnchanged(tg cdc.TxGroup, unchanged map[int]bool) cdc.TxGroup {
+	out := tg
+	out.Changes = make([]cdc.Change, len(tg.Changes))
+	for i, ch := range tg.Changes {
+		ch.Unchanged = unchanged[i]
+		out.Changes[i] = ch
+	}
+	return out
 }

@@ -29,6 +29,9 @@ type fakeState struct {
 	elems  map[string]aastypes.ISubmodelElement
 	sms    map[string]aastypes.ISubmodel
 	types  map[string]aastypes.ModelType // sme id -> model type
+	// parents maps sme id -> parent sme id; without an entry an element's
+	// parent is its root from owners (a two-level fixture).
+	parents map[string]string
 	// smSurrogates maps sme id -> submodel surrogate (submodel_element.submodel_id).
 	smSurrogates map[string]string
 	err          error
@@ -58,12 +61,53 @@ func (f *fakeState) modelType(_ context.Context, smeID string) (aastypes.ModelTy
 	return mt, ok, nil
 }
 
-func (f *fakeState) smeOwner(_ context.Context, smeID string) (string, string, bool, error) {
+// elementNodes returns the rows of ids and their ancestors. An element is
+// a row when owners has it. Its model type comes from types, else it is a
+// collection when another element names it as parent or root, else a
+// property.
+func (f *fakeState) elementNodes(_ context.Context, ids []string) (map[string]elementNode, error) {
+	// An identity read, not content: not logged in reads.
 	if f.err != nil {
-		return "", "", false, f.err
+		return nil, f.err
 	}
-	o, ok := f.owners[smeID]
-	return o[0], o[1], ok, nil
+	out := map[string]elementNode{}
+	for _, id := range ids {
+		for cur := id; cur != ""; {
+			if _, done := out[cur]; done {
+				break
+			}
+			o, ok := f.owners[cur]
+			if !ok {
+				break
+			}
+			n := elementNode{parent: f.parentOf(cur), modelType: f.typeOf(cur), path: f.paths[cur], smID: o[0]}
+			out[cur] = n
+			cur = n.parent
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeState) parentOf(id string) string {
+	if p, ok := f.parents[id]; ok {
+		return p
+	}
+	if root := f.owners[id][1]; root != id {
+		return root
+	}
+	return ""
+}
+
+func (f *fakeState) typeOf(id string) aastypes.ModelType {
+	if mt, ok := f.types[id]; ok {
+		return mt
+	}
+	for other, o := range f.owners {
+		if other != id && (o[1] == id || f.parents[other] == id) {
+			return aastypes.ModelTypeSubmodelElementCollection
+		}
+	}
+	return aastypes.ModelTypeProperty
 }
 
 func (f *fakeState) submodelIdentifier(_ context.Context, s string) (string, bool, error) {
@@ -72,11 +116,6 @@ func (f *fakeState) submodelIdentifier(_ context.Context, s string) (string, boo
 	}
 	id, ok := f.idents[s]
 	return id, ok, nil
-}
-
-func (f *fakeState) elementPath(_ context.Context, smeID string) (string, bool, error) {
-	p, ok := f.paths[smeID]
-	return p, ok, nil
 }
 
 func (f *fakeState) readElement(_ context.Context, rootID string) (aastypes.ISubmodelElement, error) {
@@ -213,16 +252,42 @@ func TestDeriveValueOnlyPatchOnRoot(t *testing.T) {
 	}
 }
 
-// A change to a child is an event of its root, with the root's path.
-func TestDeriveChildPatchResolvesToRoot(t *testing.T) {
+// A change to a child of a collection is an event of the child, with the
+// child's path and payload, and the collection typed as its ancestor; only
+// the child is read after the commit, not the collection around it (#333).
+func TestDeriveChildPatchIsTheChildsEvent(t *testing.T) {
 	pre, post := newState("pre"), newState("post")
+	pre.owners["10"] = [2]string{"urn:sm", "10"}
 	pre.owners["11"] = [2]string{"urn:sm", "10"}
-	pre.paths["10"] = "Coll"
-	post.elems["10"] = prop("Coll")
+	pre.paths["10"], pre.paths["11"] = "Coll", "Coll.a"
+	post.elems["11"] = prop("a")
 
 	ev := one(t, mustDerive(t, false, pre, post, change("property_element", cdc.Update, "id", "11")))
-	if ev.ElementIDShortPath != "Coll" || post.reads[0] != "element:10" {
-		t.Fatalf("event path %q, reads %v; want the root Coll", ev.ElementIDShortPath, post.reads)
+	if ev.Type != event.SmeUpdated || ev.ElementIDShortPath != "Coll.a" || len(post.reads) != 1 || post.reads[0] != "element:11" {
+		t.Fatalf("event %s %q, reads %v; want an update of Coll.a reading element 11 only", ev.Type, ev.ElementIDShortPath, post.reads)
+	}
+	if !slices.Equal(ev.AncestorKeyTypes, []string{"SubmodelElementCollection"}) {
+		t.Errorf("AncestorKeyTypes = %v, want [SubmodelElementCollection]", ev.AncestorKeyTypes)
+	}
+}
+
+// A change inside a list is an update of the list, which is atomic: its
+// items have no idShort of their own (#333).
+func TestDeriveListItemPatchIsAListUpdate(t *testing.T) {
+	pre, post := newState("pre"), newState("post")
+	pre.owners["10"] = [2]string{"urn:sm", "10"}
+	pre.owners["11"] = [2]string{"urn:sm", "10"}
+	pre.owners["12"] = [2]string{"urn:sm", "10"}
+	pre.parents = map[string]string{"11": "10", "12": "11"}
+	pre.types = map[string]aastypes.ModelType{
+		"10": aastypes.ModelTypeSubmodelElementCollection, "11": aastypes.ModelTypeSubmodelElementList,
+	}
+	pre.paths["10"], pre.paths["11"], pre.paths["12"] = "Coll", "Coll.List", "Coll.List[0]"
+	post.elems["11"] = prop("List")
+
+	ev := one(t, mustDerive(t, false, pre, post, change("property_element", cdc.Update, "id", "12")))
+	if ev.Type != event.SmeUpdated || ev.ElementIDShortPath != "Coll.List" || post.reads[0] != "element:11" {
+		t.Fatalf("event %s %q, reads %v; want an update of the list Coll.List", ev.Type, ev.ElementIDShortPath, post.reads)
 	}
 }
 
@@ -272,14 +337,15 @@ func TestDeriveElementDeleteNeedsNoRead(t *testing.T) {
 }
 
 // A delete tuple without owner columns (REPLICA IDENTITY DEFAULT) still
-// resolves: the replica before the commit has the row. Without model_type
-// the key type stays empty, and the payload falls back to the abstract one.
+// resolves: the replica before the commit has the row, its path and its
+// model type, which types the key.
 func TestDeriveDeleteWithoutOwnerColumnsResolvesFromPreState(t *testing.T) {
 	pre, post := newState("pre"), newState("post")
 	pre.owners["10"] = [2]string{"urn:sm", "10"}
 	pre.paths["10"] = "Coll"
+	pre.types = map[string]aastypes.ModelType{"10": aastypes.ModelTypeSubmodelElementCollection}
 	ev := one(t, mustDerive(t, false, pre, post, change("submodel_element", cdc.Delete, "id", "10")))
-	if ev.Type != event.SmeDeleted || ev.ElementIDShortPath != "Coll" || ev.SubmodelID != "urn:sm" || ev.ElementKeyType != "" {
+	if ev.Type != event.SmeDeleted || ev.ElementIDShortPath != "Coll" || ev.SubmodelID != "urn:sm" || ev.ElementKeyType != "SubmodelElementCollection" {
 		t.Fatalf("event = %+v", ev)
 	}
 }
@@ -301,27 +367,63 @@ func TestDeriveCollectionCreateIsOneCreated(t *testing.T) {
 	}
 }
 
-// PUT rename of a collection: BaSyx keeps the collection row and re-creates
-// the children under new ids. The root tuple's new path wins; the content is
-// the state after the commit.
-func TestDeriveRenameWithRecreatedChildren(t *testing.T) {
+// renamedTuple is an update of a collection row that renames it, with the
+// old tuple REPLICA IDENTITY FULL sends.
+func renamedTuple(id, smSurrogate, oldShort, newShort string) cdc.Change {
+	c := smeTuple(cdc.Update, id, smSurrogate, "", newShort)
+	c.Columns["id_short"] = []byte(newShort)
+	c.Columns["model_type"] = []byte(fmt.Sprint(int(aastypes.ModelTypeSubmodelElementCollection)))
+	c.OldColumns = map[string][]byte{}
+	for k, v := range c.Columns {
+		c.OldColumns[k] = v
+	}
+	c.OldColumns["id_short"], c.OldColumns["idshort_path"] = []byte(oldShort), []byte(oldShort)
+	return c
+}
+
+// A rename of a collection, with its children re-created under new ids (PUT
+// of the submodel) or kept (PUT of the element), is reported as MongoDB sees
+// it: deleted at the old path, created at the new one, with the children
+// part of both (#333).
+func TestDeriveRenameIsDeleteAndCreate(t *testing.T) {
 	pre, post := newState("pre"), newState("post")
 	pre.idents["1"] = "urn:sm"
 	pre.owners["11"] = [2]string{"urn:sm", "10"}
 	post.elems["10"] = prop("Renamed")
-	ev := one(t, mustDerive(t, false, pre, post,
-		smeTuple(cdc.Update, "10", "1", "", "Renamed"),
+	evs := mustDerive(t, false, pre, post,
+		renamedTuple("10", "1", "Coll", "Renamed"),
 		smeTuple(cdc.Delete, "11", "1", "10", "Coll.a"),
 		smeTuple(cdc.Insert, "12", "1", "10", "Renamed.a2"),
 		change("property_element", cdc.Delete, "id", "11"),
 		change("property_element", cdc.Insert, "id", "12"),
-	))
-	if ev.Type != event.SmeUpdated || ev.ElementIDShortPath != "Renamed" {
-		t.Fatalf("event = %+v", ev)
+	)
+	if len(evs) != 2 || evs[0].Type != event.SmeDeleted || evs[0].ElementIDShortPath != "Coll" ||
+		evs[1].Type != event.SmeCreated || evs[1].ElementIDShortPath != "Renamed" {
+		t.Fatalf("events = %+v, want Coll deleted then Renamed created", evs)
+	}
+	if evs[0].ElementKeyType != "SubmodelElementCollection" {
+		t.Errorf("delete key type = %q", evs[0].ElementKeyType)
+	}
+
+	// Renamed through the element endpoint: the ids stay, every
+	// descendant's path is rewritten, and only the rename is reported.
+	pre, post = newState("pre"), newState("post")
+	pre.idents["1"] = "urn:sm"
+	post.elems["10"] = prop("Renamed")
+	child := smeTuple(cdc.Update, "11", "1", "10", "Renamed.a")
+	child.Columns["parent_sme_id"] = []byte("10")
+	child.OldColumns = map[string][]byte{}
+	for k, v := range child.Columns {
+		child.OldColumns[k] = v
+	}
+	child.OldColumns["idshort_path"] = []byte("Coll.a")
+	evs = mustDerive(t, false, pre, post, renamedTuple("10", "1", "Coll", "Renamed"), child)
+	if len(evs) != 2 || evs[0].ElementIDShortPath != "Coll" || evs[1].ElementIDShortPath != "Renamed" {
+		t.Fatalf("element-endpoint rename = %+v, want Coll deleted then Renamed created", evs)
 	}
 }
 
-// Two roots in one commit: two events, first-seen order.
+// Two roots in one commit: two events, in path order (MongoDB's diff order).
 func TestDeriveTwoRootsTwoEvents(t *testing.T) {
 	pre, post := newState("pre"), newState("post")
 	pre.owners["10"] = [2]string{"urn:sm", "10"}
@@ -332,7 +434,7 @@ func TestDeriveTwoRootsTwoEvents(t *testing.T) {
 		change("property_element", cdc.Update, "id", "30"),
 		change("property_element", cdc.Update, "id", "10"),
 	)
-	if len(evs) != 2 || evs[0].ElementIDShortPath != "B" || evs[1].ElementIDShortPath != "A" {
+	if len(evs) != 2 || evs[0].ElementIDShortPath != "A" || evs[1].ElementIDShortPath != "B" {
 		t.Fatalf("events = %+v", evs)
 	}
 }
@@ -478,5 +580,320 @@ func TestDeriveWholeEntity(t *testing.T) {
 	evs = mustDerive(t, true, newState("pre"), post, smRow(cdc.Insert, "3", "urn:a"))
 	if len(evs) != 1 || evs[0].Type != event.SmCreated {
 		t.Fatalf("submodel-row commit in whole-entity mode: %+v", evs)
+	}
+}
+
+// kinds renders events as "TYPE path" for compact assertions.
+func kinds(evs []*event.SubmodelEvent) []string {
+	out := make([]string, len(evs))
+	for i, e := range evs {
+		out[i] = e.Type.String() + " " + e.ElementIDShortPath
+	}
+	return out
+}
+
+// withOld gives an update tuple the old tuple REPLICA IDENTITY FULL sends:
+// its own columns with the given ones replaced.
+func withOld(c cdc.Change, kv ...string) cdc.Change {
+	c.OldColumns = map[string][]byte{}
+	for k, v := range c.Columns {
+		c.OldColumns[k] = v
+	}
+	for i := 0; i+1 < len(kv); i += 2 {
+		c.OldColumns[kv[i]] = []byte(kv[i+1])
+	}
+	return c
+}
+
+// collState is a pre-state with the collection Coll (10) holding a (11) and
+// b (12), in submodel surrogate 1.
+func collState() (*fakeState, *fakeState) {
+	pre, post := newState("pre"), newState("post")
+	pre.idents["1"] = "urn:sm"
+	for id, path := range map[string]string{"10": "Coll", "11": "Coll.a", "12": "Coll.b"} {
+		pre.owners[id] = [2]string{"urn:sm", "10"}
+		pre.paths[id] = path
+	}
+	return pre, post
+}
+
+// A child prepended to a collection shifts its siblings' positions: only
+// the new child is reported, not the shifted siblings (MongoDB keys children
+// by idShort, so their order is no change there either).
+func TestDerivePrependReportsOnlyTheNewChild(t *testing.T) {
+	pre, post := collState()
+	post.elems["13"] = prop("z")
+	shifted := func(id, path, from, to string) cdc.Change {
+		c := smeTuple(cdc.Update, id, "1", "10", path)
+		c.Columns["parent_sme_id"], c.Columns["position"] = []byte("10"), []byte(to)
+		return withOld(c, "position", from)
+	}
+	z := smeTuple(cdc.Insert, "13", "1", "10", "Coll.z")
+	z.Columns["parent_sme_id"] = []byte("10")
+	evs := mustDerive(t, false, pre, post,
+		z, shifted("11", "Coll.a", "0", "1"), shifted("12", "Coll.b", "1", "2"),
+		change("property_element", cdc.Insert, "id", "13"),
+	)
+	if got := kinds(evs); !slices.Equal(got, []string{"SME_CREATED Coll.z"}) {
+		t.Fatalf("events = %v, want only Coll.z created", got)
+	}
+}
+
+// A container PUT writes the container's payload row where none was, with
+// every list empty: no change of the container. A changed child of the same
+// PUT is still reported at the child.
+func TestDeriveEmptyPayloadRowIsNoChange(t *testing.T) {
+	pre, post := collState()
+	post.elems["12"] = prop("b")
+	empty := []string{"submodel_element_id", "10", "description_payload", "[]", "qualifiers_payload", "[]"}
+	evs := mustDerive(t, false, pre, post,
+		change("submodel_element_payload", cdc.Insert, empty...),
+		change("submodel_element_payload", cdc.Update, empty...),
+		change("property_element", cdc.Update, "id", "12", "value_text", "new"),
+	)
+	if got := kinds(evs); !slices.Equal(got, []string{"SME_UPDATED Coll.b"}) {
+		t.Fatalf("events = %v, want only Coll.b updated", got)
+	}
+
+	// A payload row that says something is the container's own change.
+	pre, post = collState()
+	post.elems["10"] = prop("Coll")
+	evs = mustDerive(t, false, pre, post,
+		change("submodel_element_payload", cdc.Update, "submodel_element_id", "10", "description_payload", `[{"text": "d", "language": "en"}]`))
+	if got := kinds(evs); !slices.Equal(got, []string{"SME_UPDATED Coll"}) {
+		t.Fatalf("events = %v, want Coll updated", got)
+	}
+}
+
+// A change the replica engine marked unchanged (kept because the commit also
+// deletes) is not reported.
+func TestDeriveSkipsChangesMarkedUnchanged(t *testing.T) {
+	pre, post := collState()
+	same := change("submodel_element_payload", cdc.Update, "submodel_element_id", "10", "description_payload", `[{"text": "d", "language": "en"}]`)
+	same.Unchanged = true
+	del := smeTuple(cdc.Delete, "12", "1", "10", "Coll.b")
+	evs := mustDerive(t, false, pre, post, same, del, change("property_element", cdc.Delete, "id", "12"))
+	if got := kinds(evs); !slices.Equal(got, []string{"SME_DELETED Coll.b"}) {
+		t.Fatalf("events = %v, want only Coll.b deleted", got)
+	}
+}
+
+// A type change under the same path is the old row deleted and a new one
+// inserted: deleted, then created, at that path; the new element's children
+// are part of the create.
+func TestDeriveTypeChangeIsDeleteThenCreate(t *testing.T) {
+	pre, post := collState()
+	post.elems["20"] = prop("a")
+	old := smeTuple(cdc.Delete, "11", "1", "10", "Coll.a")
+	old.Columns["parent_sme_id"] = []byte("10")
+	repl := smeTuple(cdc.Insert, "20", "1", "10", "Coll.a")
+	repl.Columns["parent_sme_id"] = []byte("10")
+	repl.Columns["model_type"] = []byte(fmt.Sprint(int(aastypes.ModelTypeSubmodelElementCollection)))
+	kid := smeTuple(cdc.Insert, "21", "1", "10", "Coll.a.q")
+	kid.Columns["parent_sme_id"] = []byte("20")
+	evs := mustDerive(t, false, pre, post, old, repl, kid,
+		change("property_element", cdc.Insert, "id", "21"), change("property_element", cdc.Delete, "id", "11"))
+	if got := kinds(evs); !slices.Equal(got, []string{"SME_DELETED Coll.a", "SME_CREATED Coll.a"}) {
+		t.Fatalf("events = %v, want Coll.a deleted then created", got)
+	}
+	if evs[0].ElementKeyType != "Property" || evs[1].Element == nil {
+		t.Errorf("delete key type %q, create payload %v", evs[0].ElementKeyType, evs[1].Element)
+	}
+}
+
+// nestedState is a pre-state with the rows given as id -> (path, parent,
+// model type), all under the top-level element root, in submodel surrogate
+// 1. A parent "" marks the root itself.
+func nestedState(root string, rows map[string][3]string) (*fakeState, *fakeState) {
+	pre, post := newState("pre"), newState("post")
+	pre.idents["1"] = "urn:sm"
+	pre.parents = map[string]string{}
+	pre.types = map[string]aastypes.ModelType{}
+	pre.smSurrogates = map[string]string{}
+	for id, r := range rows {
+		pre.owners[id] = [2]string{"urn:sm", root}
+		pre.smSurrogates[id] = "1"
+		pre.paths[id] = r[0]
+		if r[1] != "" {
+			pre.parents[id] = r[1]
+		}
+		mt, ok := map[string]aastypes.ModelType{
+			"SMC": aastypes.ModelTypeSubmodelElementCollection, "SML": aastypes.ModelTypeSubmodelElementList,
+			"Entity": aastypes.ModelTypeEntity, "Property": aastypes.ModelTypeProperty,
+		}[r[2]]
+		if !ok {
+			panic("nestedState: unknown model type " + r[2])
+		}
+		pre.types[id] = mt
+	}
+	return pre, post
+}
+
+// childTuple is a submodel_element tuple of a nested row with its parent
+// and model type.
+func childTuple(ct cdc.ChangeType, id, root, parent, path string, mt aastypes.ModelType) cdc.Change {
+	c := smeTuple(ct, id, "1", root, path)
+	c.Columns["parent_sme_id"] = []byte(parent)
+	c.Columns["model_type"] = []byte(fmt.Sprint(int(mt)))
+	return c
+}
+
+// A leaf two collections deep is its own event, typed below both
+// collections; neither collection is read or reported (#333).
+func TestDeriveLeafTwoCollectionsDeep(t *testing.T) {
+	pre, post := nestedState("10", map[string][3]string{
+		"10": {"A", "", "SMC"}, "11": {"A.B", "10", "SMC"}, "12": {"A.B.p", "11", "Property"},
+	})
+	post.elems["12"] = prop("p")
+	ev := one(t, mustDerive(t, false, pre, post, change("property_element", cdc.Update, "id", "12")))
+	if ev.Type != event.SmeUpdated || ev.ElementIDShortPath != "A.B.p" || !slices.Equal(post.reads, []string{"element:12"}) {
+		t.Fatalf("event %s %q, reads %v; want A.B.p updated reading element 12 only", ev.Type, ev.ElementIDShortPath, post.reads)
+	}
+	want := []string{"SubmodelElementCollection", "SubmodelElementCollection"}
+	if !slices.Equal(ev.AncestorKeyTypes, want) {
+		t.Errorf("AncestorKeyTypes = %v, want %v", ev.AncestorKeyTypes, want)
+	}
+}
+
+// listOfCollections is L (10), a list of collections at L[0] (11) and L[1]
+// (13), each holding p (12, 14).
+func listOfCollections() (*fakeState, *fakeState) {
+	pre, post := nestedState("10", map[string][3]string{
+		"10": {"L", "", "SML"},
+		"11": {"L[0]", "10", "SMC"}, "12": {"L[0].p", "11", "Property"},
+		"13": {"L[1]", "10", "SMC"}, "14": {"L[1].p", "13", "Property"},
+	})
+	post.elems["10"] = prop("L")
+	return pre, post
+}
+
+// A collection inside a list item is part of the atomic list: a change of
+// its property, a deleted item and a prepended item each are one update of
+// the list, read as a whole (#333).
+func TestDeriveCollectionInsideListIsAListUpdate(t *testing.T) {
+	cases := map[string]func() []cdc.Change{
+		"item property": func() []cdc.Change {
+			return []cdc.Change{change("property_element", cdc.Update, "id", "12")}
+		},
+		"item deleted": func() []cdc.Change {
+			// The later item moves up: a path and position change only.
+			shifted := withOld(childTuple(cdc.Update, "13", "10", "10", "L[0]", aastypes.ModelTypeSubmodelElementCollection),
+				"idshort_path", "L[1]", "position", "1")
+			shifted.Columns["position"] = []byte("0")
+			kid := withOld(childTuple(cdc.Update, "14", "10", "13", "L[0].p", aastypes.ModelTypeProperty), "idshort_path", "L[1].p")
+			return []cdc.Change{
+				childTuple(cdc.Delete, "11", "10", "10", "L[0]", aastypes.ModelTypeSubmodelElementCollection),
+				childTuple(cdc.Delete, "12", "10", "11", "L[0].p", aastypes.ModelTypeProperty),
+				change("property_element", cdc.Delete, "id", "12"),
+				shifted, kid,
+			}
+		},
+		"item prepended": func() []cdc.Change {
+			shift := func(id, path, oldPath, parent string, mt aastypes.ModelType) cdc.Change {
+				return withOld(childTuple(cdc.Update, id, "10", parent, path, mt), "idshort_path", oldPath)
+			}
+			return []cdc.Change{
+				childTuple(cdc.Insert, "20", "10", "10", "L[0]", aastypes.ModelTypeSubmodelElementCollection),
+				childTuple(cdc.Insert, "21", "10", "20", "L[0].p", aastypes.ModelTypeProperty),
+				change("property_element", cdc.Insert, "id", "21"),
+				shift("11", "L[1]", "L[0]", "10", aastypes.ModelTypeSubmodelElementCollection),
+				shift("12", "L[1].p", "L[0].p", "11", aastypes.ModelTypeProperty),
+				shift("13", "L[2]", "L[1]", "10", aastypes.ModelTypeSubmodelElementCollection),
+				shift("14", "L[2].p", "L[1].p", "13", aastypes.ModelTypeProperty),
+			}
+		},
+	}
+	for name, changes := range cases {
+		t.Run(name, func(t *testing.T) {
+			pre, post := listOfCollections()
+			evs := mustDerive(t, false, pre, post, changes()...)
+			if got := kinds(evs); !slices.Equal(got, []string{"SME_UPDATED L"}) {
+				t.Fatalf("events = %v, want only L updated", got)
+			}
+			if !slices.Equal(post.reads, []string{"element:10"}) {
+				t.Errorf("reads = %v, want the list read once", post.reads)
+			}
+		})
+	}
+}
+
+// A list inside a collection is reported at the list: an appended item is an
+// update of C.L, and the collection gets no event.
+func TestDeriveListInsideCollectionAtTheList(t *testing.T) {
+	pre, post := nestedState("10", map[string][3]string{
+		"10": {"C", "", "SMC"}, "11": {"C.L", "10", "SML"}, "12": {"C.L[0]", "11", "Property"},
+	})
+	post.elems["11"] = prop("L")
+	evs := mustDerive(t, false, pre, post,
+		childTuple(cdc.Insert, "13", "10", "11", "C.L[1]", aastypes.ModelTypeProperty),
+		change("property_element", cdc.Insert, "id", "13"))
+	if got := kinds(evs); !slices.Equal(got, []string{"SME_UPDATED C.L"}) {
+		t.Fatalf("events = %v, want only C.L updated", got)
+	}
+	if !slices.Equal(evs[0].AncestorKeyTypes, []string{"SubmodelElementCollection"}) {
+		t.Errorf("AncestorKeyTypes = %v", evs[0].AncestorKeyTypes)
+	}
+}
+
+// The first child of an empty collection is a create at the child; the
+// collection gets no event.
+func TestDeriveFirstChildOfEmptyCollection(t *testing.T) {
+	pre, post := nestedState("10", map[string][3]string{"10": {"C", "", "SMC"}})
+	post.elems["11"] = prop("x")
+	evs := mustDerive(t, false, pre, post,
+		childTuple(cdc.Insert, "11", "10", "10", "C.x", aastypes.ModelTypeProperty),
+		change("property_element", cdc.Insert, "id", "11"))
+	if got := kinds(evs); !slices.Equal(got, []string{"SME_CREATED C.x"}) {
+		t.Fatalf("events = %v, want only C.x created", got)
+	}
+}
+
+// The collection's own attributes and a child changed in one commit: an
+// update of each, the collection first (path order).
+func TestDeriveCollectionOwnAttributesAndChild(t *testing.T) {
+	pre, post := collState()
+	post.elems["10"], post.elems["11"] = prop("Coll"), prop("a")
+	evs := mustDerive(t, false, pre, post,
+		change("property_element", cdc.Update, "id", "11", "value_text", "new"),
+		change("submodel_element_payload", cdc.Update, "submodel_element_id", "10", "description_payload", `[{"text": "d", "language": "en"}]`))
+	if got := kinds(evs); !slices.Equal(got, []string{"SME_UPDATED Coll", "SME_UPDATED Coll.a"}) {
+		t.Fatalf("events = %v, want Coll then Coll.a updated", got)
+	}
+}
+
+// A collection replaced by a list of the same idShort is deleted and
+// created; its old children are part of the delete, the list's items part
+// of the create.
+func TestDeriveCollectionReplacedByList(t *testing.T) {
+	pre, post := nestedState("10", map[string][3]string{"10": {"C", "", "SMC"}, "11": {"C.p", "10", "Property"}})
+	post.elems["20"] = prop("C")
+	old := smeTuple(cdc.Delete, "10", "1", "", "C")
+	old.Columns["model_type"] = []byte(fmt.Sprint(int(aastypes.ModelTypeSubmodelElementCollection)))
+	list := smeTuple(cdc.Insert, "20", "1", "", "C")
+	list.Columns["model_type"] = []byte(fmt.Sprint(int(aastypes.ModelTypeSubmodelElementList)))
+	evs := mustDerive(t, false, pre, post, old,
+		childTuple(cdc.Delete, "11", "10", "10", "C.p", aastypes.ModelTypeProperty),
+		change("property_element", cdc.Delete, "id", "11"),
+		list,
+		childTuple(cdc.Insert, "21", "20", "20", "C[0]", aastypes.ModelTypeProperty),
+		change("property_element", cdc.Insert, "id", "21"))
+	if got := kinds(evs); !slices.Equal(got, []string{"SME_DELETED C", "SME_CREATED C"}) {
+		t.Fatalf("events = %v, want C deleted then created", got)
+	}
+	if evs[0].ElementKeyType != "SubmodelElementCollection" {
+		t.Errorf("delete key type = %q, want SubmodelElementCollection", evs[0].ElementKeyType)
+	}
+}
+
+// An Entity's statement is descended like a collection's child.
+func TestDeriveEntityStatementAtTheStatement(t *testing.T) {
+	pre, post := nestedState("10", map[string][3]string{"10": {"E", "", "Entity"}, "11": {"E.s", "10", "Property"}})
+	post.elems["11"] = prop("s")
+	ev := one(t, mustDerive(t, false, pre, post, change("property_element", cdc.Update, "id", "11")))
+	if ev.Type != event.SmeUpdated || ev.ElementIDShortPath != "E.s" {
+		t.Fatalf("event %s %q, want E.s updated", ev.Type, ev.ElementIDShortPath)
+	}
+	if !slices.Equal(ev.AncestorKeyTypes, []string{"Entity"}) {
+		t.Errorf("AncestorKeyTypes = %v, want [Entity]", ev.AncestorKeyTypes)
 	}
 }

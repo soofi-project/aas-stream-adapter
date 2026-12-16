@@ -157,3 +157,33 @@ func TestRoute_ElementGranularity_ObservableCases9And10OnlyForAtomic(t *testing.
 		t.Fatalf("list update delivered %v, want %v (cases 9 and 10)", got, want)
 	}
 }
+
+// A list nested in a collection, with collections as items: an update of the
+// list reaches the observer of a property inside a list item (descendant
+// match into the atomic list), the collection's and the submodel's observers
+// (ancestors), but not the observer of a sibling of the list inside the
+// collection. An updated sibling reaches neither the list's nor its items'
+// observers.
+func TestRoute_ElementGranularity_ListInsideCollection(t *testing.T) {
+	item := buildSMC("", buildProp("p"))
+	list := buildSML("L", item)
+	ix := func() *Index {
+		return indexWith(
+			mkElem("urn:sm:1", "C.L[0].p", "item-prop"),
+			mkElem("urn:sm:1", "C.L", "list"),
+			mkElem("urn:sm:1", "C.x", "sibling"),
+			mkElem("urn:sm:1", "C", "container"),
+			mkElem("urn:sm:1", "", "whole"),
+		)
+	}
+	r := &BasicEventElementRouter{Index: ix()}
+	if got, want := topicsOf(t, r, &event.SubmodelEvent{Type: event.SmeUpdated, SubmodelID: "urn:sm:1",
+		ElementIDShortPath: "C.L", Element: list}), []string{"container", "item-prop", "list", "whole"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("list update delivered to %v, want %v", got, want)
+	}
+	r = &BasicEventElementRouter{Index: ix()}
+	if got, want := topicsOf(t, r, &event.SubmodelEvent{Type: event.SmeUpdated, SubmodelID: "urn:sm:1",
+		ElementIDShortPath: "C.x", Element: buildProp("x")}), []string{"container", "sibling", "whole"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("sibling update delivered to %v, want %v", got, want)
+	}
+}

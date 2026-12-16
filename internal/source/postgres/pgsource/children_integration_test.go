@@ -17,14 +17,19 @@ import (
 
 // BaSyx Go stores an Entity's statements and an AnnotatedRelationshipElement's
 // annotations as child submodel_element rows, like a collection's members.
-// TestAllKindsMatchREST covers their creation. This test covers a change
-// inside the statements: it is published as its top-level element, the
-// Entity, which must still carry every statement, a BasicEventElement among
-// them. A statement-less Entity there would make the bridge replace its
-// subtree with the truncated one and drop that BEE from its routing index.
+// TestAllKindsMatchREST covers their creation. This test covers changes below
+// and at those elements, and requires each event to equal BaSyx' REST
+// representation of its element at that commit:
 //
-// The test writes both kinds, then changes a value inside the statements, and
-// requires each event to equal BaSyx' REST representation at that commit.
+//   - A value change inside the statements is reported at the statement: the
+//     Entity is a container, so it gets no event of its own.
+//   - A value change inside the annotations is reported at the
+//     AnnotatedRelationshipElement: it is atomic, so the change of its child
+//     row rolls up to it, and its payload carries every annotation.
+//   - A change of the Entity's own attributes is reported at the Entity. Its
+//     payload must still carry every statement, the BasicEventElement among
+//     them: a statement-less Entity there would make the bridge replace its
+//     subtree with the truncated one and drop that BEE from its routing index.
 func TestEntityStatementsAndAnnotationsMatchREST(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -69,16 +74,32 @@ func TestEntityStatementsAndAnnotationsMatchREST(t *testing.T) {
 	first, err := st.API.GetSubmodel(smID)
 	must(t, err)
 
+	// restElement reads the element at path as REST returns it now.
+	restElement := func(path string) map[string]any {
+		raw, err := st.API.GetElement(smID, path)
+		must(t, err)
+		var m map[string]any
+		must(t, json.Unmarshal(raw, &m))
+		return m
+	}
 	must(t, st.API.PatchValue(smID, "Part.Inside", "b"))
-	second, err := st.API.GetSubmodel(smID)
-	must(t, err)
+	inside := restElement("Part.Inside")
+	must(t, st.API.PatchValue(smID, "Rel.Note", "m"))
+	rel := restElement("Rel")
+	part := restElement("Part")
+	part["description"] = []any{map[string]any{"language": "en", "text": "changed"}}
+	must(t, st.API.PutElement(smID, "Part", part))
+	partAfter := restElement("Part")
+	if stmts, _ := partAfter["statements"].([]any); len(stmts) != 2 {
+		t.Fatalf("REST Part after the PUT holds %d statements, want 2: %v", len(stmts), partAfter)
+	}
 
-	evs := collect(ctx, t, p, "submodel", 2)
+	evs := collect(ctx, t, p, "submodel", 4)
 	if err := p.Err(); err != nil {
 		t.Fatalf("engine failed: %v", err)
 	}
-	if len(evs) != 2 {
-		t.Fatalf("got %d submodel events, want 2", len(evs))
+	if len(evs) != 4 {
+		t.Fatalf("got %d submodel events, want 4: %v", len(evs), describeAll(t, evs))
 	}
 	want := func(raw json.RawMessage) map[string]any {
 		var m map[string]any
@@ -104,18 +125,24 @@ func TestEntityStatementsAndAnnotationsMatchREST(t *testing.T) {
 	diff("created Part", g["Part"], w["Part"])
 	diff("created Rel", g["Rel"], w["Rel"])
 
-	// The value change inside the statements is published as its top-level
-	// element, the Entity, which must still hold every statement.
-	changed, ok := evs[1].(*event.SubmodelEvent)
-	if !ok || changed.Element == nil {
-		t.Fatalf("event 1: got %#v, want an element event", evs[1])
+	// element checks that event i is an element update at path whose payload
+	// equals REST.
+	element := func(i int, path string, rest map[string]any) {
+		t.Helper()
+		ev, ok := evs[i].(*event.SubmodelEvent)
+		if !ok || ev.Element == nil {
+			t.Fatalf("event %d: got %#v, want an element event", i, evs[i])
+		}
+		if ev.Type != event.SmeUpdated || ev.ElementIDShortPath != path {
+			t.Errorf("event %d: %s %q, want %s %q", i, ev.Type, ev.ElementIDShortPath, event.SmeUpdated, path)
+		}
+		el, err := jsonization.ToJsonable(ev.Element)
+		must(t, err)
+		diff(path, el, rest)
 	}
-	if changed.ElementIDShortPath != "Part" {
-		t.Errorf("event 1: idShortPath %q, want the top-level element Part", changed.ElementIDShortPath)
-	}
-	el, err := jsonization.ToJsonable(changed.Element)
-	must(t, err)
-	diff("changed Part", el, want(second)["Part"])
+	element(1, "Part.Inside", inside)
+	element(2, "Rel", rel)
+	element(3, "Part", partAfter)
 }
 
 // normalise passes v through one JSON round trip so both sides have the same

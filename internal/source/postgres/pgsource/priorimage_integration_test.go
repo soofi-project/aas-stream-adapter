@@ -56,7 +56,8 @@ func state(t *testing.T, sm aastypes.ISubmodel) string {
 // stream, which shares the commit's post-image memo, still sees the post
 // states. A bridge router with no snapshot held then breaks the second PUT
 // down as MongoDB does: an element event for top, then the SmUpdated for the
-// rename. The observer of the untouched collection gets no element event.
+// rename. The observer of the untouched collection gets no event, and the
+// rename reaches only the observer of the whole submodel.
 func TestPriorImagePerCommit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -145,10 +146,11 @@ func TestPriorImagePerCommit(t *testing.T) {
 	}
 	wantDelivered := []string{
 		"submodel-observer:SME_UPDATED:top", "top-observer:SME_UPDATED:top",
-		// The rename is a change of the submodel: it reaches every observer
-		// of the submodel, its elements' observers included (descendant
-		// matching), after the element events.
-		"submodel-observer:SM_UPDATED", "untouched-observer:SM_UPDATED", "top-observer:SM_UPDATED",
+		// The rename changed only the submodel's own attributes, the element
+		// change having been broken down above: it reaches only the observer
+		// of the whole submodel, after the element events. The observers of
+		// top and of the untouched collection get no submodel update.
+		"submodel-observer:SM_UPDATED",
 	}
 	if !reflect.DeepEqual(delivered, wantDelivered) {
 		t.Fatalf("router delivered %v, want %v", delivered, wantDelivered)

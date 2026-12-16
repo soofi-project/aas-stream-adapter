@@ -53,8 +53,12 @@ func TestBridgeMongoMatrix(t *testing.T) {
 }
 
 // bridgeMongoExpectations defines per-scenario which registration levels
-// should receive an event, adjusted for the MongoDB top-level-idShort diff
-// granularity.
+// should receive an event. The source reports a change at the element that
+// changed (#333): S2 and S6 arrive at Container.Prop1, so R2 matches exactly
+// and R3/R4 as ancestors; S3 arrives as Prop1 updated plus Prop2 created.
+// S4 creates the sibling NewProp, which R2 (Container.Prop1) does not
+// observe, so only R3 and R4 fire. Until #333 both backends reported the
+// change at Container, and R2 fired on S4 too, as a descendant match.
 //
 // S7 (NoOpWrite) fires nothing here: a byte-identical document write produces
 // no oplog entry at all on MongoDB. The PostgreSQL cell diverges on exactly
@@ -63,7 +67,7 @@ var bridgeMongoExpectations = map[string]map[RegistrationLevel]bool{
 	"S1": {R1ExactElement: true, R4WholeSubmodel: true},
 	"S2": {R2DeepPath: true, R3ParentContainer: true, R4WholeSubmodel: true},
 	"S3": {R2DeepPath: true, R3ParentContainer: true, R4WholeSubmodel: true},
-	"S4": {R2DeepPath: true, R3ParentContainer: true, R4WholeSubmodel: true},
+	"S4": {R3ParentContainer: true, R4WholeSubmodel: true},
 	"S5": {},
 	"S6": {R2DeepPath: true, R3ParentContainer: true, R4WholeSubmodel: true},
 	"S7": {},

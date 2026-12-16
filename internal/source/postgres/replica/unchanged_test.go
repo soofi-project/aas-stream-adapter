@@ -41,6 +41,23 @@ func TestBuildCompareSkipsBookkeepingAndToast(t *testing.T) {
 	}
 }
 
+// A payload list column compares NULL, null, [] and {} as equal: BaSyx Go
+// writes all four for "not set", and a container PUT switches between them.
+func TestBuildComparePayloadListsTreatEmptyAsNull(t *testing.T) {
+	m := typedMeta([]string{"submodel_element_id"}, map[string]string{
+		"submodel_element_id": "bigint", "qualifiers_payload": "jsonb",
+	})
+	ch := cdc.Change{Type: cdc.Update, Table: "submodel_element_payload",
+		Columns: map[string][]byte{"submodel_element_id": []byte("1"), "qualifiers_payload": []byte("[]")},
+		States:  map[string]cdc.ColumnState{"submodel_element_id": cdc.ColumnValue, "qualifiers_payload": cdc.ColumnValue},
+	}
+	sql, _, _ := buildCompare("submodel_element_payload", m, ch)
+	want := `NULLIF(NULLIF(NULLIF("qualifiers_payload"::text, 'null'), '[]'), '{}') IS NOT DISTINCT FROM NULLIF(NULLIF(NULLIF(($1::jsonb)::text, 'null'), '[]'), '{}')`
+	if !strings.Contains(sql, want) {
+		t.Errorf("sql\n got %s\nwant it to contain %s", sql, want)
+	}
+}
+
 func TestBuildCompareBookkeepingOnly(t *testing.T) {
 	m := typedMeta([]string{"id"}, map[string]string{"id": "bigint", "db_updated_at": "timestamp with time zone"})
 	ch := cdc.Change{Type: cdc.Update, Table: "t",
@@ -117,6 +134,9 @@ func TestWithoutUnchanged(t *testing.T) {
 		if !ok || len(got.Changes) != 2 || got.Changes[0].Table != "submodel" || !got.Tables["submodel"] {
 			t.Fatalf("changes = %+v, ok=%v; the submodel row must keep the commit submodel-level", got.Changes, ok)
 		}
+		if !got.Changes[0].Unchanged || got.Changes[1].Unchanged {
+			t.Fatalf("marks = %v %v, want the kept unchanged root row marked", got.Changes[0].Unchanged, got.Changes[1].Unchanged)
+		}
 	})
 	t.Run("an unchanged concept description is dropped beside a changed one", func(t *testing.T) {
 		// One preconfiguration file per transaction: a re-import in which
@@ -130,9 +150,15 @@ func TestWithoutUnchanged(t *testing.T) {
 	})
 	t.Run("a commit with a delete keeps every change", func(t *testing.T) {
 		del := cdc.Change{Type: cdc.Delete, Table: "submodel_element_semantic_id_reference_key"}
-		got, ok := withoutUnchanged(tgOf(el2, del), map[int]bool{0: true})
+		tg := tgOf(el2, del)
+		got, ok := withoutUnchanged(tg, map[int]bool{0: true})
 		if !ok || len(got.Changes) != 2 {
 			t.Fatalf("changes = %+v, ok=%v; a delete may be placed through the unchanged row", got.Changes, ok)
+		}
+		// The unchanged row is marked, so an element-granular deriver does
+		// not report it; the commit for the apply stays unmarked.
+		if !got.Changes[0].Unchanged || got.Changes[1].Unchanged || tg.Changes[0].Unchanged {
+			t.Fatalf("marks = %v %v (commit %v), want true false (false)", got.Changes[0].Unchanged, got.Changes[1].Unchanged, tg.Changes[0].Unchanged)
 		}
 	})
 	t.Run("the commit itself is untouched", func(t *testing.T) {

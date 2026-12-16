@@ -8,6 +8,7 @@ import (
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 	"go.mongodb.org/mongo-driver/v2/bson"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 )
 
@@ -447,5 +448,85 @@ func TestDiff_TypeChangeIsDeleteThenCreate(t *testing.T) {
 	}
 	if events[1].Element == nil || events[1].Element.ModelType() != aastypes.ModelTypeProperty {
 		t.Errorf("created payload = %v, want the new Property", events[1].Element)
+	}
+}
+
+// smcListJSON is a SubmodelElementList of collections, each item holding the
+// Property p with the given value.
+func smcListJSON(idShort string, vals ...string) string {
+	items := make([]string, len(vals))
+	for i, v := range vals {
+		items[i] = `{"modelType": "SubmodelElementCollection", "value": [` + propJSON("p", v) + `]}`
+	}
+	return `{"modelType": "SubmodelElementList", "idShort": "` + idShort +
+		`", "typeValueListElement": "SubmodelElementCollection", "value": [` + strings.Join(items, ",") + `]}`
+}
+
+// entityJSON is a self-managed Entity with the given statements.
+func entityJSON(idShort string, statements ...string) string {
+	return `{"modelType": "Entity", "idShort": "` + idShort + `", "entityType": "SelfManagedEntity", ` +
+		`"globalAssetId": "urn:asset:1", "statements": [` + strings.Join(statements, ",") + `]}`
+}
+
+// describeEvents renders events as "TYPE path payloadModelType [ancestor
+// key types]" for compact assertions.
+func describeEvents(evs []*event.SubmodelEvent) []string {
+	out := make([]string, len(evs))
+	for i, ev := range evs {
+		mt := "-"
+		if ev.Element != nil {
+			mt = aasref.ModelTypeKeyType(ev.Element.ModelType())
+		}
+		out[i] = ev.Type.String() + " " + ev.ElementIDShortPath + " " + mt + " " + strings.Join(ev.AncestorKeyTypes, ",")
+	}
+	return out
+}
+
+// Collections and lists nested in each other, as the change perspective
+// reports them (#333): a list is atomic, so every change inside it is one
+// update of the list with the whole list as payload; a collection or entity
+// is descended, so a change inside it is reported at the changed element.
+func TestDiff_CollectionsAndListsNested(t *testing.T) {
+	described := `{"modelType": "SubmodelElementCollection", "idShort": "C", ` +
+		`"description": [{"language": "en", "text": "new"}], "value": [` + propJSON("x", "2") + `]}`
+	for _, c := range []struct {
+		name      string
+		pre, post string
+		want      []string
+	}{
+		{"leaf two collections deep",
+			smcJSON("A", smcJSON("B", propJSON("p", "1"))), smcJSON("A", smcJSON("B", propJSON("p", "2"))),
+			[]string{"SME_UPDATED A.B.p Property SubmodelElementCollection,SubmodelElementCollection"}},
+		{"collection inside a list item",
+			smcListJSON("L", "a", "b"), smcListJSON("L", "x", "b"),
+			[]string{"SME_UPDATED L SubmodelElementList "}},
+		{"list item deleted",
+			smcListJSON("L", "a", "b"), smcListJSON("L", "b"),
+			[]string{"SME_UPDATED L SubmodelElementList "}},
+		{"list item prepended",
+			smcListJSON("L", "a", "b"), smcListJSON("L", "z", "a", "b"),
+			[]string{"SME_UPDATED L SubmodelElementList "}},
+		{"list inside a collection",
+			smcJSON("C", smcListJSON("L", "a")), smcJSON("C", smcListJSON("L", "a", "b")),
+			[]string{"SME_UPDATED C.L SubmodelElementList SubmodelElementCollection"}},
+		{"first child of an empty collection",
+			smcJSON("C"), smcJSON("C", propJSON("x", "1")),
+			[]string{"SME_CREATED C.x Property SubmodelElementCollection"}},
+		{"own attributes and a child",
+			smcJSON("C", propJSON("x", "1")), described,
+			[]string{"SME_UPDATED C SubmodelElementCollection ", "SME_UPDATED C.x Property SubmodelElementCollection"}},
+		{"collection replaced by a list",
+			smcJSON("C", propJSON("p", "1")), smcListJSON("C", "1"),
+			[]string{"SME_DELETED C - ", "SME_CREATED C SubmodelElementList "}},
+		{"entity statement",
+			entityJSON("E", propJSON("s", "1")), entityJSON("E", propJSON("s", "2")),
+			[]string{"SME_UPDATED E.s Property Entity"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			events := mapEvents(t, makeUpdateEventWithPreImage(submodelWithElements(c.pre), submodelWithElements(c.post), time.Now()))
+			if got := describeEvents(events); strings.Join(got, "|") != strings.Join(c.want, "|") {
+				t.Fatalf("events =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(c.want, "\n  "))
+			}
+		})
 	}
 }

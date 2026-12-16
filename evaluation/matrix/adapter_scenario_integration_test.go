@@ -124,12 +124,17 @@ func runAdapterScenario(t *testing.T, api *BasyxAPI, p *adapterProc, feed adapte
 		t.Errorf("%s: ObservableReference[0] = %s:%s, want Submodel:%s", sc.ID, keys[0].Type, keys[0].Value, ids.SubmodelID)
 	}
 	switch {
-	case exp.elementIDShort != "":
-		if len(keys) != 2 {
-			t.Errorf("%s: ObservableReference len = %d, want 2 (Submodel + the element)", sc.ID, len(keys))
-		} else if want := segmentType(exp.elementIDShort); keys[1].Type != want || keys[1].Value != exp.elementIDShort {
-			t.Errorf("%s: ObservableReference[1] = %s:%s, want %s:%s (concrete key type)",
-				sc.ID, keys[1].Type, keys[1].Value, want, exp.elementIDShort)
+	case exp.elementPath != "":
+		segs := strings.Split(exp.elementPath, ".")
+		if len(keys) != 1+len(segs) {
+			t.Errorf("%s: ObservableReference len = %d, want %d (Submodel + one key per path segment)", sc.ID, len(keys), 1+len(segs))
+			break
+		}
+		for i, seg := range segs {
+			if want := segmentType(seg); keys[i+1].Type != want || keys[i+1].Value != seg {
+				t.Errorf("%s: ObservableReference[%d] = %s:%s, want %s:%s (concrete key type)",
+					sc.ID, i+1, keys[i+1].Type, keys[i+1].Value, want, seg)
+			}
 		}
 	default:
 		if len(keys) != 1 {
@@ -152,12 +157,13 @@ func runAdapterScenario(t *testing.T, api *BasyxAPI, p *adapterProc, feed adapte
 		t.Fatalf("%s: payload is %T, want map[string]any", sc.ID, payload.Payload)
 	}
 	switch {
-	case exp.elementIDShort != "":
+	case exp.elementPath != "":
 		// Element-granular: payload is the single element with its idShort
 		// and NO submodelElements wrapper. A submodelElements key here
 		// would mean a whole-submodel fallback slipped through.
-		if idShort, _ := body["idShort"].(string); idShort != exp.elementIDShort {
-			t.Errorf("%s: payload idShort = %v, want %s", sc.ID, body["idShort"], exp.elementIDShort)
+		segs := strings.Split(exp.elementPath, ".")
+		if idShort, _ := body["idShort"].(string); idShort != segs[len(segs)-1] {
+			t.Errorf("%s: payload idShort = %v, want %s", sc.ID, body["idShort"], segs[len(segs)-1])
 		}
 		if _, leaked := body["submodelElements"]; leaked {
 			t.Errorf("%s: element-granular payload unexpectedly carries submodelElements (whole-submodel fallback?)", sc.ID)

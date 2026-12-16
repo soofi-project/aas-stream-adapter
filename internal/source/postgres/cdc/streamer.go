@@ -112,6 +112,13 @@ type Change struct {
 	// sends one: the key changed, or the table has REPLICA IDENTITY FULL. Nil
 	// otherwise. Same encoding as Columns.
 	OldColumns map[string][]byte
+	// Unchanged is set by the replica engine on an UPDATE that leaves its
+	// row's content as the replica held it before the commit, where the
+	// engine still hands the change to the derivers: in a commit with a
+	// DELETE, which keeps every change for placement, and on a root-table
+	// row. A deriver may place an element through such a change but must
+	// not report it as a change.
+	Unchanged bool
 }
 
 type WalStreamerConfig struct {
