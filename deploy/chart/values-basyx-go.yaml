@@ -38,8 +38,14 @@ basyx:
       dbname: aas-env
       user: postgres
       password: postgresPassword
+  # The chart's appVersion (1.0.9) migrates to schema v1.1.11; the adapter
+  # decodes the tables of BaSyx Go 1.1.6 (schema v1.2.4) and refuses others.
+  # Keep these tags, replica.migrate.image.tag and BASYX_GO_VERSION in
+  # deploy/compose/.env at the same version.
   configurationService:
     enabled: true
+    image:
+      tag: "1.1.6"
     # Run the schema migration as a plain Job, not as the chart's default
     # post-install hook: Helm runs post-install hooks only once --wait sees
     # every resource ready, and the AAS environment never becomes ready
@@ -48,6 +54,8 @@ basyx:
       enabled: false
   aasEnvironment:
     enabled: true
+    image:
+      tag: "1.1.6"
     ingress:
       enabled: false
   keycloak:

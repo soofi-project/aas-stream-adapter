@@ -111,13 +111,14 @@ secret:
 # BaSyx' configuration service against the replica database so its schema is
 # at the primary's version; the adapter refuses to start until it is (and
 # restarts until the Job has finished). The image tag must be the one that
-# migrated the primary — with the bundled basyx chart that is its appVersion.
+# migrated the primary — with the bundled basyx chart that is the tag pinned
+# in values-basyx-go.yaml.
 replica:
   migrate:
     enabled: false
     image:
       repository: eclipsebasyx/basyxconfigurationservice-go
-      tag: "1.0.9"
+      tag: "1.1.6"
     host: ""
     port: "5432"
     dbname: "replica"
