@@ -49,7 +49,10 @@ basyx:
     # Run the schema migration as a plain Job, not as the chart's default
     # post-install hook: Helm runs post-install hooks only once --wait sees
     # every resource ready, and the AAS environment never becomes ready
-    # without the migrated schema, so install would deadlock.
+    # without the migrated schema, so install would deadlock. As a plain
+    # Job its pod template is immutable: if you change the tag within ten
+    # minutes of the last run (before the Job's TTL removes it), delete the
+    # <release>-basyx-configuration Job before upgrading.
     hook:
       enabled: false
   aasEnvironment:
