@@ -4,7 +4,7 @@ Deploys `aas-stream-adapter` / `aas-stream-bridge` into Kubernetes.
 
 ## Prerequisites
 
-- Helm 3
+- Helm 3 or 4
 - A reachable AAS backend (MongoDB or PostgreSQL) — not part of this chart
 - A reachable message broker (NATS, MQTT, or Kafka), unless you enable one of
   the bundled quick-start subcharts below

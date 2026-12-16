@@ -72,7 +72,10 @@ refuses every other schema at startup.
 
 1. Build the adapter for the new release: `scripts/vendor-basyx.sh <tag>`,
    `go mod tidy`, then move `cdc.SupportedSchemaVersions` and re-run the REST
-   parity tests. Bump `BASYX_GO_VERSION` in `deploy/compose/.env`.
+   parity tests. Bump `BASYX_GO_VERSION` in `deploy/compose/.env`, and in the
+   Helm chart the image tags `basyx.configurationService.image.tag` and
+   `basyx.aasEnvironment.image.tag` (`values-basyx-go.yaml`) and
+   `replica.migrate.image.tag` (`values.yaml`).
 2. Stop the old adapter **before** BaSyx Go's configuration service migrates the
    primary. A schema migration is DDL and does not reach the replica through the
    log, while the rows a migration rewrites do. An adapter running across the
