@@ -295,6 +295,18 @@
     },
     "elementPath": "Coll"
   },
+  "nested-element-deleted": {
+    "v": 1,
+    "kind": "submodel",
+    "type": 5,
+    "ts": "2026-11-20T12:00:00.123456789Z",
+    "submodelId": "urn:codec:sm",
+    "elementPath": "Coll.p",
+    "elementKeyType": "Property",
+    "ancestorKeyTypes": [
+      "SubmodelElementCollection"
+    ]
+  },
   "reference-element": {
     "v": 1,
     "kind": "submodel",

@@ -194,11 +194,12 @@ func TestSnapshotDiffer_PatchTopLevelDelete(t *testing.T) {
 	}
 }
 
-// Paths the top-level snapshot cannot address, and element events without an
-// element, drop the whole snapshot instead of leaving it stale.
+// Paths the snapshot cannot address (a parent it does not hold, a list
+// position, no idShort path syntax), and element events without an element,
+// drop the whole snapshot instead of leaving it stale.
 func TestSnapshotDiffer_PatchEvictsWhatItCannotAddress(t *testing.T) {
 	cases := map[string]*event.SubmodelEvent{
-		"nested dot path":   {Type: event.SmeUpdated, ElementIDShortPath: "SMC_1.Prop_X", Element: propertyNamed("Prop_X", "x")},
+		"parent not held":   {Type: event.SmeUpdated, ElementIDShortPath: "SMC_1.Prop_X", Element: propertyNamed("Prop_X", "x")},
 		"nested slash path": {Type: event.SmeUpdated, ElementIDShortPath: "SMC_1/Prop_X", Element: propertyNamed("Prop_X", "x")},
 		"list index":        {Type: event.SmeUpdated, ElementIDShortPath: "SML_1[0]", Element: propertyNamed("Prop_X", "x")},
 		"missing element":   {Type: event.SmeUpdated, ElementIDShortPath: "Prop_B"},
@@ -244,5 +245,55 @@ func TestSnapshotDiffer_SubmodelEventWithoutContentKeepsSnapshot(t *testing.T) {
 	}
 	if evs, _ := expandOf(d, smUpdatedOf(smWithTwoProperties("urn:sm:1", "Prop_A", "a", "Prop_B", "b")), "urn:sm:1"); evs != nil {
 		t.Fatalf("SmUpdated without submodel changed the snapshot: %v", evs)
+	}
+}
+
+// smWithAB is urn:sm:1 holding the collection SMC_1 with the
+// properties A=a and B=b.
+func smWithAB(a, b string) aastypes.ISubmodel {
+	return submodelOf("urn:sm:1", buildSMC("SMC_1", propertyNamed("A", a), propertyNamed("B", b)))
+}
+
+// A nested native element event patches the snapshot in place instead of
+// evicting it, so a later SmUpdated still expands, and does not re-report
+// the patched change (#333).
+func TestSnapshotDiffer_PatchNestedPath(t *testing.T) {
+	d := &snapshotDiffer{}
+	d.observe(smCreatedOf(smWithAB("a", "b")), "urn:sm:1", true)
+	d.observe(&event.SubmodelEvent{Type: event.SmeUpdated, SubmodelID: "urn:sm:1", ElementIDShortPath: "SMC_1.A", Element: propertyNamed("A", "a2")}, "urn:sm:1", true)
+	if !d.has("urn:sm:1") {
+		t.Fatal("a nested element event evicted the snapshot")
+	}
+	evs, _ := expandOf(d, smUpdatedOf(smWithAB("a2", "b2")), "urn:sm:1")
+	if len(evs) != 1 || evs[0].ElementIDShortPath != "SMC_1.B" {
+		t.Fatalf("expand after nested patch = %v, want only SMC_1.B", evs)
+	}
+	d.observe(&event.SubmodelEvent{Type: event.SmeDeleted, SubmodelID: "urn:sm:1", ElementIDShortPath: "SMC_1.B"}, "urn:sm:1", true)
+	evs, _ = expandOf(d, smUpdatedOf(submodelOf("urn:sm:1", buildSMC("SMC_1", propertyNamed("A", "a2")))), "urn:sm:1")
+	if evs != nil {
+		t.Fatalf("expand after nested delete patch = %v, want nil", evs)
+	}
+}
+
+// Expansion reports a nested change at the changed element, typed with its
+// ancestors; a nested delete carries the deleted element's prior image.
+func TestSnapshotDiffer_ExpandNestedChanges(t *testing.T) {
+	d := &snapshotDiffer{}
+	d.observe(smCreatedOf(smWithAB("a", "b")), "urn:sm:1", true)
+	evs, _ := expandOf(d, smUpdatedOf(submodelOf("urn:sm:1", buildSMC("SMC_1", propertyNamed("A", "a2")))), "urn:sm:1")
+	if len(evs) != 2 {
+		t.Fatalf("expand = %v, want SMC_1.B deleted and SMC_1.A updated", evs)
+	}
+	del, upd := evs[0], evs[1]
+	if del.Type != event.SmeDeleted || del.ElementIDShortPath != "SMC_1.B" || del.PriorElement == nil || *del.PriorElement.IDShort() != "B" {
+		t.Errorf("delete = %+v, want SMC_1.B with its prior element", del)
+	}
+	if upd.Type != event.SmeUpdated || upd.ElementIDShortPath != "SMC_1.A" || upd.Element == nil || *upd.Element.IDShort() != "A" {
+		t.Errorf("update = %+v, want SMC_1.A with the property", upd)
+	}
+	for _, e := range evs {
+		if len(e.AncestorKeyTypes) != 1 || e.AncestorKeyTypes[0] != "SubmodelElementCollection" {
+			t.Errorf("%s: AncestorKeyTypes = %v, want [SubmodelElementCollection]", e.ElementIDShortPath, e.AncestorKeyTypes)
+		}
 	}
 }

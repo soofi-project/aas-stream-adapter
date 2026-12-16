@@ -12,11 +12,15 @@ import (
 )
 
 // TestWireExample_SoftwareNameplate runs the example of docs/events.md end to end --
-// a Software Nameplate whose InstalledVersion changes, observed by one
-// BasicEventElement -- through discovery, routing and the payload mapper, and
-// pins the wire references in both perspectives: one key per level with
-// concrete types, semantic IDs as References, the BEE's semanticId copied into
-// sourceSemanticId, and the change type in changeType.
+// a Software Nameplate whose InstalledVersion changes, while one
+// BasicEventElement observes the collection SoftwareNameplateInstance around
+// it -- through discovery, routing and the payload mapper, and pins the wire
+// references in both perspectives: one key per level with concrete types
+// (the collection typed from the source's AncestorKeyTypes), semantic IDs as
+// References, the BEE's semanticId copied into sourceSemanticId, and the
+// change type in changeType. The change perspective names the property that
+// changed, with the property as payload; the observable perspective names
+// the observed collection, with the collection as the commit left it.
 func TestWireExample_SoftwareNameplate(t *testing.T) {
 	str := func(s string) *string { return &s }
 	gref := func(iri string) aastypes.IReference {
@@ -39,10 +43,9 @@ func TestWireExample_SoftwareNameplate(t *testing.T) {
 	observed := aastypes.NewReference(aastypes.ReferenceTypesModelReference, []aastypes.IKey{
 		aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:ex:sm:swn"),
 		aastypes.NewKey(aastypes.KeyTypesSubmodelElementCollection, "SoftwareNameplateInstance"),
-		aastypes.NewKey(aastypes.KeyTypesProperty, "InstalledVersion"),
 	})
 	bee := aastypes.NewBasicEventElement(observed, aastypes.DirectionOutput, aastypes.StateOfEventOn)
-	bee.SetIDShort(str("OnChange"))
+	bee.SetIDShort(str("OnUpdate"))
 	bee.SetSemanticID(gref("urn:sem:SoftwareUpdateEvent"))
 	bee.SetMessageTopic(str("swn"))
 
@@ -50,15 +53,20 @@ func TestWireExample_SoftwareNameplate(t *testing.T) {
 	sm.SetSubmodelElements([]aastypes.ISubmodelElement{instance, bee})
 	regs := DiscoverFromSubmodel(sm)
 
+	// The sources report the change at the property, with the collection
+	// typed as its ancestor, and attach the submodel's post-image for the
+	// observable perspective.
 	change := &event.SubmodelEvent{
 		Type:               event.SmeUpdated,
 		SubmodelID:         "urn:ex:sm:swn",
-		ElementIDShortPath: "SoftwareNameplateInstance",
-		Element:            instance,
+		ElementIDShortPath: "SoftwareNameplateInstance.InstalledVersion",
+		Element:            version,
+		AncestorKeyTypes:   []string{"SubmodelElementCollection"},
+		Submodel:           sm,
 		Timestamp:          time.Date(2026, 8, 10, 18, 34, 15, 0, time.UTC),
 	}
 	sem := event.ChangeTypeSemantics{Created: "urn:ct:Created", Updated: "urn:ct:Updated", Deleted: "urn:ct:Deleted"}
-	wantSource := event.ModelReference("Submodel", "urn:ex:sm:swn", "BasicEventElement", "OnChange")
+	wantSource := event.ModelReference("Submodel", "urn:ex:sm:swn", "BasicEventElement", "OnUpdate")
 
 	for _, tc := range []struct {
 		persp         Perspective
@@ -67,11 +75,11 @@ func TestWireExample_SoftwareNameplate(t *testing.T) {
 		wantPayloadID string
 	}{
 		{PerspectiveChange,
-			event.ModelReference("Submodel", "urn:ex:sm:swn", "SubmodelElementCollection", "SoftwareNameplateInstance"),
-			refJSON("urn:sem:SoftwareNameplateInstance"), "SoftwareNameplateInstance"},
-		{PerspectiveObservable,
 			event.ModelReference("Submodel", "urn:ex:sm:swn", "SubmodelElementCollection", "SoftwareNameplateInstance", "Property", "InstalledVersion"),
 			refJSON("urn:sem:InstalledVersion"), "InstalledVersion"},
+		{PerspectiveObservable,
+			event.ModelReference("Submodel", "urn:ex:sm:swn", "SubmodelElementCollection", "SoftwareNameplateInstance"),
+			refJSON("urn:sem:SoftwareNameplateInstance"), "SoftwareNameplateInstance"},
 	} {
 		r := &BasicEventElementRouter{Index: indexWith(regs...), Perspective: tc.persp}
 		out := routeDests(t, r, change)

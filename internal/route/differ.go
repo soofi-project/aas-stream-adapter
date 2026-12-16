@@ -11,7 +11,7 @@ import (
 // snapshotDiffer is the memory behind SME expansion: it keeps the last-seen
 // state of every subscribed submodel, so an SmUpdated carrying the whole
 // submodel can be broken down into one SmeCreated, SmeUpdated or SmeDeleted
-// per changed top-level element, plus the SmUpdated itself when the submodel
+// per changed element (at smdiff's granularity), plus the SmUpdated itself when the submodel
 // also changed outside its elements. The comparison is smdiff's, shared with
 // the MongoDB source's pre-image diff, so both break a change down alike.
 //
@@ -102,12 +102,15 @@ func (d *snapshotDiffer) observe(sme *event.SubmodelEvent, submodelID string, su
 	}
 }
 
-// patch keeps an existing snapshot in sync with a native SME event. The
-// snapshot is keyed by top-level idShort, so a nested element path cannot be
-// patched — the whole snapshot is evicted instead (the next SmUpdated then
-// falls back to submodel-granular routing rather than diffing against stale
-// state). A missing snapshot stays missing: the memory is only populated from
-// full-submodel events.
+// patch keeps an existing snapshot in sync with a native SME event, at the
+// event's idShort path (smdiff descends collections and entities, so a
+// nested path is patched in place). An event the snapshot cannot place
+// evicts it instead (the next SmUpdated then falls back to
+// submodel-granular routing rather than diffing against stale state): a
+// path with a list position, which no source reports, an element that does
+// not sit under the path it is reported at, or a parent the snapshot does
+// not hold as a container. A missing snapshot stays missing: the memory is
+// only populated from full-submodel events.
 func (d *snapshotDiffer) patch(sme *event.SubmodelEvent, submodelID string) {
 	path := sme.ElementIDShortPath
 	if path == "" {
@@ -119,10 +122,10 @@ func (d *snapshotDiffer) patch(sme *event.SubmodelEvent, submodelID string) {
 	if !ok {
 		return
 	}
-	// "." and "/" mark a nested path; "[" marks an AASd-128
-	// SubmodelElementList index (e.g. "SML_1[0]") — both cases are top-level
-	// idShort keys the snapshot cannot address, not the keyed idShort itself.
-	if strings.ContainsAny(path, "./[") {
+	// "[" marks an AASd-128 SubmodelElementList index (e.g. "SML_1[0]"):
+	// list items are part of their list's node, not addressable on their
+	// own; "/" is no idShort path syntax at all.
+	if strings.ContainsAny(path, "/[") {
 		delete(d.snaps, submodelID)
 		return
 	}
@@ -130,25 +133,23 @@ func (d *snapshotDiffer) patch(sme *event.SubmodelEvent, submodelID string) {
 		snap.DeleteElement(path)
 		return
 	}
-	// The element must sit under the path it is reported at; anything else
-	// leaves the snapshot in an unknown state.
-	if sme.Element == nil || sme.Element.IDShort() == nil || *sme.Element.IDShort() != path {
-		delete(d.snaps, submodelID)
-		return
-	}
-	if err := snap.SetElement(sme.Element); err != nil {
+	// SetElement checks that the element sits under the path it is
+	// reported at; anything else leaves the snapshot in an unknown state.
+	if err := snap.SetElement(path, sme.Element); err != nil {
 		delete(d.snaps, submodelID)
 	}
 }
 
 // expansion is the breakdown of one SmUpdated.
 type expansion struct {
-	// elements holds one event per changed top-level element, deletions
-	// first, then creations, then updates, each sorted by idShort (the
-	// MongoDB pre-image diff's order).
+	// elements holds one event per changed element (smdiff's granularity),
+	// deletions first, then creations, then updates, each sorted by path
+	// (the MongoDB pre-image diff's order).
 	elements []*event.SubmodelEvent
 	// restChanged reports that the submodel also changed outside its
-	// elements: the SmUpdated itself must then go out after elements.
+	// elements: the SmUpdated itself must then go out after elements, to
+	// the whole-submodel observers. With no elements it is the whole
+	// change.
 	restChanged bool
 	// curr is the snapshot of the update, for the caller to store once the
 	// expansion was used.
@@ -161,9 +162,11 @@ type expansion struct {
 // SmeUpdated with the current element when it changed, or SmeDeleted with
 // the snapshot's copy as PriorElement when the element is gone. It returns
 // nil when there is no prior state to diff against, the submodel cannot be
-// snapshotted, or no element changed (a change outside the elements alone
-// is the SmUpdated itself, which the caller routes as it is). expand does
-// not change the held snapshot.
+// snapshotted, or nothing changed at all. A change outside the elements
+// alone is an expansion without element events and with restChanged set:
+// the caller then knows the SmUpdated is the submodel's own change and
+// routes it to whole-submodel observers only. expand does not change the
+// held snapshot.
 func (d *snapshotDiffer) expand(sme *event.SubmodelEvent, submodelID string, usePrior bool) *expansion {
 	var prev *smdiff.Snapshot
 	if usePrior && sme.PriorSubmodel != nil {
@@ -188,7 +191,7 @@ func (d *snapshotDiffer) expand(sme *event.SubmodelEvent, submodelID string, use
 	}
 
 	changes := smdiff.Compare(prev, curr)
-	if !changes.ElementsChanged() {
+	if !changes.ElementsChanged() && !changes.RestChanged {
 		return nil
 	}
 
@@ -211,6 +214,7 @@ func (d *snapshotDiffer) expand(sme *event.SubmodelEvent, submodelID string, use
 		// The prior state is the deleted element's pre-image: it types the
 		// reference key and supplies the semanticId.
 		e.PriorElement = prev.Element(id)
+		e.AncestorKeyTypes = prev.AncestorKeyTypes(id)
 		x.elements = append(x.elements, e)
 	}
 	for _, id := range changes.Created {
@@ -219,11 +223,13 @@ func (d *snapshotDiffer) expand(sme *event.SubmodelEvent, submodelID string, use
 		// must receive it.
 		e := newEvent(event.SmeCreated, id)
 		e.Element = smdiff.FindElement(sme.Submodel, id)
+		e.AncestorKeyTypes = curr.AncestorKeyTypes(id)
 		x.elements = append(x.elements, e)
 	}
 	for _, id := range changes.Updated {
 		e := newEvent(event.SmeUpdated, id)
 		e.Element = smdiff.FindElement(sme.Submodel, id)
+		e.AncestorKeyTypes = curr.AncestorKeyTypes(id)
 		x.elements = append(x.elements, e)
 	}
 	return x

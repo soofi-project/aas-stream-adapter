@@ -36,6 +36,9 @@ type envelope struct {
 	PriorElement       json.RawMessage `json:"priorElement,omitempty"`
 	PriorSubmodel      json.RawMessage `json:"priorSubmodel,omitempty"`
 	ElementKeyType     string          `json:"elementKeyType,omitempty"`
+	// AncestorKeyTypes is additive: a row of an earlier build lacks it and
+	// decodes with none, so the version stays.
+	AncestorKeyTypes []string `json:"ancestorKeyTypes,omitempty"`
 
 	AAS              json.RawMessage `json:"aas,omitempty"`
 	SubmodelRef      json.RawMessage `json:"submodelRef,omitempty"`
@@ -64,6 +67,7 @@ func Encode(e Event) ([]byte, error) {
 	case *SubmodelEvent:
 		env.Kind, env.Type, env.Timestamp = kindSubmodel, int(ev.Type), ev.Timestamp
 		env.SubmodelID, env.ElementIDShortPath, env.ElementKeyType = ev.SubmodelID, ev.ElementIDShortPath, ev.ElementKeyType
+		env.AncestorKeyTypes = ev.AncestorKeyTypes
 		if env.Submodel, err = encodeClass(ev.Submodel); err != nil {
 			return nil, err
 		}
@@ -112,6 +116,7 @@ func Decode(b []byte) (Event, error) {
 		ev := &SubmodelEvent{
 			Type: SubmodelEventType(env.Type), Timestamp: env.Timestamp,
 			SubmodelID: env.SubmodelID, ElementIDShortPath: env.ElementIDShortPath, ElementKeyType: env.ElementKeyType,
+			AncestorKeyTypes: env.AncestorKeyTypes,
 		}
 		var err error
 		if ev.Submodel, err = decodeClass(env.Submodel, jsonization.SubmodelFromJsonable); err != nil {

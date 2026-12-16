@@ -80,15 +80,25 @@ func TestTake_ElementBytesEqualSetElement(t *testing.T) {
 	taken := take(t, submodel(prop("A", "1"), nested))
 	patched := take(t, submodel())
 	for _, el := range []aastypes.ISubmodelElement{prop("A", "1"), nested} {
-		if err := patched.SetElement(el); err != nil {
+		if err := patched.SetElement(*el.IDShort(), el); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !reflect.DeepEqual(taken.elements, patched.elements) {
-		t.Fatalf("taken elements %q != patched elements %q", taken.elements, patched.elements)
+	if !reflect.DeepEqual(taken.nodes, patched.nodes) || !reflect.DeepEqual(taken.top, patched.top) {
+		t.Fatalf("taken nodes %v != patched nodes %v", taken.nodes, patched.nodes)
 	}
 	if c := Compare(taken, patched); c.ElementsChanged() {
 		t.Fatalf("Compare(taken, patched) = %+v, want no element change", c)
+	}
+	// A nested replacement builds the same nodes as a fresh Take of the
+	// patched state.
+	deeper := collection("Deep", prop("Leaf", "z"), prop("Added", "a"))
+	if err := patched.SetElement("SMC.Deep", deeper); err != nil {
+		t.Fatal(err)
+	}
+	want := take(t, submodel(prop("A", "1"), collection("SMC", prop("Inner", "x"), deeper)))
+	if !reflect.DeepEqual(want.nodes, patched.nodes) {
+		t.Fatalf("nested SetElement: nodes %v, want %v", patched.nodes, want.nodes)
 	}
 }
 
@@ -142,28 +152,214 @@ func TestCompare_Identical(t *testing.T) {
 	}
 }
 
-// A change deep inside a top-level container is reported at that container.
-func TestCompare_NestedChangeAtTopLevelElement(t *testing.T) {
-	pre := take(t, submodel(collection("SMC", prop("Inner", "x"))))
-	post := take(t, submodel(collection("SMC", prop("Inner", "y"))))
-	if c := Compare(pre, post); !reflect.DeepEqual(c.Updated, []string{"SMC"}) {
-		t.Fatalf("Updated = %v, want [SMC]", c.Updated)
+// A change deep inside a container is reported at the changed leaf only: no
+// parent and no unchanged sibling is reported (IDTA full draft, PR 690: a
+// modified child does not produce an event for its parent).
+func TestCompare_NestedLeafUpdateAtTheLeaf(t *testing.T) {
+	pre := take(t, submodel(collection("SMC", prop("Inner", "x"), prop("Sibling", "s"), collection("Deep", prop("Leaf", "1")))))
+	post := take(t, submodel(collection("SMC", prop("Inner", "x"), prop("Sibling", "s"), collection("Deep", prop("Leaf", "2")))))
+	c := Compare(pre, post)
+	want := Changes{Updated: []string{"SMC.Deep.Leaf"}}
+	if !reflect.DeepEqual(c, want) {
+		t.Fatalf("Compare = %+v, want %+v", c, want)
+	}
+}
+
+// A container created or deleted with children is one change at the
+// container; its children are part of it.
+func TestCompare_ContainerCreateAndDeleteCollapse(t *testing.T) {
+	empty := take(t, submodel(collection("SMC")))
+	full := take(t, submodel(collection("SMC", collection("Sub", prop("A", "1"), prop("B", "2")))))
+	if c := Compare(empty, full); !reflect.DeepEqual(c, Changes{Created: []string{"SMC.Sub"}}) {
+		t.Errorf("create = %+v, want SMC.Sub created only", c)
+	}
+	if c := Compare(full, empty); !reflect.DeepEqual(c, Changes{Deleted: []string{"SMC.Sub"}}) {
+		t.Errorf("delete = %+v, want SMC.Sub deleted only", c)
+	}
+	// A child added to an existing container is a create at the child, not
+	// an update of the container.
+	one := take(t, submodel(collection("SMC", prop("A", "1"))))
+	two := take(t, submodel(collection("SMC", prop("A", "1"), prop("B", "2"))))
+	if c := Compare(one, two); !reflect.DeepEqual(c, Changes{Created: []string{"SMC.B"}}) {
+		t.Errorf("child added = %+v, want SMC.B created only", c)
+	}
+}
+
+// A container's own attributes are compared without its children: a changed
+// description updates the container, and a child change leaves it alone.
+func TestCompare_ContainerOwnAttributes(t *testing.T) {
+	described := collection("SMC", prop("A", "1"))
+	described.SetDescription([]aastypes.ILangStringTextType{aastypes.NewLangStringTextType("en", "new")})
+	pre := take(t, submodel(collection("SMC", prop("A", "1"))))
+	if c := Compare(pre, take(t, submodel(described))); !reflect.DeepEqual(c, Changes{Updated: []string{"SMC"}}) {
+		t.Errorf("description change = %+v, want SMC updated only", c)
+	}
+	both := collection("SMC", prop("A", "2"))
+	both.SetDescription([]aastypes.ILangStringTextType{aastypes.NewLangStringTextType("en", "new")})
+	if c := Compare(pre, take(t, submodel(both))); !reflect.DeepEqual(c, Changes{Updated: []string{"SMC", "SMC.A"}}) {
+		t.Errorf("description and child change = %+v, want SMC and SMC.A updated", c)
+	}
+}
+
+// A SubmodelElementList is atomic: a change of one item is an update of the
+// list, because items have no idShort and their positions shift.
+func TestCompare_ListIsAtomic(t *testing.T) {
+	list := func(vals ...string) aastypes.ISubmodelElement {
+		l := aastypes.NewSubmodelElementList(aastypes.AASSubmodelElementsProperty)
+		l.SetIDShort(strptr("SML"))
+		var items []aastypes.ISubmodelElement
+		for _, v := range vals {
+			p := aastypes.NewProperty(aastypes.DataTypeDefXSDString)
+			p.SetValue(strptr(v))
+			items = append(items, p)
+		}
+		l.SetValue(items)
+		return l
+	}
+	pre := take(t, submodel(collection("SMC", list("a", "b"))))
+	post := take(t, submodel(collection("SMC", list("a", "c", "d"))))
+	if c := Compare(pre, post); !reflect.DeepEqual(c, Changes{Updated: []string{"SMC.SML"}}) {
+		t.Fatalf("Compare = %+v, want SMC.SML updated", c)
+	}
+	if pre.Has("SMC.SML[0]") || len(pre.nodes) != 2 {
+		t.Errorf("list items held as nodes: %v", pre.nodes)
+	}
+}
+
+// Entity statements are descended like collection children.
+func TestCompare_EntityStatementsDescend(t *testing.T) {
+	entity := func(v string) aastypes.ISubmodelElement {
+		e := aastypes.NewEntity()
+		e.SetIDShort(strptr("Ent"))
+		et := aastypes.EntityTypeSelfManagedEntity
+		e.SetEntityType(&et)
+		e.SetGlobalAssetID(strptr("urn:asset:1"))
+		e.SetStatements([]aastypes.ISubmodelElement{prop("S", v), prop("T", "t")})
+		return e
+	}
+	c := Compare(take(t, submodel(entity("1"))), take(t, submodel(entity("2"))))
+	if !reflect.DeepEqual(c, Changes{Updated: []string{"Ent.S"}}) {
+		t.Fatalf("Compare = %+v, want Ent.S updated", c)
+	}
+}
+
+// An element whose type changes under the same path is deleted and created,
+// and the old element's children are part of the delete.
+func TestCompare_TypeChangeIsDeleteAndCreate(t *testing.T) {
+	pre := take(t, submodel(collection("SMC", collection("X", prop("Child", "1")))))
+	post := take(t, submodel(collection("SMC", prop("X", "1"))))
+	want := Changes{Deleted: []string{"SMC.X"}, Created: []string{"SMC.X"}}
+	if c := Compare(pre, post); !reflect.DeepEqual(c, want) {
+		t.Fatalf("Compare = %+v, want %+v", c, want)
+	}
+}
+
+// A container below the top level whose children cannot be keyed is held as
+// one atomic element: a change inside it is an update of that container, and
+// the submodel is not refused.
+func TestTake_UnkeyableNestedContainerIsAtomic(t *testing.T) {
+	pre := take(t, submodel(collection("SMC", prop("A", "1"), prop("A", "2"))))
+	post := take(t, submodel(collection("SMC", prop("A", "1"), prop("A", "3"))))
+	if c := Compare(pre, post); !reflect.DeepEqual(c, Changes{Updated: []string{"SMC"}}) {
+		t.Fatalf("Compare = %+v, want SMC updated", c)
+	}
+	// Repaired data: keyable after, atomic before, so it differs as a whole.
+	fixed := take(t, submodel(collection("SMC", prop("A", "1"), prop("B", "2"))))
+	if c := Compare(pre, fixed); !reflect.DeepEqual(c, Changes{Updated: []string{"SMC"}}) {
+		t.Fatalf("Compare(atomic, keyed) = %+v, want SMC updated", c)
+	}
+}
+
+// Within each category the paths are sorted, so the expansion is
+// deterministic whatever the document order.
+func TestCompare_NestedOrderIsDeterministic(t *testing.T) {
+	pre := take(t, submodel(collection("B", prop("Z", "1"), prop("A", "1")), collection("A", prop("Y", "1"))))
+	post := take(t, submodel(collection("A", prop("Y", "2")), collection("B", prop("A", "2"), prop("Z", "2"))))
+	if c := Compare(pre, post); !reflect.DeepEqual(c.Updated, []string{"A.Y", "B.A", "B.Z"}) {
+		t.Fatalf("Updated = %v, want [A.Y B.A B.Z]", c.Updated)
+	}
+}
+
+// Element reassembles a container from its nodes, children in document
+// order, so a deleted container's prior image is complete.
+func TestSnapshot_ElementReassemblesContainer(t *testing.T) {
+	smc := collection("SMC", prop("B", "2"), collection("Deep", prop("Leaf", "y")), prop("A", "1"))
+	s := take(t, submodel(smc))
+	want, _ := jsonization.ToJsonable(smc)
+	got, _ := jsonization.ToJsonable(s.Element("SMC"))
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Element(SMC) = %v, want %v", got, want)
+	}
+	if el := s.Element("SMC.Deep.Leaf"); el == nil || *el.IDShort() != "Leaf" {
+		t.Errorf("Element(SMC.Deep.Leaf) = %v", el)
+	}
+}
+
+// Nested patches keep a snapshot equal to a fresh Take of the patched state,
+// and a patch the snapshot cannot place is refused without changing it.
+func TestSnapshot_NestedSetAndDelete(t *testing.T) {
+	s := take(t, submodel(collection("SMC", prop("A", "1"), prop("B", "1"))))
+	if err := s.SetElement("SMC.A", prop("A", "2")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetElement("SMC.C", prop("C", "3")); err != nil {
+		t.Fatal(err)
+	}
+	s.DeleteElement("SMC.B")
+	want := take(t, submodel(collection("SMC", prop("A", "2"), prop("C", "3"))))
+	if c := Compare(want, s); c.ElementsChanged() {
+		t.Fatalf("patched snapshot differs: %+v", c)
+	}
+	if !reflect.DeepEqual(s.nodes["SMC"].children, []string{"A", "C"}) {
+		t.Errorf("children = %v, want [A C]", s.nodes["SMC"].children)
+	}
+	if err := s.SetElement("Missing.X", prop("X", "1")); err == nil {
+		t.Error("SetElement under a missing parent succeeded")
+	}
+	if err := s.SetElement("SMC.A", prop("Other", "1")); err == nil {
+		t.Error("SetElement with a mismatched idShort succeeded")
+	}
+	if c := Compare(want, s); c.ElementsChanged() {
+		t.Fatalf("a refused patch changed the snapshot: %+v", c)
+	}
+	s.DeleteElement("SMC")
+	if s.Has("SMC.A") || s.Len() != 0 {
+		t.Errorf("deleting a container left nodes: %v top %v", s.nodes, s.top)
+	}
+}
+
+func TestAncestorKeyTypes(t *testing.T) {
+	e := aastypes.NewEntity()
+	e.SetIDShort(strptr("Ent"))
+	et := aastypes.EntityTypeCoManagedEntity
+	e.SetEntityType(&et)
+	e.SetStatements([]aastypes.ISubmodelElement{prop("P", "1")})
+	sm := submodel(collection("SMC", e))
+	want := []string{"SubmodelElementCollection", "Entity"}
+	if got := AncestorKeyTypes(sm, "SMC.Ent.P"); !reflect.DeepEqual(got, want) {
+		t.Errorf("AncestorKeyTypes(sm) = %v, want %v", got, want)
+	}
+	if got := take(t, sm).AncestorKeyTypes("SMC.Ent.P"); !reflect.DeepEqual(got, want) {
+		t.Errorf("Snapshot.AncestorKeyTypes = %v, want %v", got, want)
+	}
+	if AncestorKeyTypes(sm, "SMC") != nil || AncestorKeyTypes(sm, "Nope.P") != nil {
+		t.Error("AncestorKeyTypes of a top-level or missing path is not nil")
 	}
 }
 
 func TestSnapshot_SetAndDeleteElement(t *testing.T) {
 	s := take(t, submodel(prop("A", "1"), prop("B", "1")))
-	if err := s.SetElement(prop("A", "2")); err != nil {
+	if err := s.SetElement("A", prop("A", "2")); err != nil {
 		t.Fatal(err)
 	}
 	s.DeleteElement("B")
 	if c := Compare(take(t, submodel(prop("A", "2"))), s); c.ElementsChanged() {
 		t.Fatalf("patched snapshot differs from the patched state: %+v", c)
 	}
-	if err := s.SetElement(nil); err == nil {
+	if err := s.SetElement("A", nil); err == nil {
 		t.Error("SetElement(nil) succeeded")
 	}
-	if err := s.SetElement(aastypes.NewProperty(aastypes.DataTypeDefXSDString)); err == nil {
+	if err := s.SetElement("A", aastypes.NewProperty(aastypes.DataTypeDefXSDString)); err == nil {
 		t.Error("SetElement without idShort succeeded")
 	}
 }
@@ -194,5 +390,12 @@ func TestFindElement(t *testing.T) {
 	}
 	if FindElement(sm, "C") != nil {
 		t.Error("FindElement(C) != nil")
+	}
+	nested := submodel(collection("SMC", collection("Deep", prop("Leaf", "1"))))
+	if el := FindElement(nested, "SMC.Deep.Leaf"); el == nil || *el.IDShort() != "Leaf" {
+		t.Fatalf("FindElement(SMC.Deep.Leaf) = %v", el)
+	}
+	if FindElement(nested, "SMC.Leaf") != nil {
+		t.Error("FindElement(SMC.Leaf) != nil")
 	}
 }

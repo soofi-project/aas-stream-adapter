@@ -72,36 +72,51 @@ func NewIndex() *Index {
 }
 
 // Lookup returns the registrations subscribed to a change at observedPath
-// within the entity identified by targetID (its ObservedTargetID -- not
-// necessarily the submodel the observing BEE itself lives in), matching in
-// both directions along the path hierarchy:
+// within the entity identified by targetID, in both directions along the path
+// hierarchy (LookupChange with descendants set). A change that only touches
+// an element's own attributes reaches no descendant observer; the router
+// calls LookupChange to tell the two apart.
+func (ix *Index) Lookup(targetID, observedPath string) []scanner.DiscoveredEventElement {
+	return ix.LookupChange(targetID, observedPath, true)
+}
+
+// LookupChange returns the registrations subscribed to a change at
+// changePath within the entity identified by targetID (its ObservedTargetID
+// -- not necessarily the submodel the observing BEE itself lives in):
 //
-//   - exact and ancestor observers — a BasicEventElement observing "SMC_1"
-//     matches a change at "SMC_1.Property_1", and one with an empty observed
-//     path (observing the whole submodel) matches every path in it;
-//   - descendant observers — a change reported at container
-//     granularity "SMC_1" also matches a BasicEventElement observing
-//     "SMC_1.Property_1", because sources emit differential events at
-//     top-level idShort granularity and would otherwise never reach deep
-//     registrations. This may fire a deep observer when only a sibling child
-//     changed — accepted at-least-once semantics; consumers must be
-//     idempotent. An empty observedPath matches every registration of the
-//     submodel (consistent with LookupSubmodel).
+//   - exact and ancestor observers, always — a BasicEventElement observing
+//     "SMC_1" matches a change at "SMC_1.Property_1", and one with an empty
+//     observed path (observing the whole submodel) matches every path in it;
+//   - descendant observers, only with descendants set — a change at
+//     "SMC_1" also matches a BasicEventElement observing
+//     "SMC_1.Property_1". The router sets it when the change reaches the
+//     elements below changePath: a created or deleted element (its children
+//     come and go with it) and an updated atomic element (a list, whose
+//     items change inside it, see smdiff.Descends). An updated collection or
+//     entity changed only its own attributes, since the sources report a
+//     changed child at the child itself, so it matches no descendant.
+//
+// An empty changePath with descendants set matches every registration of
+// the target (consistent with LookupSubmodel); without, only the
+// whole-target observers.
 //
 // The result is a shallow copy of the slice: callers may reorder, append to,
 // or truncate it freely, but must not mutate a returned
 // scanner.DiscoveredEventElement's pointer fields (ObservedSemanticID,
 // ObservableSemanticID) in place — those still alias the index's stored data
 // and a mutation would corrupt every other lookup of the same registration.
-func (ix *Index) Lookup(targetID, observedPath string) []scanner.DiscoveredEventElement {
+func (ix *Index) LookupChange(targetID, changePath string, descendants bool) []scanner.DiscoveredEventElement {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
 
 	var out []scanner.DiscoveredEventElement
-	for _, path := range ancestorPaths(observedPath) {
+	for _, path := range ancestorPaths(changePath) {
 		out = append(out, ix.entries[Key(targetID, path)]...)
 	}
-	// Descendant scan: include registrations strictly below observedPath.
+	if !descendants {
+		return out
+	}
+	// Descendant scan: include registrations strictly below changePath.
 	// Ancestry is tested segment-aware via ancestorPaths (a naive string
 	// prefix would wrongly match "SMC_1" against "SMC_10.P"); the exact match
 	// is already covered by the loop above. Registration counts per target
@@ -109,11 +124,11 @@ func (ix *Index) Lookup(targetID, observedPath string) []scanner.DiscoveredEvent
 	prefix := targetID + "/"
 	for key := range ix.byTargetID[targetID] {
 		regPath := strings.TrimPrefix(key, prefix)
-		if regPath == observedPath {
+		if regPath == changePath {
 			continue
 		}
 		for _, anc := range ancestorPaths(regPath) {
-			if anc == observedPath {
+			if anc == changePath {
 				out = append(out, ix.entries[key]...)
 				break
 			}
@@ -124,7 +139,8 @@ func (ix *Index) Lookup(targetID, observedPath string) []scanner.DiscoveredEvent
 
 // LookupSubmodel returns every registration observing targetID, for changes
 // reported at submodel granularity (whole-submodel create, update and
-// delete; element changes are reported per top-level element, see Lookup).
+// delete; element changes are reported per changed element, see
+// LookupChange).
 // The result is a shallow copy of the slice: see Lookup's doc comment
 // for what that does and does not let a caller safely mutate.
 func (ix *Index) LookupSubmodel(targetID string) []scanner.DiscoveredEventElement {

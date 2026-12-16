@@ -16,9 +16,10 @@ import (
 // adds, removes or changes a BasicEventElement, that is, whether it may change
 // the route index's registrations (mirror.StreamItem.ChangesRegistrations).
 //
-// Only the top-level elements the diff reported as changed are inspected,
-// each in its pre and post form: an unchanged element cannot hold a changed
-// BasicEventElement. Inside them it walks collections, lists and entities,
+// Only the elements the diff reported as changed are inspected, each in its
+// pre and post form, at its idShort path: an element the diff did not report
+// cannot hold a changed BasicEventElement, since a changed one below it would
+// have been reported itself. Inside them it walks collections, lists and entities,
 // the containers route.DiscoverFromSubmodel discovers BasicEventElements in,
 // and compares the BasicEventElements by relative path and JSON. A write to a
 // property next to a BasicEventElement therefore does not count. A

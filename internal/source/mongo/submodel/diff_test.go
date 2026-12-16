@@ -390,3 +390,62 @@ func TestDiff_NilElementRefusesExpansion(t *testing.T) {
 		t.Fatalf("diffEvents = %v, nil; want an error so the caller falls back", events)
 	}
 }
+
+// A PATCH of a leaf inside a container is reported at the leaf, with the leaf
+// as payload and the container typed in its reference keys; the unchanged
+// sibling and the container itself get no event (#333).
+func TestDiff_NestedLeafUpdateAtTheLeaf(t *testing.T) {
+	pre := submodelWithElements(smcJSON("Container", propJSON("Prop1", "before"), propJSON("Prop2", "same")))
+	post := submodelWithElements(smcJSON("Container", propJSON("Prop1", "after"), propJSON("Prop2", "same")))
+	events := mapEvents(t, makeUpdateEventWithPreImage(pre, post, time.Now()))
+	if len(events) != 1 {
+		t.Fatalf("got %d events, want one at Container.Prop1", len(events))
+	}
+	ev := events[0]
+	if ev.Type != event.SmeUpdated || ev.ElementIDShortPath != "Container.Prop1" {
+		t.Fatalf("event = %v %q, want SmeUpdated Container.Prop1", ev.Type, ev.ElementIDShortPath)
+	}
+	if ev.Element == nil || *ev.Element.IDShort() != "Prop1" {
+		t.Fatalf("payload element = %v, want Prop1", ev.Element)
+	}
+	if len(ev.AncestorKeyTypes) != 1 || ev.AncestorKeyTypes[0] != "SubmodelElementCollection" {
+		t.Errorf("AncestorKeyTypes = %v, want [SubmodelElementCollection]", ev.AncestorKeyTypes)
+	}
+}
+
+// A child deleted from a container is one delete at the child, typed and
+// described from the pre-image; a container deleted with its children is one
+// delete at the container.
+func TestDiff_NestedDeletes(t *testing.T) {
+	pre := submodelWithElements(smcJSON("Container", propJSON("Prop1", "x"), propJSON("Prop2", "y")) + "," +
+		smcJSON("Gone", propJSON("A", "1"), propJSON("B", "2")))
+	post := submodelWithElements(smcJSON("Container", propJSON("Prop2", "y")))
+	events := mapEvents(t, makeUpdateEventWithPreImage(pre, post, time.Now()))
+	if len(events) != 2 {
+		t.Fatalf("got %d events, want deletes of Container.Prop1 and Gone", len(events))
+	}
+	if events[0].Type != event.SmeDeleted || events[0].ElementIDShortPath != "Container.Prop1" {
+		t.Errorf("event 0 = %v %q, want SmeDeleted Container.Prop1", events[0].Type, events[0].ElementIDShortPath)
+	}
+	if events[0].PriorElement == nil || len(events[0].AncestorKeyTypes) != 1 {
+		t.Errorf("nested delete lacks its prior element or ancestor types: %+v", events[0])
+	}
+	if events[1].Type != event.SmeDeleted || events[1].ElementIDShortPath != "Gone" {
+		t.Errorf("event 1 = %v %q, want SmeDeleted Gone", events[1].Type, events[1].ElementIDShortPath)
+	}
+}
+
+// A type change under the same path is a delete followed by a create, as on
+// PostgreSQL.
+func TestDiff_TypeChangeIsDeleteThenCreate(t *testing.T) {
+	pre := submodelWithElements(smcJSON("Container", smcJSON("X", propJSON("Child", "1"))))
+	post := submodelWithElements(smcJSON("Container", propJSON("X", "1")))
+	events := mapEvents(t, makeUpdateEventWithPreImage(pre, post, time.Now()))
+	if len(events) != 2 || events[0].Type != event.SmeDeleted || events[1].Type != event.SmeCreated ||
+		events[0].ElementIDShortPath != "Container.X" || events[1].ElementIDShortPath != "Container.X" {
+		t.Fatalf("events = %+v, want SmeDeleted then SmeCreated at Container.X", events)
+	}
+	if events[1].Element == nil || events[1].Element.ModelType() != aastypes.ModelTypeProperty {
+		t.Errorf("created payload = %v, want the new Property", events[1].Element)
+	}
+}

@@ -83,6 +83,14 @@ type SubmodelEvent struct {
 	// neither Element nor PriorElement is available but the source knows the
 	// type anyway (PostgreSQL deletes read it from the WAL tuple).
 	ElementKeyType string
+
+	// AncestorKeyTypes holds the concrete key types of the changed element's
+	// ancestors, outermost first, one per segment of ElementIDShortPath but
+	// the last ("SubmodelElementCollection" for "SMC_1.Prop_1"). The path
+	// alone types an ancestor only as the abstract "SubmodelElement"; a
+	// source that knows the ancestors sets this, and the reference keys use
+	// it. Nil for a top-level element or when unknown.
+	AncestorKeyTypes []string
 }
 
 // ChangeType implements Event.

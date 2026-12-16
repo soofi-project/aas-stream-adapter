@@ -11,9 +11,11 @@ import (
 
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 	"github.com/soofi-project/aas-stream-adapter/internal/mirror"
 	"github.com/soofi-project/aas-stream-adapter/internal/scanner"
+	"github.com/soofi-project/aas-stream-adapter/internal/smdiff"
 )
 
 // BasicEventElementRouter is the routing policy of the bridge's submodel
@@ -199,11 +201,13 @@ func (r *BasicEventElementRouter) Route(ctx context.Context, ev event.Event) ([]
 				// The submodel also changed outside its elements (its
 				// description, semanticId, qualifiers, ...): that part of
 				// the change is the SmUpdated itself. It goes out after the
-				// element events, as a fan-out of its own, which is the
-				// order the MongoDB pre-image diff emits the same change in.
-				// It is a stream item's own event, so it carries the item's
-				// barrier outcome.
-				out = append(out, finishRouted(r.routeToDestinations(ctx, sme, submodelID, "", barrierTimedOut, log))...)
+				// element events, which is the order the MongoDB pre-image
+				// diff emits the same change in, and only to the observers
+				// of the whole submodel: the diff shows that no element
+				// changed with it, just as a container's own update reaches
+				// no observer below it (LookupChange). It is a stream item's
+				// own event, so it carries the item's barrier outcome.
+				out = append(out, finishRouted(r.routeSubmodelOwnUpdate(ctx, sme, submodelID, barrierTimedOut, log))...)
 			}
 			return out, nil
 		}
@@ -312,63 +316,81 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 	var regs []scanner.DiscoveredEventElement
 	switch {
 	case changePath != "":
-		regs = r.Index.Lookup(submodelID, changePath)
+		regs = r.Index.LookupChange(submodelID, changePath, reachesDescendants(sme))
 	case sme.Type == event.SmDeleted:
 		regs = r.deleteRegistrations(sme, submodelID)
 	default:
 		regs = r.Index.LookupSubmodel(submodelID)
 	}
 	if len(regs) == 0 {
-		// A create/update with zero matches is a registration gap when its
-		// own document declares a BasicEventElement the index should hold
-		// for this very submodel, and a misconfiguration when the document
-		// declares one the index cannot file at all (declaresMissedRegistration).
-		// Most submodels carry no such BEE, so their updates are ordinary
-		// unsubscribed traffic: without this check every unsubscribed
-		// submodel's updates would Warn on every change. A BEE that observes
-		// another submodel, an AAS or a ConceptDescription is filed under
-		// that target, so it never matches here and is no gap either.
-		//
-		// The check re-derives from the event's own document rather than
-		// consulting the Index, since it is meant to catch the Index having
-		// *missed* a registration. That limits what it can see: only a
-		// create/update that carries the submodel. A missed registration
-		// observing this submodel from another one, or a held element event
-		// that finds no registration, is not counted. Short-circuit on type
-		// first: DiscoverFromSubmodel walks the whole element tree, so it must
-		// not run for every zero-match event on this high-frequency path.
-		isCreateOrUpdate := (sme.Type == event.SmCreated || sme.Type == event.SmUpdated) &&
-			sme.Submodel != nil &&
-			slices.ContainsFunc(DiscoverFromSubmodel(sme.Submodel), func(d scanner.DiscoveredEventElement) bool {
-				return declaresMissedRegistration(d, submodelID)
-			})
-		switch {
-		case isCreateOrUpdate && barrierTimedOut:
-			// Already warned about in Await (reason=barrier_timeout); do not
-			// double-log the same drop under a second reason. Not reached
-			// a create or update declaring an active BEE fails
-			// in Await instead of proceeding. Kept so a later change to that
-			// rule cannot double-log.
-			log.DebugContext(ctx, "route: no subscription, dropping submodel event",
-				"submodel_id", submodelID, "change_type", sme.ChangeType(), "observed_path", changePath, "reason", "barrier_timeout")
-		case isCreateOrUpdate:
-			// The barrier was satisfied (or no barrier configured), the
-			// submodel document declares a BasicEventElement for itself, and
-			// the index still has no registration for it: a real gap, a BEE
-			// whose observed reference the index cannot file, or (if no
-			// Barrier is configured) the race the barrier closes.
-			atomic.AddInt64(&r.droppedAfterBarrier, 1)
-			log.WarnContext(ctx, "route: no subscription found for create/update after barrier, possible registration gap",
-				"submodel_id", submodelID, "change_type", sme.ChangeType(), "observed_path", changePath, "reason", "registration_missing_after_barrier")
-		default:
-			// Ordinary unsubscribed SME/submodel traffic — the whole
-			// unsubscribed stream passes through here, high frequency by
-			// design.
-			log.DebugContext(ctx, "route: no subscription, dropping submodel event",
-				"submodel_id", submodelID, "change_type", sme.ChangeType(), "observed_path", changePath, "reason", "no_subscription")
-		}
+		r.dropUnmatched(ctx, sme, submodelID, changePath, barrierTimedOut, false, log)
 		return nil
 	}
+	return r.dispatchMatched(ctx, sme, submodelID, changePath, regs, log)
+}
+
+// dropUnmatched logs, and counts where it is a registration gap, a submodel
+// event that matched no registration. With wholeSubmodelOnly set the event
+// could only have matched observers of the whole submodel (the submodel's
+// own update, routeSubmodelOwnUpdate), so only a declared BasicEventElement
+// observing the whole submodel makes the drop a gap.
+func (r *BasicEventElementRouter) dropUnmatched(ctx context.Context, sme *event.SubmodelEvent, submodelID, changePath string, barrierTimedOut, wholeSubmodelOnly bool, log *slog.Logger) {
+	// A create/update with zero matches is a registration gap when its
+	// own document declares a BasicEventElement the index should hold
+	// for this very submodel, and a misconfiguration when the document
+	// declares one the index cannot file at all (declaresMissedRegistration).
+	// Most submodels carry no such BEE, so their updates are ordinary
+	// unsubscribed traffic: without this check every unsubscribed
+	// submodel's updates would Warn on every change. A BEE that observes
+	// another submodel, an AAS or a ConceptDescription is filed under
+	// that target, so it never matches here and is no gap either.
+	//
+	// The check re-derives from the event's own document rather than
+	// consulting the Index, since it is meant to catch the Index having
+	// *missed* a registration. That limits what it can see: only a
+	// create/update that carries the submodel. A missed registration
+	// observing this submodel from another one, or a held element event
+	// that finds no registration, is not counted. Short-circuit on type
+	// first: DiscoverFromSubmodel walks the whole element tree, so it must
+	// not run for every zero-match event on this high-frequency path.
+	isCreateOrUpdate := (sme.Type == event.SmCreated || sme.Type == event.SmUpdated) &&
+		sme.Submodel != nil &&
+		slices.ContainsFunc(DiscoverFromSubmodel(sme.Submodel), func(d scanner.DiscoveredEventElement) bool {
+			// A misconfigured BEE (no observed kind) has no path to judge
+			// by and is always surfaced.
+			return declaresMissedRegistration(d, submodelID) &&
+				(!wholeSubmodelOnly || d.ObservedKind == "" || d.ObservedIDShortPath == "")
+		})
+	switch {
+	case isCreateOrUpdate && barrierTimedOut:
+		// Already warned about in Await (reason=barrier_timeout); do not
+		// double-log the same drop under a second reason. Not reached
+		// a create or update declaring an active BEE fails
+		// in Await instead of proceeding. Kept so a later change to that
+		// rule cannot double-log.
+		log.DebugContext(ctx, "route: no subscription, dropping submodel event",
+			"submodel_id", submodelID, "change_type", sme.ChangeType(), "observed_path", changePath, "reason", "barrier_timeout")
+	case isCreateOrUpdate:
+		// The barrier was satisfied (or no barrier configured), the
+		// submodel document declares a BasicEventElement for itself, and
+		// the index still has no registration for it: a real gap, a BEE
+		// whose observed reference the index cannot file, or (if no
+		// Barrier is configured) the race the barrier closes.
+		atomic.AddInt64(&r.droppedAfterBarrier, 1)
+		log.WarnContext(ctx, "route: no subscription found for create/update after barrier, possible registration gap",
+			"submodel_id", submodelID, "change_type", sme.ChangeType(), "observed_path", changePath, "reason", "registration_missing_after_barrier")
+	default:
+		// Ordinary unsubscribed SME/submodel traffic — the whole
+		// unsubscribed stream passes through here, high frequency by
+		// design.
+		log.DebugContext(ctx, "route: no subscription, dropping submodel event",
+			"submodel_id", submodelID, "change_type", sme.ChangeType(), "observed_path", changePath, "reason", "no_subscription")
+	}
+}
+
+// dispatchMatched hands the registrations a submodel event matched to the
+// configured perspective's emit stage.
+func (r *BasicEventElementRouter) dispatchMatched(ctx context.Context, sme *event.SubmodelEvent, submodelID, changePath string, regs []scanner.DiscoveredEventElement, log *slog.Logger) []routedEvent {
 	log.DebugContext(ctx, "route: matched submodel event",
 		"submodel_id", submodelID, "registrations", len(regs), "observed_path", changePath)
 
@@ -377,6 +399,41 @@ func (r *BasicEventElementRouter) routeToDestinations(ctx context.Context, sme *
 	}
 	kind := changeKindOf(sme.Type)
 	return r.disp.change(ctx, sme, submodelID, regs, log, kind, kind, sme.ElementIDShortPath)
+}
+
+// routeSubmodelOwnUpdate routes an SmUpdated that the SME expansion showed to
+// change only the submodel's own attributes, not its elements, to the
+// registrations observing the whole submodel. A submodel that declares only
+// element observers rightly routes such an update nowhere, so the
+// registration-gap check counts only a declared whole-submodel observer.
+func (r *BasicEventElementRouter) routeSubmodelOwnUpdate(ctx context.Context, sme *event.SubmodelEvent, submodelID string, barrierTimedOut bool, log *slog.Logger) []routedEvent {
+	regs := r.Index.LookupChange(submodelID, "", false)
+	if len(regs) == 0 {
+		r.dropUnmatched(ctx, sme, submodelID, "", barrierTimedOut, true, log)
+		return nil
+	}
+	return r.dispatchMatched(ctx, sme, submodelID, "", regs, log)
+}
+
+// reachesDescendants reports whether an element change at sme's path also
+// concerns observers below that path (LookupChange): a created or deleted
+// element takes its children with it, and an updated atomic element (a
+// list, see smdiff.Descends) changed inside. An updated collection or entity
+// changed only its own attributes, because the sources report a changed
+// child at the child. An update whose element type is unknown counts as
+// reaching them, so a change is never lost for want of a type.
+func reachesDescendants(sme *event.SubmodelEvent) bool {
+	if changeKindOf(sme.Type) != kindUpdated {
+		return true
+	}
+	keyType := sme.ElementKeyType
+	if sme.Element != nil {
+		keyType = aasref.ElementKeyType(sme.Element)
+	}
+	if keyType == "" {
+		return true
+	}
+	return !smdiff.Descends(keyType)
 }
 
 // deleteRegistrations returns the registrations a whole-submodel delete of

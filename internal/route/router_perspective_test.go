@@ -346,11 +346,11 @@ func smWithSMC(smID, propVal string) aastypes.ISubmodel {
 	return sm
 }
 
-// TestRoute_ObservableMode_ParentUpdateViaSMEExpansion covers the Mongo
-// top-level granularity: SME expansion emits an SmeUpdated at "SMC_1", and the
-// registration observing "SMC_1.P" receives the translated observable
-// lifecycle (matrix case 9: parent updated, observable present).
-func TestRoute_ObservableMode_ParentUpdateViaSMEExpansion(t *testing.T) {
+// TestRoute_ObservableMode_NestedUpdateViaSMEExpansion: SME expansion
+// reports the change at the changed leaf "SMC_1.P" (#333; before, at its
+// top-level container "SMC_1", which made this case 9), so the registration
+// observing "SMC_1.P" is an exact match (matrix case 2).
+func TestRoute_ObservableMode_NestedUpdateViaSMEExpansion(t *testing.T) {
 	r := &BasicEventElementRouter{
 		Index:       indexWith(beeElem("urn:sm:1", "SMC_1.P", "Evt", "t")),
 		Perspective: PerspectiveObservable,
@@ -371,7 +371,7 @@ func TestRoute_ObservableMode_ParentUpdateViaSMEExpansion(t *testing.T) {
 	if got.Type != event.SmeUpdated || got.ElementIDShortPath != "SMC_1.P" {
 		t.Fatalf("event = %v @ %q, want SmeUpdated @ SMC_1.P (observable lifecycle)", got.Type, got.ElementIDShortPath)
 	}
-	// Payload: the observable extracted from the changed container's post-image.
+	// Payload: the changed element itself.
 	if got.Element == nil || got.Element.IDShort() == nil || *got.Element.IDShort() != "P" {
 		t.Errorf("payload element = %v, want the extracted observable P", got.Element)
 	}
@@ -658,7 +658,8 @@ func TestRoute_ObservableMode_SMEExpansionCarriesTheUpdatesSubmodel(t *testing.T
 }
 
 // The same expansion in the change perspective still delivers the changed
-// element, never the attached submodel.
+// element, never the attached submodel: the leaf SMC_1.P that changed, not
+// its container (#333).
 func TestRoute_ChangeMode_SMEExpansionPayloadIsTheElement(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(beeElem("urn:sm:1", "", "Evt", "t"))}
 	_, _ = r.Route(context.Background(), &event.SubmodelEvent{
@@ -673,7 +674,10 @@ func TestRoute_ChangeMode_SMEExpansionPayloadIsTheElement(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, ok := p.Payload.(map[string]any)
-	if !ok || m["idShort"] != "SMC_1" || m["id"] != nil {
-		t.Errorf("wire payload = %v, want the element SMC_1", p.Payload)
+	if !ok || m["idShort"] != "P" || m["id"] != nil {
+		t.Errorf("wire payload = %v, want the element SMC_1.P", p.Payload)
+	}
+	if got := out[0].Event.(*event.SubmodelEvent).ElementIDShortPath; got != "SMC_1.P" {
+		t.Errorf("path = %q, want SMC_1.P", got)
 	}
 }

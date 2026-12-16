@@ -18,12 +18,18 @@ import (
 //   - element in both, JSON differs → SmeUpdated
 //   - non-element parts differ      → one trailing SmUpdated
 //
-// Elements are keyed by their top-level idShort (the same granularity as the
-// bridge router's snapshot-based expansion). Within each category events
-// are ordered by idShort so the expansion is deterministic; deletions come
-// first, then creations, then updates, so a rename (delete+create) never
-// leaves a consumer observing two elements under the old and new idShort in
-// the wrong order relative to the pre/post images.
+// Elements are keyed by their idShort path, at the granularity smdiff
+// defines (the same as the bridge router's snapshot-based expansion): a
+// changed leaf at its own path, a created or deleted container once, a list
+// as a whole. Within each category events are ordered by path so the
+// expansion is deterministic; deletions come first, then creations, then
+// updates, so a rename or type change (delete+create) never leaves a
+// consumer observing two elements under the old and new path in the wrong
+// order relative to the pre/post images.
+//
+// Every element event carries the key types of its ancestors
+// (AncestorKeyTypes), from the image the element is in: the pre-image for a
+// delete, the post-image otherwise.
 //
 // The comparison itself is smdiff's, shared with the bridge's SME expansion.
 //
@@ -69,9 +75,10 @@ func diffEvents(pre, post aastypes.ISubmodel, ts time.Time, attachPostImage bool
 			ElementIDShortPath: id,
 			// The pre-image types the deleted element's reference key and
 			// supplies its semanticId; it never becomes payload.
-			PriorElement: findElement(pre, id),
-			Submodel:     postImage,
-			Timestamp:    ts,
+			PriorElement:     findElement(pre, id),
+			AncestorKeyTypes: smdiff.AncestorKeyTypes(pre, id),
+			Submodel:         postImage,
+			Timestamp:        ts,
 		})
 	}
 	for _, id := range changes.Created {
@@ -80,6 +87,7 @@ func diffEvents(pre, post aastypes.ISubmodel, ts time.Time, attachPostImage bool
 			SubmodelID:         submodelID,
 			ElementIDShortPath: id,
 			Element:            findElement(post, id),
+			AncestorKeyTypes:   smdiff.AncestorKeyTypes(post, id),
 			Submodel:           postImage,
 			Timestamp:          ts,
 		})
@@ -90,6 +98,7 @@ func diffEvents(pre, post aastypes.ISubmodel, ts time.Time, attachPostImage bool
 			SubmodelID:         submodelID,
 			ElementIDShortPath: id,
 			Element:            findElement(post, id),
+			AncestorKeyTypes:   smdiff.AncestorKeyTypes(post, id),
 			Submodel:           postImage,
 			Timestamp:          ts,
 		})
@@ -105,8 +114,8 @@ func diffEvents(pre, post aastypes.ISubmodel, ts time.Time, attachPostImage bool
 	return events, nil
 }
 
-// findElement returns the top-level element of sm with the given idShort, or
-// nil when absent.
-func findElement(sm aastypes.ISubmodel, idShort string) aastypes.ISubmodelElement {
-	return smdiff.FindElement(sm, idShort)
+// findElement returns the element of sm at the idShort path, or nil when
+// absent.
+func findElement(sm aastypes.ISubmodel, path string) aastypes.ISubmodelElement {
+	return smdiff.FindElement(sm, path)
 }
