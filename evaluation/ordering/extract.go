@@ -191,9 +191,11 @@ func extractGoCloudEvents(msg map[string]any, inScope func(string) bool) (Probe,
 // ExtractProbes is ExtractProbe for events that carry several probe values at
 // once: every value the event holds, in document order, rather than the first.
 //
-// It exists for the adapter on the PCN workload, whose event for a record POST
-// is the whole Records collection with every record added so far — the first
-// match would be the oldest record, not the new one. Which of the values the
+// It exists for events that carry a container's state, such as a Records
+// collection with every record added so far, where the first match would be
+// the oldest record, not the new one. With element-granular events (#333) the
+// adapter's event for a record POST is the created record alone and yields one
+// probe. Which of the values the
 // event actually delivered is the attribution's question (see Attributor),
 // not this function's. For the IDTA schema each probe also carries the
 // submodel from the event's observableReference; the other schemas hold at
@@ -248,7 +250,7 @@ func extractIDTAAll(msg map[string]any, elementPath string) ([]Probe, error) {
 	var probes []Probe
 	if idShort != "" {
 		if children, ok := payload["value"].([]any); ok {
-			if err := collectProbesInElements(children, idShort, elementPath, &probes); err != nil {
+			if err := collectProbesInElements(children, containerPrefix(msg, idShort), elementPath, &probes); err != nil {
 				return nil, err
 			}
 			if len(probes) > 0 {
@@ -457,21 +459,19 @@ func extractIDTA(msg map[string]any, elementPath string) (Probe, bool, error) {
 		}
 	}
 
-	// Collection-rooted: the payload is the whole collection, with the probe
+	// Collection-rooted: the payload is a collection, with the probe
 	// somewhere in its value array, and the payload's idShort is the
 	// collection's name — not the probe's leaf, which is why the differential
-	// branch above fell through. Both adapters emit this shape for a change
-	// inside a collection: they resolve the changed element by the root path
-	// they index it by, and the observableReference trailing key is that root
-	// rather than the dotted path. The address that gets compared is composed
-	// from the collection name and the element's position inside it, which
-	// carries the collection name *as delivered* — exactly what a rename
-	// changes. The event's own root claim is the granularity the comparison
-	// works in (see MeasureLatency), so composing the full path here is the
-	// information-rich side of that pairing.
+	// branch above fell through. The adapter emits this shape when a created
+	// collection carries the probe, such as a PCN record POST (#333): the
+	// event is a create of Records.R<v> with the record as payload. The
+	// address that gets compared is composed from the collection's address on
+	// the event (containerPrefix) and the element's position inside it, which
+	// carries the collection's path *as delivered* — exactly what a rename
+	// changes.
 	if idShort, _ := payload["idShort"].(string); idShort != "" {
 		if children, ok := payload["value"].([]any); ok {
-			if found, foundOK, err := findProbeInElements(children, idShort, elementPath); foundOK || err != nil {
+			if found, foundOK, err := findProbeInElements(children, containerPrefix(msg, idShort), elementPath); foundOK || err != nil {
 				return found, foundOK, err
 			}
 		}
@@ -583,6 +583,19 @@ func idtaElementAddress(msg map[string]any) (string, bool) {
 		listItemNext = t == "SubmodelElementList"
 	}
 	return b.String(), found
+}
+
+// containerPrefix is the path a collection payload's children are composed
+// under: the event's own address of the collection when it names it (its
+// last segment is the payload's idShort), so a collection nested below the
+// top level keeps its full path, as a #333 create of Records.R<v> does;
+// otherwise the payload's idShort alone, which is the whole path of a
+// top-level collection.
+func containerPrefix(msg map[string]any, idShort string) string {
+	if addr, ok := idtaElementAddress(msg); ok && lastPathSegment(addr) == idShort {
+		return addr
+	}
+	return idShort
 }
 
 // propertyValue parses a Property's value as the integer probe value. AAS JSON

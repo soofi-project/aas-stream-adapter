@@ -1,6 +1,7 @@
 package ordering
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -353,5 +354,40 @@ func TestParseSchema(t *testing.T) {
 		if tc.ok && got != tc.want {
 			t.Errorf("ParseSchema(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+// The value, nested and rename workloads' events since #333: a PATCH of the
+// probe is reported at the probe, with one key per level, so the
+// differential branch reads it with its full address; a renamed collection
+// is created under its new name, with the probe inside.
+func TestExtractIDTA_ElementGranularShapes(t *testing.T) {
+	leaf := func(keys, value string) string {
+		return `{"changeType": "https://www.AAS.io/Event/update",
+		  "observableReference": {"type": "ModelReference", "keys": [{"type": "Submodel", "value": "sm"}` + keys + `]},
+		  "payload": {"idShort": "OrderingProbe", "modelType": "Property", "valueType": "xs:string", "value": "` + value + `"}}`
+	}
+	coll := `,{"type": "SubmodelElementCollection", "value": "%s"}`
+	prop := `,{"type": "Property", "value": "OrderingProbe"}`
+	for _, c := range []struct {
+		name, elementPath, msg, wantPath string
+		want                             int64
+	}{
+		{"top-level value", "OrderingProbe", leaf(prop, "7"), "OrderingProbe", 7},
+		{"nested in Payload", "Payload.OrderingProbe", leaf(fmt.Sprintf(coll, "Payload")+prop, "8"), "Payload.OrderingProbe", 8},
+		{"rename workload before the rename", "OrderingNest.OrderingProbe", leaf(fmt.Sprintf(coll, "OrderingNest")+prop, "9"), "OrderingNest.OrderingProbe", 9},
+		{"renamed collection created", "OrderingNest.OrderingProbe",
+			`{"changeType": "https://www.AAS.io/Event/create",
+			  "observableReference": {"type": "ModelReference", "keys": [{"type": "Submodel", "value": "sm"}` + fmt.Sprintf(coll, "OrderingNestRenamed") + `]},
+			  "payload": {"idShort": "OrderingNestRenamed", "modelType": "SubmodelElementCollection", "value": [
+			    {"idShort": "OrderingProbe", "modelType": "Property", "valueType": "xs:string", "value": "10"}]}}`,
+			"OrderingNestRenamed.OrderingProbe", 10},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p, ok, err := ExtractProbe(SchemaIDTA, c.elementPath, []byte(c.msg))
+			if err != nil || !ok || p.Value != c.want || p.Path != c.wantPath || !p.PathKnown {
+				t.Fatalf("probe = %+v ok=%v err=%v, want %d at %s", p, ok, err, c.want, c.wantPath)
+			}
+		})
 	}
 }

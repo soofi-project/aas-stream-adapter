@@ -208,10 +208,18 @@ const probeBEEIDShort = "OrderingProbeBEE"
 // mirrors (that helper is test-file-only in a different package and assumes
 // an in-process bridge lifecycle, so it is not imported directly here).
 func ensureProbeBEE(api *matrix.BasyxAPI, cfg Config) error {
+	// The BEE observes a top-level Property. A nested probe would not match
+	// it: since #333 the sources report the probe's change at its own nested
+	// path, and before that at its container, neither of which a top-level
+	// registration observes. The bridge arm would then deliver nothing and
+	// read as total loss, so it is refused instead.
+	if strings.Contains(cfg.ElementPath, ".") {
+		return fmt.Errorf("bridge arm: probe %q is nested, but the probe BasicEventElement observes a top-level property only", cfg.ElementPath)
+	}
 	if _, err := api.GetElement(cfg.SubmodelID, probeBEEIDShort); err == nil {
 		return nil
 	}
-	leaf := lastPathSegment(cfg.ElementPath)
+	leaf := cfg.ElementPath
 	bee := map[string]any{
 		"modelType":    "BasicEventElement",
 		"idShort":      probeBEEIDShort,

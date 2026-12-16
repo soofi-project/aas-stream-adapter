@@ -1,6 +1,7 @@
 package ordering
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/soofi-project/aas-stream-adapter/evaluation/dataset"
@@ -164,5 +165,15 @@ func TestPlacementName(t *testing.T) {
 		if ok != tc.wantOK || (ok && got != tc.want) {
 			t.Errorf("placementName(%q) = %q, %v; want %q, %v", tc.workload, got, ok, tc.want, tc.wantOK)
 		}
+	}
+}
+
+// The bridge arm's BasicEventElement observes a top-level property, so a
+// nested probe is refused before anything is written: the bridge would route
+// none of its events, and the arm would read as total loss.
+func TestEnsureProbeBEE_RefusesNestedProbe(t *testing.T) {
+	err := ensureProbeBEE(nil, Config{SubmodelID: "sm", ElementPath: "Payload.OrderingProbe"})
+	if err == nil || !strings.Contains(err.Error(), "nested") {
+		t.Fatalf("err = %v, want a refusal of the nested probe", err)
 	}
 }

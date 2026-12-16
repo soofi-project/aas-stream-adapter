@@ -209,3 +209,34 @@ func TestExtractProbes_SingleValueSchemasDelegate(t *testing.T) {
 		t.Errorf("updated event: probes=%+v err=%v, want none", probes, err)
 	}
 }
+
+// elementGranularRecord is the adapter's event for one record POST since
+// #333: a create of the record Records.R<v> with the record itself as payload,
+// addressed by one key per level.
+func elementGranularRecord(v string) string {
+	return `{"changeType": "https://www.AAS.io/Event/create",
+	  "observableReference": {"type": "ModelReference", "keys": [
+	    {"type": "Submodel", "value": "sm"},
+	    {"type": "SubmodelElementCollection", "value": "Records"},
+	    {"type": "SubmodelElementCollection", "value": "R` + v + `"}]},
+	  "payload": {"idShort": "R` + v + `", "modelType": "SubmodelElementCollection", "value": [
+	    {"idShort": "ManufacturerChangeID", "modelType": "Property", "valueType": "xs:string", "value": "` + v + `"}]}}`
+}
+
+// Since #333 the adapter reports a record POST at the record. The record's
+// path is composed from the event's address, not from the payload's idShort
+// alone, so the probe keeps the depth of PCNElementPath and is found.
+func TestExtractProbes_ElementGranularRecord(t *testing.T) {
+	probes, err := ExtractProbes(SchemaIDTA, PCNElementPath, []byte(elementGranularRecord("1003")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Probe{Value: 1003, Path: "Records.R1003.ManufacturerChangeID", PathKnown: true, Submodel: "sm"}
+	if len(probes) != 1 || probes[0] != want {
+		t.Fatalf("probes = %+v, want [%+v]", probes, want)
+	}
+	p, ok, err := ExtractProbe(SchemaIDTA, PCNElementPath, []byte(elementGranularRecord("1003")))
+	if err != nil || !ok || p.Value != 1003 || p.Path != want.Path {
+		t.Errorf("ExtractProbe = %+v ok=%v err=%v, want %s", p, ok, err, want.Path)
+	}
+}

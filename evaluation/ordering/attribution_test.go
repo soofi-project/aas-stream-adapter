@@ -7,9 +7,11 @@ import (
 	"time"
 )
 
-// adapterRecordsEvent builds the adapter's event for a record POST on the PCN
-// workload: an Updated on the top-level Records collection carrying every
-// record so far, the shape of testdata/pcn/adapter-*.json.
+// adapterRecordsEvent builds an event that carries a container's state: an
+// Updated on the top-level Records collection with every record so far, the
+// shape of testdata/pcn/adapter-*.json. Since #333 the adapter sends the
+// created record instead (see elementGranularRecord); this shape pins that
+// snapshot attribution still scores a whole-collection event correctly.
 func adapterRecordsEvent(submodel string, values ...int64) []byte {
 	records := make([]string, len(values))
 	for i, v := range values {
