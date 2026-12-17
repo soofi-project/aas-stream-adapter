@@ -1,8 +1,8 @@
 # Evaluation campaign: runbook and manifest
 
-Two pinned campaigns produce every reported number: `eval-2026-12-15` (`401bae7`) for the PostgreSQL half on BaSyx Go 1.1.6, and `eval-2026-12-m17` (`8b77ce4`) for the MongoDB half on BaSyx Java 2.0.0-milestone-17.
-The adapter and bridge code are identical between the two commits.
-Run it from the commit tagged `eval-2026-12-15`, the default of `CAMPAIGN_TAG`. `source evaluation/compose/campaign-env.sh` enforces that and exports the commit to the image tag and to every report renderer. For the MongoDB half, export `CAMPAIGN_TAG=eval-2026-12-m17` first, as its runner does.
+Every reported number comes from campaign `eval-2026-12-16` (`02144bf`, element-granular events), on BaSyx Go 1.1.6 for the PostgreSQL half and BaSyx Java 2.0.0-milestone-17 for the MongoDB half (manifest at the end).
+It replaces the two earlier campaigns `eval-2026-12-15` (`401bae7`, PostgreSQL) and `eval-2026-12-m17` (`8b77ce4`, MongoDB), whose manifests stay below as history.
+Run a campaign from a worktree checked out at its tag, with `CAMPAIGN_TAG` exported. `source evaluation/compose/campaign-env.sh` enforces that and exports the commit to the image tag and to every report renderer. The script's default tag is still `eval-2026-12-15`, so the export is required.
 
 ## Fixed environment
 
@@ -178,3 +178,28 @@ Deviations:
 | 8 | Size axis, MongoDB | 2026-12-12 | `campaign-eval-2026-12-m17/B7-mongo-{top,nested}-{8.8k,50k,200k}/results/` (raw; curated into `docs/latency-results/` and `ordering/results/`) | 6 cells at `8b77ce4`, 5 repeats each, on the reseeded snapshots (deviation 2). Adapter clean everywhere |
 
 Explanatory control outside the campaign: `basyx-java-linger-control-results.md` (BaSyx producer `linger.ms` 5 against 0, `8b77ce4` plus an uncommitted overlay, 3 repeats, not campaign data).
+
+## Manifest of `eval-2026-12-16`
+
+Tag `eval-2026-12-16` on `02144bf`, run 2026-12-16 19:03 to 2026-12-17 09:10 from a detached worktree at the tag (`RUN_TREE` with `EXPECT_COMMIT=02144bf`, every block's `head.txt` records the commit). BaSyx Go 1.1.6 and BaSyx Java 2.0.0-milestone-17 (`deploy/compose/.env`). Docker VM 24 CPU / 31 GiB, container limits as in the reports (BaSyx 4 CPU / 4 GiB, database and PostgreSQL replica 4 CPU / 8 GiB, Kafka 2 CPU / 2 GiB, adapter 2 CPU / 1 GiB, the bridge without a limit). Before every block docker stats showed only the idle buildkit container. Every block ran its pre-checks, its teardown and `check_block.py`, and green blocks are recorded in the campaign folder's `progress.md`.
+
+| # | Evaluation | Run date | Result files | Notes |
+|---|---|---|---|---|
+| 1 | Encoding size, throughput and publish latency | 2026-12-17 | `campaign-eval-2026-12-16/B1-encoding-rerun1/results/`, `.../B1-publish/results/` (raw; curated into `docs/encoding-results/`) | Block B1-encoding is not curated, see deviation 4 |
+| 3 | Matrix, both backends | 2026-12-17 | `campaign-eval-2026-12-16/B2-matrix-*/run.log` (raw) | Six blocks (AdapterMongo, BridgeMongo, AdapterPostgres, BridgePostgres, BridgePostgresObservable, SinkSmokes), all PASS |
+| 4 | Semantics divergence | 2026-12-17 | `campaign-eval-2026-12-16/B3-semantics/results/semantics-divergence-generated.md` (raw; copied to `docs/`) | PASS, same outcome for D1-D3 |
+| 5 | Write-path, both backends | 2026-12-17 | `campaign-eval-2026-12-16/B4a-mongo-*/results/`, `.../B4b-postgres-*/results/`, bring-up checks in `.../B4b-bringup-{c1,c3}/results/` (raw; curated into `docs/writepath-results/`) | All eight arms back to back, 02:22-03:16 |
+| 6 | Ordering / loss, MongoDB | 2026-12-17 | `campaign-eval-2026-12-16/B5-mongo-*/results/` (raw; curated into `ordering/results/`) | Each block once, green |
+| 7 | Commit-to-broker latency, rename, delete, PCN | 2026-12-16/17 | `campaign-eval-2026-12-16/B6a-*/results/`, `.../B6b-*/results/`, `.../B6c-*/results/` (raw; curated into `ordering/results/` and `docs/latency-results/`) | PCN L-on start 1 rerun, see deviation 2 |
+| 8 | Size axis, both backends | 2026-12-17 | `campaign-eval-2026-12-16/B7-{mongo,pg}-*/results/` (raw; curated as row 7) | MongoDB cells rerun, see deviation 3 |
+
+Not repeated on `02144bf`: the BaSyx Java linger control and the PostgreSQL diagnoses (`diag-c2-n2`, `diag-pg-multistart`, `diag-pg-fsync`), which ran on `401bae7` or `8b77ce4`. Text that quotes them names that build.
+
+Deviations:
+
+1. **Local tag, detached worktree.** The tag exists only in the local repository, and the campaign ran from a worktree detached at it, so curation commits in the main checkout did not move the run tree. Commits after the tag change only `evaluation/docs/`, `evaluation/ordering/results/`, tests and code comments, never the adapter's code.
+2. **PCN L-on start 1 rerun.** Start 1 of `B6c-pcn-lon` missed the late limit (26 of 500 writes late at N=1). Under the rerun rule fixed before the campaign, a late-only miss is rerun once, whole, as its own block (`B6c-pcn-lon-rerun1`, 20:39-20:49). The missed start is kept in `superseded/`.
+3. **MongoDB size axis on the wrong snapshots first.** The six `B7-mongo-*` blocks first restored the milestone-10 `axis-*` snapshots (00:30-01:20). They were rerun on the milestone-17 snapshots with `SNAPSHOT_DIR` pointing at the milestone-17 directory (08:03-08:53), and only the rerun is curated. The first runs are kept in the campaign folder's `superseded-snapshot-m10/`. The write-path snapshot `synthetic` is byte-identical in both directories.
+4. **B1-encoding rerun.** The block was green but its encode/decode ratios lay far from the previous campaign's. An interleaved A/B of `401bae7` and `02144bf` on the same host gave equal ratios, so the code did not cause it. The block was rerun once, whole, as `B1-encoding-rerun1` (09:07-09:10), and only the rerun is curated. Sizes are byte-identical in both.
+5. **PostgreSQL fsync level per stack start.** The replica's `sync_ms_per_sync` (`wal-<i>.txt`) was elevated in some early starts and level afterwards: `postgres-kafka` starts 1 and 4 (4.98, 3.50), `postgres-kafka-rename` starts 1 and 3 (4.97, 5.27), PCN L-off start 1 (3.19) and the superseded PCN L-on start 1 (3.77), all between 19:04 and 22:22. Every other start lay at 1.8-2.3 ms. The reports state where an elevated start sets a range end.
+
