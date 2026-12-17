@@ -104,19 +104,29 @@ diagnosis's own N=1 cost (~0.8 ms) is also smaller than the campaign's 2.26 ms.
 the slot after the replica commit. That a replica on its own storage avoids most of
 the cost is an inference, not measured.
 
-**`postgres-c2` at N=2 is an outlier of its stack start.** p50 10.05-10.68 ms over
-the five repeats (median 10.48), about twice N=1, with throughput flat (184 vs 185 ops/s), and N=5 spreads
-440-872 ops/s. The two diagnostic stack starts showed a smaller bump at N=2
-(5.4-5.6 ms, still above N=3) and no doubling. Every PostgreSQL arm here is one
-stack start, and PostgreSQL latency follows the host's fsync level per stack start,
-so cross-arm deltas on this backend are coarse. Read the N=2 deltas involving c2 as
-that outlier.
+**`postgres-c2` runs in two regimes, and N=2 doubles in the higher one.** The campaign's
+p50 at N=2 is 10.05-10.68 ms over the five repeats (median 10.48), about twice N=1. A
+verification outside the campaign (`campaign-eval-2026-12-15/diag-pg-multistart/FINDING.md`,
+2026-12-15, `401bae7`, c0/c1/c2 over four stack starts each, arm order rotated) reproduced
+these figures in two of four starts (N=1 5.45, N=2 10.27-10.44 ms). In the other two the
+adapter ran lower (N=1 3.9-4.0, N=2 5.4-5.6 ms), adding +0.6 to +0.9 ms per write at N=1, 5,
+10 and 20 and +1.7 ms at N=2. Measured against the c0 of rounds 2-4 (round 1's c0 is biased),
+the other low-regime start adds +0.6 to +1.2 ms and +1.85 ms at N=2, so both stay at or below
+1.9 ms per write up to N=20. One start switched from the lower to the higher regime between
+repeats, so the regime is not fixed per stack start. c0 and c1 stayed within about 2 % of the
+campaign in rounds 2-4, so only the adapter switches. The adapter's p50 and throughput beat
+the outbox's at every level in every start except N=2 in the higher regime. The campaign's
+C2 row is the higher regime and stands as measured. What switches the regime is not identified.
+A diagnosis with replica WAL timing (`campaign-eval-2026-12-15/diag-pg-fsync/FINDING.md`, two
+starts, 20 sweeps) found each replica WAL sync about twice as slow in the higher regime (median
+4.9 against 2.34 ms) with no more syncs (slightly fewer) and the same WAL bytes per write. The
+higher regime's cost thus goes with a slower replica flush, a correlation, not a toggle.
 
 **The outbox and the adapter add up approximately from N=10.** `C3-C2` (outbox on top of the adapter)
 against `Outbox-C0` (outbox alone), p50 in ms: N=1 +2.99 vs +4.26, N=5 +4.88 vs
 +5.05, N=10 +7.16 vs +7.19, N=20 +12.71 vs +11.48, N=50 +75.41 vs +72.56. At N=1 they
 are about 30 % apart (sub-additive), the N=5 match uses c2's cell with 97 % spread,
-and N=2 breaks it (-0.88 vs +4.29) through the c2 outlier above.
+and N=2 breaks it (-0.88 vs +4.29) through the c2 N=2 peak of the higher regime above.
 
 **The WAL byte counters do not measure the capture cost.** They are an LSN
 difference over the sweep window and include checkpoints and other background
@@ -144,7 +154,7 @@ their median across the five repeats. Five of the 48 reach more: `postgres-c2`
 19 % at N=50 and `mongo-c0` 16 % at N=10. Two of the three MongoDB cells
 (`mongo-c0` at N=5, `mongo-c2a` at N=50) are widened by a single repeat. The MongoDB claims rest on sign consistency across
 the six levels and on whether the ranges overlap, not on any single cell. Several PostgreSQL claims quote single cells (N=1, the c2
-N=2 outlier) and are coarse for that reason.
+N=2 peak) and are coarse for that reason.
 
 **A full sweep is discarded per arm.** The first sweep after a container start
 is not steady state, so `run-arm.sh` runs and discards one warm-up sweep per arm.

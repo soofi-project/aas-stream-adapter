@@ -14,4 +14,11 @@ The runs come from two campaigns with the same adapter and bridge code. The Mong
 
 **Size axis.** The size-axis cells run on their own snapshots (`axis-8.8k`, `axis-50k`, `axis-200k`, 200 shells each), not on the 40,000-shell dataset. The MongoDB snapshots were reseeded on BaSyx Java 2.0.0-milestone-17 for campaign `eval-2026-12-m17`. With the replica, PostgreSQL nested 200 kB takes p50 5.4 s at N=1. The top-level probe's N=1 p50 is 11.8 / 11.8 / 16.0 ms at 8.8 / 50 / 200 kB (1.35x at 200 kB, 1.64x at N=10).
 
+**Processing rates at 200 kB (paper §IV-B, derived, 2026-12-15).** The writer rate is `ops / duration_sec` of
+the result JSONs: 500 writes in 1.72 s on PostgreSQL nested (`postgres-kafka-nested-200k_*`), 290 writes/s, and
+500 in 6.29 s on MongoDB top-level (`mongo-kafka-c2b-200k_*`), 80 writes/s. The adapter's rate follows from the
+backlog the last write meets, `500 / r_adapter - 500 / r_writer` = p99: 44 commits/s gives 9.6 s against a
+measured p99 of 9.54 s, and 57 commits/s gives 2.5 s against 2.49 s. So 44 and 57 are back-computed from p99,
+not measured directly.
+
 **The L-off run directory's `README.md`** is the block's harness README and still tabulates the superseded start 4. The rerun's README is beside it as `README-rerun1.md`.
