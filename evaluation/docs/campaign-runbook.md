@@ -1,6 +1,6 @@
 # Evaluation campaign: runbook and manifest
 
-Every reported number comes from campaign `eval-2026-12-16` (`02144bf`, element-granular events), on BaSyx Go 1.1.6 for the PostgreSQL half and BaSyx Java 2.0.0-milestone-17 for the MongoDB half (manifest at the end).
+Every reported campaign number comes from campaign `eval-2026-12-16` (`02144bf`, element-granular events), on BaSyx Go 1.1.6 for the PostgreSQL half and BaSyx Java 2.0.0-milestone-17 for the MongoDB half (manifest at the end).
 It replaces the two earlier campaigns `eval-2026-12-15` (`401bae7`, PostgreSQL) and `eval-2026-12-m17` (`8b77ce4`, MongoDB), whose manifests stay below as history.
 Run a campaign from a worktree checked out at its tag, with `CAMPAIGN_TAG` exported. `source evaluation/compose/campaign-env.sh` enforces that and exports the commit to the image tag and to every report renderer. The script's default tag is still `eval-2026-12-15`, so the export is required.
 
@@ -197,9 +197,9 @@ Not repeated on `02144bf`: the BaSyx Java linger control and the PostgreSQL diag
 
 Deviations:
 
-1. **Local tag, detached worktree.** The tag exists only in the local repository, and the campaign ran from a worktree detached at it, so curation commits in the main checkout did not move the run tree. Commits after the tag change only `evaluation/docs/`, `evaluation/ordering/results/`, tests and code comments, never the adapter's code.
+1. **Local tag, detached worktree.** The tag exists only in the local repository, and the campaign ran from a worktree detached at it, so curation commits in the main checkout did not move the run tree. Commits after the tag change only `evaluation/docs/`, `evaluation/ordering/results/`, the knowledge base, tests and code comments, never the adapter's code.
 2. **PCN L-on start 1 rerun.** Start 1 of `B6c-pcn-lon` missed the late limit (26 of 500 writes late at N=1). Under the rerun rule fixed before the campaign, a late-only miss is rerun once, whole, as its own block (`B6c-pcn-lon-rerun1`, 20:39-20:49). The missed start is kept in `superseded/`.
 3. **MongoDB size axis on the wrong snapshots first.** The six `B7-mongo-*` blocks first restored the milestone-10 `axis-*` snapshots (00:30-01:20). They were rerun on the milestone-17 snapshots with `SNAPSHOT_DIR` pointing at the milestone-17 directory (08:03-08:53), and only the rerun is curated. The first runs are kept in the campaign folder's `superseded-snapshot-m10/`. The write-path snapshot `synthetic` is byte-identical in both directories.
 4. **B1-encoding rerun.** The block was green but its encode/decode ratios lay far from the previous campaign's. An interleaved A/B of `401bae7` and `02144bf` on the same host gave equal ratios, so the code did not cause it. The block was rerun once, whole, as `B1-encoding-rerun1` (09:07-09:10), and only the rerun is curated. Sizes are byte-identical in both.
-5. **PostgreSQL fsync level per stack start.** The replica's `sync_ms_per_sync` (`wal-<i>.txt`) was elevated in some early starts and level afterwards: `postgres-kafka` starts 1 and 4 (4.98, 3.50), `postgres-kafka-rename` starts 1 and 3 (4.97, 5.27), PCN L-off start 1 (3.19) and the superseded PCN L-on start 1 (3.77), all between 19:04 and 22:22. Every other start lay at 1.8-2.3 ms. The reports state where an elevated start sets a range end.
+5. **PostgreSQL fsync level per stack start.** The replica's `sync_ms_per_sync` (`wal-<i>.txt`) lay above 3 ms in six starts, all between 19:04 and 22:22 and not in a row: `postgres-kafka` starts 1 and 4 (4.98, 3.50), `postgres-kafka-rename` starts 1 and 3 (4.97, 5.27), PCN L-off start 1 (3.19) and the superseded PCN L-on start 1 (3.77). Every other start lay at 1.8-2.5 ms. The latency notes name the range ends that these starts set. The latency does not follow the sync level start by start: `postgres-kafka` start 3 (2.49) has a higher N=1 p50 than start 4 (3.50).
 
