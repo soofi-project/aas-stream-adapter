@@ -250,3 +250,44 @@ func TestDrainCarriesRegistrationMark(t *testing.T) {
 		}
 	}
 }
+
+// A read that is not in (lsn, seq) order stops the drain with an error before
+// any of its rows is delivered: a delivered later row would let the deleter
+// remove the earlier ones. The look-ahead row counts too.
+func TestDrainRefusesReadOutOfOrder(t *testing.T) {
+	rows := outboxRows(t, 2, 1, 1) // (100,0) (100,1) (200,0) (300,0)
+	cases := map[string]struct {
+		batch int
+		read  []outboxRow
+	}{
+		"earlier lsn":          {256, []outboxRow{rows[2], rows[0], rows[3]}},
+		"lower seq, same lsn":  {256, []outboxRow{rows[1], rows[0]}},
+		"same row twice":       {256, []outboxRow{rows[0], rows[0]}},
+		"look-ahead row":       {2, []outboxRow{rows[0], rows[2], rows[1]}},
+		"first row before pos": {256, []outboxRow{rows[0]}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := &StreamSource{
+				stream: "s", log: slog.Default(), BatchSize: c.batch, FallbackPoll: time.Hour,
+				readRows: func(context.Context, position, int) ([]outboxRow, error) { return c.read, nil },
+			}
+			start := first
+			if name == "first row before pos" {
+				start = position{lsn: rows[2].lsn, seq: 0}
+			}
+			// Without the check the drain waits for the next wake-up instead.
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			out := make(chan mirror.StreamItem, len(c.read))
+			err := s.drain(ctx, start, make(chan struct{}), out)
+			close(out)
+			if err == nil || errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("drain returned %v, want an error for the read out of order", err)
+			}
+			for it := range out {
+				t.Errorf("delivered %s, want nothing from a read out of order", it.CommitID)
+			}
+		})
+	}
+}
