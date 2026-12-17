@@ -480,3 +480,88 @@ func TestAncestorKeyTypes_TwoCollections(t *testing.T) {
 		t.Errorf("Compare = %+v, want A.B.p updated only", c)
 	}
 }
+
+// A list compares as a whole, so an unchanged list must give no event. The
+// list's bytes are the jsonized element with sorted map keys, which makes
+// the comparison independent of key order, including inside list items.
+func TestCompare_UnchangedListGivesNoEvent(t *testing.T) {
+	sm := func() aastypes.ISubmodel {
+		return submodel(collection("C", smcList("L", "a", "b")), smcList("Top", "x"))
+	}
+	if c := Compare(take(t, sm()), take(t, sm())); c.ElementsChanged() || c.RestChanged {
+		t.Fatalf("Compare of identical lists = %+v, want no change", c)
+	}
+}
+
+// A list is ordered: swapping two items is one update of the list.
+func TestCompare_ListReorderIsAnUpdate(t *testing.T) {
+	pre := take(t, submodel(smcList("L", "a", "b")))
+	post := take(t, submodel(smcList("L", "b", "a")))
+	if c := Compare(pre, post); !reflect.DeepEqual(c, Changes{Updated: []string{"L"}}) {
+		t.Fatalf("Compare = %+v, want L updated", c)
+	}
+}
+
+// A list inside a list item is part of the outer list: a change deep inside
+// it is one update of the outer list and nothing below it.
+func TestCompare_ListInsideListIsPartOfTheOuterList(t *testing.T) {
+	outer := func(v string) aastypes.ISubmodelElement {
+		l := aastypes.NewSubmodelElementList(aastypes.AASSubmodelElementsSubmodelElementList)
+		l.SetIDShort(strptr("Outer"))
+		inner := smcList("", v)
+		inner.(*aastypes.SubmodelElementList).SetIDShort(nil)
+		l.SetValue([]aastypes.ISubmodelElement{inner})
+		return l
+	}
+	pre := take(t, submodel(outer("a")))
+	post := take(t, submodel(outer("b")))
+	if c := Compare(pre, post); !reflect.DeepEqual(c, Changes{Updated: []string{"Outer"}}) {
+		t.Fatalf("Compare = %+v, want Outer updated only", c)
+	}
+}
+
+// A change of the list's own attributes is an update of the list.
+func TestCompare_ListOwnAttributeIsAnUpdate(t *testing.T) {
+	pre := take(t, submodel(smcList("L", "a")))
+	l := smcList("L", "a")
+	l.SetDescription([]aastypes.ILangStringTextType{aastypes.NewLangStringTextType("en", "items")})
+	post := take(t, submodel(l))
+	if c := Compare(pre, post); !reflect.DeepEqual(c, Changes{Updated: []string{"L"}}) {
+		t.Fatalf("Compare = %+v, want L updated", c)
+	}
+}
+
+// An emptied list is an update of the list, not a delete: the list itself
+// stays.
+func TestCompare_ListEmptiedIsAnUpdate(t *testing.T) {
+	pre := take(t, submodel(smcList("L", "a")))
+	post := take(t, submodel(smcList("L")))
+	if c := Compare(pre, post); !reflect.DeepEqual(c, Changes{Updated: []string{"L"}}) {
+		t.Fatalf("Compare = %+v, want L updated", c)
+	}
+}
+
+// The order of a collection's children is not compared (a collection is
+// unordered), but inside a list item it is part of the list's bytes. A
+// reordered collection inside a list is therefore an update of the list.
+// Pinned so the asymmetry is a known property, not a surprise.
+func TestCompare_ChildOrderCountsOnlyInsideAList(t *testing.T) {
+	two := func(first, second string) aastypes.ISubmodelElement {
+		return collection("C", prop(first, "1"), prop(second, "2"))
+	}
+	if c := Compare(take(t, submodel(two("x", "y"))), take(t, submodel(collection("C", prop("y", "2"), prop("x", "1"))))); c.ElementsChanged() {
+		t.Errorf("reordered collection children = %+v, want no change", c)
+	}
+	inList := func(c aastypes.ISubmodelElement) aastypes.ISubmodelElement {
+		l := aastypes.NewSubmodelElementList(aastypes.AASSubmodelElementsSubmodelElementCollection)
+		l.SetIDShort(strptr("L"))
+		c.(*aastypes.SubmodelElementCollection).SetIDShort(nil)
+		l.SetValue([]aastypes.ISubmodelElement{c})
+		return l
+	}
+	pre := take(t, submodel(inList(two("x", "y"))))
+	post := take(t, submodel(inList(collection("C", prop("y", "2"), prop("x", "1")))))
+	if c := Compare(pre, post); !reflect.DeepEqual(c, Changes{Updated: []string{"L"}}) {
+		t.Errorf("reordered children inside a list item = %+v, want L updated", c)
+	}
+}

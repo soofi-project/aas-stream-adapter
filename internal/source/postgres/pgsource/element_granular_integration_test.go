@@ -227,6 +227,11 @@ func TestElementGranularNestingOnBasyxGo(t *testing.T) {
 			[]string{"SME_UPDATED Coll.Items [" + smcKey + "]"}},
 		{"list item prepended", func() error { return api.PutElement(sm, "Coll.Items", list(item("z"), item("b"), item("c"))) },
 			[]string{"SME_UPDATED Coll.Items [" + smcKey + "]"}},
+		// A list is ordered: swapping two items changes the list even when no
+		// item changes. Pinned on both backends, since a write that only
+		// moves positions is no change for a collection.
+		{"list items swapped", func() error { return api.PutElement(sm, "Coll.Items", list(item("b"), item("z"), item("c"))) },
+			[]string{"SME_UPDATED Coll.Items [" + smcKey + "]"}},
 		{"empty collection created", func() error { return api.CreateElement(sm, "", smc("Dc")) },
 			[]string{"SME_CREATED Dc []"}},
 		{"its first child", func() error { return api.CreateElement(sm, "Dc", itest.GoProperty("Xv", "1")) },
