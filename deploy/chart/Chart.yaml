@@ -2,8 +2,8 @@ apiVersion: v2
 name: aas-stream-adapter
 description: Event bridge that connects AAS database change streams (MongoDB, PostgreSQL) to message brokers (NATS, MQTT, Kafka).
 type: application
-version: 0.2.1
-appVersion: "1.4.1"
+version: 0.2.2
+appVersion: "1.4.2"
 home: https://github.com/soofi-project/aas-stream-adapter
 sources:
   - https://github.com/soofi-project/aas-stream-adapter
