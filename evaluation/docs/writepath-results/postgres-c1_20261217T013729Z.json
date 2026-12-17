@@ -1,0 +1,84 @@
+{
+  "config": "postgres-c1",
+  "timestamp": "2026-12-17T02:37:29.7476417+01:00",
+  "adapter_commit": "02144bf",
+  "ops": 1000,
+  "warmup_ops": 200,
+  "working_set": 100,
+  "shell_count": 40000,
+  "cells": [
+    {
+      "concurrency": 1,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 7.7295,
+      "p95_ms": 14.9818,
+      "p99_ms": 16.9347,
+      "throughput_ops_per_sec": 126.71297569761703,
+      "duration_sec": 7.8918516
+    },
+    {
+      "concurrency": 2,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 8.013,
+      "p95_ms": 12.4134,
+      "p99_ms": 14.7811,
+      "throughput_ops_per_sec": 246.31734023580205,
+      "duration_sec": 4.0598035
+    },
+    {
+      "concurrency": 5,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 9.7109,
+      "p95_ms": 13.0284,
+      "p99_ms": 15.503,
+      "throughput_ops_per_sec": 504.563270215832,
+      "duration_sec": 1.981912
+    },
+    {
+      "concurrency": 10,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 12.4428,
+      "p95_ms": 20.8421,
+      "p99_ms": 24.6546,
+      "throughput_ops_per_sec": 760.1108424034826,
+      "duration_sec": 1.3155976
+    },
+    {
+      "concurrency": 20,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 18.0596,
+      "p95_ms": 60.9339,
+      "p99_ms": 64.5919,
+      "throughput_ops_per_sec": 712.6548037672928,
+      "duration_sec": 1.4032039
+    },
+    {
+      "concurrency": 50,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 82.9563,
+      "p95_ms": 97.1741,
+      "p99_ms": 101.3726,
+      "throughput_ops_per_sec": 674.9668236931984,
+      "duration_sec": 1.4815543
+    }
+  ],
+  "amplification": {
+    "arm": "postgres-c1",
+    "backend": "postgresql",
+    "postgres": {
+      "slot_present": false,
+      "wal_bytes_after": 11151984360,
+      "wal_bytes_before": 11084808856,
+      "wal_bytes_delta": 67175504,
+      "wal_bytes_per_write": 9329.931111111111
+    },
+    "sweep_sec": 18.1339229,
+    "write_ops": 7200
+  }
+}

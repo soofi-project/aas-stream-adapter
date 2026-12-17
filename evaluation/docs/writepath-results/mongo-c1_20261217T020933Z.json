@@ -1,0 +1,89 @@
+{
+  "config": "mongo-c1",
+  "timestamp": "2026-12-17T03:09:33.2488364+01:00",
+  "adapter_commit": "02144bf",
+  "ops": 1000,
+  "warmup_ops": 200,
+  "working_set": 100,
+  "shell_count": 40000,
+  "cells": [
+    {
+      "concurrency": 1,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 10.6571,
+      "p95_ms": 17.3614,
+      "p99_ms": 21.6612,
+      "throughput_ops_per_sec": 91.73130696674693,
+      "duration_sec": 10.9014036
+    },
+    {
+      "concurrency": 2,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 11.3309,
+      "p95_ms": 19.1925,
+      "p99_ms": 23.1919,
+      "throughput_ops_per_sec": 174.66227477212337,
+      "duration_sec": 5.7253348
+    },
+    {
+      "concurrency": 5,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 13.6089,
+      "p95_ms": 24.3176,
+      "p99_ms": 27.1989,
+      "throughput_ops_per_sec": 375.23554942570763,
+      "duration_sec": 2.6649927
+    },
+    {
+      "concurrency": 10,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 14.1214,
+      "p95_ms": 19.5948,
+      "p99_ms": 25.7591,
+      "throughput_ops_per_sec": 696.8944154784152,
+      "duration_sec": 1.4349376
+    },
+    {
+      "concurrency": 20,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 14.5653,
+      "p95_ms": 17.2149,
+      "p99_ms": 25.481,
+      "throughput_ops_per_sec": 1353.518627326377,
+      "duration_sec": 0.7388151
+    },
+    {
+      "concurrency": 50,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 24.0919,
+      "p95_ms": 34.6236,
+      "p99_ms": 44.1135,
+      "throughput_ops_per_sec": 2153.7961195055314,
+      "duration_sec": 0.4642965
+    }
+  ],
+  "amplification": {
+    "arm": "mongo-c1",
+    "backend": "mongodb",
+    "mongo": {
+      "bytes_per_write": 0,
+      "inserts_per_sec": 0,
+      "preimage_count_after": 0,
+      "preimage_count_before": 0,
+      "preimage_count_delta": 0,
+      "retention_seconds": 3600,
+      "size_bytes_after": 0,
+      "size_bytes_before": 0,
+      "size_bytes_delta": 0,
+      "size_known": true
+    },
+    "sweep_sec": 21.9297803,
+    "write_ops": 7200
+  }
+}

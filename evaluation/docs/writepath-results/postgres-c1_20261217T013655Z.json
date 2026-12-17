@@ -1,0 +1,84 @@
+{
+  "config": "postgres-c1",
+  "timestamp": "2026-12-17T02:36:55.7604591+01:00",
+  "adapter_commit": "02144bf",
+  "ops": 1000,
+  "warmup_ops": 200,
+  "working_set": 100,
+  "shell_count": 40000,
+  "cells": [
+    {
+      "concurrency": 1,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 7.6772,
+      "p95_ms": 11.6836,
+      "p99_ms": 15.8459,
+      "throughput_ops_per_sec": 127.29295991010062,
+      "duration_sec": 7.855894
+    },
+    {
+      "concurrency": 2,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 8.1055,
+      "p95_ms": 11.0198,
+      "p99_ms": 14.2108,
+      "throughput_ops_per_sec": 243.61875389835686,
+      "duration_sec": 4.1047743
+    },
+    {
+      "concurrency": 5,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 9.7293,
+      "p95_ms": 12.6192,
+      "p99_ms": 14.0357,
+      "throughput_ops_per_sec": 511.4433401587152,
+      "duration_sec": 1.9552508
+    },
+    {
+      "concurrency": 10,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 12.2001,
+      "p95_ms": 20.3919,
+      "p99_ms": 23.9651,
+      "throughput_ops_per_sec": 769.4390504629677,
+      "duration_sec": 1.2996481
+    },
+    {
+      "concurrency": 20,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 17.2327,
+      "p95_ms": 62.5042,
+      "p99_ms": 66.0824,
+      "throughput_ops_per_sec": 714.3010717587572,
+      "duration_sec": 1.3999698999999999
+    },
+    {
+      "concurrency": 50,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 83.3243,
+      "p95_ms": 97.4827,
+      "p99_ms": 101.5902,
+      "throughput_ops_per_sec": 673.1715684103201,
+      "duration_sec": 1.4855054
+    }
+  ],
+  "amplification": {
+    "arm": "postgres-c1",
+    "backend": "postgresql",
+    "postgres": {
+      "slot_present": false,
+      "wal_bytes_after": 11084570664,
+      "wal_bytes_before": 11017986928,
+      "wal_bytes_delta": 66583736,
+      "wal_bytes_per_write": 9247.74111111111
+    },
+    "sweep_sec": 18.1010425,
+    "write_ops": 7200
+  }
+}
