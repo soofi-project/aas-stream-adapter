@@ -104,15 +104,14 @@ type adapterExpectation struct {
 	noEvent bool
 }
 
-// adapterMongoExpectations is the per-scenario expectation table for the
-// MongoDB + BaSyx-Java + passthrough-adapter cell, derived from the
-// element-granular diff of internal/source/mongo/submodel/diff.go (#333): a
-// change inside Container is reported at the changed child. S2 is an update
-// of Container.Prop1, S4 a create of Container.NewProp, S6 a delete of
-// Container.Prop1. S3 (PUT of the container with Prop1 changed and Prop2
-// added) emits two events, Prop1 updated and Prop2 created; the row pins
-// the update, and the create arrives under its own key. Until #333 all four
-// arrived as one update of Container.
+// adapterMongoExpectations is the per-scenario expectation table for the MongoDB
+// + BaSyx-Java + passthrough-adapter cell, derived from the element-granular
+// diff of internal/source/mongo/submodel/diff.go: a change inside Container is
+// reported at the changed child. S2 is an update of Container.Prop1, S4 a create
+// of Container.NewProp, S6 a delete of Container.Prop1. S3 (PUT of the container
+// with Prop1 changed and Prop2 added) emits two events, Prop1 updated and Prop2
+// created; the row pins the update, and the create arrives under its own key.
+// Before element granularity all four arrived as one update of Container.
 //
 // S7 (NoOpWrite) settles empirically here: a no-op emits no event. Note what
 // this cell does and does not prove — a PATCH writing back an identical value

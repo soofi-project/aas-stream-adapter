@@ -63,7 +63,7 @@ func TestScenarios_GranularityEmptyIffAbsent(t *testing.T) {
 	}
 }
 
-// S2 is the flagship of element granularity (#333): the leaf patched inside
+// S2 is the flagship of element granularity: the leaf patched inside
 // the container is reported at the leaf, so R2 matches it exactly. Before,
 // both backends reported it at the container, and R2 matched as a
 // descendant.

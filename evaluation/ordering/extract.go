@@ -193,7 +193,7 @@ func extractGoCloudEvents(msg map[string]any, inScope func(string) bool) (Probe,
 //
 // It exists for events that carry a container's state, such as a Records
 // collection with every record added so far, where the first match would be
-// the oldest record, not the new one. With element-granular events (#333) the
+// the oldest record, not the new one. With element-granular events the
 // adapter's event for a record POST is the created record alone and yields one
 // probe. Which of the values the
 // event actually delivered is the attribution's question (see Attributor),
@@ -463,7 +463,7 @@ func extractIDTA(msg map[string]any, elementPath string) (Probe, bool, error) {
 	// somewhere in its value array, and the payload's idShort is the
 	// collection's name — not the probe's leaf, which is why the differential
 	// branch above fell through. The adapter emits this shape when a created
-	// collection carries the probe, such as a PCN record POST (#333): the
+	// collection carries the probe, such as a PCN record POST: the
 	// event is a create of Records.R<v> with the record as payload. The
 	// address that gets compared is composed from the collection's address on
 	// the event (containerPrefix) and the element's position inside it, which
@@ -586,11 +586,11 @@ func idtaElementAddress(msg map[string]any) (string, bool) {
 }
 
 // containerPrefix is the path a collection payload's children are composed
-// under: the event's own address of the collection when it names it (its
-// last segment is the payload's idShort), so a collection nested below the
-// top level keeps its full path, as a #333 create of Records.R<v> does;
-// otherwise the payload's idShort alone, which is the whole path of a
-// top-level collection.
+// under: the event's own address of the collection when it names it (its last
+// segment is the payload's idShort), so a collection nested below the top level
+// keeps its full path, as an element-granular create of Records.R<v> does;
+// otherwise the payload's idShort alone, which is the whole path of a top-level
+// collection.
 func containerPrefix(msg map[string]any, idShort string) string {
 	if addr, ok := idtaElementAddress(msg); ok && lastPathSegment(addr) == idShort {
 		return addr

@@ -54,7 +54,7 @@ func TestBridgePostgresMatrix(t *testing.T) {
 // post-image of the submodel document, PostgreSQL by mapping each changed
 // row of the commit to the element it belongs to.
 // This cell confirms the equivalence one layer higher, through the routing
-// index: the PostgreSQL source reports at the changed element too (#333),
+// index: the PostgreSQL source reports at the changed element too,
 // so S2/S3/S6 deliver to R2 by an exact match and to R3/R4 as ancestors, and
 // S4 (a new sibling of R2's Prop1) reaches only R3/R4.
 //

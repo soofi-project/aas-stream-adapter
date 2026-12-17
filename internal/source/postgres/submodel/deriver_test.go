@@ -254,7 +254,7 @@ func TestDeriveValueOnlyPatchOnRoot(t *testing.T) {
 
 // A change to a child of a collection is an event of the child, with the
 // child's path and payload, and the collection typed as its ancestor; only
-// the child is read after the commit, not the collection around it (#333).
+// the child is read after the commit, not the collection around it.
 func TestDeriveChildPatchIsTheChildsEvent(t *testing.T) {
 	pre, post := newState("pre"), newState("post")
 	pre.owners["10"] = [2]string{"urn:sm", "10"}
@@ -272,7 +272,7 @@ func TestDeriveChildPatchIsTheChildsEvent(t *testing.T) {
 }
 
 // A change inside a list is an update of the list, which is atomic: its
-// items have no idShort of their own (#333).
+// items have no idShort of their own.
 func TestDeriveListItemPatchIsAListUpdate(t *testing.T) {
 	pre, post := newState("pre"), newState("post")
 	pre.owners["10"] = [2]string{"urn:sm", "10"}
@@ -384,7 +384,7 @@ func renamedTuple(id, smSurrogate, oldShort, newShort string) cdc.Change {
 // A rename of a collection, with its children re-created under new ids (PUT
 // of the submodel) or kept (PUT of the element), is reported as MongoDB sees
 // it: deleted at the old path, created at the new one, with the children
-// part of both (#333).
+// part of both.
 func TestDeriveRenameIsDeleteAndCreate(t *testing.T) {
 	pre, post := newState("pre"), newState("post")
 	pre.idents["1"] = "urn:sm"
@@ -739,7 +739,7 @@ func childTuple(ct cdc.ChangeType, id, root, parent, path string, mt aastypes.Mo
 }
 
 // A leaf two collections deep is its own event, typed below both
-// collections; neither collection is read or reported (#333).
+// collections; neither collection is read or reported.
 func TestDeriveLeafTwoCollectionsDeep(t *testing.T) {
 	pre, post := nestedState("10", map[string][3]string{
 		"10": {"A", "", "SMC"}, "11": {"A.B", "10", "SMC"}, "12": {"A.B.p", "11", "Property"},
@@ -769,7 +769,7 @@ func listOfCollections() (*fakeState, *fakeState) {
 
 // A collection inside a list item is part of the atomic list: a change of
 // its property, a deleted item and a prepended item each are one update of
-// the list, read as a whole (#333).
+// the list, read as a whole.
 func TestDeriveCollectionInsideListIsAListUpdate(t *testing.T) {
 	cases := map[string]func() []cdc.Change{
 		"item property": func() []cdc.Change {

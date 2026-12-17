@@ -346,8 +346,8 @@ func smWithSMC(smID, propVal string) aastypes.ISubmodel {
 	return sm
 }
 
-// TestRoute_ObservableMode_NestedUpdateViaSMEExpansion: SME expansion
-// reports the change at the changed leaf "SMC_1.P" (#333; before, at its
+// TestRoute_ObservableMode_NestedUpdateViaSMEExpansion: SME expansion reports
+// the change at the changed leaf "SMC_1.P" (before element granularity, at its
 // top-level container "SMC_1", which made this case 9), so the registration
 // observing "SMC_1.P" is an exact match (matrix case 2).
 func TestRoute_ObservableMode_NestedUpdateViaSMEExpansion(t *testing.T) {
@@ -659,7 +659,7 @@ func TestRoute_ObservableMode_SMEExpansionCarriesTheUpdatesSubmodel(t *testing.T
 
 // The same expansion in the change perspective still delivers the changed
 // element, never the attached submodel: the leaf SMC_1.P that changed, not
-// its container (#333).
+// its container.
 func TestRoute_ChangeMode_SMEExpansionPayloadIsTheElement(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(beeElem("urn:sm:1", "", "Evt", "t"))}
 	_, _ = r.Route(context.Background(), &event.SubmodelEvent{

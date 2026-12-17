@@ -29,16 +29,15 @@ import (
 //	S6 — delete of the child.
 //
 // The core assertion is S2/R3. The source reports the change at the changed
-// property (#333), so the event arrives at path "Container.Prop1" while
-// BEE_R3 observes "Container". In CHANGE mode observableReference would
-// therefore be [Submodel, SubmodelElementCollection:Container,
-// Property:Prop1] — the actually changed element. In OBSERVABLE mode the
-// translation stage must rewrite it to [Submodel,
-// SubmodelElementCollection:Container] — the registered observable — and put
-// the container extracted from the submodel post-image in the payload
-// (cases 4–6). Asserting that difference is the whole point of the cell.
-// Until #333 both sources reported at "Container" and the divergence sat at
-// R2 instead (case 9, the observable extracted below the change).
+// property, so the event arrives at path "Container.Prop1" while BEE_R3 observes
+// "Container". In CHANGE mode observableReference would therefore be [Submodel,
+// SubmodelElementCollection:Container, Property:Prop1] — the actually changed
+// element. In OBSERVABLE mode the translation stage must rewrite it to
+// [Submodel, SubmodelElementCollection:Container] — the registered observable —
+// and put the container extracted from the submodel post-image in the payload
+// (cases 4–6). Asserting that difference is the whole point of the cell. Before
+// element granularity both sources reported at "Container" and the divergence
+// sat at R2 instead (case 9, the observable extracted below the change).
 //
 // It runs on its OWN stack rather than sharing TestBridgePostgresMatrix's:
 // the bridge's two replication slot names are hardcoded (`..._bridge` in
@@ -145,11 +144,12 @@ var bridgeObservableExpectations = map[string]map[RegistrationLevel]observableEx
 			payloadIDShort: "Container",
 		},
 	},
-	// Delete. Both backends report the delete at the leaf itself, so R2
-	// sees its observable deleted (exact), without payload. R3 observes the
-	// surviving container, which a child delete updated (cases 4–6). Before
-	// #333 the delete arrived as an update of "Container", and R2's delete
-	// was case 10 (observable absent from the atomic parent's post-image).
+	// Delete. Both backends report the delete at the leaf itself, so R2 sees its
+	// observable deleted (exact), without payload. R3 observes the surviving
+	// container, which a child delete updated (cases 4–6). Before element
+	// granularity the delete arrived as an update of "Container", and R2's
+	// delete was case 10 (observable absent from the atomic parent's
+	// post-image).
 	"S6": {
 		R2DeepPath: {
 			changeType: "delete", observedPath: "Container.Prop1", beeIDShort: "BEE_R2",

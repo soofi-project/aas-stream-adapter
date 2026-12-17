@@ -21,7 +21,7 @@ const (
 	// by the FIRST message of the arm that carries it, over the whole run;
 	// later messages carrying it again are snapshots, not duplicates. The CDC
 	// arms are scored this way on the PCN workload. With element-granular
-	// events (#333) the adapter's event for a record POST is the created record
+	// events the adapter's event for a record POST is the created record
 	// alone, so each message carries one new value and the mode scores it like
 	// identity. It stays because an event that carries a container's state
 	// (a record collection with every record so far) is scored correctly too.

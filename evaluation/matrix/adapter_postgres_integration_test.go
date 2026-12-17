@@ -94,7 +94,7 @@ func TestAdapterPostgresConceptDescriptionSmoke(t *testing.T) {
 // Granularity for S1-S9 matches MongoDB; traced against
 // internal/source/postgres/submodel/deriver.go's resolveTouchedElements: the
 // PostgreSQL source maps each changed row of a commit to the element it
-// belongs to and reports the change there (#333), as MongoDB's diff of the
+// belongs to and reports the change there, as MongoDB's diff of the
 // pre- and post-image does, via a different mechanism.
 //
 // S7 (NoOpWrite): BaSyx Go's UpdateValueOnly issues an unconditional UPDATE

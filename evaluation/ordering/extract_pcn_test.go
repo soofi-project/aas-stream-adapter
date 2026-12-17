@@ -210,9 +210,9 @@ func TestExtractProbes_SingleValueSchemasDelegate(t *testing.T) {
 	}
 }
 
-// elementGranularRecord is the adapter's event for one record POST since
-// #333: a create of the record Records.R<v> with the record itself as payload,
-// addressed by one key per level.
+// elementGranularRecord is the adapter's event for one record POST with
+// element-granular events: a create of the record Records.R<v> with the record
+// itself as payload, addressed by one key per level.
 func elementGranularRecord(v string) string {
 	return `{"changeType": "https://www.AAS.io/Event/create",
 	  "observableReference": {"type": "ModelReference", "keys": [
@@ -223,9 +223,9 @@ func elementGranularRecord(v string) string {
 	    {"idShort": "ManufacturerChangeID", "modelType": "Property", "valueType": "xs:string", "value": "` + v + `"}]}}`
 }
 
-// Since #333 the adapter reports a record POST at the record. The record's
-// path is composed from the event's address, not from the payload's idShort
-// alone, so the probe keeps the depth of PCNElementPath and is found.
+// With element-granular events the adapter reports a record POST at the record.
+// The record's path is composed from the event's address, not from the payload's
+// idShort alone, so the probe keeps the depth of PCNElementPath and is found.
 func TestExtractProbes_ElementGranularRecord(t *testing.T) {
 	probes, err := ExtractProbes(SchemaIDTA, PCNElementPath, []byte(elementGranularRecord("1003")))
 	if err != nil {

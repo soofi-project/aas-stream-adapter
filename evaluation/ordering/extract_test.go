@@ -357,10 +357,10 @@ func TestParseSchema(t *testing.T) {
 	}
 }
 
-// The value, nested and rename workloads' events since #333: a PATCH of the
-// probe is reported at the probe, with one key per level, so the
-// differential branch reads it with its full address; a renamed collection
-// is created under its new name, with the probe inside.
+// The value, nested and rename workloads' element-granular events: a PATCH of
+// the probe is reported at the probe, with one key per level, so the
+// differential branch reads it with its full address; a renamed collection is
+// created under its new name, with the probe inside.
 func TestExtractIDTA_ElementGranularShapes(t *testing.T) {
 	leaf := func(keys, value string) string {
 		return `{"changeType": "https://www.AAS.io/Event/update",

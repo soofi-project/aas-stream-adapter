@@ -11,7 +11,7 @@ import (
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 )
 
-// These tests pin routing at element granularity (#333): the sources report
+// These tests pin routing at element granularity: the sources report
 // a change at the element that changed, so an update of a collection or
 // entity is a change of its own attributes and reaches no observer below it,
 // while a created or deleted element, and an updated atomic element (a list,

@@ -19,7 +19,7 @@ import (
 )
 
 // TestElementGranularEventsOnBasyxGo drives BaSyx Go 1.1.6 through the
-// writes whose WAL shapes decide element granularity (#333), one commit
+// writes whose WAL shapes decide element granularity, one commit
 // each, and pins the events the submodel stream reports: the changed
 // element itself, never the top-level element around it; a created or
 // deleted container once; a list as a whole; a rename and a type change as
@@ -176,7 +176,7 @@ wait:
 }
 
 // TestElementGranularNestingOnBasyxGo pins how collections, lists and
-// entities nested in each other are reported on BaSyx Go 1.1.6 (#333): a
+// entities nested in each other are reported on BaSyx Go 1.1.6: a
 // change inside a collection or entity at the changed element, typed below
 // every container; any change inside a list, its items being collections
 // too, as one update of the list; an empty collection's first child as a

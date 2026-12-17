@@ -418,7 +418,7 @@ func smcList(idShort string, vals ...string) aastypes.ISubmodelElement {
 // A collection inside a list item is part of the atomic list: a change of
 // its property, a deleted item and a prepended item that shifts every
 // position are each one update of the list, and nothing below the list is
-// reported (#333).
+// reported.
 func TestCompare_CollectionInsideListIsPartOfTheList(t *testing.T) {
 	pre := take(t, submodel(smcList("L", "a", "b")))
 	for name, post := range map[string]aastypes.ISubmodel{

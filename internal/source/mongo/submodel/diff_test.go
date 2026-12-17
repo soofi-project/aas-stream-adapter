@@ -394,7 +394,7 @@ func TestDiff_NilElementRefusesExpansion(t *testing.T) {
 
 // A PATCH of a leaf inside a container is reported at the leaf, with the leaf
 // as payload and the container typed in its reference keys; the unchanged
-// sibling and the container itself get no event (#333).
+// sibling and the container itself get no event.
 func TestDiff_NestedLeafUpdateAtTheLeaf(t *testing.T) {
 	pre := submodelWithElements(smcJSON("Container", propJSON("Prop1", "before"), propJSON("Prop2", "same")))
 	post := submodelWithElements(smcJSON("Container", propJSON("Prop1", "after"), propJSON("Prop2", "same")))
@@ -483,7 +483,7 @@ func describeEvents(evs []*event.SubmodelEvent) []string {
 }
 
 // Collections and lists nested in each other, as the change perspective
-// reports them (#333): a list is atomic, so every change inside it is one
+// reports them: a list is atomic, so every change inside it is one
 // update of the list with the whole list as payload; a collection or entity
 // is descended, so a change inside it is reported at the changed element.
 func TestDiff_CollectionsAndListsNested(t *testing.T) {

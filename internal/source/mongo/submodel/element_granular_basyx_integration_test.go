@@ -18,7 +18,7 @@ import (
 
 // TestElementGranularNestingOnBasyxJava is the MongoDB twin of the
 // PostgreSQL source's TestElementGranularNestingOnBasyxGo: the same writes
-// against BaSyx Java, the same events (#333). A change inside a collection or
+// against BaSyx Java, the same events. A change inside a collection or
 // entity is reported at the changed element, typed below every container;
 // any change inside a list, its items being collections too, is one update
 // of the list; an empty collection's first child is a create of the child; a

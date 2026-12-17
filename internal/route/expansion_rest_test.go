@@ -53,9 +53,9 @@ func TestSMEExpansion_MixedUpdateEmitsTrailingSmUpdated(t *testing.T) {
 // The trailing SmUpdated is the submodel's own change: the diff shows which
 // elements changed, and they have their own events, so it reaches only the
 // observers of the whole submodel, not those of the unchanged Prop_A or of
-// Prop_B (#333; before, it fanned out to every element observer). MongoDB's
-// trailing SmUpdated is routed the same way, since its element events patch
-// the snapshot first.
+// Prop_B (before element granularity, it fanned out to every element observer).
+// MongoDB's trailing SmUpdated is routed the same way, since its element events
+// patch the snapshot first.
 func TestSMEExpansion_MixedUpdateTrailingSmUpdatedSkipsElementObservers(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(
 		mkElem("urn:sm:1", "Prop_A", "a-observer"),
@@ -85,7 +85,7 @@ func TestSMEExpansion_MixedUpdateAdvancesSnapshot(t *testing.T) {
 
 // An update that changes only the submodel outside its elements stays one
 // submodel-level SmUpdated, delivered to the whole-submodel observer only:
-// an element observer's element did not change (#333).
+// an element observer's element did not change.
 func TestSMEExpansion_RestOnlyUpdateIsOneSmUpdated(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(
 		mkElem("urn:sm:1", "", "submodel-observer"),

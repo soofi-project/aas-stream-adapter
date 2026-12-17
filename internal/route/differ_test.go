@@ -256,7 +256,7 @@ func smWithAB(a, b string) aastypes.ISubmodel {
 
 // A nested native element event patches the snapshot in place instead of
 // evicting it, so a later SmUpdated still expands, and does not re-report
-// the patched change (#333).
+// the patched change.
 func TestSnapshotDiffer_PatchNestedPath(t *testing.T) {
 	d := &snapshotDiffer{}
 	d.observe(smCreatedOf(smWithAB("a", "b")), "urn:sm:1", true)
