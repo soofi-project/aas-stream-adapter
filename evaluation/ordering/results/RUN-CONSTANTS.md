@@ -19,9 +19,9 @@ this directory is re-rendered on every run; this file is hand-maintained.
 | `mongo-mqtt-c2b_20261116T104447Z/` | pre-image arm over MQTT, same protocol, adapter pinned to QoS 0 (2026-11-16) | `1aaa9ac` |
 | `mongo-kafka-c2a_20261116T105840Z/` | no-pre-image arm, same protocol (2026-11-16) | `1aaa9ac` |
 | `mongo-kafka-c2b_20261116T122508Z/` | pre-image arm, commit-to-broker latency at N=1 and N=10, 5 repeats, 500 ops, only three idle containers live on the host (2026-11-16, 13:25) | `1aaa9ac` |
-| `mongo-kafka-c2b_20261217T021738Z/` | pre-image arm, six levels (1, 2, 5, 10, 20, 50), 5 repeats, 500 ops, campaign `eval-2026-12-16` block B5 (2026-12-17) | `02144bf` (tag `eval-2026-12-16`) |
-| `mongo-mqtt-c2b_20261217T024445Z/` | pre-image arm over MQTT, same protocol, adapter pinned to QoS 1 by the overlay, BaSyx at Paho's default 1. BaSyx milestone-17 publishes a value PATCH on `.../submodelElements/OrderingProbe/value/updated` (observed live), which this set subscribes to. Block B5 (2026-12-17) | `02144bf` |
-| `mongo-kafka-c2a_20261217T023111Z/` | no-pre-image arm, same protocol, block B5 (2026-12-17) | `02144bf` |
+| `mongo-kafka-c2b_20261217T125257Z/` | pre-image arm, six levels (1, 2, 5, 10, 20, 50), 5 repeats, 500 ops, campaign `eval-2026-12-16` block B5 (2026-12-17) | `02144bf` (tag `eval-2026-12-16`) |
+| `mongo-mqtt-c2b_20261217T131854Z/` | pre-image arm over MQTT, same protocol, adapter pinned to QoS 1 by the overlay, BaSyx at Paho's default 1. BaSyx milestone-17 publishes a value PATCH on `.../submodelElements/OrderingProbe/value/updated` (observed live), which this set subscribes to. Block B5 (2026-12-17) | `02144bf` |
+| `mongo-kafka-c2a_20261217T130556Z/` | no-pre-image arm, same protocol, block B5 (2026-12-17) | `02144bf` |
 | `mongo-kafka-c2b_20261217T133110Z/` | commit-to-broker latency at N=1 and N=10, block B6a-lat | `02144bf` |
 | `mongo-kafka-c2a_20261217T133839Z/` | no-pre-image arm, latency at N=1 and N=10, block B6a-lat | `02144bf` |
 | `mongo-kafka-c2b-bridge_20261217T134753Z/` | latency with `cmd/bridge` as third arm, block B6a-lat | `02144bf` |
@@ -47,9 +47,9 @@ this directory is re-rendered on every run; this file is hand-maintained.
 | `postgres-kafka-200k_20261217T214004Z/` | size axis, PostgreSQL top-level, axis-200k, 5 stack starts, block B7 | `02144bf` |
 | `postgres-kafka-nested-200k_20261217T215205Z/` | size axis, PostgreSQL nested, axis-200k, 5 stack starts, block B7 | `02144bf` |
 
-The B5 sets of campaign `eval-2026-12-16` (`02144bf`, BaSyx Java 2.0.0-milestone-17, 2026-12-17) replace those of campaign `eval-2026-12-m17` (`8b77ce4`, 2026-12-12), which were removed from this directory and stay in git history. The two pre-image sets `mongo-kafka-c2b_20261217T021738Z` and `mongo-mqtt-c2b_20261217T024445Z` are the source of the summary ordering table. With `mongo-kafka-c2a_20261217T023111Z` they are rendered to `../../docs/ordering-results.md`. The campaign's no-pre-image set is a diagnostic that the summary table does not include. In the MQTT set the harness counts the baseline's rejected publishes (BaSyx log lines "Could not send mqtt message", mostly a full QoS 1 in-flight window), which is the table's extra column. In the c2a table the pipeline arm's worst defect count adds `Lost` and `Stale`, which are equal there, so it can exceed the 500 commits.
+The B5 sets of campaign `eval-2026-12-16` (`02144bf`, BaSyx Java 2.0.0-milestone-17, 2026-12-17) replace those of campaign `eval-2026-12-m17` (`8b77ce4`, 2026-12-12), which were removed from this directory and stay in git history. The two pre-image sets `mongo-kafka-c2b_20261217T125257Z` and `mongo-mqtt-c2b_20261217T131854Z` are the source of the summary ordering table. With `mongo-kafka-c2a_20261217T130556Z` they are rendered to `../../docs/ordering-results.md`. The campaign's no-pre-image set is a diagnostic that the summary table does not include. In the MQTT set the harness counts the baseline's rejected publishes (BaSyx log lines "Could not send mqtt message", mostly a full QoS 1 in-flight window), which is the table's extra column. In the c2a table the pipeline arm's worst defect count adds `Lost` and `Stale`, which are equal there, so it can exceed the 500 commits.
 
-The B5 blocks of `eval-2026-12-16` each ran once, green, with only the idle buildkit container in the Docker VM before every block (`campaign-eval-2026-12-16/progress.md`).
+The B5 sets are the campaign's run on the dedicated Linux host (2026-12-17), which replaces its laptop run (git history). Each B5 block ran once and green, with the host's other containers stopped and a monitor sampling foreign containers every 5 s.
 
 The 2026-11-16 sets stay here as history (`mongo-kafka-c2b_20261116T122508Z` was a latency set and is replaced by the B6a latency runs).
 

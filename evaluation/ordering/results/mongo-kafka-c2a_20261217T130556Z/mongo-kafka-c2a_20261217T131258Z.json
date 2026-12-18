@@ -1,23 +1,23 @@
 {
-  "config": "mongo-kafka-c2b",
-  "timestamp": "2026-12-17T03:20:09.3861411+01:00",
+  "config": "mongo-kafka-c2a",
+  "timestamp": "2026-12-17T14:12:58.208780287+01:00",
   "transport": "kafka",
   "adapter_commit": "02144bf",
   "backend": "mongodb",
   "workload": "value-sweep",
   "submodel_id": "urn:synthetic:writepath:submodel:000009:00",
   "element_path": "OrderingProbe",
-  "stack_start": "20261217T021630Z/1",
+  "stack_start": "20261217T130447Z/1",
   "gate": {
     "concurrency": 1,
     "ops": 1000,
     "truth_events": 1000,
     "foreign_commits": 0,
-    "duration_sec": 11.777992,
+    "duration_sec": 7.378743784,
     "reader_lag": {
       "samples": 1000,
-      "p50_ms": 3.835,
-      "p95_ms": 6.3574
+      "p50_ms": 1.440064,
+      "p95_ms": 2.457897
     },
     "arms": [
       {
@@ -41,12 +41,12 @@
         },
         "latency": {
           "samples": 1000,
-          "p50_ms": 6.1816,
-          "p95_ms": 8.3292,
-          "p99_ms": 11.3053,
-          "min_ms": 0,
-          "max_ms": 13.7954,
-          "negative": 0,
+          "p50_ms": 5.456997,
+          "p95_ms": 5.581473,
+          "p99_ms": 5.65379,
+          "min_ms": -0.424882,
+          "max_ms": 7.947963,
+          "negative": 1,
           "unmatched": 0,
           "duplicates": 0,
           "foreign": 0
@@ -73,11 +73,11 @@
         },
         "latency": {
           "samples": 1000,
-          "p50_ms": 1.5348,
-          "p95_ms": 3.63,
-          "p99_ms": 7.0661,
-          "min_ms": 0,
-          "max_ms": 8.8052,
+          "p50_ms": 1.282067,
+          "p95_ms": 2.327693,
+          "p99_ms": 2.533649,
+          "min_ms": 0.925517,
+          "max_ms": 3.169565,
           "negative": 0,
           "unmatched": 0,
           "duplicates": 0,
@@ -93,49 +93,49 @@
           "phases": {
             "handoff": {
               "samples": 1000,
-              "share": 0.0013292162712543324,
-              "total_ms": 2.255346,
-              "p50_ms": 0.002203,
-              "p95_ms": 0.002826,
-              "p99_ms": 0.003517
+              "share": 0.0007476656532957093,
+              "total_ms": 1.050307,
+              "p50_ms": 0.000931,
+              "p95_ms": 0.001421,
+              "p99_ms": 0.002854
             },
             "publish": {
               "samples": 1000,
-              "share": 0.2536763821409014,
-              "total_ms": 440.074843,
-              "p50_ms": 0.41962,
-              "p95_ms": 0.598684,
-              "p99_ms": 0.720267
+              "share": 0.17366869330690396,
+              "total_ms": 242.955111,
+              "p50_ms": 0.230764,
+              "p95_ms": 0.340677,
+              "p99_ms": 0.428197
             },
             "receive": {
               "samples": 1000,
-              "share": 0.018512606465871034,
-              "total_ms": 32.056995,
-              "p50_ms": 0.028053,
-              "p95_ms": 0.052346,
-              "p99_ms": 0.080517
+              "share": 0.012137267057588276,
+              "total_ms": 17.08812,
+              "p50_ms": 0.014351,
+              "p95_ms": 0.031687,
+              "p99_ms": 0.050676
             },
             "reconstruct": {
               "samples": 1000,
-              "share": 0.5447908791273659,
-              "total_ms": 973.026348,
-              "p50_ms": 0.848324,
-              "p95_ms": 1.804819,
-              "p99_ms": 1.996968
+              "share": 0.691348354384993,
+              "total_ms": 988.904124,
+              "p50_ms": 0.868643,
+              "p95_ms": 1.762823,
+              "p99_ms": 1.914377
             },
             "store": {
               "samples": 1000,
-              "share": 0.18169091599460782,
-              "total_ms": 312.999048,
-              "p50_ms": 0.300332,
-              "p95_ms": 0.408292,
-              "p99_ms": 0.50023
+              "share": 0.1220980195972196,
+              "total_ms": 168.329888,
+              "p50_ms": 0.165537,
+              "p95_ms": 0.215461,
+              "p99_ms": 0.271184
             }
           },
           "pipeline": {
-            "p50_ms": 1.621096,
-            "p95_ms": 2.657686,
-            "p99_ms": 2.854056
+            "p50_ms": 1.286764,
+            "p95_ms": 2.270329,
+            "p99_ms": 2.421552
           }
         }
       }
@@ -147,11 +147,11 @@
       "ops": 500,
       "truth_events": 500,
       "foreign_commits": 0,
-      "duration_sec": 5.8095463,
+      "duration_sec": 3.756720619,
       "reader_lag": {
         "samples": 500,
-        "p50_ms": 3.8772,
-        "p95_ms": 6.2741
+        "p50_ms": 1.477237,
+        "p95_ms": 2.482944
       },
       "arms": [
         {
@@ -175,11 +175,11 @@
           },
           "latency": {
             "samples": 500,
-            "p50_ms": 6.1016,
-            "p95_ms": 8.7922,
-            "p99_ms": 11.9413,
-            "min_ms": 0,
-            "max_ms": 13.3782,
+            "p50_ms": 5.468184,
+            "p95_ms": 5.580071,
+            "p99_ms": 5.665528,
+            "min_ms": 5.059045,
+            "max_ms": 8.694393,
             "negative": 0,
             "unmatched": 0,
             "duplicates": 0,
@@ -207,11 +207,11 @@
           },
           "latency": {
             "samples": 500,
-            "p50_ms": 1.5085,
-            "p95_ms": 4.7519,
-            "p99_ms": 7.3596,
-            "min_ms": 0,
-            "max_ms": 9.086,
+            "p50_ms": 1.294385,
+            "p95_ms": 2.444305,
+            "p99_ms": 2.579637,
+            "min_ms": 0.885868,
+            "max_ms": 3.121824,
             "negative": 0,
             "unmatched": 0,
             "duplicates": 0,
@@ -227,49 +227,49 @@
             "phases": {
               "handoff": {
                 "samples": 500,
-                "share": 0.001665054966794228,
-                "total_ms": 1.541437,
-                "p50_ms": 0.002173,
-                "p95_ms": 0.002882,
-                "p99_ms": 0.010375
+                "share": 0.0008351492978403061,
+                "total_ms": 0.637396,
+                "p50_ms": 0.001,
+                "p95_ms": 0.001513,
+                "p99_ms": 0.002925
               },
               "publish": {
                 "samples": 500,
-                "share": 0.2502174783201644,
-                "total_ms": 214.988264,
-                "p50_ms": 0.412197,
-                "p95_ms": 0.576021,
-                "p99_ms": 0.662795
+                "share": 0.16989345436691744,
+                "total_ms": 122.205322,
+                "p50_ms": 0.233096,
+                "p95_ms": 0.348879,
+                "p99_ms": 0.437461
               },
               "receive": {
                 "samples": 500,
-                "share": 0.018352371297467942,
-                "total_ms": 15.85425,
-                "p50_ms": 0.027482,
-                "p95_ms": 0.048875,
-                "p99_ms": 0.100728
+                "share": 0.013926442746928,
+                "total_ms": 10.11497,
+                "p50_ms": 0.017356,
+                "p95_ms": 0.034471,
+                "p99_ms": 0.072076
               },
               "reconstruct": {
                 "samples": 500,
-                "share": 0.5517177457898137,
-                "total_ms": 488.841196,
-                "p50_ms": 0.852724,
-                "p95_ms": 1.77564,
-                "p99_ms": 1.975783
+                "share": 0.6921084519797895,
+                "total_ms": 509.248223,
+                "p50_ms": 0.895922,
+                "p95_ms": 1.855941,
+                "p99_ms": 1.998833
               },
               "store": {
                 "samples": 500,
-                "share": 0.17804734962575933,
-                "total_ms": 151.787304,
-                "p50_ms": 0.29406,
-                "p95_ms": 0.384407,
-                "p99_ms": 0.500954
+                "share": 0.12323650160852467,
+                "total_ms": 87.687915,
+                "p50_ms": 0.171285,
+                "p95_ms": 0.225655,
+                "p99_ms": 0.305975
               }
             },
             "pipeline": {
-              "p50_ms": 1.600701,
-              "p95_ms": 2.650286,
-              "p99_ms": 2.926592
+              "p50_ms": 1.313524,
+              "p95_ms": 2.383624,
+              "p99_ms": 2.514992
             }
           }
         }
@@ -280,11 +280,11 @@
       "ops": 500,
       "truth_events": 500,
       "foreign_commits": 0,
-      "duration_sec": 3.0078877,
+      "duration_sec": 1.825102155,
       "reader_lag": {
         "samples": 500,
-        "p50_ms": 4.4371,
-        "p95_ms": 6.6879
+        "p50_ms": 1.664256,
+        "p95_ms": 2.572381
       },
       "arms": [
         {
@@ -295,27 +295,27 @@
           "defects": {
             "TruthEvents": 500,
             "ObservedEvents": 500,
-            "Matched": 254,
-            "ComparablePairs": 32131,
+            "Matched": 274,
+            "ComparablePairs": 37401,
             "InvertedPairs": 0,
             "InversionRate": 0,
-            "Lost": 246,
-            "Stale": 246,
+            "Lost": 226,
+            "Stale": 226,
             "Unexpected": 0,
             "Misaddressed": 0,
-            "AddressChecked": 254,
+            "AddressChecked": 274,
             "AddressUnverifiable": 0
           },
           "latency": {
-            "samples": 254,
-            "p50_ms": 5.7341,
-            "p95_ms": 6.3585,
-            "p99_ms": 9.6227,
-            "min_ms": 0,
-            "max_ms": 13.7692,
+            "samples": 274,
+            "p50_ms": 4.932657,
+            "p95_ms": 5.445451,
+            "p99_ms": 5.552119,
+            "min_ms": 3.355852,
+            "max_ms": 6.748299,
             "negative": 0,
-            "unmatched": 246,
-            "duplicates": 246,
+            "unmatched": 226,
+            "duplicates": 226,
             "foreign": 0
           }
         },
@@ -327,27 +327,27 @@
           "defects": {
             "TruthEvents": 500,
             "ObservedEvents": 500,
-            "Matched": 500,
-            "ComparablePairs": 124750,
+            "Matched": 336,
+            "ComparablePairs": 56280,
             "InvertedPairs": 0,
             "InversionRate": 0,
-            "Lost": 0,
-            "Stale": 0,
+            "Lost": 164,
+            "Stale": 164,
             "Unexpected": 0,
             "Misaddressed": 0,
-            "AddressChecked": 500,
+            "AddressChecked": 336,
             "AddressUnverifiable": 0
           },
           "latency": {
-            "samples": 500,
-            "p50_ms": 1.7404,
-            "p95_ms": 3.6041,
-            "p99_ms": 6.5305,
-            "min_ms": -0.817,
-            "max_ms": 9.9084,
+            "samples": 336,
+            "p50_ms": 1.23691,
+            "p95_ms": 2.478307,
+            "p99_ms": 3.209424,
+            "min_ms": -0.061681,
+            "max_ms": 4.057185,
             "negative": 1,
-            "unmatched": 0,
-            "duplicates": 0,
+            "unmatched": 164,
+            "duplicates": 164,
             "foreign": 0
           },
           "spans": {
@@ -360,49 +360,49 @@
             "phases": {
               "handoff": {
                 "samples": 500,
-                "share": 0.03008324436464018,
-                "total_ms": 25.78527,
-                "p50_ms": 0.00257,
-                "p95_ms": 0.29322,
-                "p99_ms": 0.465969
+                "share": 0.0020198513607682157,
+                "total_ms": 1.770075,
+                "p50_ms": 0.000931,
+                "p95_ms": 0.002153,
+                "p99_ms": 0.078677
               },
               "publish": {
                 "samples": 500,
-                "share": 0.2348441548122392,
-                "total_ms": 208.026748,
-                "p50_ms": 0.40525,
-                "p95_ms": 0.654134,
-                "p99_ms": 0.864545
+                "share": 0.15548139717513257,
+                "total_ms": 113.807781,
+                "p50_ms": 0.200939,
+                "p95_ms": 0.372673,
+                "p99_ms": 0.530899
               },
               "receive": {
                 "samples": 500,
-                "share": 0.015796947835776003,
-                "total_ms": 14.2006,
-                "p50_ms": 0.027371,
-                "p95_ms": 0.051768,
-                "p99_ms": 0.099048
+                "share": 0.012919873561317605,
+                "total_ms": 9.651582,
+                "p50_ms": 0.015934,
+                "p95_ms": 0.036625,
+                "p99_ms": 0.091696
               },
               "reconstruct": {
                 "samples": 500,
-                "share": 0.5419858125287083,
-                "total_ms": 485.280694,
-                "p50_ms": 0.844974,
-                "p95_ms": 1.840964,
-                "p99_ms": 2.103088
+                "share": 0.7035724375668869,
+                "total_ms": 518.541819,
+                "p50_ms": 0.892628,
+                "p95_ms": 1.872635,
+                "p99_ms": 2.220944
               },
               "store": {
                 "samples": 500,
-                "share": 0.17728984045863658,
-                "total_ms": 155.242718,
-                "p50_ms": 0.285661,
-                "p95_ms": 0.485246,
-                "p99_ms": 0.657955
+                "share": 0.12600644033589437,
+                "total_ms": 91.447172,
+                "p50_ms": 0.164535,
+                "p95_ms": 0.256822,
+                "p99_ms": 0.589888
               }
             },
             "pipeline": {
-              "p50_ms": 1.6584,
-              "p95_ms": 2.682462,
-              "p99_ms": 2.987429
+              "p50_ms": 1.29153,
+              "p95_ms": 2.325749,
+              "p99_ms": 2.831861
             }
           }
         }
@@ -413,11 +413,11 @@
       "ops": 500,
       "truth_events": 500,
       "foreign_commits": 0,
-      "duration_sec": 1.3164766,
+      "duration_sec": 0.779425442,
       "reader_lag": {
         "samples": 500,
-        "p50_ms": 5.9583,
-        "p95_ms": 7.6566
+        "p50_ms": 2.119188,
+        "p95_ms": 3.358101
       },
       "arms": [
         {
@@ -428,27 +428,27 @@
           "defects": {
             "TruthEvents": 500,
             "ObservedEvents": 500,
-            "Matched": 117,
-            "ComparablePairs": 6786,
+            "Matched": 216,
+            "ComparablePairs": 23220,
             "InvertedPairs": 0,
             "InversionRate": 0,
-            "Lost": 383,
-            "Stale": 383,
+            "Lost": 284,
+            "Stale": 284,
             "Unexpected": 0,
             "Misaddressed": 0,
-            "AddressChecked": 117,
+            "AddressChecked": 216,
             "AddressUnverifiable": 0
           },
           "latency": {
-            "samples": 117,
-            "p50_ms": 2.4974,
-            "p95_ms": 4.4679,
-            "p99_ms": 6.8958,
-            "min_ms": -3.1005,
-            "max_ms": 8.6008,
-            "negative": 7,
-            "unmatched": 383,
-            "duplicates": 383,
+            "samples": 216,
+            "p50_ms": 3.46889,
+            "p95_ms": 4.617759,
+            "p99_ms": 6.998731,
+            "min_ms": 1.173085,
+            "max_ms": 22.954125,
+            "negative": 0,
+            "unmatched": 284,
+            "duplicates": 284,
             "foreign": 0
           }
         },
@@ -460,27 +460,27 @@
           "defects": {
             "TruthEvents": 500,
             "ObservedEvents": 500,
-            "Matched": 500,
-            "ComparablePairs": 124750,
+            "Matched": 217,
+            "ComparablePairs": 23436,
             "InvertedPairs": 0,
             "InversionRate": 0,
-            "Lost": 0,
-            "Stale": 0,
+            "Lost": 283,
+            "Stale": 283,
             "Unexpected": 0,
             "Misaddressed": 0,
-            "AddressChecked": 500,
+            "AddressChecked": 217,
             "AddressUnverifiable": 0
           },
           "latency": {
-            "samples": 500,
-            "p50_ms": 2.347,
-            "p95_ms": 4.2858,
-            "p99_ms": 8.3059,
-            "min_ms": 0,
-            "max_ms": 11.0798,
-            "negative": 0,
-            "unmatched": 0,
-            "duplicates": 0,
+            "samples": 217,
+            "p50_ms": 1.822781,
+            "p95_ms": 4.553103,
+            "p99_ms": 5.909541,
+            "min_ms": -0.906238,
+            "max_ms": 22.463415,
+            "negative": 12,
+            "unmatched": 283,
+            "duplicates": 283,
             "foreign": 0
           },
           "spans": {
@@ -493,49 +493,49 @@
             "phases": {
               "handoff": {
                 "samples": 500,
-                "share": 0.028877679870775424,
-                "total_ms": 26.650901,
-                "p50_ms": 0.001855,
-                "p95_ms": 0.325487,
-                "p99_ms": 0.479554
+                "share": 0.0018550907816493056,
+                "total_ms": 1.792231,
+                "p50_ms": 0.000861,
+                "p95_ms": 0.002204,
+                "p99_ms": 0.032187
               },
               "publish": {
                 "samples": 500,
-                "share": 0.22736194868014772,
-                "total_ms": 204.722149,
-                "p50_ms": 0.37146,
-                "p95_ms": 0.712102,
-                "p99_ms": 0.923411
+                "share": 0.1472377613883447,
+                "total_ms": 126.305186,
+                "p50_ms": 0.180228,
+                "p95_ms": 0.469158,
+                "p99_ms": 0.852478
               },
               "receive": {
                 "samples": 500,
-                "share": 0.013717438703563409,
-                "total_ms": 12.369375,
-                "p50_ms": 0.020127,
-                "p95_ms": 0.045392,
-                "p99_ms": 0.154183
+                "share": 0.012059610871836265,
+                "total_ms": 9.109164,
+                "p50_ms": 0.01334,
+                "p95_ms": 0.040451,
+                "p99_ms": 0.113008
               },
               "reconstruct": {
                 "samples": 500,
-                "share": 0.5436569550166573,
-                "total_ms": 490.057078,
-                "p50_ms": 0.832185,
-                "p95_ms": 1.851613,
-                "p99_ms": 2.069267
+                "share": 0.7225399953754541,
+                "total_ms": 532.871223,
+                "p50_ms": 0.900179,
+                "p95_ms": 1.90383,
+                "p99_ms": 2.33965
               },
               "store": {
                 "samples": 500,
-                "share": 0.18638597772885626,
-                "total_ms": 163.213195,
-                "p50_ms": 0.302821,
-                "p95_ms": 0.510071,
-                "p99_ms": 0.630331
+                "share": 0.11630754158271629,
+                "total_ms": 83.013013,
+                "p50_ms": 0.146548,
+                "p95_ms": 0.289461,
+                "p99_ms": 0.468687
               }
             },
             "pipeline": {
-              "p50_ms": 1.659108,
-              "p95_ms": 2.817889,
-              "p99_ms": 3.070248
+              "p50_ms": 1.279033,
+              "p95_ms": 2.441482,
+              "p99_ms": 3.134862
             }
           }
         }
@@ -546,11 +546,11 @@
       "ops": 500,
       "truth_events": 500,
       "foreign_commits": 0,
-      "duration_sec": 0.7070649,
+      "duration_sec": 0.395909452,
       "reader_lag": {
         "samples": 500,
-        "p50_ms": 6.8407,
-        "p95_ms": 9.6947
+        "p50_ms": 2.984135,
+        "p95_ms": 4.552781
       },
       "arms": [
         {
@@ -561,27 +561,27 @@
           "defects": {
             "TruthEvents": 500,
             "ObservedEvents": 500,
-            "Matched": 132,
-            "ComparablePairs": 8646,
-            "InvertedPairs": 0,
-            "InversionRate": 0,
-            "Lost": 368,
-            "Stale": 368,
+            "Matched": 223,
+            "ComparablePairs": 24753,
+            "InvertedPairs": 1,
+            "InversionRate": 0.00004039914353815699,
+            "Lost": 277,
+            "Stale": 277,
             "Unexpected": 0,
             "Misaddressed": 0,
-            "AddressChecked": 132,
+            "AddressChecked": 223,
             "AddressUnverifiable": 0
           },
           "latency": {
-            "samples": 132,
-            "p50_ms": 0,
-            "p95_ms": 3.6796,
-            "p99_ms": 4.0341,
-            "min_ms": -5.0704,
-            "max_ms": 5.8006,
-            "negative": 64,
-            "unmatched": 368,
-            "duplicates": 368,
+            "samples": 223,
+            "p50_ms": 1.541853,
+            "p95_ms": 4.546594,
+            "p99_ms": 5.656414,
+            "min_ms": -1.679128,
+            "max_ms": 7.591202,
+            "negative": 34,
+            "unmatched": 277,
+            "duplicates": 277,
             "foreign": 0
           }
         },
@@ -593,27 +593,27 @@
           "defects": {
             "TruthEvents": 500,
             "ObservedEvents": 500,
-            "Matched": 500,
-            "ComparablePairs": 124750,
+            "Matched": 22,
+            "ComparablePairs": 231,
             "InvertedPairs": 0,
             "InversionRate": 0,
-            "Lost": 0,
-            "Stale": 0,
+            "Lost": 478,
+            "Stale": 478,
             "Unexpected": 0,
             "Misaddressed": 0,
-            "AddressChecked": 500,
+            "AddressChecked": 22,
             "AddressUnverifiable": 0
           },
           "latency": {
-            "samples": 500,
-            "p50_ms": 7.8305,
-            "p95_ms": 10.5118,
-            "p99_ms": 11.6082,
-            "min_ms": 1.0512,
-            "max_ms": 12.3942,
-            "negative": 0,
-            "unmatched": 0,
-            "duplicates": 0,
+            "samples": 22,
+            "p50_ms": 8.304704,
+            "p95_ms": 155.039414,
+            "p99_ms": 169.809996,
+            "min_ms": -1.987356,
+            "max_ms": 169.809996,
+            "negative": 1,
+            "unmatched": 478,
+            "duplicates": 478,
             "foreign": 0
           },
           "spans": {
@@ -626,49 +626,49 @@
             "phases": {
               "handoff": {
                 "samples": 500,
-                "share": 0.03635047094612556,
-                "total_ms": 39.394711,
-                "p50_ms": 0.001754,
-                "p95_ms": 0.482091,
-                "p99_ms": 0.713128
+                "share": 0.006098104683312427,
+                "total_ms": 6.110798,
+                "p50_ms": 0.001092,
+                "p95_ms": 0.002333,
+                "p99_ms": 0.342209
               },
               "publish": {
                 "samples": 500,
-                "share": 0.22467705507968513,
-                "total_ms": 224.089913,
-                "p50_ms": 0.383074,
-                "p95_ms": 0.836179,
-                "p99_ms": 1.109006
+                "share": 0.13972818961116484,
+                "total_ms": 103.691577,
+                "p50_ms": 0.16085,
+                "p95_ms": 0.469639,
+                "p99_ms": 1.095829
               },
               "receive": {
                 "samples": 500,
-                "share": 0.014020110543353266,
-                "total_ms": 14.153485,
-                "p50_ms": 0.02061,
-                "p95_ms": 0.062319,
-                "p99_ms": 0.173656
+                "share": 0.009980502715078441,
+                "total_ms": 7.180655,
+                "p50_ms": 0.010305,
+                "p95_ms": 0.031336,
+                "p99_ms": 0.08725
               },
               "reconstruct": {
                 "samples": 500,
-                "share": 0.5309558396582991,
-                "total_ms": 528.910604,
-                "p50_ms": 0.873189,
-                "p95_ms": 1.925277,
-                "p99_ms": 2.411961
+                "share": 0.7268663537555663,
+                "total_ms": 506.253645,
+                "p50_ms": 0.89374,
+                "p95_ms": 1.88275,
+                "p99_ms": 2.263998
               },
               "store": {
                 "samples": 500,
-                "share": 0.19399652377253696,
-                "total_ms": 188.373961,
-                "p50_ms": 0.337727,
-                "p95_ms": 0.630158,
-                "p99_ms": 0.873065
+                "share": 0.11732684923487725,
+                "total_ms": 79.726051,
+                "p50_ms": 0.139326,
+                "p95_ms": 0.305884,
+                "p99_ms": 0.519733
               }
             },
             "pipeline": {
-              "p50_ms": 1.843858,
-              "p95_ms": 3.149005,
-              "p99_ms": 3.427961
+              "p50_ms": 1.234715,
+              "p95_ms": 2.50096,
+              "p99_ms": 3.394099
             }
           }
         }
@@ -679,11 +679,11 @@
       "ops": 500,
       "truth_events": 500,
       "foreign_commits": 0,
-      "duration_sec": 0.4240408,
+      "duration_sec": 0.231552388,
       "reader_lag": {
         "samples": 500,
-        "p50_ms": 10.0653,
-        "p95_ms": 12.7695
+        "p50_ms": 34.095078,
+        "p95_ms": 42.400656
       },
       "arms": [
         {
@@ -694,27 +694,27 @@
           "defects": {
             "TruthEvents": 500,
             "ObservedEvents": 500,
-            "Matched": 118,
-            "ComparablePairs": 6903,
-            "InvertedPairs": 0,
-            "InversionRate": 0,
-            "Lost": 382,
-            "Stale": 382,
+            "Matched": 213,
+            "ComparablePairs": 22578,
+            "InvertedPairs": 1,
+            "InversionRate": 0.000044290902648595976,
+            "Lost": 287,
+            "Stale": 287,
             "Unexpected": 0,
             "Misaddressed": 0,
-            "AddressChecked": 118,
+            "AddressChecked": 213,
             "AddressUnverifiable": 0
           },
           "latency": {
-            "samples": 118,
-            "p50_ms": -3.9736,
-            "p95_ms": 1.0485,
-            "p99_ms": 2.4779,
-            "min_ms": -9.5643,
-            "max_ms": 4.8786,
-            "negative": 104,
-            "unmatched": 382,
-            "duplicates": 382,
+            "samples": 213,
+            "p50_ms": -29.873207,
+            "p95_ms": -5.422156,
+            "p99_ms": -1.561512,
+            "min_ms": -41.21646,
+            "max_ms": 1.708382,
+            "negative": 212,
+            "unmatched": 287,
+            "duplicates": 287,
             "foreign": 0
           }
         },
@@ -726,27 +726,27 @@
           "defects": {
             "TruthEvents": 500,
             "ObservedEvents": 500,
-            "Matched": 500,
-            "ComparablePairs": 124750,
+            "Matched": 15,
+            "ComparablePairs": 105,
             "InvertedPairs": 0,
             "InversionRate": 0,
-            "Lost": 0,
-            "Stale": 0,
+            "Lost": 485,
+            "Stale": 485,
             "Unexpected": 0,
             "Misaddressed": 0,
-            "AddressChecked": 500,
+            "AddressChecked": 15,
             "AddressUnverifiable": 0
           },
           "latency": {
-            "samples": 500,
-            "p50_ms": 142.9202,
-            "p95_ms": 197.1026,
-            "p99_ms": 199.8571,
-            "min_ms": 2.0655,
-            "max_ms": 200.9183,
-            "negative": 0,
-            "unmatched": 0,
-            "duplicates": 0,
+            "samples": 15,
+            "p50_ms": 9.244942,
+            "p95_ms": 130.70804,
+            "p99_ms": 130.70804,
+            "min_ms": -14.542882,
+            "max_ms": 130.70804,
+            "negative": 4,
+            "unmatched": 485,
+            "duplicates": 485,
             "foreign": 0
           },
           "spans": {
@@ -759,49 +759,49 @@
             "phases": {
               "handoff": {
                 "samples": 500,
-                "share": 0.028974064457306176,
-                "total_ms": 34.756363,
-                "p50_ms": 0.00139,
-                "p95_ms": 0.400574,
-                "p99_ms": 0.910872
+                "share": 0.008487785104875224,
+                "total_ms": 7.733835,
+                "p50_ms": 0.001111,
+                "p95_ms": 0.108882,
+                "p99_ms": 0.334227
               },
               "publish": {
                 "samples": 500,
-                "share": 0.21173841739699534,
-                "total_ms": 191.671375,
-                "p50_ms": 0.321513,
-                "p95_ms": 0.742086,
-                "p99_ms": 1.032092
+                "share": 0.15626321825898887,
+                "total_ms": 115.936049,
+                "p50_ms": 0.179988,
+                "p95_ms": 0.499933,
+                "p99_ms": 1.201106
               },
               "receive": {
                 "samples": 500,
-                "share": 0.011689566498061146,
-                "total_ms": 10.942326,
-                "p50_ms": 0.016329,
-                "p95_ms": 0.04381,
-                "p99_ms": 0.147009
+                "share": 0.009977900399075704,
+                "total_ms": 7.459627,
+                "p50_ms": 0.010355,
+                "p95_ms": 0.034891,
+                "p99_ms": 0.111446
               },
               "reconstruct": {
                 "samples": 500,
-                "share": 0.5594406697129051,
-                "total_ms": 492.346769,
-                "p50_ms": 0.837592,
-                "p95_ms": 1.811558,
-                "p99_ms": 2.417648
+                "share": 0.7029738791648575,
+                "total_ms": 490.522708,
+                "p50_ms": 0.883394,
+                "p95_ms": 1.762662,
+                "p99_ms": 2.169486
               },
               "store": {
                 "samples": 500,
-                "share": 0.18815728193473286,
-                "total_ms": 170.155346,
-                "p50_ms": 0.280826,
-                "p95_ms": 0.650205,
-                "p99_ms": 0.924081
+                "share": 0.12229721707220285,
+                "total_ms": 84.142952,
+                "p50_ms": 0.151105,
+                "p95_ms": 0.276341,
+                "p99_ms": 0.5042
               }
             },
             "pipeline": {
-              "p50_ms": 1.558552,
-              "p95_ms": 3.036228,
-              "p99_ms": 4.010494
+              "p50_ms": 1.230442,
+              "p95_ms": 2.487239,
+              "p99_ms": 3.313889
             }
           }
         }
@@ -812,11 +812,11 @@
       "ops": 500,
       "truth_events": 500,
       "foreign_commits": 0,
-      "duration_sec": 0.3014975,
+      "duration_sec": 0.161316721,
       "reader_lag": {
         "samples": 500,
-        "p50_ms": 62.9026,
-        "p95_ms": 89.9941
+        "p50_ms": 87.403913,
+        "p95_ms": 105.702708
       },
       "arms": [
         {
@@ -827,27 +827,27 @@
           "defects": {
             "TruthEvents": 500,
             "ObservedEvents": 500,
-            "Matched": 114,
-            "ComparablePairs": 6441,
-            "InvertedPairs": 15,
-            "InversionRate": 0.002328830926874709,
-            "Lost": 386,
-            "Stale": 386,
+            "Matched": 201,
+            "ComparablePairs": 20100,
+            "InvertedPairs": 2,
+            "InversionRate": 0.00009950248756218905,
+            "Lost": 299,
+            "Stale": 299,
             "Unexpected": 0,
             "Misaddressed": 0,
-            "AddressChecked": 114,
+            "AddressChecked": 201,
             "AddressUnverifiable": 0
           },
           "latency": {
-            "samples": 114,
-            "p50_ms": -55.5943,
-            "p95_ms": -16.8872,
-            "p99_ms": -7.5454,
-            "min_ms": -90.6068,
-            "max_ms": -5.2276,
-            "negative": 114,
-            "unmatched": 386,
-            "duplicates": 386,
+            "samples": 201,
+            "p50_ms": -82.216558,
+            "p95_ms": -9.343709,
+            "p99_ms": -4.545191,
+            "min_ms": -104.411663,
+            "max_ms": 4.412914,
+            "negative": 200,
+            "unmatched": 299,
+            "duplicates": 299,
             "foreign": 0
           }
         },
@@ -859,27 +859,27 @@
           "defects": {
             "TruthEvents": 500,
             "ObservedEvents": 500,
-            "Matched": 500,
-            "ComparablePairs": 124750,
+            "Matched": 36,
+            "ComparablePairs": 630,
             "InvertedPairs": 0,
             "InversionRate": 0,
-            "Lost": 0,
-            "Stale": 0,
+            "Lost": 464,
+            "Stale": 464,
             "Unexpected": 0,
             "Misaddressed": 0,
-            "AddressChecked": 500,
+            "AddressChecked": 36,
             "AddressUnverifiable": 0
           },
           "latency": {
-            "samples": 500,
-            "p50_ms": 179.1909,
-            "p95_ms": 278.6338,
-            "p99_ms": 290.6254,
-            "min_ms": 3.0719,
-            "max_ms": 293.128,
-            "negative": 0,
-            "unmatched": 0,
-            "duplicates": 0,
+            "samples": 36,
+            "p50_ms": 105.723555,
+            "p95_ms": 221.887521,
+            "p99_ms": 234.52561,
+            "min_ms": -50.679727,
+            "max_ms": 234.52561,
+            "negative": 6,
+            "unmatched": 464,
+            "duplicates": 464,
             "foreign": 0
           },
           "spans": {
@@ -892,49 +892,49 @@
             "phases": {
               "handoff": {
                 "samples": 500,
-                "share": 0.022092437586840142,
-                "total_ms": 29.933341,
-                "p50_ms": 0.001298,
-                "p95_ms": 0.386069,
-                "p99_ms": 0.996464
+                "share": 0.00819613686579354,
+                "total_ms": 20.876722,
+                "p50_ms": 0.000812,
+                "p95_ms": 0.004136,
+                "p99_ms": 0.421347
               },
               "publish": {
                 "samples": 500,
-                "share": 0.2064685116462135,
-                "total_ms": 187.952507,
-                "p50_ms": 0.263307,
-                "p95_ms": 0.825797,
-                "p99_ms": 1.787596
+                "share": 0.13380890514013233,
+                "total_ms": 95.199565,
+                "p50_ms": 0.146898,
+                "p95_ms": 0.436359,
+                "p99_ms": 1.031104
               },
               "receive": {
                 "samples": 500,
-                "share": 0.011113005228792164,
-                "total_ms": 9.927134,
-                "p50_ms": 0.013332,
-                "p95_ms": 0.044403,
-                "p99_ms": 0.097507
+                "share": 0.009658622011367069,
+                "total_ms": 6.587119,
+                "p50_ms": 0.010065,
+                "p95_ms": 0.030596,
+                "p99_ms": 0.052999
               },
               "reconstruct": {
                 "samples": 500,
-                "share": 0.5840319595180418,
-                "total_ms": 493.143699,
-                "p50_ms": 0.827263,
-                "p95_ms": 1.782904,
-                "p99_ms": 2.721454
+                "share": 0.7367177893765873,
+                "total_ms": 480.85997,
+                "p50_ms": 0.875743,
+                "p95_ms": 1.595443,
+                "p99_ms": 2.055637
               },
               "store": {
                 "samples": 500,
-                "share": 0.17629408602011212,
-                "total_ms": 151.163625,
-                "p50_ms": 0.235345,
-                "p95_ms": 0.613661,
-                "p99_ms": 0.9119
+                "share": 0.11161854660611924,
+                "total_ms": 87.476477,
+                "p50_ms": 0.123814,
+                "p95_ms": 0.294078,
+                "p99_ms": 0.542527
               }
             },
             "pipeline": {
-              "p50_ms": 1.374459,
-              "p95_ms": 3.495964,
-              "p99_ms": 5.226093
+              "p50_ms": 1.164403,
+              "p95_ms": 2.36065,
+              "p99_ms": 3.462839
             }
           }
         }
