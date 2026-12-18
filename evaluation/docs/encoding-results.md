@@ -38,30 +38,30 @@ In-process micro-benchmark, no broker involved. Absolute figures scatter between
 
 | Fixture | Mode | Stage | k | ns/op | MB/s | allocs/op |
 |---|---|---|---:|---:|---:|---:|
-| small-property | json | encode | 5 | 3476 [3396–3508] | 173.9 [172.4–178.0] | 49 [49–49] |
-| small-property | json | decode | 5 | 6003 [5963–6028] | 100.7 [100.3–101.4] | 89 [89–89] |
-| small-property | json+string | encode | 5 | 4046 [4012–4088] | 157.5 [155.8–158.8] | 52 [52–52] |
-| small-property | json+string | decode | 5 | 7975 [7854–8218] | 79.9 [77.5–81.1] | 103 [103–103] |
-| small-property | json+base64 | encode | 5 | 4216 [4138–4344] | 159.7 [155.0–162.7] | 53 [53–53] |
-| small-property | json+base64 | decode | 5 | 8184 [8151–8419] | 82.3 [80.0–82.6] | 103 [103–103] |
-| small-property | json+blob | encode | 5 | 4305 [4220–4423] | 165.9 [161.5–169.3] | 53 [53–53] |
-| small-property | json+blob | decode | 5 | 8629 [8479–8709] | 82.8 [82.0–84.2] | 104 [104–104] |
-| medium-submodel | json | encode | 5 | 21321 [20873–21903] | 146.2 [142.3–149.4] | 312 [312–312] |
-| medium-submodel | json | decode | 5 | 28523 [28092–28654] | 109.3 [108.8–111.0] | 476 [476–476] |
-| medium-submodel | json+string | encode | 5 | 26952 [26479–28275] | 130.5 [124.4–132.9] | 315 [315–315] |
-| medium-submodel | json+string | decode | 5 | 45223 [44949–45427] | 77.8 [77.4–78.3] | 493 [493–493] |
-| medium-submodel | json+base64 | encode | 5 | 28473 [27785–31474] | 141.5 [128.0–145.1] | 316 [316–316] |
-| medium-submodel | json+base64 | decode | 5 | 45844 [44826–48157] | 87.9 [83.7–89.9] | 493 [493–493] |
-| medium-submodel | json+blob | encode | 5 | 29516 [28886–29820] | 137.9 [136.5–140.9] | 316 [316–316] |
-| medium-submodel | json+blob | decode | 5 | 46158 [44765–46477] | 88.2 [87.6–90.9] | 494 [494–494] |
-| large-submodel | json | encode | 5 | 149319 [147254–152886] | 138.9 [135.7–140.9] | 2202 [2202–2202] |
-| large-submodel | json | decode | 5 | 187497 [183502–193448] | 110.6 [107.2–113.0] | 3269 [3269–3269] |
-| large-submodel | json+string | encode | 5 | 189369 [184237–190336] | 125.3 [124.6–128.7] | 2205 [2205–2205] |
-| large-submodel | json+string | decode | 5 | 295494 [289825–298357] | 80.3 [79.5–81.8] | 3286 [3286–3286] |
-| large-submodel | json+base64 | encode | 5 | 197523 [195844–206883] | 139.4 [133.1–140.6] | 2206 [2206–2206] |
-| large-submodel | json+base64 | decode | 5 | 308923 [301415–322559] | 89.1 [85.4–91.3] | 3286 [3286–3286] |
-| large-submodel | json+blob | encode | 5 | 199099 [193275–204731] | 138.5 [134.7–142.7] | 2206 [2206–2206] |
-| large-submodel | json+blob | decode | 5 | 299576 [293162–303927] | 92.0 [90.7–94.1] | 3287 [3287–3287] |
+| small-property | json | encode | 5 | 4315 [4281–4321] | 140.1 [139.9–141.2] | 49 [49–49] |
+| small-property | json | decode | 5 | 7146 [7111–7156] | 84.6 [84.5–85.0] | 89 [89–89] |
+| small-property | json+string | encode | 5 | 4953 [4808–4996] | 128.6 [127.5–132.5] | 52 [52–52] |
+| small-property | json+string | decode | 5 | 9431 [9275–9461] | 67.5 [67.3–68.7] | 103 [103–103] |
+| small-property | json+base64 | encode | 5 | 5170 [5131–5239] | 130.2 [128.5–131.2] | 53 [53–53] |
+| small-property | json+base64 | decode | 5 | 9726 [9580–9835] | 69.2 [68.5–70.3] | 103 [103–103] |
+| small-property | json+blob | encode | 5 | 5286 [5260–5314] | 135.1 [134.4–135.8] | 53 [53–53] |
+| small-property | json+blob | decode | 5 | 10080 [9768–10195] | 70.9 [70.1–73.1] | 104 [104–104] |
+| medium-submodel | json | encode | 5 | 25765 [25331–25924] | 121.0 [120.3–123.1] | 312 [312–312] |
+| medium-submodel | json | decode | 5 | 34658 [33684–35059] | 90.0 [88.9–92.6] | 476 [476–476] |
+| medium-submodel | json+string | encode | 5 | 32765 [32018–33166] | 107.4 [106.1–109.9] | 315 [315–315] |
+| medium-submodel | json+string | decode | 5 | 53441 [50736–53720] | 65.8 [65.5–69.3] | 493 [493–493] |
+| medium-submodel | json+base64 | encode | 5 | 35823 [33792–35968] | 112.5 [112.1–119.3] | 316 [316–316] |
+| medium-submodel | json+base64 | decode | 5 | 57167 [56591–57863] | 70.5 [69.7–71.2] | 493 [493–493] |
+| medium-submodel | json+blob | encode | 5 | 35699 [35480–35975] | 114.0 [113.2–114.7] | 316 [316–316] |
+| medium-submodel | json+blob | decode | 5 | 55799 [55520–56386] | 73.0 [72.2–73.3] | 494 [494–494] |
+| large-submodel | json | encode | 5 | 177800 [174681–179647] | 116.7 [115.5–118.8] | 2202 [2202–2202] |
+| large-submodel | json | decode | 5 | 229098 [223503–229444] | 90.5 [90.4–92.8] | 3269 [3269–3269] |
+| large-submodel | json+string | encode | 5 | 223091 [219669–223213] | 106.3 [106.3–108.0] | 2205 [2205–2205] |
+| large-submodel | json+string | decode | 5 | 357633 [340031–359596] | 66.3 [66.0–69.8] | 3286 [3286–3286] |
+| large-submodel | json+base64 | encode | 5 | 241988 [236186–243569] | 113.8 [113.0–116.6] | 2206 [2206–2206] |
+| large-submodel | json+base64 | decode | 5 | 382502 [379932–384090] | 72.0 [71.7–72.5] | 3286 [3286–3286] |
+| large-submodel | json+blob | encode | 5 | 242626 [237995–244693] | 113.6 [112.7–115.9] | 2206 [2206–2206] |
+| large-submodel | json+blob | decode | 5 | 377386 [368719–380511] | 73.1 [72.5–74.8] | 3287 [3287–3287] |
 
 ## Encode/decode cost ratio
 
@@ -69,12 +69,12 @@ In-process micro-benchmark, no broker involved. Absolute figures scatter between
 
 | Fixture | Statistic | k | json+blob / json |
 |---|---|---:|---:|
-| small-property | encode | 5 | 1.240 [1.207–1.302] |
-| small-property | decode | 5 | 1.438 [1.422–1.449] |
-| medium-submodel | encode | 5 | 1.361 [1.343–1.414] |
-| medium-submodel | decode | 5 | 1.622 [1.569–1.632] |
-| large-submodel | encode | 5 | 1.331 [1.294–1.363] |
-| large-submodel | decode | 5 | 1.584 [1.549–1.656] |
+| small-property | encode | 5 | 1.223 [1.219–1.241] |
+| small-property | decode | 5 | 1.414 [1.365–1.434] |
+| medium-submodel | encode | 5 | 1.388 [1.382–1.401] |
+| medium-submodel | decode | 5 | 1.616 [1.608–1.648] |
+| large-submodel | encode | 5 | 1.367 [1.351–1.368] |
+| large-submodel | decode | 5 | 1.656 [1.645–1.661] |
 
 ## Producer-to-broker publish latency
 
@@ -82,18 +82,18 @@ Encode + network write + broker ack, against a single-broker Kafka testcontainer
 
 | Fixture | Mode | k | ops/run | p50 (µs) | p95 (µs) | p99 (µs) | mean (µs) |
 |---|---|---:|---:|---:|---:|---:|---:|
-| small-property | json | 10 | 500 | 531 [520–558] | 1072 [1036–1131] | 1322 [1226–1473] | 558 [544–597] |
-| small-property | json+string | 10 | 500 | 531 [518–552] | 1050 [1018–1106] | 1278 [1151–1528] | 556 [519–583] |
-| small-property | json+base64 | 10 | 500 | 533 [524–554] | 1048 [1028–1084] | 1236 [1173–1469] | 569 [539–592] |
-| small-property | json+blob | 10 | 500 | 534 [529–553] | 1055 [1031–1108] | 1295 [1155–1463] | 555 [544–588] |
-| medium-submodel | json | 10 | 500 | 517 [512–522] | 1015 [958–1036] | 1151 [1095–1241] | 507 [472–527] |
-| medium-submodel | json+string | 10 | 500 | 520 [515–526] | 1050 [1000–1084] | 1195 [1142–1490] | 549 [500–579] |
-| medium-submodel | json+base64 | 10 | 500 | 518 [516–526] | 1039 [1018–1088] | 1233 [1161–1573] | 539 [521–575] |
-| medium-submodel | json+blob | 10 | 500 | 521 [514–533] | 1047 [1030–1077] | 1368 [1142–1570] | 545 [522–563] |
-| large-submodel | json | 10 | 500 | 45626 [45433–45832] | 56649 [54735–58047] | 62031 [60457–62701] | 45834 [45286–46025] |
-| large-submodel | json+string | 10 | 500 | 45901 [45177–46154] | 56473 [55028–58166] | 61323 [59124–62526] | 45942 [45301–46096] |
-| large-submodel | json+base64 | 10 | 500 | 46001 [45310–46456] | 57002 [55191–58769] | 62507 [59810–62748] | 45862 [45570–46566] |
-| large-submodel | json+blob | 10 | 500 | 46012 [45610–46379] | 56608 [55542–56927] | 61819 [59679–62757] | 45980 [45614–46196] |
+| small-property | json | 10 | 500 | 244 [221–270] | 486 [402–571] | 861 [663–995] | 281 [257–315] |
+| small-property | json+string | 10 | 500 | 246 [227–260] | 454 [393–506] | 676 [540–797] | 279 [256–295] |
+| small-property | json+base64 | 10 | 500 | 242 [225–258] | 454 [388–482] | 705 [587–960] | 282 [257–299] |
+| small-property | json+blob | 10 | 500 | 250 [225–260] | 469 [385–555] | 683 [644–844] | 284 [250–309] |
+| medium-submodel | json | 10 | 500 | 266 [252–284] | 344 [312–391] | 851 [407–962] | 282 [259–301] |
+| medium-submodel | json+string | 10 | 500 | 281 [267–313] | 365 [333–394] | 745 [606–1048] | 298 [282–327] |
+| medium-submodel | json+base64 | 10 | 500 | 286 [266–301] | 371 [353–415] | 885 [691–1029] | 303 [290–333] |
+| medium-submodel | json+blob | 10 | 500 | 281 [267–319] | 367 [336–412] | 946 [659–1055] | 298 [287–335] |
+| large-submodel | json | 10 | 500 | 464 [426–509] | 771 [615–1063] | 1300 [1223–1385] | 504 [479–547] |
+| large-submodel | json+string | 10 | 500 | 525 [500–585] | 1144 [1028–1232] | 1500 [1280–1636] | 594 [555–648] |
+| large-submodel | json+base64 | 10 | 500 | 540 [518–578] | 1138 [1021–1245] | 1456 [1376–1647] | 612 [573–651] |
+| large-submodel | json+blob | 10 | 500 | 547 [509–594] | 1168 [1099–1221] | 1493 [1368–1639] | 625 [579–679] |
 
 ## Publish-latency ratio
 
@@ -101,21 +101,21 @@ The same per-run construction applied to the publish path. Read the sign before 
 
 | Fixture | Statistic | k | json+blob / json |
 |---|---|---:|---:|
-| small-property | p50 | 10 | 1.004 [0.979–1.030] |
-| small-property | p95 | 10 | 0.991 [0.961–1.029] |
-| small-property | mean | 10 | 0.998 [0.972–1.048] |
-| medium-submodel | p50 | 10 | 1.006 [1.000–1.021] |
-| medium-submodel | p95 | 10 | 1.034 [1.000–1.082] |
-| medium-submodel | mean | 10 | 1.076 [1.027–1.134] |
-| large-submodel | p50 | 10 | 1.008 [1.002–1.013] |
-| large-submodel | p95 | 10 | 0.999 [0.957–1.035] |
-| large-submodel | mean | 10 | 1.005 [0.994–1.016] |
+| small-property | p50 | 10 | 1.010 [0.844–1.076] |
+| small-property | p95 | 10 | 0.927 [0.675–1.268] |
+| small-property | mean | 10 | 1.004 [0.800–1.178] |
+| medium-submodel | p50 | 10 | 1.034 [0.985–1.267] |
+| medium-submodel | p95 | 10 | 1.054 [0.915–1.322] |
+| medium-submodel | mean | 10 | 1.052 [0.970–1.296] |
+| large-submodel | p50 | 10 | 1.165 [1.088–1.301] |
+| large-submodel | p95 | 10 | 1.533 [1.071–1.874] |
+| large-submodel | mean | 10 | 1.241 [1.147–1.316] |
 
 ## Run constants
 
 | Constant | Value |
 |---|---|
-| Host | go test natively on the Windows host; Docker VM (31 GiB) held only the idle buildkit container before each block |
+| Host | dedicated Linux host (2 x 16 cores, 251 GiB, local NVMe SSD); go test natively on the host, other containers stopped for the campaign |
 | Broker | confluentinc/confluent-local:7.5.0, single broker, testcontainers, acks=all |
 | Repo commit | 02144bf (tag eval-2026-12-16) |
 | Warm-up publishes per cell | 50 |
@@ -125,12 +125,14 @@ The same per-run construction applied to the publish path. Read the sign before 
 
 Five runs of the in-process encode/decode micro-benchmark and ten runs of the
 publish-latency benchmark on 2026-12-17 (campaign `eval-2026-12-16`, blocks
-B1-encoding-rerun1 and B1-publish), covering all four payload encodings (`json`,
-`json+string`, `json+base64`, `json+blob`). Wire sizes are exact and identical
-across all fifteen runs. They are 16 B smaller than in campaign `eval-2026-12-15`
-on every fixture and mode, because the default `changeType` vocabulary changed to
-the IDTA Discussion Paper's IRIs between the two builds. The change of reporting
-granularity does not reach them: the benchmark encodes pre-built events.
+B1-encoding and B1-publish, run on a dedicated Linux host), covering all four
+payload encodings (`json`, `json+string`, `json+base64`, `json+blob`). They
+replace the laptop run of the same campaign, which git history keeps. Wire sizes
+are exact and identical across all fifteen runs. They are 16 B smaller than in
+campaign `eval-2026-12-15` on every fixture and mode, because the default
+`changeType` vocabulary changed to the IDTA Discussion Paper's IRIs between the
+two builds. The change of reporting granularity does not reach them: the
+benchmark encodes pre-built events.
 
 **Wire size.** Over `json` on the small, medium and large fixture:
 `json+string` adds +5.4 / +12.8 / +14.3 %, `json+base64` +11.4 / +29.3 / +32.7 %,
@@ -139,41 +141,31 @@ message grows. The object wrapper adds a constant 43 B over `json+base64` on
 every fixture.
 
 **Encode/decode cost.** Medians of per-run ratios against `json` (k = 5, small /
-medium / large): `+string` 1.17 / 1.25 / 1.25 to encode and 1.33 / 1.59 / 1.58 to
-decode, `+base64` 1.21 / 1.35 / 1.33 and 1.37 / 1.61 / 1.67, `+blob` 1.24 / 1.36 /
-1.33 and 1.44 / 1.62 / 1.58. The decode ratio exceeds the encode ratio in all 5 runs
+medium / large): `+string` 1.15 / 1.27 / 1.25 to encode and 1.32 / 1.53 / 1.56 to
+decode, `+base64` 1.20 / 1.39 / 1.36 and 1.36 / 1.65 / 1.68, `+blob` 1.22 / 1.39 /
+1.37 and 1.41 / 1.62 / 1.66. The decode ratio exceeds the encode ratio in all 5 runs
 of every cell and mode, so decoding is where the wrapped encodings cost most, and
 every subscriber pays it while the producer encodes once.
 
 **Publish latency.** `json+blob` over `json`, median of per-run ratios, k = 10:
-p50 1.004 / 1.006 / 1.008 (small / medium / large). The small fixture shows no
-difference (range 0.979-1.030, straddling 1.0, 6 of 10 runs above it). The medium
-fixture shows a consistent but small +0.6 % (range 1.000-1.021, about 3 µs on
-517 µs). The large fixture sits at a ~46 ms floor of the setup (45.2-46.5 ms in
-every mode and run), and `json+blob` is above `json` there in all 10 runs by
-+0.2 to +1.3 % (73-599 µs, median 0.36 ms on the floor).
+p50 1.010 / 1.034 / 1.165 (small / medium / large). The small fixture shows no
+difference (range 0.844-1.076, straddling 1.0, 6 of 10 runs above it). The medium
+fixture is above `json` in 8 of 10 runs (range 0.985-1.267, median per-run difference +9 µs on
+266 µs). On the large fixture `json+blob` is above `json` in all 10 runs, by
+41-128 µs per run (median 79 µs on 464 µs), the cost of sending 7.2 kB more per message.
+The p50 of every mode and run lies between 221 and 594 µs.
 
 **Order balance of the publish rows.** The publishes alternate their mode order on
 odd iterations, so `json` and `json+blob`, which sit first and last, are
 position-balanced, and the quoted ratio is. `json+string` and `json+base64` always
 sit in the middle slots, so their publish rows are not order-balanced.
 
-**The first encode/decode block is not curated.** Block B1-encoding of the
-campaign (2026-12-17, 04:04-04:07) gave ratios far above the previous campaign's
-on the small fixture (decode up to 2.04x as a median) and single outlier runs on
-the others, and in one run the encode ratio exceeded the decode ratio. An interleaved A/B of the previous and the evaluated build on the same host
-(three runs each) gave equal ratios for both, with decoding the costlier stage in
-every run, so the deviation is not an effect of the code. The block was rerun
-once, whole, as B1-encoding-rerun1, and only the rerun is curated. Its sizes
-equal those of the first block to the byte.
-
 ## Validity
 
 The runs used the run tree at tag `eval-2026-12-16` (adapter commit `02144bf`),
 via the campaign runner with `-count=1` (no cached results in the logs). `go test`
-ran natively on the Windows host, so the encode/decode micro-benchmark ran outside
-the Docker VM. Before each block the Docker VM held only the idle buildkit
-container (docker stats in the campaign folder's `head.txt`). Load on the Windows
-side is not recorded. The benchmark encodes the wire payload of *pre-built*
+ran natively on the host, and the broker ran in a container on the same host.
+Each block ran once and green. The host's other containers were stopped for the
+campaign, and a monitor checked every 5 s during each block for containers outside the measured stack and found none with CPU load. The benchmark encodes the wire payload of *pre-built*
 events, so the adapter's change-stream reconstruction is never on its path.
 

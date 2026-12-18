@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-17T09:08:54.3875513+01:00",
+  "timestamp": "2026-12-17T12:44:43.709496734+01:00",
   "sizes": [
     {
       "fixture": "small-property",
@@ -89,9 +89,9 @@
       "size": "small",
       "mode": "json",
       "stage": "encode",
-      "ns_per_op": 3508,
+      "ns_per_op": 4315,
       "bytes_per_op": 634,
-      "mb_per_sec": 172.35733084423103,
+      "mb_per_sec": 140.12271531901794,
       "allocs_per_op": 49
     },
     {
@@ -99,9 +99,9 @@
       "size": "small",
       "mode": "json",
       "stage": "decode",
-      "ns_per_op": 6003,
+      "ns_per_op": 7127,
       "bytes_per_op": 634,
-      "mb_per_sec": 100.72122548751666,
+      "mb_per_sec": 84.83646928603375,
       "allocs_per_op": 89
     },
     {
@@ -109,9 +109,9 @@
       "size": "small",
       "mode": "json+string",
       "stage": "encode",
-      "ns_per_op": 4012,
+      "ns_per_op": 4808,
       "bytes_per_op": 668,
-      "mb_per_sec": 158.78724909256604,
+      "mb_per_sec": 132.49884429271526,
       "allocs_per_op": 52
     },
     {
@@ -119,9 +119,9 @@
       "size": "small",
       "mode": "json+string",
       "stage": "decode",
-      "ns_per_op": 7992,
+      "ns_per_op": 9275,
       "bytes_per_op": 668,
-      "mb_per_sec": 79.71151693685874,
+      "mb_per_sec": 68.68511518699461,
       "allocs_per_op": 103
     },
     {
@@ -129,9 +129,9 @@
       "size": "small",
       "mode": "json+base64",
       "stage": "encode",
-      "ns_per_op": 4138,
+      "ns_per_op": 5137,
       "bytes_per_op": 706,
-      "mb_per_sec": 162.71002111716106,
+      "mb_per_sec": 131.06756227035478,
       "allocs_per_op": 53
     },
     {
@@ -139,9 +139,9 @@
       "size": "small",
       "mode": "json+base64",
       "stage": "decode",
-      "ns_per_op": 8184,
+      "ns_per_op": 9816,
       "bytes_per_op": 706,
-      "mb_per_sec": 82.26955857561248,
+      "mb_per_sec": 68.59149015717324,
       "allocs_per_op": 103
     },
     {
@@ -149,9 +149,9 @@
       "size": "small",
       "mode": "json+blob",
       "stage": "encode",
-      "ns_per_op": 4408,
+      "ns_per_op": 5276,
       "bytes_per_op": 749,
-      "mb_per_sec": 162.04674750187868,
+      "mb_per_sec": 135.38704757169847,
       "allocs_per_op": 53
     },
     {
@@ -159,9 +159,9 @@
       "size": "small",
       "mode": "json+blob",
       "stage": "decode",
-      "ns_per_op": 8674,
+      "ns_per_op": 10080,
       "bytes_per_op": 749,
-      "mb_per_sec": 82.34978821631097,
+      "mb_per_sec": 70.86329989963107,
       "allocs_per_op": 104
     },
     {
@@ -169,9 +169,9 @@
       "size": "medium",
       "mode": "json",
       "stage": "encode",
-      "ns_per_op": 21276,
+      "ns_per_op": 25565,
       "bytes_per_op": 3269,
-      "mb_per_sec": 146.52948582120845,
+      "mb_per_sec": 121.94646353733744,
       "allocs_per_op": 312
     },
     {
@@ -179,9 +179,9 @@
       "size": "medium",
       "mode": "json",
       "stage": "decode",
-      "ns_per_op": 28275,
+      "ns_per_op": 34663,
       "bytes_per_op": 3269,
-      "mb_per_sec": 110.25857967575708,
+      "mb_per_sec": 89.93916684453254,
       "allocs_per_op": 476
     },
     {
@@ -189,9 +189,9 @@
       "size": "medium",
       "mode": "json+string",
       "stage": "encode",
-      "ns_per_op": 26509,
+      "ns_per_op": 32468,
       "bytes_per_op": 3689,
-      "mb_per_sec": 132.71358984581298,
+      "mb_per_sec": 108.35605991199508,
       "allocs_per_op": 315
     },
     {
@@ -199,9 +199,9 @@
       "size": "medium",
       "mode": "json+string",
       "stage": "decode",
-      "ns_per_op": 44949,
+      "ns_per_op": 52837,
       "bytes_per_op": 3689,
-      "mb_per_sec": 78.26880582933227,
+      "mb_per_sec": 66.5841087348384,
       "allocs_per_op": 493
     },
     {
@@ -209,9 +209,9 @@
       "size": "medium",
       "mode": "json+base64",
       "stage": "encode",
-      "ns_per_op": 28712,
+      "ns_per_op": 35836,
       "bytes_per_op": 4226,
-      "mb_per_sec": 140.36736072488202,
+      "mb_per_sec": 112.46310026601218,
       "allocs_per_op": 316
     },
     {
@@ -219,9 +219,9 @@
       "size": "medium",
       "mode": "json+base64",
       "stage": "decode",
-      "ns_per_op": 44826,
+      "ns_per_op": 57167,
       "bytes_per_op": 4226,
-      "mb_per_sec": 89.90825996369992,
+      "mb_per_sec": 70.49919815860221,
       "allocs_per_op": 493
     },
     {
@@ -229,9 +229,9 @@
       "size": "medium",
       "mode": "json+blob",
       "stage": "encode",
-      "ns_per_op": 28936,
+      "ns_per_op": 35699,
       "bytes_per_op": 4269,
-      "mb_per_sec": 140.69794224282143,
+      "mb_per_sec": 114.04340896771006,
       "allocs_per_op": 316
     },
     {
@@ -239,9 +239,9 @@
       "size": "medium",
       "mode": "json+blob",
       "stage": "decode",
-      "ns_per_op": 46158,
+      "ns_per_op": 55799,
       "bytes_per_op": 4269,
-      "mb_per_sec": 88.20216770090302,
+      "mb_per_sec": 72.9625200583932,
       "allocs_per_op": 494
     },
     {
@@ -249,9 +249,9 @@
       "size": "large",
       "mode": "json",
       "stage": "encode",
-      "ns_per_op": 151096,
+      "ns_per_op": 177198,
       "bytes_per_op": 21752,
-      "mb_per_sec": 137.29234215643532,
+      "mb_per_sec": 117.06861099148269,
       "allocs_per_op": 2202
     },
     {
@@ -259,9 +259,9 @@
       "size": "large",
       "mode": "json",
       "stage": "decode",
-      "ns_per_op": 185820,
+      "ns_per_op": 226130,
       "bytes_per_op": 21752,
-      "mb_per_sec": 111.63665768199736,
+      "mb_per_sec": 91.73627440175453,
       "allocs_per_op": 3269
     },
     {
@@ -269,9 +269,9 @@
       "size": "large",
       "mode": "json+string",
       "stage": "encode",
-      "ns_per_op": 189369,
+      "ns_per_op": 223213,
       "bytes_per_op": 24872,
-      "mb_per_sec": 125.25697235374454,
+      "mb_per_sec": 106.26526052540062,
       "allocs_per_op": 2205
     },
     {
@@ -279,9 +279,9 @@
       "size": "large",
       "mode": "json+string",
       "stage": "decode",
-      "ns_per_op": 298357,
+      "ns_per_op": 357527,
       "bytes_per_op": 24872,
-      "mb_per_sec": 79.50136111321756,
+      "mb_per_sec": 66.3440456179708,
       "allocs_per_op": 3286
     },
     {
@@ -289,9 +289,9 @@
       "size": "large",
       "mode": "json+base64",
       "stage": "encode",
-      "ns_per_op": 200405,
+      "ns_per_op": 241985,
       "bytes_per_op": 28870,
-      "mb_per_sec": 137.3846835889745,
+      "mb_per_sec": 113.77803382295777,
       "allocs_per_op": 2206
     },
     {
@@ -299,9 +299,9 @@
       "size": "large",
       "mode": "json+base64",
       "stage": "decode",
-      "ns_per_op": 303015,
+      "ns_per_op": 381115,
       "bytes_per_op": 28870,
-      "mb_per_sec": 90.86209433410372,
+      "mb_per_sec": 72.24217759639069,
       "allocs_per_op": 3286
     },
     {
@@ -309,9 +309,9 @@
       "size": "large",
       "mode": "json+blob",
       "stage": "encode",
-      "ns_per_op": 204731,
+      "ns_per_op": 242323,
       "bytes_per_op": 28913,
-      "mb_per_sec": 134.68202426722826,
+      "mb_per_sec": 113.78856117765919,
       "allocs_per_op": 2206
     },
     {
@@ -319,9 +319,9 @@
       "size": "large",
       "mode": "json+blob",
       "stage": "decode",
-      "ns_per_op": 303782,
+      "ns_per_op": 375328,
       "bytes_per_op": 28913,
-      "mb_per_sec": 90.76767389198145,
+      "mb_per_sec": 73.46530370836683,
       "allocs_per_op": 3287
     }
   ]
