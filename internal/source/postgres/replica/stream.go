@@ -226,6 +226,14 @@ func (s *StreamSource) drain(ctx context.Context, pos position, wake <-chan stru
 		if full {
 			batch = rows[:s.BatchSize]
 		}
+		// The read's ORDER BY is what keeps the outbox in (lsn, seq) order.
+		// A read that is not in that order is refused before any of its rows
+		// is delivered: once a later row went out, its confirmed checkpoint
+		// lets the deleter remove the earlier rows, and the next read starts
+		// behind it, so they would never be delivered.
+		if err := inOrder(pos, rows); err != nil {
+			return fmt.Errorf("replica: outbox %s: %w", s.stream, err)
+		}
 		for i, r := range batch {
 			ev, err := event.Decode(r.payload)
 			if err != nil {
@@ -269,8 +277,11 @@ func (s *StreamSource) drain(ctx context.Context, pos position, wake <-chan stru
 }
 
 func (s *StreamSource) read(ctx context.Context, pos position, limit int) ([]outboxRow, error) {
+	// The text form of lsn gets a name of its own: ORDER BY binds a bare name
+	// to an output column first, and as "lsn" it would sort by text, which
+	// puts 0/10000000 before 0/FFFFFFF.
 	rows, err := s.pool.Query(ctx, `
-		SELECT lsn::text, seq, commit_id, payload, changes_registrations FROM `+outboxTable+`
+		SELECT lsn::text AS lsn_text, seq, commit_id, payload, changes_registrations FROM `+outboxTable+`
 		WHERE stream = $1 AND (lsn, seq) > ($2::pg_lsn, $3)
 		ORDER BY lsn, seq LIMIT $4`, s.stream, pos.lsn.String(), pos.seq, limit)
 	if err != nil {
@@ -330,6 +341,20 @@ func (s *StreamSource) deleter(ctx context.Context) {
 			s.deleteUpTo(ctx, *pos)
 		}
 	}
+}
+
+// inOrder reports an error unless rows, the look-ahead row included, lie
+// strictly after pos and after each other.
+func inOrder(pos position, rows []outboxRow) error {
+	for _, r := range rows {
+		at := position{lsn: r.lsn, seq: r.seq}
+		if !at.after(pos) {
+			return fmt.Errorf("read row (%s, %d) at or before row (%s, %d): the read is not in (lsn, seq) order",
+				r.lsn, r.seq, pos.lsn, pos.seq)
+		}
+		pos = at
+	}
+	return nil
 }
 
 func (p position) after(q position) bool {
