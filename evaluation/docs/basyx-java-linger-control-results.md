@@ -1,6 +1,6 @@
 # BaSyx Java producer linger.ms — control run beside campaign eval-2026-12-m17
 
-**Not campaign data.** This is an explanatory control. None of its numbers feed a curated report or a published table.
+**Not campaign data.** This is an explanatory control. None of its numbers feed a curated report or a published table, with one exception: the dedicated-host D1 value for BaSyx Java at N=1 with `linger.ms` 0 (0.5 ms, section "Repeat on the dedicated host") is cited as what the default linger adds.
 
 ## Question
 
