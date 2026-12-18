@@ -1,0 +1,87 @@
+{
+  "config": "postgres-c2",
+  "timestamp": "2026-12-17T13:35:37.607260616+01:00",
+  "adapter_commit": "02144bf",
+  "ops": 1000,
+  "warmup_ops": 200,
+  "working_set": 100,
+  "shell_count": 40000,
+  "cells": [
+    {
+      "concurrency": 1,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 0.897094,
+      "p95_ms": 1.155288,
+      "p99_ms": 1.907006,
+      "throughput_ops_per_sec": 1059.6187473521584,
+      "duration_sec": 0.943735662
+    },
+    {
+      "concurrency": 2,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 1.003041,
+      "p95_ms": 1.475945,
+      "p99_ms": 1.925312,
+      "throughput_ops_per_sec": 1874.4452309887386,
+      "duration_sec": 0.533491181
+    },
+    {
+      "concurrency": 5,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 1.220264,
+      "p95_ms": 1.698386,
+      "p99_ms": 2.093744,
+      "throughput_ops_per_sec": 3886.234480628643,
+      "duration_sec": 0.257318493
+    },
+    {
+      "concurrency": 10,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 1.419331,
+      "p95_ms": 2.420189,
+      "p99_ms": 8.653598,
+      "throughput_ops_per_sec": 5711.567171499714,
+      "duration_sec": 0.175083295
+    },
+    {
+      "concurrency": 20,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 1.731364,
+      "p95_ms": 3.26176,
+      "p99_ms": 49.798336,
+      "throughput_ops_per_sec": 5557.176120731963,
+      "duration_sec": 0.179947509
+    },
+    {
+      "concurrency": 50,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 4.027078,
+      "p95_ms": 35.436671,
+      "p99_ms": 63.133305,
+      "throughput_ops_per_sec": 5882.880185661816,
+      "duration_sec": 0.169984764
+    }
+  ],
+  "amplification": {
+    "arm": "postgres-c2",
+    "backend": "postgresql",
+    "postgres": {
+      "slot_lag_bytes_after": 58507184,
+      "slot_lag_bytes_before": 58560800,
+      "slot_name": "aas_replica_submodel",
+      "slot_present": true,
+      "wal_bytes_after": 11129071632,
+      "wal_bytes_before": 11070564496,
+      "wal_bytes_delta": 58507136,
+      "wal_bytes_per_write": 8125.991111111111
+    },
+    "sweep_sec": 2.2595609039999998,
+    "write_ops": 7200
+  }
+}
