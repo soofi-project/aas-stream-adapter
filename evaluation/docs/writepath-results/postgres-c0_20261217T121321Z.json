@@ -1,0 +1,84 @@
+{
+  "config": "postgres-c0",
+  "timestamp": "2026-12-17T13:13:21.867534403+01:00",
+  "adapter_commit": "02144bf",
+  "ops": 1000,
+  "warmup_ops": 200,
+  "working_set": 100,
+  "shell_count": 40000,
+  "cells": [
+    {
+      "concurrency": 1,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 0.863745,
+      "p95_ms": 1.233995,
+      "p99_ms": 1.65364,
+      "throughput_ops_per_sec": 1085.8100114074005,
+      "duration_sec": 0.920971431
+    },
+    {
+      "concurrency": 2,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 0.940059,
+      "p95_ms": 1.286093,
+      "p99_ms": 1.677355,
+      "throughput_ops_per_sec": 2032.629223727049,
+      "duration_sec": 0.491973641
+    },
+    {
+      "concurrency": 5,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 1.202519,
+      "p95_ms": 1.596775,
+      "p99_ms": 2.110609,
+      "throughput_ops_per_sec": 4015.267798827904,
+      "duration_sec": 0.249049391
+    },
+    {
+      "concurrency": 10,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 1.326363,
+      "p95_ms": 2.119562,
+      "p99_ms": 3.131507,
+      "throughput_ops_per_sec": 6944.0465602210525,
+      "duration_sec": 0.144008251
+    },
+    {
+      "concurrency": 20,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 1.623806,
+      "p95_ms": 3.86609,
+      "p99_ms": 39.095471,
+      "throughput_ops_per_sec": 6210.3413038385515,
+      "duration_sec": 0.161021746
+    },
+    {
+      "concurrency": 50,
+      "ops": 1000,
+      "errors": 0,
+      "p50_ms": 4.375438,
+      "p95_ms": 45.715198,
+      "p99_ms": 50.317062,
+      "throughput_ops_per_sec": 5802.188741091798,
+      "duration_sec": 0.172348754
+    }
+  ],
+  "amplification": {
+    "arm": "postgres-c0",
+    "backend": "postgresql",
+    "postgres": {
+      "slot_present": false,
+      "wal_bytes_after": 11298205120,
+      "wal_bytes_before": 11239669760,
+      "wal_bytes_delta": 58535360,
+      "wal_bytes_per_write": 8129.9111111111115
+    },
+    "sweep_sec": 2.139373214,
+    "write_ops": 7200
+  }
+}

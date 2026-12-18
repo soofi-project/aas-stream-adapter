@@ -1,0 +1,5 @@
+# replica pg_stat_wal over one repeat (its sanity gate plus its cells): records|fpi|bytes|write|sync|write_ms|sync_ms
+before 66127|4926|45872722|821|76|0.0|0.0
+after  237227|5279|78896945|2972|2219|19.2|87.9
+delta 171100|353|33024223|2151|2143|19.2|87.9
+sync_ms_per_sync 0.041

@@ -49,14 +49,15 @@ CREATE TABLE probe_content (
   value_num numeric,
   value_text text,
   data jsonb,
+  qualifiers_payload jsonb,
   value_float float8,
   value_ts timestamptz,
   value_bytes bytea,
   db_updated_at timestamptz,
   administration_updated_at timestamptz);
 INSERT INTO probe_content VALUES
-  (1, 87.5, 'a', '{"a": 1, "b": 2}', 0.1234567890123456, '2026-12-03 20:00:00+00', '\x0102', '2026-12-03 20:00:00+00', NULL),
-  (2, 1.0, NULL, NULL, NULL, '2026-12-01 00:00:00+00', '\x0203', '2026-12-03 20:00:00+00', NULL);
+  (1, 87.5, 'a', '{"a": 1, "b": 2}', NULL, 0.1234567890123456, '2026-12-03 20:00:00+00', '\x0102', '2026-12-03 20:00:00+00', NULL),
+  (2, 1.0, NULL, NULL, '[{"type": "q"}]', NULL, '2026-12-01 00:00:00+00', '\x0203', '2026-12-03 20:00:00+00', NULL);
 -- A role default that would render two different floats alike; the
 -- replica pool's own session setting must win over it.
 ALTER ROLE CURRENT_USER SET extra_float_digits = -15;`)
@@ -84,6 +85,13 @@ ALTER ROLE CURRENT_USER SET extra_float_digits = -15;`)
 		{"jsonb key order is not content", []cdc.Change{
 			upd("1", map[string]*string{"data": sp(`{"b": 2, "a": 1}`)}),
 		}, []int{0}},
+		{"payload lists: NULL, null, [] and {} are all unset, an entry is content", []cdc.Change{
+			upd("1", map[string]*string{"qualifiers_payload": sp("[]")}),
+			upd("2", map[string]*string{"qualifiers_payload": sp("[]")}),
+		}, []int{0}},
+		{"a non-payload jsonb keeps null and [] apart", []cdc.Change{
+			upd("2", map[string]*string{"data": sp("[]")}),
+		}, nil},
 		{"numeric scale is content (1.0 vs 1.00)", []cdc.Change{
 			upd("2", map[string]*string{"value_num": sp("1.00")}),
 		}, nil},

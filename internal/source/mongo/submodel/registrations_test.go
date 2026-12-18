@@ -53,14 +53,17 @@ func mapMarked(t *testing.T, pre, post string) ([]*event.SubmodelEvent, bool, []
 }
 
 // One write adds a BasicEventElement to the existing container
-// Z_Events and changes A_Temp, which it observes. The diff orders A_Temp
-// first, so the whole commit is marked, and every item carries the mark.
+// Z_Events and changes A_Temp, which it observes. The diff reports the new
+// BasicEventElement at its own nested path (a create, so it comes before the
+// update of A_Temp), the whole commit is marked, and every item carries the
+// mark, the update included.
 func TestRegistrationsChanged_BEEAddedToContainerWithSiblingChange(t *testing.T) {
 	pre := submodelWithElements(propJSON("A_Temp", "20") + "," + smcJSON("Z_Events", propJSON("Note", "x")))
 	post := submodelWithElements(propJSON("A_Temp", "21") + "," + smcJSON("Z_Events", propJSON("Note", "x"), beeJSON("Evt", "A_Temp", "t")))
 	evs, changed, items := mapMarked(t, pre, post)
-	if len(evs) != 2 || evs[0].ElementIDShortPath != "A_Temp" || evs[1].ElementIDShortPath != "Z_Events" {
-		t.Fatalf("events = %v, want A_Temp then Z_Events", evs)
+	if len(evs) != 2 || evs[0].ElementIDShortPath != "Z_Events.Evt" || evs[0].Type != event.SmeCreated ||
+		evs[1].ElementIDShortPath != "A_Temp" || evs[1].Type != event.SmeUpdated {
+		t.Fatalf("events = %v, want Z_Events.Evt created then A_Temp updated", evs)
 	}
 	if !changed {
 		t.Fatal("commit adding a BasicEventElement not marked")

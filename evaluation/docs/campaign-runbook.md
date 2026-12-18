@@ -1,14 +1,14 @@
 # Evaluation campaign: runbook and manifest
 
-Two pinned campaigns produce every reported number: `eval-2026-12-15` (`401bae7`) for the PostgreSQL half on BaSyx Go 1.1.6, and `eval-2026-12-m17` (`8b77ce4`) for the MongoDB half on BaSyx Java 2.0.0-milestone-17.
-The adapter and bridge code are identical between the two commits.
-Run it from the commit tagged `eval-2026-12-15`, the default of `CAMPAIGN_TAG`. `source evaluation/compose/campaign-env.sh` enforces that and exports the commit to the image tag and to every report renderer. For the MongoDB half, export `CAMPAIGN_TAG=eval-2026-12-m17` first, as its runner does.
+Every reported campaign number comes from campaign `eval-2026-12-16` (`02144bf`, element-granular events), run on a dedicated Linux host, on BaSyx Go 1.1.6 for the PostgreSQL half and BaSyx Java 2.0.0-milestone-17 for the MongoDB half (manifest at the end).
+It replaces the two earlier campaigns `eval-2026-12-15` (`401bae7`, PostgreSQL) and `eval-2026-12-m17` (`8b77ce4`, MongoDB), whose manifests stay below as history.
+Run a campaign from a worktree checked out at its tag, with `CAMPAIGN_TAG` exported. `source evaluation/compose/campaign-env.sh` enforces that and exports the commit to the image tag and to every report renderer. The script's default tag is still `eval-2026-12-15`, so the export is required.
 
 ## Fixed environment
 
 - BaSyx Java `2.0.0-milestone-10` everywhere for `eval-2026-12-15`: compose (`deploy/compose/.env`), and the testcontainers harness (`internal/itest/basyx.go`, `evaluation/matrix/integration_harness_test.go`).
   After that campaign all three pin `2.0.0-milestone-17`, and the MongoDB half was rerun on it as campaign `eval-2026-12-m17` (manifest below). Since milestone-12 (Spring Boot 4) BaSyx reads `SPRING_MONGODB_*`, not `SPRING_DATA_MONGODB_*`. Run `TestBasyxJavaPreflight` before any MongoDB cell.
-- Docker VM 24 CPU / 31 GiB; ports 8081, 27017, 9093 free; `TESTCONTAINERS_RYUK_DISABLED=true`; `SEED_DIR` empty.
+- Host as in each campaign's manifest, with no other load during a block; ports 8081, 27017, 9093 free; `TESTCONTAINERS_RYUK_DISABLED=true`; `SEED_DIR` empty.
 - Rules for every run: `down -v` between arms; discard one sweep, then k=5 (write path); adapter started after the snapshot restore; MQTT at QoS 1 in both arms (BaSyx publishes at Paho's default of 1, the overlay pins the adapter to 1) and never compared with Kafka; a failed sanity gate is a harness bug.
 - PostgreSQL latency cells: the stack start is the replication unit. Their latency varies per stack start (the replica's COMMIT and its fsync time per sync), so repeats on one stack are pseudo-replicates. `run-ordering.sh` therefore restarts the stack (down -v, restore, adapter start) before every repeat, records the start in each result file (`stack_start`), and writes the replica's `pg_stat_wal` delta per repeat beside it (`wal-<i>.txt`, with `track_wal_io_timing` switched on at runtime). The latency report flags a PostgreSQL label whose repeats shared a start. MongoDB arms keep one stack per invocation.
 
@@ -177,4 +177,37 @@ Deviations:
 | 7 | Commit-to-broker latency, MongoDB | 2026-12-12 | `campaign-eval-2026-12-m17/B6a-lat-mongo-kafka-{c2b,c2a,c2b-bridge}/results/`, `.../B6a-f199-mongo-kafka-{c2b,c2a}-{rename,delete}/results/` (raw; curated into `docs/latency-results/` and `ordering/results/`) | Blocks B6a at `8b77ce4`, 5 repeats each, one stack per invocation. Latency at concurrency 1,10 (c2b, c2a, c2b with bridge). Rename/delete at 1,2,5,10,20,50, 500 ops, adapter clean in `mongo-kafka-c2b`, `mongo-kafka-c2a` degraded. Bridge arm clean |
 | 8 | Size axis, MongoDB | 2026-12-12 | `campaign-eval-2026-12-m17/B7-mongo-{top,nested}-{8.8k,50k,200k}/results/` (raw; curated into `docs/latency-results/` and `ordering/results/`) | 6 cells at `8b77ce4`, 5 repeats each, on the reseeded snapshots (deviation 2). Adapter clean everywhere |
 
-Explanatory control outside the campaign: `basyx-java-linger-control-results.md` (BaSyx producer `linger.ms` 5 against 0, `8b77ce4` plus an uncommitted overlay, 3 repeats, not campaign data).
+Explanatory control outside the campaign: `basyx-java-linger-control-results.md` (BaSyx producer `linger.ms` 5 against 0, `8b77ce4` plus an uncommitted overlay, 3 repeats, not campaign data). It was repeated on `02144bf` as diagnostic block D1 of `eval-2026-12-16`.
+
+## Manifest of `eval-2026-12-16`
+
+Tag `eval-2026-12-16` on `02144bf`, run 2026-12-17 12:41 to 23:03 (main queue) and 23:19 to 2026-12-18 03:12 (diagnostic blocks, including the failed first start of deviation 2), host local time (CET), on a dedicated Linux host: 2 x AMD EPYC 9124 (32 cores, no SMT), 251 GiB RAM, one local NVMe SSD, Ubuntu 24.04, kernel 6.8.0, CPU governor `performance`, no CPU pinning. The host's other containers were stopped and its package and maintenance timers (apt, fstrim, e2scrub, fwupd, man-db, motd) paused for the campaign, and a monitor checked every 5 s during each block for containers outside the measured stack and found none with CPU load. BaSyx Go 1.1.6 and BaSyx Java 2.0.0-milestone-17 (`deploy/compose/.env`), container limits as in the reports (BaSyx 4 CPU / 4 GiB, database and PostgreSQL replica 4 CPU / 8 GiB, Kafka 2 CPU / 2 GiB, adapter 2 CPU / 1 GiB, the bridge without a limit). The run tree was a checkout of the tag (`EXPECT_COMMIT=02144bf`, every block's `head.txt` records the commit), and the snapshots were the files of the campaign's first run, checked against their sha256 before the queue started. Every block ran its pre-checks, its teardown and `check_block.py`, and every block of the main queue ended green at its first run.
+
+The campaign first ran on 2026-12-16/17 on a laptop's Docker VM (24 CPU / 31 GiB). That run is superseded by this one and stays in git history. On the dedicated host the replica's `sync_ms_per_sync` lies at 0.037-0.203 ms over all 55 PostgreSQL stack starts, where the first run had 1.8-5.3 ms with a level that changed per start (its deviation 5, runbook at commit `9ba6762`). Without eventing a write at N=1 takes 2.3 (MongoDB) to 3.7 (PostgreSQL) times less time, so the closed-loop latency sweeps drive the adapter into backlog (see the latency notes).
+
+Replica timing (block B0, fresh `postgres-kafka` stack, before any measurement): clock overhead 27.19 ns per loop, fsync 50,937 / 41,640 / 39,354 ops/s (open_datasync / fdatasync / fsync, one 8 kB write; fdatasync 24 µs per op).
+
+| # | Evaluation | Run date | Result files | Notes |
+|---|---|---|---|---|
+| 1 | Encoding size, throughput and publish latency | 2026-12-17 | blocks B1-encoding, B1-publish (curated into `docs/encoding-results/`) | 5 and 10 runs, each block once |
+| 3 | Matrix, both backends | 2026-12-17 | blocks B2-matrix-* (raw `run.log`) | Six blocks (AdapterMongo, BridgeMongo, AdapterPostgres, BridgePostgres 9/9 each, BridgePostgresObservable 4/4, SinkSmokes 3/3), all PASS |
+| 4 | Semantics divergence | 2026-12-17 | block B3-semantics (copied to `docs/`) | PASS, same outcome for D1-D3 |
+| 5 | Write-path, both backends | 2026-12-17 | blocks B4a-mongo-*, B4b-postgres-*, bring-up checks B4b-bringup-{c1,c3} (curated into `docs/writepath-results/`) | All eight arms back to back, 12:55-13:52. Bring-up checks: c1 `replica 0 0`, c3 `logical 1 0`, one `submodel.updated.v1` record each |
+| 6 | Ordering / loss, MongoDB | 2026-12-17 | blocks B5-mongo-* (curated into `ordering/results/`) | Each block once |
+| 7 | Commit-to-broker latency, rename, delete, PCN | 2026-12-17 | blocks B6a-*, B6b-*, B6c-* (curated into `ordering/results/` and `docs/latency-results/`) | PostgreSQL cells 5 stack starts each with `wal-<i>.txt`. PCN rate held in every cell, no rerun |
+| 8 | Size axis, both backends | 2026-12-17 | blocks B7-{mongo,pg}-* (curated as row 7) | MongoDB cells on the milestone-17 `axis-*` snapshots |
+
+Diagnostic blocks on `02144bf`, after the main queue (not curated into the reports):
+
+- **D1, BaSyx Java producer `linger.ms`**: the control of `basyx-java-linger-control-results.md`, repeated with the same overlay. Its numbers are in that file.
+- **D2, PostgreSQL write path over four stack starts** (`postgres-c0`, `-c1`, `-c2` in four rotated orders, 5 repeats each): `postgres-c2` N=1 throughput 1,039-1,049 ops/s and N=2 p50 1.00-1.04 ms over the four starts, `postgres-c0` 1,116-1,158 ops/s and 0.93-0.98 ms, `postgres-c1` 205-208 ops/s and 5.09-5.15 ms.
+- **D3, `postgres-c2` at N=1 to 10 on one stack**: p50 at N=1 / N=2 of 0.89 / 1.00 ms with the adapter running, 0.84 / 0.94 ms with it stopped, 0.89 / 0.99 ms with the replica's `synchronous_commit` off and 0.85 / 0.95 ms with it back on.
+- **D4, replica fsync over six stack starts** (10 write-path sweeps each): median `sync_ms_per_sync` per start 0.038-0.048 ms, `postgres-c2` N=1 throughput 1,041-1,068 ops/s per start.
+
+The first run's diagnoses of a two-level PostgreSQL latency on the laptop (`diag-c2-n2`, `diag-pg-multistart`, `diag-pg-fsync`, on `401bae7` or `8b77ce4`) do not reproduce on this host.
+
+Deviations:
+
+1. **Local tag.** The tag exists only in the local repository, and the campaign ran from a checkout of it, so curation commits did not move the run tree. Commits after the tag change only `evaluation/docs/`, `evaluation/ordering/results/`, the knowledge base, tests and code comments, never the adapter's code.
+2. **D1-linger-default first start.** Its first start failed after 19 s because the snapshot directory was given as a relative path that did not resolve from the run tree. Nothing was measured. The block was restarted with the absolute path and ran green, and the failed attempt is kept apart as discarded.
+3. **Build check.** Before the queue, adapter and bridge rebuilt from the tag were byte-identical to the first run's binaries (output not archived). The runner's check after the queue did not pass: it opens the image of every adapter container start and compares its binary, and 88 of the 89 image IDs of the 98 adapter starts no longer existed. The container runtime's image store names an image by its index digest, which BuildKit's provenance attestation changes on every `compose up --build`. The one adapter image left after the queue is the image of the last adapter start, it was created before the queue began, and its binary and that of the bridge image are identical to the first run's. The four inspected rebuilds took 1.6-1.7 s each, which indicates cached rebuilds without new content, but the 88 removed images cannot be checked. The check was fixed for later campaigns (build attestations off, comparison by layer digests). For this campaign it is recorded as not passed, with this evidence beside it in the campaign folder (machine-local).

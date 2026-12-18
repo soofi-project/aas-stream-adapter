@@ -204,8 +204,9 @@ func submodelObservableRef(e *SubmodelEvent) map[string]any {
 		if path == "" {
 			return ModelReference("Submodel", e.SubmodelID)
 		}
-		keys := append([]aasref.Key{{Type: "Submodel", Value: e.SubmodelID}},
-			ElementPathKeys(path, elementKeyType(e))...)
+		elemKeys := ElementPathKeys(path, elementKeyType(e))
+		typeAncestorKeys(elemKeys, e.AncestorKeyTypes)
+		keys := append([]aasref.Key{{Type: "Submodel", Value: e.SubmodelID}}, elemKeys...)
 		return aasref.ModelReference(keys)
 	default:
 		// SmCreated, SmUpdated, SmDeleted. Synthesized events may carry
@@ -239,8 +240,8 @@ func elementKeyType(e *SubmodelEvent) string {
 // integer index (AASd-128). leafType types the last key. The path alone only
 // reveals the leaf's class, so an ancestor directly followed by a position is
 // typed SubmodelElementList and any other ancestor gets the abstract
-// "SubmodelElement". In practice change events address top-level elements,
-// where the path is a single idShort and the only key is the typed leaf.
+// "SubmodelElement". A change event's reference replaces those with the
+// concrete types the source recorded (SubmodelEvent.AncestorKeyTypes).
 func ElementPathKeys(path, leafType string) []aasref.Key {
 	var keys []aasref.Key
 	for _, seg := range strings.Split(path, ".") {
@@ -266,6 +267,22 @@ func ElementPathKeys(path, leafType string) []aasref.Key {
 		keys[len(keys)-1].Type = leafType
 	}
 	return keys
+}
+
+// typeAncestorKeys sets the types of the ancestor keys of an element path
+// (all keys but the last) from ancestorTypes, outermost first. It leaves the
+// keys as they are unless there is exactly one type per ancestor key, so a
+// path with list positions, whose keys do not map one to one onto idShort
+// segments, keeps the types ElementPathKeys derived.
+func typeAncestorKeys(keys []aasref.Key, ancestorTypes []string) {
+	if len(ancestorTypes) == 0 || len(ancestorTypes) != len(keys)-1 {
+		return
+	}
+	for i, t := range ancestorTypes {
+		if t != "" {
+			keys[i].Type = t
+		}
+	}
 }
 
 // submodelObservableSemanticID resolves observableSemanticId as the

@@ -74,6 +74,11 @@ func codecFixtures(t *testing.T) map[string]Event {
 			Element: sm.SubmodelElements()[0], ElementIDShortPath: "Coll", Timestamp: ts},
 		"element-deleted": &SubmodelEvent{Type: SmeDeleted, SubmodelID: sm.ID(),
 			ElementIDShortPath: "Coll.p", ElementKeyType: "Property", Timestamp: ts},
+		// The ancestor key types are an additive field: the entries above,
+		// written without it, keep their bytes.
+		"nested-element-deleted": &SubmodelEvent{Type: SmeDeleted, SubmodelID: sm.ID(),
+			ElementIDShortPath: "Coll.p", ElementKeyType: "Property",
+			AncestorKeyTypes: []string{"SubmodelElementCollection"}, Timestamp: ts},
 		"submodel-deleted": &SubmodelEvent{Type: SmDeleted, SubmodelID: sm.ID(), Timestamp: ts},
 		"aas-created":      &AasEvent{Type: AasCreated, AAS: shell, Timestamp: ts},
 		"aas-asset-information": &AasEvent{Type: AssetInformationSet, AAS: shell,

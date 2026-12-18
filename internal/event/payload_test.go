@@ -519,6 +519,39 @@ func TestToIDTAPayload_DeepElementUsesOneKeyPerLevel(t *testing.T) {
 	}
 }
 
+// A nested element's ancestors are typed from AncestorKeyTypes when the
+// source recorded them, so the reference names the collection as a
+// SubmodelElementCollection rather than the abstract SubmodelElement. A
+// count that does not match the ancestor keys (a path with list positions)
+// leaves the derived types.
+func TestToIDTAPayload_AncestorKeyTypes(t *testing.T) {
+	ev := &SubmodelEvent{
+		Type:               SmeUpdated,
+		SubmodelID:         "urn:sm:1",
+		Element:            namedProperty("P"),
+		ElementIDShortPath: "SMC_1.Ent.P",
+		AncestorKeyTypes:   []string{"SubmodelElementCollection", "Entity"},
+	}
+	p, err := ToIDTAPayload(ev, Envelope{}, testSemantics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ModelReference("Submodel", "urn:sm:1", "SubmodelElementCollection", "SMC_1", "Entity", "Ent", "Property", "P")
+	if !reflect.DeepEqual(p.ObservableReference, want) {
+		t.Errorf("ObservableReference = %v, want %v", p.ObservableReference, want)
+	}
+
+	ev.AncestorKeyTypes = []string{"SubmodelElementCollection"}
+	p, err = ToIDTAPayload(ev, Envelope{}, testSemantics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = ModelReference("Submodel", "urn:sm:1", "SubmodelElement", "SMC_1", "SubmodelElement", "Ent", "Property", "P")
+	if !reflect.DeepEqual(p.ObservableReference, want) {
+		t.Errorf("mismatched count: ObservableReference = %v, want %v", p.ObservableReference, want)
+	}
+}
+
 func TestElementPathKeys(t *testing.T) {
 	for _, tc := range []struct {
 		path, leaf string

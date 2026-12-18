@@ -225,7 +225,7 @@ func matchesS1(t *testing.T, submodelID string) func([]byte) bool {
 		if keys[0].Type != "Submodel" || keys[0].Value != submodelID {
 			return false
 		}
-		if keys[1].Type != segmentType(exp.elementIDShort) || keys[1].Value != exp.elementIDShort {
+		if keys[1].Type != segmentType(exp.elementPath) || keys[1].Value != exp.elementPath {
 			return false
 		}
 		return strings.HasSuffix(p.ChangeType, "/"+exp.changeType)
@@ -253,17 +253,17 @@ func assertS1Payload(t *testing.T, p idtaPayload, submodelID string) {
 	if keys[0].Type != "Submodel" || keys[0].Value != submodelID {
 		t.Errorf("ObservableReference[0] = %s:%s, want Submodel:%s", keys[0].Type, keys[0].Value, submodelID)
 	}
-	if want := segmentType(exp.elementIDShort); keys[1].Type != want || keys[1].Value != exp.elementIDShort {
+	if want := segmentType(exp.elementPath); keys[1].Type != want || keys[1].Value != exp.elementPath {
 		t.Errorf("ObservableReference[1] = %s:%s, want %s:%s (concrete key type)",
-			keys[1].Type, keys[1].Value, want, exp.elementIDShort)
+			keys[1].Type, keys[1].Value, want, exp.elementPath)
 	}
 
 	body, ok := p.Payload.(map[string]any)
 	if !ok {
 		t.Fatalf("payload is %T, want map[string]any", p.Payload)
 	}
-	if idShort, _ := body["idShort"].(string); idShort != exp.elementIDShort {
-		t.Errorf("payload idShort = %v, want %s", body["idShort"], exp.elementIDShort)
+	if idShort, _ := body["idShort"].(string); idShort != exp.elementPath {
+		t.Errorf("payload idShort = %v, want %s", body["idShort"], exp.elementPath)
 	}
 	if _, leaked := body["submodelElements"]; leaked {
 		t.Error("element-granular payload unexpectedly carries submodelElements (whole-submodel fallback?)")

@@ -9,122 +9,109 @@ Without these the numbers are not reproducible and the CPU-contention threat can
 | Constant | Value |
 |---|---|
 | Dataset | synthetic, 40,000 shells / 240,000 submodels (dataset seed 1; 6 submodels per shell, 3 top-level Properties, ~8.8 kB per submodel) — on PostgreSQL that is 14,640,000 submodel_element rows |
-| Host CPU headroom | 24 CPUs / 31 GiB in the Docker VM; stack capped at ~12 CPUs, load generator runs on the host |
-| Container limits | BaSyx 4 CPU / 4 GiB, database 4 CPU / 8 GiB, Kafka 2 CPU / 2 GiB, adapter 2 CPU / 1 GiB |
-| BaSyx Java (C1) | 2.0.0-milestone-17 (MongoDB arms, campaign eval-2026-12-m17) |
-| BaSyx Go | 1.1.6 (PostgreSQL arms, campaign eval-2026-12-15) |
+| Host CPU headroom | dedicated Linux host, 2 x 16 cores / 251 GiB, local NVMe SSD; stack capped at ~16 CPUs, load generator runs on the host |
+| Container limits | BaSyx 4 CPU / 4 GiB, database 4 CPU / 8 GiB, Kafka 2 CPU / 2 GiB, adapter 2 CPU / 1 GiB, adapter replica (PostgreSQL) 4 CPU / 8 GiB |
+| BaSyx Java (C1) | 2.0.0-milestone-17 |
+| BaSyx Go | 1.1.6 |
 | Pre-image retention | expireAfterSeconds = 3600 |
-| Adapter image commit | MongoDB 8b77ce4 (tag eval-2026-12-m17), PostgreSQL 401bae7 (tag eval-2026-12-15), adapter and bridge code identical between the two |
+| Adapter image commit | 02144bf (tag eval-2026-12-16), both backends |
 
 ## What the numbers say
 
-The eight arms come from two campaigns with the same adapter and bridge code.
-The four MongoDB arms ran in campaign `eval-2026-12-m17` at adapter commit
-`8b77ce4` on BaSyx Java 2.0.0-milestone-17 (2026-12-12). The four PostgreSQL arms
-ran in campaign `eval-2026-12-15` at adapter commit `401bae7` on BaSyx Go 1.1.6
-(2026-12-07/08). Between the two commits only the harness and its configuration
-changed. Percentages below are the deltas of per-cell medians from the tables above.
+All eight arms come from campaign `eval-2026-12-16` at adapter commit `02144bf`,
+the four MongoDB arms on BaSyx Java 2.0.0-milestone-17 and the four PostgreSQL
+arms on BaSyx Go 1.1.6, run on 2026-12-17 on a dedicated Linux host (2 x 16
+cores, 251 GiB, local NVMe SSD). They replace the laptop run of the same
+campaign, which git history keeps. Percentages below are the deltas of per-cell
+medians from the tables above.
 
 ### MongoDB / BaSyx Java
 
 **The legacy in-band approach costs the client at every level.** `C1-C0`: p50 is
-61.2-146.8 % higher and throughput 34.3-58.0 % lower, and neither the p50 nor the
-throughput ranges of the two arms overlap at any level. The absolute p50 cost
-stays between 5.96 and 7.18 ms, so the relative penalty is largest at N=1
-(+146.8 % p50, -58.0 % throughput) and smallest at N=50 (+61.2 %, -34.3 %).
-The p95 penalty is largest at N=5 (+174.4 %) and smallest at N=50 (+44.5 %).
+173.7-506.3 % higher (+5.04 to +5.96 ms) and throughput 30.8-79.1 % lower. The
+p50 ranges of the two arms never overlap, and the throughput ranges overlap only
+at N=50. The p95 penalty is largest at N=2 (+284.7 %) and smallest at N=50
+(+29.8 %).
 
-**Observing costs little, and mostly within the spread.** `C2a-C0`: p50 is -0.1
-to +7.1 % and throughput 0.6-11.4 % lower. Throughput is lower at all six levels,
-p50 is higher at five (N=10: -0.1 %). The p50 ranges overlap at five of six
-levels (only N=2 separates), the throughput ranges at four (N=2 and N=50
-separate). The reader does not sit in the request. Contention for the shared
-host and the change-stream work inside mongod are both open explanations, and
-neither was measured.
+**At low concurrency the MongoDB p50 sits on two levels.** Every per-repeat p50
+of `mongo-c0`, `mongo-c2a` and `mongo-c2b` at N=1 and N=2 lies either at
+1.01-1.21 ms or at 1.86-1.99 ms, and from N=5 to N=20 every one lies at
+1.94-2.02 ms. In all six series the first repeat sits on the upper level and
+the last on the lower, but `mongo-c0` returns to the upper level in repeats 3
+and 4 (N=1: 1.97, 1.19, 1.96, 1.91, 1.03 ms), so it is no plain warm-up trend.
+The mechanism was not measured. A median of five such values reflects how many
+repeats fell on the lower level, so the N=1 and N=2 deltas between these three
+arms are not a cost.
 
-**Capture as deployed costs the writer some throughput, and its median latency stays mostly within the spread.** `C2b-C0` (the headline capture
-column): p50 -0.2 to +9.4 %, throughput -0.9 to -13.3 %. Throughput is lower at
-all six levels, p50 is higher at five (N=10: -0.2 %). The p50 ranges overlap at
-five of six levels (only N=2 separates), the throughput ranges at four (N=2 and
-N=50 separate). The tail is larger at N=50: p95 +61.7 % with throughput
--13.3 %. Table at the end.
+**Observing and capture as deployed cost the writer nothing this measurement
+resolves.** `C2a-C0` and `C2b-C0`: from N=5 to N=20 the p50 differs by at most
+0.01 ms and throughput by -1.7 to +1.8 %. At N=50 the p50 is +6.7 % (C2a) and
++9.3 % (C2b), at most +0.27 ms, with throughput +1.6 and +2.2 %. The p50 ranges
+of both arms overlap those of `mongo-c0` at all six levels, and the throughput
+ranges at all levels except `C2b-C0` at N=5 (-1.7 %). Table at the end.
 
-**Pre-images add no measurable median latency or throughput cost here.**
-`C2b-C2a`: p50 -1.6 to +2.2 %, throughput -2.1 to +0.3 %, and the p50 and
-throughput ranges overlap at all six levels. The p95 is higher at N=1 to N=10
-(+8.2 to +28.3 %). The storage cost is exactly one pre-image per write, 7,200 for 7,200
-writes, 149.3 MB, **20,735 bytes per write**: ~2.4x the 8.8 kB serialised
+**Pre-images add no resolvable latency, only storage.** `C2b-C2a`: p50 -0.1 to
++2.4 % from N=5 to N=50, throughput -1.8 to +0.6 %, and the p50 ranges overlap
+at all six levels. The throughput ranges separate only at N=5 (-1.8 %). The storage cost is exactly one pre-image per write, 7,200 for
+7,200 writes, 149.3 MB, **20,735 bytes per write**: ~2.4x the 8.8 kB serialised
 submodel, identical in all five repeats.
 
 **Out-of-band beats in-band publishing.** `C2a-C1` favours the adapter at every
-level in p50 (-35.6 to -58.5 %) and throughput (+34.9 to +134.2 %). This isolates
-the mechanism (out-of-band vs. in-band publish) from the pre-image feature.
-The p50 and throughput ranges separate at five of six levels. At N=50 they
-overlap through one `mongo-c2a` repeat at 2,337 ops/s and 15.37 ms p50 (the
-other four: 4,134-4,374 ops/s, 9.96-10.16 ms). That arm loses values under
-concurrent writes (`ordering-results.md`, the `mongo-kafka-c2a` table), so it is
-a measurement arm, not a configuration the adapter ships.
+level in p50 (-61.0 to -83.1 %) and throughput (+46.9 to +390.0 %), and the p50
+and throughput ranges separate at all six levels. This isolates the mechanism
+(out-of-band vs. in-band publish) from the pre-image feature. The `mongo-c2a` arm
+loses values under concurrent writes (`ordering-results.md`, the
+`mongo-kafka-c2a` table), so it is a measurement arm, not a configuration the
+adapter ships.
 
-**`C2b-C1`, the shipped configuration against in-band, is a win at every level.**
-The adapter has the lower p50 (-36.7 to -58.1 %) and the higher throughput
-(+32.0 to +131.2 %) at all six levels, and neither the p50 nor the throughput
-ranges overlap at any level. `C2b-C2a` overlaps at all six levels, so the
-pre-images add nothing measurable to the median and throughput difference on
-this run. Quote `C2a-C1`
-for the mechanism and `C2b-C2a` for the price of granularity.
+**`C2b-C1`, the shipped configuration against in-band, wins on p50 and throughput at every level.**
+The adapter has the lower p50 (-60.1 to -84.7 %) and the higher throughput
+(+47.8 to +413.6 %) at all six levels, and neither the p50 nor the throughput
+ranges overlap at any level. Quote `C2a-C1` for the mechanism and `C2b-C2a` for
+the price of granularity.
 
 ### PostgreSQL / BaSyx Go
 
-**BaSyx Go's outbox costs the writer more than the adapter, and caps throughput.** `Outbox-C0`
-(`postgres-c1` minus `postgres-c0`): p50 +116 to +866 %, throughput -54.7 to
--81.3 % at every level. Outbox throughput peaks at N=10 (807 ops/s) and declines
-to 716 ops/s at N=50, where `postgres-c0` reaches 3,835 ops/s. At N=1 the
-outbox adds +4.26 ms p50.
+**BaSyx Go's outbox costs the writer far more than the adapter and caps throughput.** `Outbox-C0`
+(`postgres-c1` minus `postgres-c0`): p50 +386.7 to +1014.1 %, throughput -79.7
+to -86.5 % at every level. Outbox throughput peaks at N=10 (1,068 ops/s) and
+declines to 985 ops/s at N=50, where `postgres-c0` reaches 5,758 ops/s (its peak
+is 7,479 at N=20). At N=1 the outbox adds +3.74 ms p50.
 
-**The adapter's relative cost falls with load, its absolute cost does not.** `C2-C0`:
-p50 +2.26 ms (+72.0 %) at N=1 and +2.81 ms (+33.5 %) at N=50. The absolute p50 cost
-stays at 2.1-2.8 ms (N=1, 5, 10, 20, 50: 2.26, 2.11, 2.24, 2.51, 2.81 ms).
-Throughput is -37.6 % at N=1 but only -1.5 % at N=50, where `postgres-c0` itself
-nears saturation (3,670 to 3,835 ops/s from N=20 to N=50, p95 42 ms).
-`C2-Outbox`: the adapter costs the writer less than the outbox at every level
-except N=2 on medians (p50 -26.9 % at N=1, -86.2 % at N=50, throughput +43.2 % and
-+428.0 %). At N=5 the p50 ranges overlap, through c2's 97 % spread there.
+**The adapter's cost is a fraction of a millisecond.** `C2-C0`: p50 +0.03 to
++0.13 ms (+3.3 to +10.6 %) from N=1 to N=10, +0.02 ms at N=20 and -0.20 ms at
+N=50. The p50 ranges separate at N=1, 2 and 5 and overlap from N=10 on.
+Throughput is 4.0-12.3 % lower up to N=10, 24.1 % lower at N=20 (5,677 against
+7,479 ops/s) and 10.2 % lower at N=50, and the throughput ranges separate at N=2,
+5, 10 and 20. `C2-Outbox`: the adapter costs the writer less than the outbox at
+every level, p50 -77.3 to -91.4 %, throughput +340.7 to +471.3 %, and all ranges
+separate.
 
-**The adapter's cost at low concurrency is an upper bound of this setup.** The
-adapter applies each commit to its replica, a separate PostgreSQL instance that
-shares the host's disk with BaSyx' database here. A diagnosis outside the campaign
-(`campaign-eval-2026-12-15/diag-c2-n2/FINDING.md`, two new stack starts) showed:
-with the replica's `synchronous_commit` switched off, the c2 curve falls to the
-level of the adapter-stopped phase at N≤3, and switching it back on restores the
-cost. At N=5 and 10 it removes about half of the adapter's cost. The replica's commit
-fsync competing with the primary's on one disk is therefore the likely mechanism.
-Only the replica's fsync was toggled, and the disks were never separated. The
-diagnosis's own N=1 cost (~0.8 ms) is also smaller than the campaign's 2.26 ms.
-`synchronous_commit=off` was a diagnostic only, not an option: the adapter confirms
-the slot after the replica commit. That a replica on its own storage avoids most of
-the cost is an inference, not measured.
+**The replica shares the host's disk with BaSyx' database.** The adapter applies
+each commit to its replica, a separate PostgreSQL instance on the same NVMe SSD.
+A commit's fsync is short on this disk (`pg_test_fsync` in the campaign's
+baseline block: 24 µs per `fdatasync` of one 8 kB write), and `sync_ms_per_sync`
+lies at 0.04-0.20 ms per start in the latency runs, 0.044-0.056 ms in the value
+sweep (`latency-results-notes.md`), so the
+replica's commit adds little here. `postgres-c2` at N=2 shows no step: p50
+0.97-1.01 ms over the five repeats against 0.87-0.95 ms at N=1, with throughput
+1,945 against 1,060 ops/s.
 
-**`postgres-c2` at N=2 is an outlier of its stack start.** p50 10.05-10.68 ms over
-the five repeats (median 10.48), about twice N=1, with throughput flat (184 vs 185 ops/s), and N=5 spreads
-440-872 ops/s. The two diagnostic stack starts showed a smaller bump at N=2
-(5.4-5.6 ms, still above N=3) and no doubling. Every PostgreSQL arm here is one
-stack start, and PostgreSQL latency follows the host's fsync level per stack start,
-so cross-arm deltas on this backend are coarse. Read the N=2 deltas involving c2 as
-that outlier.
-
-**The outbox and the adapter add up approximately from N=10.** `C3-C2` (outbox on top of the adapter)
-against `Outbox-C0` (outbox alone), p50 in ms: N=1 +2.99 vs +4.26, N=5 +4.88 vs
-+5.05, N=10 +7.16 vs +7.19, N=20 +12.71 vs +11.48, N=50 +75.41 vs +72.56. At N=1 they
-are about 30 % apart (sub-additive), the N=5 match uses c2's cell with 97 % spread,
-and N=2 breaks it (-0.88 vs +4.29) through the c2 outlier above.
+**The outbox and the adapter add up up to N=20.** `C3-C2` (outbox on top of the adapter)
+against `Outbox-C0` (outbox alone), p50 in ms: N=1 +3.70 vs +3.74, N=2 +4.10 vs
++4.18, N=5 +4.87 vs +4.66, N=10 +6.62 vs +6.31, N=20 +12.98 vs +12.48, N=50
++54.75 vs +44.37. Read the other way, `C3-C1` (the adapter on top of the outbox)
+is -0.05 to +0.51 ms up to N=20 and +10.18 ms at N=50, and its p50 and throughput
+ranges overlap at every level. At N=50 the combination thus exceeds the sum of
+the two costs by about 10 ms, within those overlapping ranges.
 
 **The WAL byte counters do not measure the capture cost.** They are an LSN
 difference over the sweep window and include checkpoints and other background
-work. Per write and repeat: c0 8,682-9,043, c1 9,161-9,765, c2 7,794-8,341,
-c3 9,223-9,380 bytes. c2 writes less WAL per write than c0 although it runs at
+work. Per write and repeat: c0 8,130-8,840, c1 9,088-9,522, c2 8,119-8,133,
+c3 9,319-9,417 bytes. c2 writes no more WAL per write than c0 although it runs at
 `wal_level=logical`, so the counter reflects each stack start's background work
-more than the arm. The slot's lag stays at 30-45 MB before and after every repeat
-of c2 and c3 and does not grow across repeats.
+more than the arm. The slot's lag lies at 58-72 MB (c2) and 15-56 MB (c3) before
+and after every repeat and does not grow across repeats.
 
 ## Reading these numbers responsibly
 
@@ -133,32 +120,32 @@ measured sweeps run back to back on the same warm process, with the min-max
 range shown alongside. Deltas are computed from medians.
 
 **One stack start per arm.** All five sweeps of an arm share one stack start, on
-both backends. The four MongoDB arms ran back to back on 2026-12-12 between 01:56
-and 02:11. `postgres-c0` ran on 2026-12-07 at 21:53, about ten hours before
-c1-c3. On PostgreSQL the latency level differs between stack starts (see the c2 diagnosis),
-so the spread within an arm understates the spread between arms.
+both backends. All eight arms ran back to back on 2026-12-17, the four MongoDB
+arms between 12:56 and 13:07 and the four PostgreSQL arms between 13:12 and 13:52
+(host time, CET). The spread within an arm can understate the spread between
+arms.
 
 **Dispersion is not uniform across cells.** Most p50 cells span under 15 % of
-their median across the five repeats. Five of the 48 reach more: `postgres-c2`
-97 % at N=5, `mongo-c2a` 54 % at N=50, `mongo-c0` 23 % at N=5, `postgres-c0`
-19 % at N=50 and `mongo-c0` 16 % at N=10. Two of the three MongoDB cells
-(`mongo-c0` at N=5, `mongo-c2a` at N=50) are widened by a single repeat. The MongoDB claims rest on sign consistency across
-the six levels and on whether the ranges overlap, not on any single cell. Several PostgreSQL claims quote single cells (N=1, the c2
-N=2 outlier) and are coarse for that reason.
+their median across the five repeats. Ten of the 48 reach more: the MongoDB arms
+`mongo-c0`, `mongo-c2a` and `mongo-c2b` at N=1 and N=2 (46-89 %, the two p50
+levels above) and every PostgreSQL arm at N=50 (21-33 %). The MongoDB claims rest
+on whether the ranges overlap across the six levels, not on any single cell.
 
 **A full sweep is discarded per arm.** The first sweep after a container start
 is not steady state, so `run-arm.sh` runs and discards one warm-up sweep per arm.
-`mongo-c2b` p50 at N=1 per repeat is 4.78, 4.49, 4.50, 4.80, 4.41 ms. The first
-repeat is not the highest, and the series shows no trend.
+`mongo-c2b` p50 at N=1 per repeat is 1.99, 1.95, 1.10, 1.01, 1.01 ms. The drop
+lies on the two p50 levels above, which `mongo-c0` leaves and re-enters within
+its five repeats, so the discarded sweep does not settle whether a warm-up
+remains.
 
-**Pre-image accumulation across repeats does not bite.** Nothing is restored
+**Pre-image accumulation across repeats is not resolved.** Nothing is restored
 between repeats and retention is 3,600 s, so each repeat on `mongo-c2b` runs
 against a pre-image collection that also holds the sweeps before it (7,200
 documents before the first measured repeat, 43,200 after the fifth). N=50
-throughput per repeat is 3,625, 4,068, 3,871, 4,107 and 4,312 ops/s. The series
-is not monotonic, and the first repeat, with the fewest pre-images, is the lowest,
-so the growing collection does not slow the arm. `bytes_per_write` is identical
-across all five.
+throughput per repeat is 7,803, 8,075, 8,000, 9,989 and 5,995 ops/s. The last
+repeat, with the most pre-images, is the lowest, but its 5,995 ops/s lie inside
+the N=50 range of `mongo-c0` without pre-images (5,521-8,321 ops/s), so the data
+neither show nor exclude an effect. `bytes_per_write` is identical across all five.
 
 **Amplification denominators include the warmup ops.** The probe samples the
 database before the first warmup op and after the last measured one, so
@@ -180,8 +167,8 @@ is unaffected, so the write path is measurable; only discovery is not.
 
 **Cross-backend numbers are observations, not one of the deltas.** The arms are
 comparable within a backend, not across: BaSyx Go on PostgreSQL is faster on
-this workload (`c0` p50 3.15 ms vs 4.35 ms at N=1), but the runtimes, schemas,
-storage engines and campaigns all differ at once. The same dataset is 240,000 MongoDB
+this workload (`c0` p50 1.20 ms vs 2.00 ms at N=5, outside the two MongoDB p50 levels), but the runtimes, schemas and
+storage engines all differ at once. The same 240,000 submodels are 240,000 MongoDB
 documents but 14,640,000 PostgreSQL `submodel_element` rows.
 
 **Why a synthetic dataset.** The measurement depends on data volume and
@@ -193,22 +180,19 @@ folder of industrial files does not allow.
 
 ## Validity
 
-The MongoDB arms ran at adapter commit `8b77ce4` (tag `eval-2026-12-m17`) on
-BaSyx Java 2.0.0-milestone-17, the PostgreSQL arms at `401bae7` (tag
-`eval-2026-12-15`) on BaSyx Go 1.1.6. `git diff eval-2026-12-15 eval-2026-12-m17 -- cmd internal
-':!internal/itest'` touches only an integration test, so the adapter build is the
-same. Every arm ran from its campaign runner, with five sweeps after a discarded
-warm-up sweep and no write errors. The MongoDB arms restore the
-`synthetic.mongo.archive.gz` snapshot that BaSyx Java 2.0.0-milestone-10 seeded on
-2026-11-20, reused unchanged (deviation 1 of `eval-2026-12-m17`, see
-`campaign-runbook.md`). BaSyx Go's outbox is disabled as shipped in c0 and c2
-and enabled in c1 and c3 (`docker-compose.postgres-outbox.yml`), and the bring-up
-checks before c1 and c3 (each its own stack start) recorded the database state
-(`replica 0 0` resp. `logical 1 0`: wal_level, slot count, pending outbox rows) and
-a delivered `submodel.updated.v1` record. Within the measured stacks of c1 and c3
-the evidence for an active outbox is the drain step, which ran and passed. No other
-container was running before any block (docker stats in the campaign folder's
-`head.txt`), which covers containers only.
+All arms ran at adapter commit `02144bf` (tag `eval-2026-12-16`), the MongoDB arms
+on BaSyx Java 2.0.0-milestone-17 and the PostgreSQL arms on BaSyx Go 1.1.6. Every
+arm ran from its campaign runner, with five sweeps after a discarded warm-up sweep
+and no write errors. The MongoDB arms restore the `synthetic.mongo.archive.gz`
+snapshot that BaSyx Java 2.0.0-milestone-10 seeded on 2026-11-20, reused
+unchanged as in `eval-2026-12-m17` (see `campaign-runbook.md`). BaSyx Go's outbox
+is disabled as shipped in c0 and c2 and enabled in c1 and c3
+(`docker-compose.postgres-outbox.yml`), and the bring-up checks before c1 and c3
+(each its own stack start) recorded the database state (`replica 0 0` resp.
+`logical 1 0`: wal_level, slot count, pending outbox rows) and a delivered
+`submodel.updated.v1` record. Within the measured stacks of c1 and c3 the evidence
+for an active outbox is the drain step, which ran and passed. The host's other
+containers were stopped for the campaign, and a monitor checked every 5 s during each block for containers outside the measured stack and found none with CPU load.
 
 ## Capture against no eventing (C2b-C0)
 
@@ -216,14 +200,14 @@ Computed from `writepath-results/mongo-c0_*.json` and `mongo-c2b_*.json` the sam
 
 | N | p50 | throughput | p95 | p50 ranges overlap |
 |---:|---:|---:|---:|---|
-| 1 | +3.4 % | -3.0 % | +18.0 % | yes |
-| 2 | +9.4 % | -6.9 % | +11.3 % | no |
-| 5 | +3.9 % | -0.9 % | +25.0 % | yes |
-| 10 | -0.2 % | -1.3 % | +7.8 % | yes |
-| 20 | +4.3 % | -4.4 % | +2.2 % | yes |
-| 50 | +2.1 % | -13.3 % | +61.7 % | yes |
+| 1 | -42.5 % | +14.1 % | -1.3 % | yes |
+| 2 | -2.6 % | +1.9 % | +0.9 % | yes |
+| 5 | +0.1 % | -1.7 % | +0.5 % | yes |
+| 10 | -0.3 % | +0.6 % | +7.2 % | yes |
+| 20 | +0.7 % | +0.9 % | +6.6 % | yes |
+| 50 | +9.3 % | +2.2 % | -23.1 % | yes |
 
-Throughput and p95 have the same sign at all six levels. p50 is higher at five levels and 0.2 % lower at N=10. The p50 ranges overlap at five of six levels, and only N=2 separates.
+The p50 ranges overlap at all six levels. At N=1 and N=2 the medians differ only by how many repeats fell on the lower of the two p50 levels. From N=5 to N=20 p50 and throughput differ by at most 1.7 %.
 
 ## MongoDB / BaSyx Java
 
@@ -233,30 +217,30 @@ Cells are the **median of 5 repeats** of the same arm, with the min–max range 
 
 | Config | N | k | p50 (ms) | p95 (ms) | p99 (ms) | Throughput (ops/s) | Errors |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| mongo-c0 | 1 | 5 | 4.35 [4.29–4.53] | 7.48 [7.13–7.74] | 9.76 [9.31–9.95] | 215.8 [208.8–220.0] | 0 |
-| mongo-c0 | 2 | 5 | 4.59 [4.49–4.70] | 7.22 [7.04–7.92] | 9.71 [9.23–10.67] | 414.2 [404.5–421.3] | 0 |
-| mongo-c0 | 5 | 5 | 6.35 [6.04–7.48] | 8.59 [7.64–11.05] | 10.67 [10.13–17.38] | 772.6 [658.4–825.2] | 0 |
-| mongo-c0 | 10 | 5 | 7.61 [7.17–8.40] | 10.32 [8.65–12.40] | 13.15 [11.49–16.91] | 1340.3 [1136.3–1370.4] | 0 |
-| mongo-c0 | 20 | 5 | 8.10 [8.08–8.76] | 11.32 [9.97–14.03] | 13.23 [12.07–17.43] | 2400.7 [2179.9–2438.4] | 0 |
-| mongo-c0 | 50 | 5 | 9.74 [9.64–10.94] | 14.61 [13.49–15.17] | 17.27 [15.15–17.68] | 4693.2 [4432.0–4908.8] | 0 |
-| mongo-c1 | 1 | 5 | 10.73 [10.65–11.26] | 17.58 [14.37–19.57] | 22.23 [20.86–23.63] | 90.6 [86.8–91.3] | 0 |
-| mongo-c1 | 2 | 5 | 11.23 [10.98–11.68] | 17.74 [14.79–18.25] | 22.14 [21.06–22.84] | 174.5 [170.2–178.3] | 0 |
-| mongo-c1 | 5 | 5 | 13.53 [13.45–13.90] | 23.56 [22.52–24.03] | 27.03 [26.52–27.88] | 372.2 [365.9–376.5] | 0 |
-| mongo-c1 | 10 | 5 | 13.95 [13.86–14.38] | 23.16 [16.76–24.63] | 27.68 [21.66–28.53] | 712.2 [687.9–717.0] | 0 |
-| mongo-c1 | 20 | 5 | 14.64 [14.16–14.75] | 17.05 [16.64–20.16] | 21.82 [19.59–32.67] | 1347.7 [1334.8–1390.8] | 0 |
-| mongo-c1 | 50 | 5 | 15.69 [15.08–15.92] | 21.11 [20.27–23.68] | 23.81 [21.29–27.08] | 3082.5 [2978.7–3226.2] | 0 |
-| mongo-c2a | 1 | 5 | 4.45 [4.39–4.64] | 7.71 [7.15–9.19] | 10.42 [9.31–10.70] | 212.1 [203.7–212.5] | 0 |
-| mongo-c2a | 2 | 5 | 4.91 [4.91–5.04] | 7.43 [7.13–7.84] | 9.87 [8.91–18.98] | 389.0 [372.6–390.9] | 0 |
-| mongo-c2a | 5 | 5 | 6.53 [6.37–6.54] | 8.36 [8.07–10.56] | 11.23 [10.51–12.52] | 762.9 [762.3–778.1] | 0 |
-| mongo-c2a | 10 | 5 | 7.61 [7.50–7.68] | 10.18 [9.59–10.98] | 12.20 [11.26–13.44] | 1331.9 [1313.3–1345.4] | 0 |
-| mongo-c2a | 20 | 5 | 8.39 [8.25–8.46] | 11.68 [11.05–12.29] | 13.54 [13.01–20.63] | 2308.1 [2257.6–2382.8] | 0 |
-| mongo-c2a | 50 | 5 | 10.10 [9.96–15.37] | 24.31 [19.26–48.12] | 29.43 [24.62–73.57] | 4156.8 [2336.8–4374.2] | 0 |
-| mongo-c2b | 1 | 5 | 4.50 [4.41–4.80] | 8.82 [7.20–9.33] | 10.30 [9.64–12.11] | 209.4 [194.6–211.8] | 0 |
-| mongo-c2b | 2 | 5 | 5.02 [5.01–5.13] | 8.04 [7.27–8.19] | 10.20 [9.25–10.56] | 385.7 [376.8–389.0] | 0 |
-| mongo-c2b | 5 | 5 | 6.60 [6.45–6.68] | 10.73 [8.92–10.97] | 12.61 [12.35–13.64] | 765.4 [743.9–766.6] | 0 |
-| mongo-c2b | 10 | 5 | 7.59 [7.56–7.74] | 11.13 [10.32–11.55] | 12.88 [12.74–13.30] | 1322.7 [1283.0–1327.2] | 0 |
-| mongo-c2b | 20 | 5 | 8.45 [8.43–8.54] | 11.56 [11.38–11.80] | 14.59 [12.27–19.00] | 2295.7 [2247.9–2329.3] | 0 |
-| mongo-c2b | 50 | 5 | 9.94 [9.87–10.73] | 23.62 [20.68–40.38] | 36.49 [27.31–45.51] | 4068.1 [3624.8–4312.1] | 0 |
+| mongo-c0 | 1 | 5 | 1.91 [1.03–1.97] | 2.15 [2.09–2.21] | 2.23 [2.19–3.26] | 613.5 [531.1–777.1] | 0 |
+| mongo-c0 | 2 | 5 | 1.15 [1.07–1.94] | 2.09 [2.04–2.14] | 2.15 [2.14–2.35] | 1342.8 [1098.0–1615.2] | 0 |
+| mongo-c0 | 5 | 5 | 2.00 [1.99–2.00] | 2.09 [2.07–2.13] | 2.37 [2.14–2.89] | 2525.1 [2511.7–2544.9] | 0 |
+| mongo-c0 | 10 | 5 | 1.99 [1.98–2.00] | 2.30 [2.14–2.60] | 3.02 [2.38–3.33] | 5047.0 [4780.4–5180.2] | 0 |
+| mongo-c0 | 20 | 5 | 1.99 [1.95–2.02] | 3.22 [3.08–8.19] | 26.15 [10.80–39.31] | 7560.0 [6121.2–9076.8] | 0 |
+| mongo-c0 | 50 | 5 | 2.90 [2.87–3.13] | 10.98 [6.22–54.80] | 63.78 [61.24–70.65] | 7825.6 [5521.4–8321.1] | 0 |
+| mongo-c1 | 1 | 5 | 7.16 [6.96–7.32] | 8.20 [7.74–8.22] | 8.39 [7.99–8.59] | 136.3 [135.1–141.5] | 0 |
+| mongo-c1 | 2 | 5 | 6.99 [6.82–7.45] | 8.05 [7.14–8.24] | 8.27 [7.67–8.41] | 280.4 [266.6–292.8] | 0 |
+| mongo-c1 | 5 | 5 | 7.08 [6.93–7.70] | 8.03 [7.70–8.21] | 8.23 [7.99–8.31] | 685.4 [658.2–714.7] | 0 |
+| mongo-c1 | 10 | 5 | 7.95 [7.91–7.98] | 8.25 [8.15–8.35] | 8.62 [8.28–8.81] | 1272.3 [1264.9–1295.8] | 0 |
+| mongo-c1 | 20 | 5 | 7.87 [7.83–7.91] | 9.10 [8.81–9.53] | 9.56 [9.23–15.58] | 2515.1 [2468.1–2559.3] | 0 |
+| mongo-c1 | 50 | 5 | 7.94 [7.77–8.13] | 14.25 [12.41–29.72] | 33.17 [22.32–42.64] | 5411.8 [4732.7–5690.4] | 0 |
+| mongo-c2a | 1 | 5 | 1.21 [1.08–1.99] | 2.14 [2.10–2.20] | 2.25 [2.19–3.12] | 668.0 [508.7–722.6] | 0 |
+| mongo-c2a | 2 | 5 | 1.86 [1.08–1.93] | 2.13 [2.06–2.15] | 2.20 [2.17–2.24] | 1273.8 [1107.4–1577.7] | 0 |
+| mongo-c2a | 5 | 5 | 1.99 [1.99–2.00] | 2.10 [2.06–2.12] | 2.81 [2.18–3.16] | 2526.1 [2525.0–2603.1] | 0 |
+| mongo-c2a | 10 | 5 | 1.98 [1.97–1.99] | 2.26 [2.18–2.50] | 2.87 [2.62–3.77] | 5122.7 [5042.2–5299.8] | 0 |
+| mongo-c2a | 20 | 5 | 1.98 [1.94–2.00] | 3.15 [2.92–4.68] | 27.68 [3.75–29.98] | 7698.7 [7002.3–9881.5] | 0 |
+| mongo-c2a | 50 | 5 | 3.10 [3.00–3.17] | 16.00 [7.05–49.78] | 61.19 [47.74–63.11] | 7952.0 [6021.5–8925.4] | 0 |
+| mongo-c2b | 1 | 5 | 1.10 [1.01–1.99] | 2.12 [2.06–2.57] | 2.20 [2.16–3.19] | 700.2 [505.5–820.3] | 0 |
+| mongo-c2b | 2 | 5 | 1.12 [1.06–1.90] | 2.11 [2.06–2.14] | 2.18 [2.15–2.34] | 1368.1 [1180.6–1624.7] | 0 |
+| mongo-c2b | 5 | 5 | 2.00 [1.99–2.00] | 2.10 [2.09–2.17] | 2.97 [2.49–3.07] | 2481.7 [2480.9–2505.3] | 0 |
+| mongo-c2b | 10 | 5 | 1.98 [1.97–1.99] | 2.47 [2.19–2.93] | 2.99 [2.72–5.95] | 5074.9 [4487.3–5295.4] | 0 |
+| mongo-c2b | 20 | 5 | 2.00 [1.97–2.01] | 3.43 [2.99–3.75] | 31.31 [20.88–40.20] | 7631.4 [5916.0–8196.4] | 0 |
+| mongo-c2b | 50 | 5 | 3.17 [2.93–3.20] | 8.45 [6.56–46.40] | 62.58 [39.76–63.68] | 7999.8 [5994.7–9989.3] | 0 |
 
 ### DB-side amplification
 
@@ -289,67 +273,67 @@ Every delta is a difference of the **per-cell medians** above, not of single run
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | +6.38 | +146.8 | +10.10 | +135.1 | +12.47 | +127.8 | -58.0 |
-| 2 | +6.64 | +144.7 | +10.52 | +145.8 | +12.42 | +127.9 | -57.9 |
-| 5 | +7.18 | +113.1 | +14.97 | +174.4 | +16.36 | +153.4 | -51.8 |
-| 10 | +6.34 | +83.3 | +12.83 | +124.3 | +14.53 | +110.5 | -46.9 |
-| 20 | +6.54 | +80.7 | +5.73 | +50.7 | +8.59 | +64.9 | -43.9 |
-| 50 | +5.96 | +61.2 | +6.51 | +44.5 | +6.54 | +37.9 | -34.3 |
+| 1 | +5.25 | +275.2 | +6.06 | +282.3 | +6.16 | +275.5 | -77.8 |
+| 2 | +5.83 | +506.3 | +5.96 | +284.7 | +6.12 | +284.1 | -79.1 |
+| 5 | +5.09 | +254.8 | +5.94 | +284.0 | +5.87 | +247.8 | -72.9 |
+| 10 | +5.96 | +299.9 | +5.95 | +258.5 | +5.60 | +185.7 | -74.8 |
+| 20 | +5.89 | +296.5 | +5.87 | +182.4 | -16.59 | -63.4 | -66.7 |
+| 50 | +5.04 | +173.7 | +3.27 | +29.8 | -30.62 | -48.0 | -30.8 |
 
 **C2a-C0** — cost of merely having a change-stream reader attached (`mongo-c2a` minus `mongo-c0`; negative means faster)
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | +0.10 | +2.4 | +0.23 | +3.1 | +0.66 | +6.8 | -1.7 |
-| 2 | +0.32 | +7.1 | +0.21 | +2.9 | +0.16 | +1.6 | -6.1 |
-| 5 | +0.18 | +2.9 | -0.22 | -2.6 | +0.56 | +5.2 | -1.2 |
-| 10 | -0.01 | -0.1 | -0.14 | -1.4 | -0.96 | -7.3 | -0.6 |
-| 20 | +0.29 | +3.6 | +0.36 | +3.2 | +0.32 | +2.4 | -3.9 |
-| 50 | +0.37 | +3.8 | +9.70 | +66.4 | +12.16 | +70.4 | -11.4 |
+| 1 | -0.70 | -36.7 | -0.00 | -0.1 | +0.01 | +0.6 | +8.9 |
+| 2 | +0.71 | +61.8 | +0.04 | +1.8 | +0.05 | +2.1 | -5.1 |
+| 5 | -0.00 | -0.1 | +0.01 | +0.5 | +0.44 | +18.7 | +0.0 |
+| 10 | -0.00 | -0.2 | -0.04 | -1.9 | -0.15 | -5.0 | +1.5 |
+| 20 | -0.01 | -0.5 | -0.07 | -2.0 | +1.53 | +5.9 | +1.8 |
+| 50 | +0.20 | +6.7 | +5.02 | +45.7 | -2.59 | -4.1 | +1.6 |
 
 **C2b-C0** — cost of capture as deployed, i.e. change-stream reader plus pre-images (the headline capture column) (`mongo-c2b` minus `mongo-c0`; negative means faster)
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | +0.15 | +3.4 | +1.34 | +18.0 | +0.54 | +5.5 | -3.0 |
-| 2 | +0.43 | +9.4 | +0.82 | +11.3 | +0.48 | +5.0 | -6.9 |
-| 5 | +0.25 | +3.9 | +2.15 | +25.0 | +1.95 | +18.2 | -0.9 |
-| 10 | -0.02 | -0.2 | +0.81 | +7.8 | -0.27 | -2.0 | -1.3 |
-| 20 | +0.35 | +4.3 | +0.24 | +2.2 | +1.36 | +10.3 | -4.4 |
-| 50 | +0.20 | +2.1 | +9.01 | +61.7 | +19.22 | +111.3 | -13.3 |
+| 1 | -0.81 | -42.5 | -0.03 | -1.3 | -0.03 | -1.5 | +14.1 |
+| 2 | -0.03 | -2.6 | +0.02 | +0.9 | +0.02 | +1.1 | +1.9 |
+| 5 | +0.00 | +0.1 | +0.01 | +0.5 | +0.60 | +25.3 | -1.7 |
+| 10 | -0.01 | -0.3 | +0.17 | +7.2 | -0.02 | -0.8 | +0.6 |
+| 20 | +0.01 | +0.7 | +0.21 | +6.6 | +5.16 | +19.7 | +0.9 |
+| 50 | +0.27 | +9.3 | -2.53 | -23.1 | -1.21 | -1.9 | +2.2 |
 
 **C2b-C2a** — price of element granularity, i.e. pre-image amplification (`mongo-c2b` minus `mongo-c2a`; negative means faster)
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | +0.05 | +1.0 | +1.11 | +14.4 | -0.12 | -1.2 | -1.3 |
-| 2 | +0.11 | +2.2 | +0.61 | +8.2 | +0.33 | +3.3 | -0.8 |
-| 5 | +0.06 | +1.0 | +2.37 | +28.3 | +1.39 | +12.4 | +0.3 |
-| 10 | -0.01 | -0.1 | +0.95 | +9.3 | +0.69 | +5.6 | -0.7 |
-| 20 | +0.06 | +0.7 | -0.12 | -1.0 | +1.05 | +7.7 | -0.5 |
-| 50 | -0.16 | -1.6 | -0.69 | -2.8 | +7.06 | +24.0 | -2.1 |
+| 1 | -0.11 | -9.1 | -0.03 | -1.2 | -0.05 | -2.1 | +4.8 |
+| 2 | -0.74 | -39.8 | -0.02 | -0.9 | -0.02 | -1.0 | +7.4 |
+| 5 | +0.00 | +0.2 | -0.00 | -0.1 | +0.16 | +5.6 | -1.8 |
+| 10 | -0.00 | -0.1 | +0.21 | +9.3 | +0.13 | +4.4 | -0.9 |
+| 20 | +0.02 | +1.2 | +0.28 | +8.8 | +3.63 | +13.1 | -0.9 |
+| 50 | +0.07 | +2.4 | -7.55 | -47.2 | +1.38 | +2.3 | +0.6 |
 
 **C2a-C1** — out-of-band vs. in-band publishing, isolated from the pre-image feature (`mongo-c2a` minus `mongo-c1`; negative means faster)
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | -6.28 | -58.5 | -9.87 | -56.1 | -11.81 | -53.1 | +134.2 |
-| 2 | -6.32 | -56.3 | -10.31 | -58.1 | -12.27 | -55.4 | +122.9 |
-| 5 | -7.00 | -51.7 | -15.20 | -64.5 | -15.80 | -58.5 | +105.0 |
-| 10 | -6.34 | -45.5 | -12.98 | -56.0 | -15.48 | -55.9 | +87.0 |
-| 20 | -6.25 | -42.7 | -5.37 | -31.5 | -8.27 | -37.9 | +71.3 |
-| 50 | -5.59 | -35.6 | +3.19 | +15.1 | +5.62 | +23.6 | +34.9 |
+| 1 | -5.95 | -83.1 | -6.06 | -73.9 | -6.14 | -73.2 | +390.0 |
+| 2 | -5.12 | -73.3 | -5.92 | -73.5 | -6.07 | -73.4 | +354.2 |
+| 5 | -5.09 | -71.9 | -5.93 | -73.8 | -5.42 | -65.9 | +268.5 |
+| 10 | -5.97 | -75.0 | -5.99 | -72.6 | -5.75 | -66.7 | +302.6 |
+| 20 | -5.90 | -74.9 | -5.94 | -65.3 | +18.13 | +189.6 | +206.1 |
+| 50 | -4.84 | -61.0 | +1.75 | +12.3 | +28.02 | +84.5 | +46.9 |
 
 **C2b-C1** — the same comparison with element granularity switched on — carries both effects at once (`mongo-c2b` minus `mongo-c1`; negative means faster)
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | -6.23 | -58.1 | -8.76 | -49.8 | -11.94 | -53.7 | +131.2 |
-| 2 | -6.21 | -55.3 | -9.71 | -54.7 | -11.94 | -53.9 | +121.1 |
-| 5 | -6.94 | -51.3 | -12.83 | -54.4 | -14.42 | -53.3 | +105.7 |
-| 10 | -6.35 | -45.6 | -12.03 | -51.9 | -14.79 | -53.4 | +85.7 |
-| 20 | -6.20 | -42.3 | -5.49 | -32.2 | -7.23 | -33.1 | +70.3 |
-| 50 | -5.76 | -36.7 | +2.50 | +11.9 | +12.68 | +53.3 | +32.0 |
+| 1 | -6.06 | -84.7 | -6.08 | -74.2 | -6.19 | -73.8 | +413.6 |
+| 2 | -5.86 | -83.9 | -5.94 | -73.8 | -6.09 | -73.7 | +387.9 |
+| 5 | -5.08 | -71.8 | -5.93 | -73.8 | -5.27 | -64.0 | +262.1 |
+| 10 | -5.97 | -75.1 | -5.78 | -70.1 | -5.62 | -65.3 | +298.9 |
+| 20 | -5.87 | -74.6 | -5.66 | -62.3 | +21.75 | +227.6 | +203.4 |
+| 50 | -4.77 | -60.1 | -5.80 | -40.7 | +29.41 | +88.7 | +47.8 |
 
 ## PostgreSQL / BaSyx Go
 
@@ -359,30 +343,30 @@ Cells are the **median of 5 repeats** of the same arm, with the min–max range 
 
 | Config | N | k | p50 (ms) | p95 (ms) | p99 (ms) | Throughput (ops/s) | Errors |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| postgres-c0 | 1 | 5 | 3.15 [3.09–3.32] | 4.70 [4.42–7.14] | 6.62 [6.31–11.61] | 296.8 [254.1–304.0] | 0 |
-| postgres-c0 | 2 | 5 | 3.70 [3.61–3.78] | 4.82 [4.73–4.96] | 5.59 [5.38–5.77] | 555.3 [549.0–574.6] | 0 |
-| postgres-c0 | 5 | 5 | 4.24 [4.21–4.29] | 5.85 [5.80–5.94] | 6.63 [6.57–6.78] | 1163.3 [1140.6–1168.5] | 0 |
-| postgres-c0 | 10 | 5 | 4.39 [4.31–4.59] | 6.15 [6.00–6.22] | 7.29 [6.41–10.19] | 2233.6 [2128.0–2273.5] | 0 |
-| postgres-c0 | 20 | 5 | 5.50 [5.35–5.81] | 7.11 [6.84–7.83] | 8.02 [7.62–8.80] | 3670.0 [3412.8–3734.1] | 0 |
-| postgres-c0 | 50 | 5 | 8.38 [7.86–9.44] | 42.15 [36.44–48.79] | 47.70 [41.32–53.03] | 3835.5 [3689.4–4350.2] | 0 |
-| postgres-c1 | 1 | 5 | 7.40 [7.35–7.77] | 10.55 [10.21–12.50] | 13.94 [13.27–16.96] | 129.3 [122.3–131.3] | 0 |
-| postgres-c1 | 2 | 5 | 7.99 [7.90–8.04] | 11.45 [10.71–12.12] | 14.21 [13.85–18.07] | 244.2 [236.1–250.4] | 0 |
-| postgres-c1 | 5 | 5 | 9.29 [9.21–9.33] | 12.96 [12.17–13.16] | 15.09 [14.48–15.46] | 527.0 [524.6–529.3] | 0 |
-| postgres-c1 | 10 | 5 | 11.58 [11.54–12.02] | 19.46 [15.98–19.91] | 24.11 [18.19–25.58] | 806.6 [781.8–836.5] | 0 |
-| postgres-c1 | 20 | 5 | 16.98 [16.62–17.15] | 60.02 [57.91–60.83] | 63.86 [61.78–64.63] | 757.3 [721.5–772.6] | 0 |
-| postgres-c1 | 50 | 5 | 80.95 [77.13–83.65] | 95.77 [94.17–96.93] | 101.01 [99.67–103.20] | 715.6 [668.3–751.7] | 0 |
-| postgres-c2 | 1 | 5 | 5.41 [5.27–5.84] | 7.61 [7.08–8.53] | 10.07 [9.90–11.19] | 185.2 [171.6–189.4] | 0 |
-| postgres-c2 | 2 | 5 | 10.48 [10.05–10.68] | 13.47 [11.99–14.45] | 16.07 [15.86–29.72] | 184.3 [176.7–199.9] | 0 |
-| postgres-c2 | 5 | 5 | 6.35 [5.34–11.50] | 10.99 [10.07–15.21] | 13.59 [12.70–18.45] | 677.3 [440.0–872.2] | 0 |
-| postgres-c2 | 10 | 5 | 6.63 [6.43–6.85] | 11.46 [10.70–12.17] | 14.69 [11.27–15.79] | 1308.6 [1269.5–1372.0] | 0 |
-| postgres-c2 | 20 | 5 | 8.01 [7.48–8.26] | 11.81 [11.31–12.57] | 14.80 [12.88–15.55] | 2452.6 [2380.0–2463.1] | 0 |
-| postgres-c2 | 50 | 5 | 11.19 [10.95–11.92] | 26.30 [22.92–30.77] | 32.97 [28.18–43.68] | 3778.6 [3459.1–3938.0] | 0 |
-| postgres-c3 | 1 | 5 | 8.40 [8.35–8.42] | 11.39 [11.32–11.86] | 14.81 [14.55–15.75] | 115.3 [114.8–116.1] | 0 |
-| postgres-c3 | 2 | 5 | 9.60 [9.33–10.45] | 13.14 [13.03–14.43] | 16.54 [15.78–17.13] | 203.5 [190.1–209.3] | 0 |
-| postgres-c3 | 5 | 5 | 11.23 [11.04–11.29] | 14.79 [14.71–15.37] | 16.65 [15.96–24.72] | 439.0 [424.2–443.5] | 0 |
-| postgres-c3 | 10 | 5 | 13.78 [13.52–13.91] | 22.84 [20.64–25.27] | 27.64 [24.21–29.01] | 687.9 [672.1–695.4] | 0 |
-| postgres-c3 | 20 | 5 | 20.71 [20.24–21.34] | 62.18 [59.89–62.78] | 66.61 [64.38–69.73] | 651.2 [632.5–657.1] | 0 |
-| postgres-c3 | 50 | 5 | 86.60 [85.95–88.77] | 102.06 [101.50–103.65] | 108.89 [108.20–114.05] | 624.7 [601.9–629.8] | 0 |
+| postgres-c0 | 1 | 5 | 0.84 [0.83–0.86] | 1.14 [0.96–1.23] | 1.65 [1.47–1.85] | 1131.7 [1085.8–1155.5] | 0 |
+| postgres-c0 | 2 | 5 | 0.95 [0.93–0.96] | 1.26 [1.12–1.30] | 1.68 [1.46–1.75] | 2025.7 [1985.1–2107.2] | 0 |
+| postgres-c0 | 5 | 5 | 1.20 [1.13–1.21] | 1.63 [1.60–1.65] | 2.08 [1.92–2.14] | 4009.1 [3958.5–4172.0] | 0 |
+| postgres-c0 | 10 | 5 | 1.31 [1.26–1.36] | 1.99 [1.92–2.12] | 2.58 [2.33–4.09] | 6955.8 [6903.2–7330.2] | 0 |
+| postgres-c0 | 20 | 5 | 1.74 [1.56–1.81] | 3.21 [3.06–4.37] | 37.13 [29.23–40.58] | 7478.9 [6210.3–8798.3] | 0 |
+| postgres-c0 | 50 | 5 | 4.38 [3.73–4.66] | 45.72 [8.68–53.85] | 50.36 [44.53–55.98] | 5758.2 [5386.6–7624.2] | 0 |
+| postgres-c1 | 1 | 5 | 4.58 [4.52–4.69] | 6.38 [6.21–6.69] | 7.47 [7.23–7.78] | 207.6 [202.7–207.8] | 0 |
+| postgres-c1 | 2 | 5 | 5.13 [4.95–5.15] | 6.91 [6.76–7.20] | 8.18 [7.76–8.61] | 372.9 [367.4–385.0] | 0 |
+| postgres-c1 | 5 | 5 | 5.86 [5.55–5.94] | 7.80 [7.27–8.07] | 9.05 [8.24–9.46] | 813.5 [805.8–861.4] | 0 |
+| postgres-c1 | 10 | 5 | 7.62 [6.93–7.94] | 27.77 [24.39–31.49] | 34.48 [30.75–38.98] | 1068.3 [1002.7–1089.2] | 0 |
+| postgres-c1 | 20 | 5 | 14.22 [13.51–14.61] | 48.63 [45.80–49.76] | 51.67 [48.58–54.38] | 1009.9 [958.7–1025.2] | 0 |
+| postgres-c1 | 50 | 5 | 48.75 [44.80–61.03] | 79.06 [76.00–80.45] | 86.08 [83.09–86.39] | 984.9 [915.6–995.1] | 0 |
+| postgres-c2 | 1 | 5 | 0.90 [0.87–0.95] | 1.22 [1.14–1.36] | 1.91 [1.70–2.21] | 1059.6 [989.3–1103.0] | 0 |
+| postgres-c2 | 2 | 5 | 0.98 [0.97–1.01] | 1.39 [1.34–1.48] | 1.74 [1.72–1.93] | 1944.6 [1874.4–1973.1] | 0 |
+| postgres-c2 | 5 | 5 | 1.33 [1.22–1.35] | 1.86 [1.70–1.90] | 2.18 [2.09–2.35] | 3584.9 [3539.5–3886.2] | 0 |
+| postgres-c2 | 10 | 5 | 1.39 [1.32–1.45] | 2.27 [1.99–2.42] | 4.39 [4.19–8.65] | 6102.5 [5711.6–6336.0] | 0 |
+| postgres-c2 | 20 | 5 | 1.76 [1.73–1.81] | 3.65 [3.26–4.32] | 48.35 [45.87–49.80] | 5676.9 [5368.7–6150.4] | 0 |
+| postgres-c2 | 50 | 5 | 4.17 [4.03–5.25] | 49.16 [27.35–61.93] | 63.09 [58.97–65.92] | 5173.6 [4937.2–5882.9] | 0 |
+| postgres-c3 | 1 | 5 | 4.59 [4.53–4.72] | 6.52 [6.31–6.63] | 7.64 [7.23–7.81] | 203.7 [200.1–209.1] | 0 |
+| postgres-c3 | 2 | 5 | 5.08 [5.07–5.43] | 7.29 [7.18–7.63] | 8.49 [8.12–8.95] | 364.3 [350.0–369.3] | 0 |
+| postgres-c3 | 5 | 5 | 6.20 [5.90–6.76] | 8.53 [7.93–9.13] | 9.94 [9.27–10.43] | 774.6 [719.0–810.6] | 0 |
+| postgres-c3 | 10 | 5 | 8.02 [7.62–8.17] | 30.44 [28.67–33.18] | 39.39 [34.81–39.89] | 956.0 [933.7–1002.8] | 0 |
+| postgres-c3 | 20 | 5 | 14.73 [13.53–15.06] | 49.49 [47.54–54.80] | 54.60 [52.85–58.98] | 961.6 [927.6–983.0] | 0 |
+| postgres-c3 | 50 | 5 | 58.92 [50.32–63.88] | 82.05 [79.34–83.12] | 88.06 [85.81–88.91] | 925.1 [890.9–949.0] | 0 |
 
 ### DB-side amplification
 
@@ -390,22 +374,22 @@ These counters are a whole-run delta carried over from **one repeat per arm**, n
 
 | Config | Write ops | Counter | Value |
 |---|---:|---|---:|
-| postgres-c0 | 7200 | WAL bytes | 65111216 |
-| postgres-c0 | 7200 | WAL bytes per write | 9043.2 |
+| postgres-c0 | 7200 | WAL bytes | 59236048 |
+| postgres-c0 | 7200 | WAL bytes per write | 8227.2 |
 | postgres-c0 | 7200 | slot present | false |
 | postgres-c0 | 7200 | slot lag bytes (after) | 0 |
-| postgres-c1 | 7200 | WAL bytes | 66057656 |
-| postgres-c1 | 7200 | WAL bytes per write | 9174.7 |
+| postgres-c1 | 7200 | WAL bytes | 65561152 |
+| postgres-c1 | 7200 | WAL bytes per write | 9105.7 |
 | postgres-c1 | 7200 | slot present | false |
 | postgres-c1 | 7200 | slot lag bytes (after) | 0 |
-| postgres-c2 | 7200 | WAL bytes | 56115312 |
-| postgres-c2 | 7200 | WAL bytes per write | 7793.8 |
+| postgres-c2 | 7200 | WAL bytes | 58560696 |
+| postgres-c2 | 7200 | WAL bytes per write | 8133.4 |
 | postgres-c2 | 7200 | slot present | true |
-| postgres-c2 | 7200 | slot lag bytes (after) | 42650880 |
-| postgres-c3 | 7200 | WAL bytes | 67437912 |
-| postgres-c3 | 7200 | WAL bytes per write | 9366.4 |
+| postgres-c2 | 7200 | slot lag bytes (after) | 58560800 |
+| postgres-c3 | 7200 | WAL bytes | 67191848 |
+| postgres-c3 | 7200 | WAL bytes per write | 9332.2 |
 | postgres-c3 | 7200 | slot present | true |
-| postgres-c3 | 7200 | slot lag bytes (after) | 44823904 |
+| postgres-c3 | 7200 | slot lag bytes (after) | 40301944 |
 
 ### Deltas
 
@@ -415,54 +399,54 @@ Every delta is a difference of the **per-cell medians** above, not of single run
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | +4.26 | +135.4 | +5.85 | +124.4 | +7.32 | +110.6 | -56.4 |
-| 2 | +4.29 | +115.9 | +6.63 | +137.7 | +8.62 | +154.2 | -56.0 |
-| 5 | +5.05 | +119.2 | +7.12 | +121.7 | +8.46 | +127.4 | -54.7 |
-| 10 | +7.19 | +163.7 | +13.31 | +216.3 | +16.82 | +230.6 | -63.9 |
-| 20 | +11.48 | +208.8 | +52.91 | +744.3 | +55.84 | +696.6 | -79.4 |
-| 50 | +72.56 | +865.5 | +53.62 | +127.2 | +53.31 | +111.8 | -81.3 |
+| 1 | +3.74 | +443.2 | +5.23 | +459.0 | +5.82 | +351.7 | -81.7 |
+| 2 | +4.18 | +440.4 | +5.65 | +446.9 | +6.50 | +387.5 | -81.6 |
+| 5 | +4.66 | +386.7 | +6.17 | +379.5 | +6.98 | +336.1 | -79.7 |
+| 10 | +6.31 | +483.7 | +25.78 | +1295.1 | +31.89 | +1234.4 | -84.6 |
+| 20 | +12.48 | +718.2 | +45.42 | +1415.3 | +14.53 | +39.1 | -86.5 |
+| 50 | +44.37 | +1014.1 | +33.35 | +72.9 | +35.72 | +70.9 | -82.9 |
 
 **C2-C0** — cost of logical decoding plus the adapter (`postgres-c2` minus `postgres-c0`; negative means faster)
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | +2.26 | +72.0 | +2.91 | +61.8 | +3.45 | +52.0 | -37.6 |
-| 2 | +6.78 | +183.1 | +8.66 | +179.8 | +10.48 | +187.5 | -66.8 |
-| 5 | +2.11 | +49.9 | +5.15 | +88.0 | +6.96 | +104.9 | -41.8 |
-| 10 | +2.24 | +50.9 | +5.30 | +86.2 | +7.39 | +101.3 | -41.4 |
-| 20 | +2.51 | +45.6 | +4.70 | +66.1 | +6.78 | +84.6 | -33.2 |
-| 50 | +2.81 | +33.5 | -15.85 | -37.6 | -14.72 | -30.9 | -1.5 |
+| 1 | +0.05 | +6.4 | +0.08 | +7.4 | +0.25 | +15.3 | -6.4 |
+| 2 | +0.03 | +3.3 | +0.13 | +10.3 | +0.06 | +3.5 | -4.0 |
+| 5 | +0.13 | +10.6 | +0.23 | +14.1 | +0.10 | +5.0 | -10.6 |
+| 10 | +0.09 | +6.6 | +0.28 | +14.0 | +1.80 | +69.7 | -12.3 |
+| 20 | +0.02 | +1.1 | +0.44 | +13.8 | +11.22 | +30.2 | -24.1 |
+| 50 | -0.20 | -4.7 | +3.45 | +7.5 | +12.73 | +25.3 | -10.2 |
 
 **C2-Outbox** — adapter capture vs. BaSyx Go's outbox, as paid by the writer (`postgres-c2` minus `postgres-c1`; negative means faster)
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | -2.00 | -26.9 | -2.95 | -27.9 | -3.87 | -27.8 | +43.2 |
-| 2 | +2.49 | +31.1 | +2.03 | +17.7 | +1.86 | +13.1 | -24.5 |
-| 5 | -2.94 | -31.6 | -1.97 | -15.2 | -1.50 | -9.9 | +28.5 |
-| 10 | -4.95 | -42.8 | -8.01 | -41.1 | -9.43 | -39.1 | +62.2 |
-| 20 | -8.98 | -52.9 | -48.21 | -80.3 | -49.06 | -76.8 | +223.9 |
-| 50 | -69.75 | -86.2 | -69.47 | -72.5 | -68.03 | -67.4 | +428.0 |
+| 1 | -3.68 | -80.4 | -5.15 | -80.8 | -5.56 | -74.5 | +410.3 |
+| 2 | -4.15 | -80.9 | -5.52 | -79.8 | -6.44 | -78.8 | +421.5 |
+| 5 | -4.53 | -77.3 | -5.94 | -76.2 | -6.87 | -75.9 | +340.7 |
+| 10 | -6.23 | -81.7 | -25.50 | -91.8 | -30.09 | -87.3 | +471.3 |
+| 20 | -12.46 | -87.6 | -44.98 | -92.5 | -3.32 | -6.4 | +462.1 |
+| 50 | -44.58 | -91.4 | -29.90 | -37.8 | -22.99 | -26.7 | +425.3 |
 
 **C3-C2** — cost of BaSyx Go's outbox on top of the adapter, both on one stack (`postgres-c3` minus `postgres-c2`; negative means faster)
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | +2.99 | +55.3 | +3.78 | +49.7 | +4.74 | +47.1 | -37.7 |
-| 2 | -0.88 | -8.4 | -0.33 | -2.5 | +0.47 | +2.9 | +10.4 |
-| 5 | +4.88 | +76.8 | +3.80 | +34.5 | +3.05 | +22.4 | -35.2 |
-| 10 | +7.16 | +108.0 | +11.39 | +99.4 | +12.95 | +88.2 | -47.4 |
-| 20 | +12.71 | +158.7 | +50.37 | +426.5 | +51.82 | +350.2 | -73.4 |
-| 50 | +75.41 | +673.6 | +75.76 | +288.1 | +75.91 | +230.2 | -83.5 |
+| 1 | +3.70 | +412.1 | +5.29 | +432.1 | +5.73 | +300.6 | -80.8 |
+| 2 | +4.10 | +418.1 | +5.90 | +423.2 | +6.75 | +388.9 | -81.3 |
+| 5 | +4.87 | +365.6 | +6.67 | +359.4 | +7.76 | +356.3 | -78.4 |
+| 10 | +6.62 | +475.9 | +28.17 | +1241.2 | +35.01 | +798.2 | -84.3 |
+| 20 | +12.98 | +738.5 | +45.84 | +1255.5 | +6.25 | +12.9 | -83.1 |
+| 50 | +54.75 | +1312.7 | +32.89 | +66.9 | +24.97 | +39.6 | -82.1 |
 
 **C3-C0** — cost of the outbox and the adapter together (`postgres-c3` minus `postgres-c0`; negative means faster)
 
 | N | Δp50 (ms) | Δp50 (%) | Δp95 (ms) | Δp95 (%) | Δp99 (ms) | Δp99 (%) | ΔThroughput (%) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | +5.26 | +167.1 | +6.69 | +142.1 | +8.19 | +123.7 | -61.2 |
-| 2 | +5.90 | +159.3 | +8.33 | +172.9 | +10.95 | +195.9 | -63.4 |
-| 5 | +7.00 | +165.0 | +8.94 | +153.0 | +10.01 | +150.9 | -62.3 |
-| 10 | +9.39 | +213.9 | +16.69 | +271.3 | +20.35 | +279.0 | -69.2 |
-| 20 | +15.21 | +276.6 | +55.07 | +774.7 | +58.60 | +731.0 | -82.3 |
-| 50 | +78.22 | +932.9 | +59.91 | +142.2 | +61.19 | +128.3 | -83.7 |
+| 1 | +3.75 | +444.7 | +5.38 | +471.4 | +5.99 | +362.0 | -82.0 |
+| 2 | +4.13 | +435.3 | +6.03 | +476.9 | +6.81 | +405.9 | -82.0 |
+| 5 | +5.00 | +414.9 | +6.90 | +424.1 | +7.87 | +378.9 | -80.7 |
+| 10 | +6.71 | +514.0 | +28.45 | +1429.0 | +36.81 | +1424.6 | -86.3 |
+| 20 | +13.00 | +747.7 | +46.28 | +1442.1 | +17.46 | +47.0 | -87.1 |
+| 50 | +54.55 | +1246.7 | +36.34 | +79.5 | +37.70 | +74.9 | -83.9 |
 

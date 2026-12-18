@@ -1,0 +1,13 @@
+diff --git a/evaluation/compose/docker-compose.ordering.kafka.yml b/evaluation/compose/docker-compose.ordering.kafka.yml
+index 0be0b76..44007ab 100644
+--- a/evaluation/compose/docker-compose.ordering.kafka.yml
++++ b/evaluation/compose/docker-compose.ordering.kafka.yml
+@@ -45,6 +45,8 @@ services:
+       # (TestBasyxJavaPreflight: SME_UPDATED with smElementPath and smElement).
+       BASYX_SUBMODELREPOSITORY_FEATURE_KAFKA_ENABLED: "true"
+       SPRING_KAFKA_BOOTSTRAP_SERVERS: PLAINTEXT://kafka:9092
++      # CONTROL ONLY (explanatory, not campaign data): producer linger.ms forced to 0.
++      SPRING_APPLICATION_JSON: '{"spring":{"kafka":{"producer":{"properties":{"linger.ms":"0"}}}}}'
+     depends_on:
+       # Merged with the base file's `mongo: service_healthy` rather than
+       # replacing it — Compose merges mappings and only replaces sequences.

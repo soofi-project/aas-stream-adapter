@@ -286,7 +286,20 @@ Protocol, blocks and deviations are in `campaign-runbook.md` (manifest of `eval-
 | Ordering defect counts, MongoDB | Rerun (B5), replaces the `eval-2026-12-15` sets as the source of the summary ordering table. B5-mongo-kafka-c2b is the second rerun, curated under a rule fixed before any rerun number was read. The adapter arm is clean in every cell of the two summary-table sets (`mongo-kafka-c2b`, `mongo-mqtt-c2b`). `mongo-kafka-c2a` stays the degraded diagnostic. In those two sets the in-request baseline loses 189-248 of 500 values at N=2 and 322-399 from N=5 (medians), and over MQTT it shows inversions from N=5 in 2 of 5 sweeps. |
 | Commit-to-broker latency, MongoDB (c2b, c2a, bridge, rename/delete, size axis) | Rerun (B6a, B7 on reseeded milestone-17 snapshots), replaces the `eval-2026-12-15` MongoDB sets. On Kafka, BaSyx' in-request arm has a p50 of about 6 ms at N=1, above the adapter's 1.4-1.6 ms, and the closed-loop write rate is lower than on milestone-10. An explanatory control outside the campaign ties this to the BaSyx producer's `linger.ms` of 5 ms (`basyx-java-linger-control-results.md`). The adapter arm is clean in the c2b sets and the size axis, and the bridge arm is clean. `mongo-kafka-c2a` and its rename/delete sets stay the degraded diagnostic. |
 
-`eval-2026-12-15` holds the reported PostgreSQL numbers, `eval-2026-12-m17` the MongoDB numbers. The reports state both campaigns in their run constants.
+Until the next campaign, `eval-2026-12-15` held the reported PostgreSQL numbers, `eval-2026-12-m17` the MongoDB numbers. The reports stated both campaigns in their run constants.
+
+## Campaign `eval-2026-12-16` on a dedicated host replaces every curated set
+
+All curated result sets now come from campaign `eval-2026-12-16` at adapter commit `02144bf` (element-granular events), both backends, BaSyx Go 1.1.6 and BaSyx Java 2.0.0-milestone-17. It ran on 2026-12-17/18 on a dedicated Linux host (2 x 16 cores, 251 GiB, local NVMe SSD) with the host's other containers stopped and a monitor that found no other container with CPU load, checked every 5 s. Every block of the main queue ended green at its first run. Protocol, diagnostic blocks and deviations are in `campaign-runbook.md` (manifest of `eval-2026-12-16`). A first run of the same campaign on a laptop's Docker VM is superseded and stays in git history.
+
+| Result set | Status |
+|---|---|
+| Encoding benchmark | Rerun (B1). Wire sizes unchanged. Without the Docker VM's network the large fixture's publish latency has no 46 ms floor, and `json+blob` costs a measurable 41-128 µs there. |
+| Matrix, observable cell, sink smokes | Rerun (B2), all pass. |
+| Event-semantics divergence | Rerun (B3), same outcome per case. |
+| Write-path | Rerun (B4a/B4b). At N=1 a write without eventing takes 2.3 (MongoDB) to 3.7 (PostgreSQL) times less time than on the laptop (p50 1.91 against 4.30 ms, 0.84 against 3.15 ms). The adapter's PostgreSQL cost falls to a fraction of a millisecond, and the two-level PostgreSQL latency of the laptop does not reproduce (diagnostic blocks D2-D4). |
+| Ordering defect counts, MongoDB | Rerun (B5), the source of the summary ordering table. The adapter arm is clean in the two summary-table sets. |
+| Commit-to-broker latency, rename/delete, PCN, size axis | Rerun (B6a, B6b, B6c, B7). In the closed-loop sweeps the writers outpace the adapter on PostgreSQL, in most MongoDB cells from N=10 and in the MongoDB 200 kB cells already at N=1, so those latencies measure queue wait and the notes read them by capacity. The fixed-rate PCN cells stay below capacity. |
 
 ## Where each result set lives
 

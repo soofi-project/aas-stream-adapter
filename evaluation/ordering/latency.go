@@ -237,14 +237,13 @@ func measureDeliveries(truth []TruthEntry, deliveries []Delivery) (Latency, Addr
 			// clean address.
 			addr.Unverifiable++
 		case probe.Path == entry.Path || firstPathSegment(probe.Path) == firstPathSegment(entry.Path):
-			// The exact match is the ordinary case. The root-granularity match
-			// is the workload reality: for a change inside a collection the
-			// adapters address the *root* element they index by, while the
-			// ground-truth readers date the full dotted path. Comparing the
-			// roots keeps the two sides at the same granularity — the nested
-			// probe never changes its leaf in the workloads that use it — while
-			// still catching a renamed or mistargeted collection, which is the
-			// defect class under test.
+			// The exact match is the ordinary case: the extractor composes the
+			// full dotted path from where the probe sits in the event, so an
+			// event naming the changed element and one naming a container of
+			// it both yield it. The root match is a tolerance for a composed
+			// path that differs below the root. It still catches a renamed or
+			// mistargeted collection, which is the defect class under test.
+			// Neither match shows at which element the event was reported.
 			addr.Checked++
 		default:
 			addr.Checked++
@@ -274,10 +273,8 @@ func measureDeliveries(truth []TruthEntry, deliveries []Delivery) (Latency, Addr
 	return lat, addr
 }
 
-// firstPathSegment returns the top-level idShort of a dotted idShort path. The
-// adapters address a change inside a collection by this root element, while the
-// ground-truth readers date the full dotted path; MeasureLatency compares at
-// this granularity to keep the two sides comparable.
+// firstPathSegment returns the top-level idShort of a dotted idShort path.
+// MeasureLatency compares at this granularity when the exact paths differ.
 func firstPathSegment(p string) string {
 	if i := strings.IndexByte(p, '.'); i >= 0 {
 		return p[:i]

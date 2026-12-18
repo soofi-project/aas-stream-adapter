@@ -8,11 +8,11 @@ more events; one event is one broker message.
 
 A Software Nameplate submodel `urn:ex:sm:swn` holds a collection
 `SoftwareNameplateInstance` with a property `InstalledVersion`, and a
-BasicEventElement `OnChange` that observes `InstalledVersion` and declares the
-`messageTopic` `swn`. A client changes the version. Both sources report
-changes inside a submodel per top-level submodel element, so in the default
-`change` perspective the bridge delivers an update of the collection that
-contains the property:
+BasicEventElement `OnUpdate` that observes the collection and declares the
+`messageTopic` `swn`. A client changes the version. Both sources report a
+change at the element that changed, so in the default `change` perspective the
+bridge delivers an update of the property, reached through the collection the
+BasicEventElement observes:
 
 ```json
 {
@@ -20,7 +20,7 @@ contains the property:
     "type": "ModelReference",
     "keys": [
       { "type": "Submodel", "value": "urn:ex:sm:swn" },
-      { "type": "BasicEventElement", "value": "OnChange" }
+      { "type": "BasicEventElement", "value": "OnUpdate" }
     ]
   },
   "sourceSemanticId": {
@@ -32,28 +32,32 @@ contains the property:
     "type": "ModelReference",
     "keys": [
       { "type": "Submodel", "value": "urn:ex:sm:swn" },
-      { "type": "SubmodelElementCollection", "value": "SoftwareNameplateInstance" }
+      { "type": "SubmodelElementCollection", "value": "SoftwareNameplateInstance" },
+      { "type": "Property", "value": "InstalledVersion" }
     ]
   },
   "observableSemanticId": {
     "type": "ExternalReference",
-    "keys": [{ "type": "GlobalReference", "value": "urn:sem:SoftwareNameplateInstance" }]
+    "keys": [{ "type": "GlobalReference", "value": "urn:sem:InstalledVersion" }]
   },
   "topic": "swn",
   "commitId": "1786386845_3",
   "timestamp": "2026-08-10T18:34:15.533Z",
   "payload": {
-    "idShort": "SoftwareNameplateInstance",
-    "modelType": "SubmodelElementCollection",
-    "value": [ ... ]
+    "idShort": "InstalledVersion",
+    "modelType": "Property",
+    "valueType": "xs:string",
+    "value": "0.9.2.0",
+    ...
   }
 }
 ```
 
 In the `observable` perspective the same change is delivered as an update of
-`InstalledVersion` itself: `observableReference` ends with the key
-`{ "type": "Property", "value": "InstalledVersion" }` and the payload is the
-property. See [bridge.md](bridge.md#event-perspectives).
+the observed collection: `observableReference` ends with the key
+`{ "type": "SubmodelElementCollection", "value": "SoftwareNameplateInstance" }`
+and the payload is the collection as the commit left it. See
+[bridge.md](bridge.md#event-perspectives).
 
 The passthrough adapter publishes the same change without a BasicEventElement,
 so its events carry neither `source` nor `sourceSemanticId`.
@@ -75,9 +79,9 @@ so its events carry neither `source` nor `sourceSemanticId`.
   is a change-type IRI (one of the three above, or a configured replacement)
   reports only that kind of change.
 - **`observableReference`** — the element the event is about: in the adapter
-  and in the `change` perspective the changed element at the sources'
-  granularity (the submodel, or the top-level submodel element that contains
-  the change), in the `observable` perspective the registered observable. References carry one key per level
+  and in the `change` perspective the changed element (see
+  [Granularity](#granularity)), in the `observable` perspective the registered
+  observable. References carry one key per level
   of the AAS hierarchy, each with its concrete key type; below a
   `SubmodelElementList` key, the next key's value is the item's position.
 - **`observableSemanticId`** — the semanticId of the element
@@ -92,6 +96,30 @@ so its events carry neither `source` nor `sourceSemanticId`.
   deduplicate by it.
 - **`timestamp`** — commit time in UTC, RFC 3339 with `Z` suffix.
 - **`payload`** — the changed element after the change; deletes carry none.
+
+## Granularity
+
+Both sources report a change inside a submodel at the element that changed,
+the MongoDB source by diffing the submodel document before and after the
+change, the PostgreSQL source by mapping each changed row of a commit to the
+element it belongs to:
+
+- An update of a property nested in collections is one update of that
+  property; the collections around it get none.
+- A created or deleted collection or entity is one event for it; its children
+  get none.
+- An update of a collection or entity is reported only when its own
+  attributes changed (description, semanticId, qualifiers, …), with the
+  container as payload.
+- Every other element is atomic, a `SubmodelElementList` in particular: a
+  change of an item is an update of the whole list, because items have no
+  idShort of their own and positions shift.
+- A renamed element, or one whose type changed under the same idShort, is a
+  delete at the old path followed by a create at the new one.
+- A change of the submodel's own attributes is an update of the submodel.
+
+The events of one commit come deletes first, then creates, then updates, each
+in path order.
 
 ## Payload encoding
 

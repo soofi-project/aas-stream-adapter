@@ -73,14 +73,19 @@ func TestGatePostImagePerCommit(t *testing.T) {
 		}
 		got = append(got, fmt.Sprintf("%s -> %s", describe(t, ev), postImage(t, ev.Submodel)))
 	}
+	// The four events of op 2 share one commit, so they carry the same
+	// post-image: the per-commit memo serves every event of its commit.
 	want := []string{
-		"SME_UPDATED urn:gate:sm/Coll [a1=p1,b1=v-b1] -> Coll[a1=p1,b1=v-b1] top=t0",
-		"SME_UPDATED urn:gate:sm/Coll [a2=v-a2,b2=v-b2] -> Coll[a2=v-a2,b2=v-b2] top=t0",
-		"SME_UPDATED urn:gate:sm/Coll [a2=p2,b2=v-b2] -> Coll[a2=p2,b2=v-b2] top=t0",
+		"SME_UPDATED urn:gate:sm/Coll.a1 p1 -> Coll[a1=p1,b1=v-b1] top=t0",
+		"SME_DELETED urn:gate:sm/Coll.a1 -> Coll[a2=v-a2,b2=v-b2] top=t0",
+		"SME_DELETED urn:gate:sm/Coll.b1 -> Coll[a2=v-a2,b2=v-b2] top=t0",
+		"SME_CREATED urn:gate:sm/Coll.a2 v-a2 -> Coll[a2=v-a2,b2=v-b2] top=t0",
+		"SME_CREATED urn:gate:sm/Coll.b2 v-b2 -> Coll[a2=v-a2,b2=v-b2] top=t0",
+		"SME_UPDATED urn:gate:sm/Coll.a2 p2 -> Coll[a2=p2,b2=v-b2] top=t0",
 		"SME_UPDATED urn:gate:sm/top t1 -> Coll[a2=p2,b2=v-b2] top=t1",
-		"SME_UPDATED urn:gate:sm/Coll [a2=p2] -> Coll[a2=p2] top=t1",
+		"SME_DELETED urn:gate:sm/Coll.b2 -> Coll[a2=p2] top=t1",
 		"SME_DELETED urn:gate:sm/top -> Coll[a2=p2]",
-		"SME_UPDATED urn:gate:sm2/Coll2 [x2=x1] -> Coll2[x2=x1] top=t0",
+		"SME_UPDATED urn:gate:sm2/Coll2.x2 x1 -> Coll2[x2=x1] top=t0",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("post-images:\n got\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))

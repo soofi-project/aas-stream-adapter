@@ -190,10 +190,10 @@ func measurePublishLatencyPair(ctx context.Context, t testing.TB, brokers string
 	key := "urn:submodel:bench:1"
 
 	// order returns the mode indices to publish in for iteration i: the plain
-	// order on even iterations, reversed on odd ones. Reversal balances
-	// positions exactly for the two modes Modes currently holds; a third mode
-	// would sit in the middle slot on every iteration and would need a rotation
-	// instead.
+	// order on even iterations, reversed on odd ones. Over two iterations
+	// mode j sits at positions j and len(Modes)-1-j, so every mode has the same
+	// mean position and a drift that is linear within an iteration cancels. With
+	// an odd number of modes the middle one would always sit in the middle slot.
 	order := func(i int) []int {
 		idx := make([]int, len(Modes))
 		for j := range idx {

@@ -92,11 +92,10 @@ func TestAdapterPostgresConceptDescriptionSmoke(t *testing.T) {
 // Mirrors TestAdapterMongoMatrix.
 //
 // Granularity for S1-S9 matches MongoDB; traced against
-// internal/source/postgres/submodel/adapter.go's resolveTouchedRoots /
-// root_sme_id collapsing: PostgreSQL collapses a commit's element changes
-// to their top-level
-// ancestor the same way MongoDB's document-shape diff does, just via a
-// different mechanism (WAL row resolution vs. pre-image diffing).
+// internal/source/postgres/submodel/deriver.go's resolveTouchedElements: the
+// PostgreSQL source maps each changed row of a commit to the element it
+// belongs to and reports the change there, as MongoDB's diff of the
+// pre- and post-image does, via a different mechanism.
 //
 // S7 (NoOpWrite): BaSyx Go's UpdateValueOnly issues an unconditional UPDATE
 // (it only stamps db_updated_at anew), so the WAL carries the write. The
@@ -162,17 +161,17 @@ func TestAdapterPostgresMatrix(t *testing.T) {
 // PostgreSQL + BaSyx-Go + passthrough-adapter cell. See the TestAdapterPostgresMatrix
 // doc comment for the S1-S6/S8/S9-vs-S7 rationale.
 var adapterPostgresExpectations = map[string]adapterExpectation{
-	"S1": {changeType: "update", keySuffix: "/Prop1", elementIDShort: "Prop1"},
-	"S2": {changeType: "update", keySuffix: "/Container", elementIDShort: "Container"},
-	"S3": {changeType: "update", keySuffix: "/Container", elementIDShort: "Container"},
-	"S4": {changeType: "update", keySuffix: "/Container", elementIDShort: "Container"},
+	"S1": {changeType: "update", keySuffix: "/Prop1", elementPath: "Prop1"},
+	"S2": {changeType: "update", keySuffix: "/Container/Prop1", elementPath: "Container.Prop1"},
+	"S3": {changeType: "update", keySuffix: "/Container/Prop1", elementPath: "Container.Prop1"},
+	"S4": {changeType: "create", keySuffix: "/Container/NewProp", elementPath: "Container.NewProp"},
 	"S5": {changeType: "create", keySuffix: ""},
-	"S6": {changeType: "update", keySuffix: "/Container", elementIDShort: "Container"},
+	"S6": {changeType: "delete", keySuffix: "/Container/Prop1", elementPath: "Container.Prop1"},
 	"S7": {noEvent: true},
 	// S8: a PUT is DELETE+INSERT of the root row in one transaction; the net
 	// effect per business identifier is an update.
 	"S8": {changeType: "update", keySuffix: ""},
-	"S9": {changeType: "update", keySuffix: "/UnwatchedProp", elementIDShort: "UnwatchedProp"},
+	"S9": {changeType: "update", keySuffix: "/UnwatchedProp", elementPath: "UnwatchedProp"},
 }
 
 // runAdapterPostgresScenario drives one scenario through the PostgreSQL cell.

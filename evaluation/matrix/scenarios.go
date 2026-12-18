@@ -73,7 +73,7 @@ var Scenarios = []MatrixScenario{
 	{
 		ID:          "S2",
 		Name:        "ChildOfContainerChange",
-		Description: "Patch a leaf inside an SMC; diff granularity is the container's idShort (flagship descendant-match case).",
+		Description: "Patch a leaf inside an SMC; the change is reported at the leaf itself (Container.Prop1), so R2 matches exactly and its ancestors R3 and R4 match as ancestors.",
 		Seed: func(api *BasyxAPI, ids ScenarioIDs) error {
 			return api.CreateSubmodel(map[string]any{
 				"modelType": "Submodel",
@@ -95,16 +95,16 @@ var Scenarios = []MatrixScenario{
 		},
 		Registrations: regs(
 			noEvent(),
-			eventAt(MatchDescendant, GranularityContainer),
-			eventAt(MatchAncestor, GranularityContainer),
-			eventAt(MatchAncestor, GranularityContainer),
+			eventAt(MatchExact, GranularityNative),
+			eventAt(MatchAncestor, GranularityNative),
+			eventAt(MatchAncestor, GranularityNative),
 			noEvent(),
 		),
 	},
 	{
 		ID:          "S3",
 		Name:        "ContainerReplace",
-		Description: "PUT whole SMC; the container itself changed, so ancestor==exact for R3, no descendant subtlety.",
+		Description: "PUT whole SMC with Prop1 changed and Prop2 added; reported at the children that changed (Prop1 updated, Prop2 created), not at the container, whose own attributes stay the same.",
 		Seed: func(api *BasyxAPI, ids ScenarioIDs) error {
 			return api.CreateSubmodel(map[string]any{
 				"modelType": "Submodel",
@@ -133,16 +133,16 @@ var Scenarios = []MatrixScenario{
 		},
 		Registrations: regs(
 			noEvent(),
-			eventAt(MatchDescendant, GranularityContainer),
-			eventAt(MatchExact, GranularityContainer),
-			eventAt(MatchAncestor, GranularityContainer),
+			eventAt(MatchExact, GranularityNative),
+			eventAt(MatchAncestor, GranularityNative),
+			eventAt(MatchAncestor, GranularityNative),
 			noEvent(),
 		),
 	},
 	{
 		ID:          "S4",
 		Name:        "ElementCreate",
-		Description: "POST new child under container/submodel. Diff granularity (leaf vs parent container) is backend-dependent; the matrix cells settle this empirically per backend.",
+		Description: "POST new child NewProp under Container; reported as a create at Container.NewProp, so the observer of the sibling Prop1 (R2) does not fire.",
 		Seed: func(api *BasyxAPI, ids ScenarioIDs) error {
 			return api.CreateSubmodel(map[string]any{
 				"modelType": "Submodel",
@@ -164,9 +164,9 @@ var Scenarios = []MatrixScenario{
 		},
 		Registrations: regs(
 			eventAt(MatchExact, GranularityNative),
-			eventAt(MatchDescendant, GranularityContainer),
-			eventAt(MatchAncestor, GranularityContainer),
-			eventAt(MatchAncestor, GranularityContainer),
+			noEvent(),
+			eventAt(MatchAncestor, GranularityNative),
+			eventAt(MatchAncestor, GranularityNative),
 			noEvent(),
 		),
 	},
@@ -198,7 +198,7 @@ var Scenarios = []MatrixScenario{
 	{
 		ID:          "S6",
 		Name:        "ElementDelete",
-		Description: "DELETE a leaf or container child; diff granularity is the top-level idShort of the parent container (same top-level-only limit as update).",
+		Description: "DELETE the child Prop1 of Container; reported as a delete at Container.Prop1, the surviving container gets no event of its own.",
 		Seed: func(api *BasyxAPI, ids ScenarioIDs) error {
 			return api.CreateSubmodel(map[string]any{
 				"modelType": "Submodel",
@@ -220,9 +220,9 @@ var Scenarios = []MatrixScenario{
 		},
 		Registrations: regs(
 			noEvent(),
-			eventAt(MatchDescendant, GranularityContainer),
-			eventAt(MatchAncestor, GranularityContainer),
-			eventAt(MatchAncestor, GranularityContainer),
+			eventAt(MatchExact, GranularityNative),
+			eventAt(MatchAncestor, GranularityNative),
+			eventAt(MatchAncestor, GranularityNative),
 			noEvent(),
 		),
 	},

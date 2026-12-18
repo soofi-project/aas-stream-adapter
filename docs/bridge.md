@@ -43,9 +43,14 @@ matches a BasicEventElement registration.
 The observed change is delivered at its native granularity, as the IDTA
 Discussion Paper "Understanding AAS Events" describes it:
 `observableReference` points at the element that changed, and `source` at the
-registered BasicEventElement. Changes inside a submodel are reported per
-top-level submodel element, so a change of a nested property arrives as an
-update of the top-level collection or list that contains it.
+registered BasicEventElement. Changes inside a submodel are reported at the
+element that changed (see [events.md](events.md#granularity)), so a change of
+a nested property arrives as an update of that property. It reaches the
+BasicEventElements that observe the property or any element around it. A
+BasicEventElement that observes an element *inside* the changed one is
+reached only when that element was created or deleted as a whole, or is
+atomic, such as a `SubmodelElementList`: an update of a collection changed
+only the collection's own attributes, not what it contains.
 
 Events are deduplicated per (BasicEventElement, destination): two distinct
 BasicEventElements sharing a `messageTopic` each emit their own event with their
@@ -65,10 +70,12 @@ Each change is translated into the lifecycle of the **registered observable**:
 This perspective deviates from the Discussion Paper, with two consequences that
 consumers must accept:
 
-- **Spurious deletes.** When a parent update no longer contains the observed
-  element, the bridge cannot tell "just deleted" from "never existed" and emits
-  a delete, so that a real deletion is never lost. Consumers must treat deletes
-  idempotently.
+- **Spurious deletes.** When the update of an atomic parent, such as a
+  `SubmodelElementList`, no longer contains the observed element, the bridge
+  cannot tell "just deleted" from "never existed" and emits a delete, so that a
+  real deletion is never lost. Consumers must treat deletes idempotently.
+  Collections and entities do not produce them: their children are reported
+  one by one.
 - **Submodels only.** A BasicEventElement observing an AAS or a
   ConceptDescription gets no events in this perspective, because there is no
   lifecycle translation for them. The bridge drops those events with a debug
@@ -82,12 +89,14 @@ relative to the observed path:
 | the observable itself | created / updated / deleted | — | the same |
 | below the observable (a container) | created / updated / deleted | — | updated |
 | above (a parent) | created | present / absent | created / no event |
-| above | updated | present / absent | updated / deleted (spurious delete) |
+| above, an atomic parent such as a list | updated | present / absent | updated / deleted (spurious delete) |
 | above | deleted | — | deleted |
 | in another branch | any | — | no event |
 
 A submodel-level change counts as a change above every observable in the
-submodel. A BasicEventElement that observes the whole submodel sees element
+submodel. A submodel update whose element changes the bridge could break down
+reaches only the BasicEventElements that observe the whole submodel: it
+changed only the submodel's own attributes. A BasicEventElement that observes the whole submodel sees element
 changes as changes below it, and submodel changes as changes to itself.
 
 **Payload.** The observable as the event's commit left it, never read back from

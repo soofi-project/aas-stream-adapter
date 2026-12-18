@@ -26,18 +26,18 @@ import (
 //	S1 — exact match. Both perspectives must look identical; the control.
 //	S2 — child inside a container. The case where the perspectives diverge,
 //	     and the core assertion of this test (see below).
-//	S6 — delete. Exercises the case-10 edge case of the case matrix
-//	     (the spurious delete).
+//	S6 — delete of the child.
 //
-// The core assertion is S2/R2. PostgreSQL collapses the change onto the
-// container (root_sme_id, see bridgePostgresExpectations), so the event
-// arrives at path "Container" while BEE_R2 observes "Container.Prop1". In
-// CHANGE mode observableReference would therefore be
-// [Submodel, SubmodelElement:Container] — the actually changed element. In
-// OBSERVABLE mode the translation stage must rewrite it to
-// [Submodel, SubmodelElement:Container.Prop1] — the registered observable —
-// and put the observable extracted from the post-image in the payload
-// (case 9). Asserting that difference is the whole point of the cell.
+// The core assertion is S2/R3. The source reports the change at the changed
+// property, so the event arrives at path "Container.Prop1" while BEE_R3 observes
+// "Container". In CHANGE mode observableReference would therefore be [Submodel,
+// SubmodelElementCollection:Container, Property:Prop1] — the actually changed
+// element. In OBSERVABLE mode the translation stage must rewrite it to
+// [Submodel, SubmodelElementCollection:Container] — the registered observable —
+// and put the container extracted from the submodel post-image in the payload
+// (cases 4–6). Asserting that difference is the whole point of the cell. Before
+// element granularity both sources reported at "Container" and the divergence
+// sat at R2 instead (case 9, the observable extracted below the change).
 //
 // It runs on its OWN stack rather than sharing TestBridgePostgresMatrix's:
 // the bridge's two replication slot names are hardcoded (`..._bridge` in
@@ -59,11 +59,10 @@ func TestBridgePostgresObservable(t *testing.T) {
 
 // TestBridgeMongoObservable is the MongoDB (BaSyx Java) twin of
 // TestBridgePostgresObservable, with the same subset and the same
-// expectations. The MongoDB source diffs a submodel at top-level idShort
-// granularity, so a change inside the container arrives at "Container" just
-// as PostgreSQL's root_sme_id collapse makes it arrive there: the S2/R2
-// divergence and the S6 delete-as-container-update case arise on both
-// backends, by opposite mechanisms.
+// expectations. Both sources report a change inside the container at the
+// changed element, the MongoDB one by diffing the pre- and post-image, the
+// PostgreSQL one from the WAL rows, so the S2/R3 divergence and the S6
+// delete arise on both backends alike.
 func TestBridgeMongoObservable(t *testing.T) {
 	ctx := context.Background()
 
@@ -130,10 +129,11 @@ var bridgeObservableExpectations = map[string]map[RegistrationLevel]observableEx
 			payloadIDShort: "Prop1",
 		},
 	},
-	// The divergence. R2 observes below the (collapsed) change path, so the
-	// change is ABOVE the observable — case 9: the observable is present
-	// in the post-image, so it is reported as updated with the observable
-	// itself as payload, NOT the container the change arrived on.
+	// The divergence. The change arrives at Container.Prop1, the element R2
+	// observes (exact, cases 1–3). For R3 it is BELOW the observable (cases
+	// 4–6): the container is reported as updated with the container itself
+	// as payload, extracted from the submodel post-image, NOT the property
+	// the change arrived on.
 	"S2": {
 		R2DeepPath: {
 			changeType: "update", observedPath: "Container.Prop1", beeIDShort: "BEE_R2",
@@ -144,12 +144,12 @@ var bridgeObservableExpectations = map[string]map[RegistrationLevel]observableEx
 			payloadIDShort: "Container",
 		},
 	},
-	// Delete. The leaf is gone, but both backends report the change on the
-	// surviving container (PostgreSQL by its root_sme_id collapse, MongoDB by
-	// its top-level diff), so the event arrives as an UPDATE at "Container". For R2 the
-	// observable is absent from the post-image — case 10, the
-	// spurious/real-delete edge case: emit deleted, without payload. R3
-	// observes the container itself, which was updated.
+	// Delete. Both backends report the delete at the leaf itself, so R2 sees its
+	// observable deleted (exact), without payload. R3 observes the surviving
+	// container, which a child delete updated (cases 4–6). Before element
+	// granularity the delete arrived as an update of "Container", and R2's
+	// delete was case 10 (observable absent from the atomic parent's
+	// post-image).
 	"S6": {
 		R2DeepPath: {
 			changeType: "delete", observedPath: "Container.Prop1", beeIDShort: "BEE_R2",

@@ -142,8 +142,19 @@ func changeKindOf(t event.SubmodelEventType) changeKind {
 // Submodel-level events have p_C = "", above every observable: SmDeleted is
 // case 11, SmCreated case 7/8, SmUpdated case 9/10. A BasicEventElement with
 // an empty observed path (the whole submodel) falls into cases 4-6 for element
-// events and 1-3 for submodel events. Case 10 is the spurious delete: without
-// a pre-image "just deleted" and "never existed" look the same.
+// events and 1-3 for submodel events.
+//
+// Cases 9 and 10 are reached only where the change covers what is inside the
+// ancestor: an updated atomic element (a list or annotated relationship,
+// smdiff.Descends), whose items the sources do not report on their own, and
+// a submodel-level update that could not be broken down into its element
+// changes. The sources report a changed child of a collection or entity at
+// the child itself, so an update of such a container changed only its own
+// attributes, and the router's lookup does not match observers below it
+// (Index.LookupChange); a submodel update that only changed the submodel's
+// own attributes reaches only the whole-submodel observers. Case 10 is the
+// spurious delete: within an atomic element, "just deleted" and "never
+// existed" look the same in the post-image.
 //
 // Payload of the synthesized event (design point): the observable's state as
 // the event's own commit left it, never a state read elsewhere.
@@ -152,8 +163,8 @@ func changeKindOf(t event.SubmodelEventType) changeKind {
 //     submodel post-image the source attaches to element events in this
 //     perspective (config.SourceConfig.AttachSubmodelPostImage) -- the whole
 //     submodel for a submodel-level observable, else the element at the
-//     observed path. Every current source reports top-level elements, so in
-//     practice this is the whole-submodel observable. Without a post-image,
+//     observed path, such as the collection around a changed property.
+//     Without a post-image,
 //     or when the observed path does not resolve in it (a dangling
 //     registration), the payload falls back to the changed child rather
 //     than staying empty.
@@ -200,11 +211,12 @@ func translateObservable(sme *event.SubmodelEvent, submodelID, changePath string
 		case kind == kindCreated:
 			return nil, observableOverride{}, nil // case 8: parent created without the observable
 		default:
-			// Case 10: parent updated, observable absent. Without a pre-image
-			// "just deleted" and "never existed" are indistinguishable; the
-			// matrix emits deleted so a real deletion is never lost.
-			// A BEE observing a not-(yet-)existing path therefore sees a
-			// spurious delete on every parent update — documented contract;
+			// Case 10: atomic parent (or unbroken submodel update) updated,
+			// observable absent. Inside it "just deleted" and "never existed"
+			// are indistinguishable in the post-image; the matrix emits
+			// deleted so a real deletion is never lost. A BEE observing a
+			// not-(yet-)existing item of a list therefore sees a spurious
+			// delete on every update of the list — documented contract;
 			// consumers must treat deletes idempotently.
 			life = kindDeleted
 		}

@@ -81,8 +81,10 @@ func (a *BasyxGoAPI) do(method, path string, body any, want ...int) ([]byte, err
 
 func submodelPath(submodelID string) string { return "/submodels/" + EncodeID(submodelID) }
 
+// The brackets of a list index are percent-encoded: RFC 3986 does not allow
+// them in a path, and BaSyx Java's Tomcat refuses them raw.
 func elementURL(submodelID, path string) string {
-	return submodelPath(submodelID) + "/submodel-elements/" + path
+	return submodelPath(submodelID) + "/submodel-elements/" + strings.NewReplacer("[", "%5B", "]", "%5D").Replace(path)
 }
 
 var okStatuses = []int{http.StatusOK, http.StatusCreated, http.StatusNoContent}

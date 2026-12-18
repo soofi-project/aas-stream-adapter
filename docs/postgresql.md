@@ -5,6 +5,13 @@ stores AAS and submodels in a normalised relational schema (one table per
 submodel element type), so a row change in the log is not yet an AAS event. The
 source applies every commit to a **replica database** and reconstructs the
 changed shells, submodels and elements from it, using BaSyx Go's own read path.
+Each changed row of a commit is mapped to the element it belongs to, and only
+that element is read: a value change of a property nested deep in a large
+collection reads the property, not the collection. Rows that a write rewrites
+without changing their content (a container PUT re-inserts the container's
+attributes, moves its children's positions, or renames the paths below a
+renamed element) produce no event of their own. See
+[events.md](events.md#granularity) for what each change is reported as.
 
 ## Requirements on the primary
 

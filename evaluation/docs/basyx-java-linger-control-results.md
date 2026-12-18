@@ -57,6 +57,26 @@ As shipped, it reproduces the milestone-17 campaign cells.
 On this control the shift of the Kafka cells follows the BaSyx producer's `linger.ms`.
 The control has 3 repeats on one stack start per run and covers only N=1 and N=10 of one arm.
 
+## Repeat on the dedicated host (campaign eval-2026-12-16, blocks D1)
+
+The control was repeated as diagnostic blocks D1-linger-default and D1-linger0 of campaign `eval-2026-12-16` (adapter commit `02144bf`, BaSyx Java 2.0.0-milestone-17) on the dedicated Linux host (2 x 16 cores, 251 GiB, local NVMe SSD) that ran the campaign, on 2026-12-17 after its main queue.
+Same arm, protocol and overlay: `mongo-kafka-c2b`, N=1 and N=10, 500 ops per cell, 3 repeats on one stack start per run, and `linger0` adds exactly [`linger0.diff`](basyx-java-linger-control-results/host-linger0/linger0.diff), which is byte-identical to `worktree.diff`.
+The producer log states `linger.ms = 5` in `default` and `linger.ms = 0` in `linger0`, both with `acks = -1`, `enable.idempotence = true` and `batch.size = 16384`.
+
+| Run | N | Write rate (writes/s) | Adapter p50 (ms) | BaSyx p50 (ms) |
+|---|---:|---:|---:|---:|
+| `default` (linger.ms 5) | 1 | 126 (109-130) | 1.3 (1.3-1.5) | 5.5 (5.5-6.0) |
+| `default` (linger.ms 5) | 10 | 1169 (844-1221) | 73.6 (42.2-116.2) | 1.8 (1.7-2.1) |
+| `linger0` (linger.ms 0) | 1 | 413 (298-419) | 1.3 (1.2-1.3) | 0.5 (0.4-0.8) |
+| `linger0` (linger.ms 0) | 10 | 1879 (1086-2498) | 175.1 (109.8-192.6) | -15.7 (-39.9 to -3.8) |
+
+Block B6a-lat-mongo-kafka-c2b of the same campaign on the same host (5 repeats, medians) matches the `default` run in the write rates and BaSyx' p50: 131 and 1197 writes/s, BaSyx p50 5.5 and 1.9 ms at N=1 and N=10. The adapter's p50 is 1.3 ms at N=1 and 108.8 ms at N=10, which lies inside the `default` run's N=10 range of 42-116 ms (queue wait).
+On this host too, the BaSyx producer's `linger.ms` sets BaSyx' own commit-to-broker p50 at N=1 (5.5 against 0.5 ms) and the writers' rate (126 against 413 writes/s at N=1).
+The adapter's p50 at N=1 does not move (1.3 ms in both runs).
+At N=10 the writers outpace the adapter, so its p50 there measures queue wait, and it is larger in the faster `linger0` run.
+The BaSyx arm at N=10 loses 278-300 of the 500 values in every run (concurrent writes to one element), and its p50 rests on the 200-222 survivors.
+Its negative p50 with `linger.ms = 0` means that those survivors reached the broker before the change stream reported their commit, as in the milestone-10 cells above.
+
 ## Where the 5 ms comes from
 
 The `default` run's producer log states `linger.ms = 5`.
@@ -67,5 +87,6 @@ The adapter's own producer does not use these settings.
 
 ## Files
 
+The repeat on the dedicated host is in `host-default/` and `host-linger0/`: per run `producer-config.txt` and `results/` with the three result JSONs and the harness README, and in `host-linger0/` the overlay `linger0.diff`.
 [`basyx-java-linger-control-results/`](basyx-java-linger-control-results/) holds the control's own `README.md`, `worktree.diff`, `run.sh`, and per run (`default/`, `linger0/`) `head.txt`, `producer-config.txt`, `run.log` and `results/` with the three result JSONs and the harness README.
 The raw folder is `<workdir>/campaign-eval-2026-12-m17-ctl-linger` (machine-local).

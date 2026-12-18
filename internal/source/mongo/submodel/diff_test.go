@@ -8,6 +8,7 @@ import (
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 	"go.mongodb.org/mongo-driver/v2/bson"
 
+	"github.com/soofi-project/aas-stream-adapter/internal/aasref"
 	"github.com/soofi-project/aas-stream-adapter/internal/event"
 )
 
@@ -388,5 +389,144 @@ func TestDiff_NilElementRefusesExpansion(t *testing.T) {
 	events, err := diffEvents(pre, post, time.Now(), false)
 	if err == nil {
 		t.Fatalf("diffEvents = %v, nil; want an error so the caller falls back", events)
+	}
+}
+
+// A PATCH of a leaf inside a container is reported at the leaf, with the leaf
+// as payload and the container typed in its reference keys; the unchanged
+// sibling and the container itself get no event.
+func TestDiff_NestedLeafUpdateAtTheLeaf(t *testing.T) {
+	pre := submodelWithElements(smcJSON("Container", propJSON("Prop1", "before"), propJSON("Prop2", "same")))
+	post := submodelWithElements(smcJSON("Container", propJSON("Prop1", "after"), propJSON("Prop2", "same")))
+	events := mapEvents(t, makeUpdateEventWithPreImage(pre, post, time.Now()))
+	if len(events) != 1 {
+		t.Fatalf("got %d events, want one at Container.Prop1", len(events))
+	}
+	ev := events[0]
+	if ev.Type != event.SmeUpdated || ev.ElementIDShortPath != "Container.Prop1" {
+		t.Fatalf("event = %v %q, want SmeUpdated Container.Prop1", ev.Type, ev.ElementIDShortPath)
+	}
+	if ev.Element == nil || *ev.Element.IDShort() != "Prop1" {
+		t.Fatalf("payload element = %v, want Prop1", ev.Element)
+	}
+	if len(ev.AncestorKeyTypes) != 1 || ev.AncestorKeyTypes[0] != "SubmodelElementCollection" {
+		t.Errorf("AncestorKeyTypes = %v, want [SubmodelElementCollection]", ev.AncestorKeyTypes)
+	}
+}
+
+// A child deleted from a container is one delete at the child, typed and
+// described from the pre-image; a container deleted with its children is one
+// delete at the container.
+func TestDiff_NestedDeletes(t *testing.T) {
+	pre := submodelWithElements(smcJSON("Container", propJSON("Prop1", "x"), propJSON("Prop2", "y")) + "," +
+		smcJSON("Gone", propJSON("A", "1"), propJSON("B", "2")))
+	post := submodelWithElements(smcJSON("Container", propJSON("Prop2", "y")))
+	events := mapEvents(t, makeUpdateEventWithPreImage(pre, post, time.Now()))
+	if len(events) != 2 {
+		t.Fatalf("got %d events, want deletes of Container.Prop1 and Gone", len(events))
+	}
+	if events[0].Type != event.SmeDeleted || events[0].ElementIDShortPath != "Container.Prop1" {
+		t.Errorf("event 0 = %v %q, want SmeDeleted Container.Prop1", events[0].Type, events[0].ElementIDShortPath)
+	}
+	if events[0].PriorElement == nil || len(events[0].AncestorKeyTypes) != 1 {
+		t.Errorf("nested delete lacks its prior element or ancestor types: %+v", events[0])
+	}
+	if events[1].Type != event.SmeDeleted || events[1].ElementIDShortPath != "Gone" {
+		t.Errorf("event 1 = %v %q, want SmeDeleted Gone", events[1].Type, events[1].ElementIDShortPath)
+	}
+}
+
+// A type change under the same path is a delete followed by a create, as on
+// PostgreSQL.
+func TestDiff_TypeChangeIsDeleteThenCreate(t *testing.T) {
+	pre := submodelWithElements(smcJSON("Container", smcJSON("X", propJSON("Child", "1"))))
+	post := submodelWithElements(smcJSON("Container", propJSON("X", "1")))
+	events := mapEvents(t, makeUpdateEventWithPreImage(pre, post, time.Now()))
+	if len(events) != 2 || events[0].Type != event.SmeDeleted || events[1].Type != event.SmeCreated ||
+		events[0].ElementIDShortPath != "Container.X" || events[1].ElementIDShortPath != "Container.X" {
+		t.Fatalf("events = %+v, want SmeDeleted then SmeCreated at Container.X", events)
+	}
+	if events[1].Element == nil || events[1].Element.ModelType() != aastypes.ModelTypeProperty {
+		t.Errorf("created payload = %v, want the new Property", events[1].Element)
+	}
+}
+
+// smcListJSON is a SubmodelElementList of collections, each item holding the
+// Property p with the given value.
+func smcListJSON(idShort string, vals ...string) string {
+	items := make([]string, len(vals))
+	for i, v := range vals {
+		items[i] = `{"modelType": "SubmodelElementCollection", "value": [` + propJSON("p", v) + `]}`
+	}
+	return `{"modelType": "SubmodelElementList", "idShort": "` + idShort +
+		`", "typeValueListElement": "SubmodelElementCollection", "value": [` + strings.Join(items, ",") + `]}`
+}
+
+// entityJSON is a self-managed Entity with the given statements.
+func entityJSON(idShort string, statements ...string) string {
+	return `{"modelType": "Entity", "idShort": "` + idShort + `", "entityType": "SelfManagedEntity", ` +
+		`"globalAssetId": "urn:asset:1", "statements": [` + strings.Join(statements, ",") + `]}`
+}
+
+// describeEvents renders events as "TYPE path payloadModelType [ancestor
+// key types]" for compact assertions.
+func describeEvents(evs []*event.SubmodelEvent) []string {
+	out := make([]string, len(evs))
+	for i, ev := range evs {
+		mt := "-"
+		if ev.Element != nil {
+			mt = aasref.ModelTypeKeyType(ev.Element.ModelType())
+		}
+		out[i] = ev.Type.String() + " " + ev.ElementIDShortPath + " " + mt + " " + strings.Join(ev.AncestorKeyTypes, ",")
+	}
+	return out
+}
+
+// Collections and lists nested in each other, as the change perspective
+// reports them: a list is atomic, so every change inside it is one
+// update of the list with the whole list as payload; a collection or entity
+// is descended, so a change inside it is reported at the changed element.
+func TestDiff_CollectionsAndListsNested(t *testing.T) {
+	described := `{"modelType": "SubmodelElementCollection", "idShort": "C", ` +
+		`"description": [{"language": "en", "text": "new"}], "value": [` + propJSON("x", "2") + `]}`
+	for _, c := range []struct {
+		name      string
+		pre, post string
+		want      []string
+	}{
+		{"leaf two collections deep",
+			smcJSON("A", smcJSON("B", propJSON("p", "1"))), smcJSON("A", smcJSON("B", propJSON("p", "2"))),
+			[]string{"SME_UPDATED A.B.p Property SubmodelElementCollection,SubmodelElementCollection"}},
+		{"collection inside a list item",
+			smcListJSON("L", "a", "b"), smcListJSON("L", "x", "b"),
+			[]string{"SME_UPDATED L SubmodelElementList "}},
+		{"list item deleted",
+			smcListJSON("L", "a", "b"), smcListJSON("L", "b"),
+			[]string{"SME_UPDATED L SubmodelElementList "}},
+		{"list item prepended",
+			smcListJSON("L", "a", "b"), smcListJSON("L", "z", "a", "b"),
+			[]string{"SME_UPDATED L SubmodelElementList "}},
+		{"list inside a collection",
+			smcJSON("C", smcListJSON("L", "a")), smcJSON("C", smcListJSON("L", "a", "b")),
+			[]string{"SME_UPDATED C.L SubmodelElementList SubmodelElementCollection"}},
+		{"first child of an empty collection",
+			smcJSON("C"), smcJSON("C", propJSON("x", "1")),
+			[]string{"SME_CREATED C.x Property SubmodelElementCollection"}},
+		{"own attributes and a child",
+			smcJSON("C", propJSON("x", "1")), described,
+			[]string{"SME_UPDATED C SubmodelElementCollection ", "SME_UPDATED C.x Property SubmodelElementCollection"}},
+		{"collection replaced by a list",
+			smcJSON("C", propJSON("p", "1")), smcListJSON("C", "1"),
+			[]string{"SME_DELETED C - ", "SME_CREATED C SubmodelElementList "}},
+		{"entity statement",
+			entityJSON("E", propJSON("s", "1")), entityJSON("E", propJSON("s", "2")),
+			[]string{"SME_UPDATED E.s Property Entity"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			events := mapEvents(t, makeUpdateEventWithPreImage(submodelWithElements(c.pre), submodelWithElements(c.post), time.Now()))
+			if got := describeEvents(events); strings.Join(got, "|") != strings.Join(c.want, "|") {
+				t.Fatalf("events =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(c.want, "\n  "))
+			}
+		})
 	}
 }

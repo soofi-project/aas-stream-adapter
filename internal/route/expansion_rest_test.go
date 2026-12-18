@@ -50,19 +50,20 @@ func TestSMEExpansion_MixedUpdateEmitsTrailingSmUpdated(t *testing.T) {
 	}
 }
 
-// The trailing SmUpdated is a submodel-level event: like any submodel-level
-// update it reaches observers of elements too (descendant matching), here the
-// observer of the unchanged Prop_A. That is what MongoDB delivers for the
-// same change. The element events stay exact: Prop_A's observer gets no
-// element event.
-func TestSMEExpansion_MixedUpdateTrailingSmUpdatedReachesElementObservers(t *testing.T) {
+// The trailing SmUpdated is the submodel's own change: the diff shows which
+// elements changed, and they have their own events, so it reaches only the
+// observers of the whole submodel, not those of the unchanged Prop_A or of
+// Prop_B (before element granularity, it fanned out to every element observer).
+// MongoDB's trailing SmUpdated is routed the same way, since its element events
+// patch the snapshot first.
+func TestSMEExpansion_MixedUpdateTrailingSmUpdatedSkipsElementObservers(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(
 		mkElem("urn:sm:1", "Prop_A", "a-observer"),
 		mkElem("urn:sm:1", "Prop_B", "b-observer"),
 	)}
 	routeAll(t, r, smCreatedOf(smWithTwoProperties("urn:sm:1", "Prop_A", "a", "Prop_B", "old")))
 	out := routeDests(t, r, smUpdatedOf(withDescription(smWithTwoProperties("urn:sm:1", "Prop_A", "a", "Prop_B", "new"), "changed")))
-	want := []string{"b-observer:SME_UPDATED:Prop_B", "a-observer:SM_UPDATED", "b-observer:SM_UPDATED"}
+	want := []string{"b-observer:SME_UPDATED:Prop_B"}
 	if got := delivered(out); !reflect.DeepEqual(got, want) {
 		t.Fatalf("delivered %v, want %v", got, want)
 	}
@@ -83,7 +84,8 @@ func TestSMEExpansion_MixedUpdateAdvancesSnapshot(t *testing.T) {
 }
 
 // An update that changes only the submodel outside its elements stays one
-// submodel-level SmUpdated, as before.
+// submodel-level SmUpdated, delivered to the whole-submodel observer only:
+// an element observer's element did not change.
 func TestSMEExpansion_RestOnlyUpdateIsOneSmUpdated(t *testing.T) {
 	r := &BasicEventElementRouter{Index: indexWith(
 		mkElem("urn:sm:1", "", "submodel-observer"),
@@ -91,7 +93,7 @@ func TestSMEExpansion_RestOnlyUpdateIsOneSmUpdated(t *testing.T) {
 	)}
 	routeAll(t, r, smCreatedOf(smWithTwoProperties("urn:sm:1", "Prop_A", "a", "Prop_B", "b")))
 	out := routeDests(t, r, smUpdatedOf(withDescription(smWithTwoProperties("urn:sm:1", "Prop_A", "a", "Prop_B", "b"), "changed")))
-	want := []string{"submodel-observer:SM_UPDATED", "a-observer:SM_UPDATED"}
+	want := []string{"submodel-observer:SM_UPDATED"}
 	if got := delivered(out); !reflect.DeepEqual(got, want) {
 		t.Fatalf("delivered %v, want %v", got, want)
 	}
@@ -206,7 +208,8 @@ func TestSnapshotDiffer_PatchEvictsMismatchedElement(t *testing.T) {
 // drop the barrier timeout already reported is not counted a second time,
 // while the same drop without a timeout is. Reached via a snapshot left
 // behind for a submodel the index no longer holds, whose document declares a
-// BasicEventElement observing itself.
+// BasicEventElement observing itself: the whole submodel, which the
+// submodel's own update would have reached.
 func TestSMEExpansion_TrailingSmUpdatedCarriesBarrierOutcome(t *testing.T) {
 	self := aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:A")
 	before := withDescription(submodelWith("urn:sm:A", activeBEE("Evt", self), propertyNamed("Prop", "old")), "before")
@@ -232,5 +235,26 @@ func TestSMEExpansion_TrailingSmUpdatedCarriesBarrierOutcome(t *testing.T) {
 				t.Errorf("DroppedAfterBarrierCount = %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// A submodel's own update that finds no whole-submodel observer is no
+// registration gap when the document declares only element observers: such
+// an update rightly reaches none of them.
+func TestSMEExpansion_OwnUpdateWithOnlyElementObserversIsNoGap(t *testing.T) {
+	bee := aastypes.NewBasicEventElement(modelRef(aastypes.NewKey(aastypes.KeyTypesSubmodel, "urn:sm:A"),
+		aastypes.NewKey(aastypes.KeyTypesProperty, "Prop")), aastypes.DirectionOutput, aastypes.StateOfEventOn)
+	bee.SetIDShort(strptr("Evt"))
+	before := withDescription(submodelWith("urn:sm:A", bee, propertyNamed("Prop", "x")), "before")
+	after := withDescription(submodelWith("urn:sm:A", bee, propertyNamed("Prop", "x")), "after")
+	r := &BasicEventElementRouter{Index: indexWith()}
+	snap := &snapshotDiffer{}
+	snap.observe(smCreatedOf(before), "urn:sm:A", true)
+	r.snapshots.store("urn:sm:A", snap.snaps["urn:sm:A"])
+	if out := routeDests(t, r, smUpdatedOf(after)); len(out) != 0 {
+		t.Fatalf("delivered %v, want nothing", delivered(out))
+	}
+	if got := r.DroppedAfterBarrierCount(); got != 0 {
+		t.Errorf("DroppedAfterBarrierCount = %d, want 0", got)
 	}
 }

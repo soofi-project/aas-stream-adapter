@@ -541,7 +541,7 @@ func renderAttribution(cells []CellResult) string {
 	var sb strings.Builder
 	sb.WriteString("### Attribution\n\n")
 	sb.WriteString("An `identity` arm delivers one value per event, and a repeated value is a duplicate. ")
-	sb.WriteString("A `snapshot` arm's event carries the whole Records collection, so a value counts as delivered ")
+	sb.WriteString("A `snapshot` arm's event may carry several records, so a value counts as delivered ")
 	sb.WriteString("by the first event that carries it. `Redundant` events delivered no new value, `Coalesced` ")
 	sb.WriteString("events more than one. `Carried over` values belong to an earlier cell, and `Foreign` events ")
 	sb.WriteString("concern submodels outside the run (the stack's seed). Both are excluded from scoring. ")
