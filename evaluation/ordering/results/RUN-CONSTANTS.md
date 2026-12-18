@@ -49,7 +49,7 @@ this directory is re-rendered on every run; this file is hand-maintained.
 
 The B5 sets of campaign `eval-2026-12-16` (`02144bf`, BaSyx Java 2.0.0-milestone-17, 2026-12-17) replace those of campaign `eval-2026-12-m17` (`8b77ce4`, 2026-12-12), which were removed from this directory and stay in git history. The two pre-image sets `mongo-kafka-c2b_20261217T125257Z` and `mongo-mqtt-c2b_20261217T131854Z` are the source of the summary ordering table. With `mongo-kafka-c2a_20261217T130556Z` they are rendered to `../../docs/ordering-results.md`. The campaign's no-pre-image set is a diagnostic that the summary table does not include. In the MQTT set the harness counts the baseline's rejected publishes (BaSyx log lines "Could not send mqtt message", mostly a full QoS 1 in-flight window), which is the table's extra column. In the c2a table the pipeline arm's worst defect count adds `Lost` and `Stale`, which are equal there, so it can exceed the 500 commits.
 
-The B5 sets are the campaign's run on the dedicated Linux host (2026-12-17), which replaces its laptop run (git history). Each B5 block ran once and green, with the host's other containers stopped and a monitor sampling foreign containers every 5 s.
+The B5 sets are the campaign's run on the dedicated Linux host (2026-12-17), which replaces its laptop run (git history). Each B5 block ran once and green, with the host's other containers stopped and a monitor that found no other container with CPU load, checked every 5 s.
 
 The 2026-11-16 sets stay here as history (`mongo-kafka-c2b_20261116T122508Z` was a latency set and is replaced by the B6a latency runs).
 

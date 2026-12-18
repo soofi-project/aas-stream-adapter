@@ -174,8 +174,7 @@ is disabled as shipped in c0 and c2 and enabled in c1 and c3
 `logical 1 0`: wal_level, slot count, pending outbox rows) and a delivered
 `submodel.updated.v1` record. Within the measured stacks of c1 and c3 the evidence
 for an active outbox is the drain step, which ran and passed. The host's other
-containers were stopped for the campaign, and a monitor sampled the CPU load of
-every foreign container every 5 s during each block.
+containers were stopped for the campaign, and a monitor checked every 5 s during each block for containers outside the measured stack and found none with CPU load.
 
 ## Capture against no eventing (C2b-C0)
 

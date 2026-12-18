@@ -1,0 +1,6 @@
+	acks = -1
+	batch.size = 16384
+	client.id = AAS Environment-producer-1
+	enable.idempotence = true
+	linger.ms = 5
+	sasl.oauthbearer.client.credentials.client.id = null
