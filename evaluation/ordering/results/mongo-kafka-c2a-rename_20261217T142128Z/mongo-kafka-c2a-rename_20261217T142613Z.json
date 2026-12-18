@@ -1,0 +1,944 @@
+{
+  "config": "mongo-kafka-c2a-rename",
+  "timestamp": "2026-12-17T15:26:13.725886989+01:00",
+  "transport": "kafka",
+  "adapter_commit": "02144bf",
+  "backend": "mongodb",
+  "workload": "rename",
+  "submodel_id": "urn:synthetic:writepath:submodel:000009:00",
+  "element_path": "OrderingNest.OrderingProbe",
+  "stack_start": "20261217T142019Z/1",
+  "gate": {
+    "concurrency": 1,
+    "ops": 1000,
+    "truth_events": 1000,
+    "foreign_commits": 0,
+    "duration_sec": 7.969374377,
+    "reader_lag": {
+      "samples": 1000,
+      "p50_ms": 1.488168,
+      "p95_ms": 1.770678
+    },
+    "arms": [
+      {
+        "arm": "basyx",
+        "topic": "submodel-events",
+        "schema": "basyx",
+        "skipped": 0,
+        "defects": {
+          "TruthEvents": 1000,
+          "ObservedEvents": 1000,
+          "Matched": 1000,
+          "ComparablePairs": 499500,
+          "InvertedPairs": 0,
+          "InversionRate": 0,
+          "Lost": 0,
+          "Stale": 0,
+          "Unexpected": 0,
+          "Misaddressed": 0,
+          "AddressChecked": 1000,
+          "AddressUnverifiable": 0
+        },
+        "latency": {
+          "samples": 1000,
+          "p50_ms": 5.573038,
+          "p95_ms": 5.706827,
+          "p99_ms": 5.841006,
+          "min_ms": 4.495197,
+          "max_ms": 18.768508,
+          "negative": 0,
+          "unmatched": 0,
+          "duplicates": 0,
+          "foreign": 0
+        }
+      },
+      {
+        "arm": "adapter",
+        "topic": "ordering-adapter",
+        "schema": "idta",
+        "skipped": 0,
+        "defects": {
+          "TruthEvents": 1000,
+          "ObservedEvents": 1000,
+          "Matched": 1000,
+          "ComparablePairs": 499500,
+          "InvertedPairs": 0,
+          "InversionRate": 0,
+          "Lost": 0,
+          "Stale": 0,
+          "Unexpected": 0,
+          "Misaddressed": 0,
+          "AddressChecked": 1000,
+          "AddressUnverifiable": 0
+        },
+        "latency": {
+          "samples": 1000,
+          "p50_ms": 1.330757,
+          "p95_ms": 2.391052,
+          "p99_ms": 2.738558,
+          "min_ms": 0.743394,
+          "max_ms": 9.6811,
+          "negative": 0,
+          "unmatched": 0,
+          "duplicates": 0,
+          "foreign": 0
+        },
+        "spans": {
+          "collected": true,
+          "commits": 1000,
+          "unmatched_commits": 0,
+          "duplicate_commits": 0,
+          "orphan_spans": 0,
+          "unkeyable_commits": 0,
+          "phases": {
+            "handoff": {
+              "samples": 1000,
+              "share": 0.0007924256538812711,
+              "total_ms": 1.130769,
+              "p50_ms": 0.001021,
+              "p95_ms": 0.001833,
+              "p99_ms": 0.003235
+            },
+            "publish": {
+              "samples": 1000,
+              "share": 0.17611507788720548,
+              "total_ms": 260.567591,
+              "p50_ms": 0.237122,
+              "p95_ms": 0.37661,
+              "p99_ms": 0.540142
+            },
+            "receive": {
+              "samples": 1000,
+              "share": 0.012932235077830687,
+              "total_ms": 18.848044,
+              "p50_ms": 0.015523,
+              "p95_ms": 0.034101,
+              "p99_ms": 0.067661
+            },
+            "reconstruct": {
+              "samples": 1000,
+              "share": 0.6912902559986903,
+              "total_ms": 1013.67957,
+              "p50_ms": 0.891134,
+              "p95_ms": 1.812573,
+              "p99_ms": 2.015123
+            },
+            "store": {
+              "samples": 1000,
+              "share": 0.11887000538239262,
+              "total_ms": 168.511665,
+              "p50_ms": 0.163904,
+              "p95_ms": 0.223971,
+              "p99_ms": 0.304813
+            }
+          },
+          "pipeline": {
+            "p50_ms": 1.315645,
+            "p95_ms": 2.299935,
+            "p99_ms": 2.618018
+          }
+        }
+      }
+    ]
+  },
+  "cells": [
+    {
+      "concurrency": 1,
+      "ops": 500,
+      "truth_events": 501,
+      "foreign_commits": 0,
+      "duration_sec": 3.986270489,
+      "reader_lag": {
+        "samples": 501,
+        "p50_ms": 1.464744,
+        "p95_ms": 2.420786
+      },
+      "arms": [
+        {
+          "arm": "basyx",
+          "topic": "submodel-events",
+          "schema": "basyx",
+          "skipped": 1,
+          "defects": {
+            "TruthEvents": 501,
+            "ObservedEvents": 500,
+            "Matched": 500,
+            "ComparablePairs": 124750,
+            "InvertedPairs": 0,
+            "InversionRate": 0,
+            "Lost": 1,
+            "Stale": 0,
+            "Unexpected": 0,
+            "Misaddressed": 0,
+            "AddressChecked": 500,
+            "AddressUnverifiable": 0
+          },
+          "latency": {
+            "samples": 500,
+            "p50_ms": 5.522253,
+            "p95_ms": 5.649662,
+            "p99_ms": 5.712205,
+            "min_ms": 4.487546,
+            "max_ms": 8.022477,
+            "negative": 0,
+            "unmatched": 0,
+            "duplicates": 0,
+            "foreign": 0
+          }
+        },
+        {
+          "arm": "adapter",
+          "topic": "ordering-adapter",
+          "schema": "idta",
+          "skipped": 1,
+          "defects": {
+            "TruthEvents": 501,
+            "ObservedEvents": 501,
+            "Matched": 500,
+            "ComparablePairs": 124750,
+            "InvertedPairs": 0,
+            "InversionRate": 0,
+            "Lost": 0,
+            "Stale": 0,
+            "Unexpected": 0,
+            "Misaddressed": 0,
+            "AddressChecked": 500,
+            "AddressUnverifiable": 0
+          },
+          "latency": {
+            "samples": 500,
+            "p50_ms": 1.316836,
+            "p95_ms": 2.430751,
+            "p99_ms": 2.818496,
+            "min_ms": 0.861029,
+            "max_ms": 7.985542,
+            "negative": 0,
+            "unmatched": 0,
+            "duplicates": 1,
+            "foreign": 0
+          },
+          "spans": {
+            "collected": true,
+            "commits": 501,
+            "unmatched_commits": 0,
+            "duplicate_commits": 0,
+            "orphan_spans": 0,
+            "unkeyable_commits": 0,
+            "phases": {
+              "handoff": {
+                "samples": 501,
+                "share": 0.0011855547520571944,
+                "total_ms": 1.250734,
+                "p50_ms": 0.001061,
+                "p95_ms": 0.002163,
+                "p99_ms": 0.004016
+              },
+              "publish": {
+                "samples": 501,
+                "share": 0.16810769267655673,
+                "total_ms": 127.196866,
+                "p50_ms": 0.227078,
+                "p95_ms": 0.377361,
+                "p99_ms": 0.485571
+              },
+              "receive": {
+                "samples": 501,
+                "share": 0.01375732662140717,
+                "total_ms": 10.099244,
+                "p50_ms": 0.016864,
+                "p95_ms": 0.035443,
+                "p99_ms": 0.068412
+              },
+              "reconstruct": {
+                "samples": 501,
+                "share": 0.7046924849803472,
+                "total_ms": 517.449013,
+                "p50_ms": 0.909851,
+                "p95_ms": 1.829177,
+                "p99_ms": 2.03345
+              },
+              "store": {
+                "samples": 501,
+                "share": 0.11225694096963244,
+                "total_ms": 79.963108,
+                "p50_ms": 0.154159,
+                "p95_ms": 0.220808,
+                "p99_ms": 0.275109
+              }
+            },
+            "pipeline": {
+              "p50_ms": 1.316044,
+              "p95_ms": 2.303502,
+              "p99_ms": 2.677468
+            }
+          }
+        }
+      ]
+    },
+    {
+      "concurrency": 2,
+      "ops": 500,
+      "truth_events": 500,
+      "foreign_commits": 0,
+      "duration_sec": 2.008920071,
+      "reader_lag": {
+        "samples": 500,
+        "p50_ms": 1.788475,
+        "p95_ms": 2.651467
+      },
+      "arms": [
+        {
+          "arm": "basyx",
+          "topic": "submodel-events",
+          "schema": "basyx",
+          "skipped": 0,
+          "defects": {
+            "TruthEvents": 500,
+            "ObservedEvents": 500,
+            "Matched": 255,
+            "ComparablePairs": 32385,
+            "InvertedPairs": 0,
+            "InversionRate": 0,
+            "Lost": 245,
+            "Stale": 245,
+            "Unexpected": 0,
+            "Misaddressed": 0,
+            "AddressChecked": 255,
+            "AddressUnverifiable": 0
+          },
+          "latency": {
+            "samples": 255,
+            "p50_ms": 5.056642,
+            "p95_ms": 5.282007,
+            "p99_ms": 5.650614,
+            "min_ms": 3.58145,
+            "max_ms": 16.937081,
+            "negative": 0,
+            "unmatched": 245,
+            "duplicates": 245,
+            "foreign": 0
+          }
+        },
+        {
+          "arm": "adapter",
+          "topic": "ordering-adapter",
+          "schema": "idta",
+          "skipped": 0,
+          "defects": {
+            "TruthEvents": 500,
+            "ObservedEvents": 500,
+            "Matched": 277,
+            "ComparablePairs": 38226,
+            "InvertedPairs": 0,
+            "InversionRate": 0,
+            "Lost": 223,
+            "Stale": 223,
+            "Unexpected": 0,
+            "Misaddressed": 0,
+            "AddressChecked": 277,
+            "AddressUnverifiable": 0
+          },
+          "latency": {
+            "samples": 277,
+            "p50_ms": 1.014968,
+            "p95_ms": 2.315649,
+            "p99_ms": 2.871726,
+            "min_ms": 0.092597,
+            "max_ms": 3.107005,
+            "negative": 0,
+            "unmatched": 223,
+            "duplicates": 223,
+            "foreign": 0
+          },
+          "spans": {
+            "collected": true,
+            "commits": 500,
+            "unmatched_commits": 0,
+            "duplicate_commits": 0,
+            "orphan_spans": 0,
+            "unkeyable_commits": 0,
+            "phases": {
+              "handoff": {
+                "samples": 500,
+                "share": 0.0011928466989732107,
+                "total_ms": 0.862653,
+                "p50_ms": 0.000921,
+                "p95_ms": 0.002083,
+                "p99_ms": 0.003996
+              },
+              "publish": {
+                "samples": 500,
+                "share": 0.15365871517986615,
+                "total_ms": 112.400686,
+                "p50_ms": 0.20217,
+                "p95_ms": 0.392544,
+                "p99_ms": 0.576286
+              },
+              "receive": {
+                "samples": 500,
+                "share": 0.012731134348631207,
+                "total_ms": 9.535817,
+                "p50_ms": 0.015892,
+                "p95_ms": 0.037926,
+                "p99_ms": 0.12744
+              },
+              "reconstruct": {
+                "samples": 500,
+                "share": 0.715481932566164,
+                "total_ms": 529.782091,
+                "p50_ms": 0.902351,
+                "p95_ms": 1.900143,
+                "p99_ms": 2.105778
+              },
+              "store": {
+                "samples": 500,
+                "share": 0.11693537120636546,
+                "total_ms": 84.353737,
+                "p50_ms": 0.146687,
+                "p95_ms": 0.301528,
+                "p99_ms": 0.504038
+              }
+            },
+            "pipeline": {
+              "p50_ms": 1.290276,
+              "p95_ms": 2.392013,
+              "p99_ms": 2.697146
+            }
+          }
+        }
+      ]
+    },
+    {
+      "concurrency": 5,
+      "ops": 500,
+      "truth_events": 500,
+      "foreign_commits": 0,
+      "duration_sec": 0.812460899,
+      "reader_lag": {
+        "samples": 500,
+        "p50_ms": 2.38087,
+        "p95_ms": 3.568966
+      },
+      "arms": [
+        {
+          "arm": "basyx",
+          "topic": "submodel-events",
+          "schema": "basyx",
+          "skipped": 0,
+          "defects": {
+            "TruthEvents": 500,
+            "ObservedEvents": 500,
+            "Matched": 186,
+            "ComparablePairs": 17205,
+            "InvertedPairs": 0,
+            "InversionRate": 0,
+            "Lost": 314,
+            "Stale": 314,
+            "Unexpected": 0,
+            "Misaddressed": 0,
+            "AddressChecked": 186,
+            "AddressUnverifiable": 0
+          },
+          "latency": {
+            "samples": 186,
+            "p50_ms": 3.746355,
+            "p95_ms": 4.640173,
+            "p99_ms": 5.053237,
+            "min_ms": 1.658995,
+            "max_ms": 5.083772,
+            "negative": 0,
+            "unmatched": 314,
+            "duplicates": 314,
+            "foreign": 0
+          }
+        },
+        {
+          "arm": "adapter",
+          "topic": "ordering-adapter",
+          "schema": "idta",
+          "skipped": 0,
+          "defects": {
+            "TruthEvents": 500,
+            "ObservedEvents": 500,
+            "Matched": 179,
+            "ComparablePairs": 15931,
+            "InvertedPairs": 0,
+            "InversionRate": 0,
+            "Lost": 321,
+            "Stale": 321,
+            "Unexpected": 0,
+            "Misaddressed": 0,
+            "AddressChecked": 179,
+            "AddressUnverifiable": 0
+          },
+          "latency": {
+            "samples": 179,
+            "p50_ms": 1.382644,
+            "p95_ms": 5.471468,
+            "p99_ms": 6.376072,
+            "min_ms": -0.975349,
+            "max_ms": 6.559965,
+            "negative": 14,
+            "unmatched": 321,
+            "duplicates": 321,
+            "foreign": 0
+          },
+          "spans": {
+            "collected": true,
+            "commits": 500,
+            "unmatched_commits": 0,
+            "duplicate_commits": 0,
+            "orphan_spans": 0,
+            "unkeyable_commits": 0,
+            "phases": {
+              "handoff": {
+                "samples": 500,
+                "share": 0.002444606179967937,
+                "total_ms": 2.08367,
+                "p50_ms": 0.000832,
+                "p95_ms": 0.002003,
+                "p99_ms": 0.112106
+              },
+              "publish": {
+                "samples": 500,
+                "share": 0.1360881610224417,
+                "total_ms": 99.300142,
+                "p50_ms": 0.167169,
+                "p95_ms": 0.395518,
+                "p99_ms": 0.620812
+              },
+              "receive": {
+                "samples": 500,
+                "share": 0.012407679088239096,
+                "total_ms": 9.375569,
+                "p50_ms": 0.013129,
+                "p95_ms": 0.040199,
+                "p99_ms": 0.124103
+              },
+              "reconstruct": {
+                "samples": 500,
+                "share": 0.7456324214307288,
+                "total_ms": 536.807726,
+                "p50_ms": 0.911975,
+                "p95_ms": 1.963708,
+                "p99_ms": 2.355018
+              },
+              "store": {
+                "samples": 500,
+                "share": 0.10342713227862259,
+                "total_ms": 72.753957,
+                "p50_ms": 0.124685,
+                "p95_ms": 0.261308,
+                "p99_ms": 0.527253
+              }
+            },
+            "pipeline": {
+              "p50_ms": 1.273321,
+              "p95_ms": 2.456259,
+              "p99_ms": 2.832498
+            }
+          }
+        }
+      ]
+    },
+    {
+      "concurrency": 10,
+      "ops": 500,
+      "truth_events": 500,
+      "foreign_commits": 0,
+      "duration_sec": 0.41924479,
+      "reader_lag": {
+        "samples": 500,
+        "p50_ms": 2.777405,
+        "p95_ms": 4.558014
+      },
+      "arms": [
+        {
+          "arm": "basyx",
+          "topic": "submodel-events",
+          "schema": "basyx",
+          "skipped": 0,
+          "defects": {
+            "TruthEvents": 500,
+            "ObservedEvents": 500,
+            "Matched": 208,
+            "ComparablePairs": 21528,
+            "InvertedPairs": 0,
+            "InversionRate": 0,
+            "Lost": 292,
+            "Stale": 292,
+            "Unexpected": 0,
+            "Misaddressed": 0,
+            "AddressChecked": 208,
+            "AddressUnverifiable": 0
+          },
+          "latency": {
+            "samples": 208,
+            "p50_ms": 1.640678,
+            "p95_ms": 4.44886,
+            "p99_ms": 12.063291,
+            "min_ms": -1.434542,
+            "max_ms": 12.705296,
+            "negative": 19,
+            "unmatched": 292,
+            "duplicates": 292,
+            "foreign": 0
+          }
+        },
+        {
+          "arm": "adapter",
+          "topic": "ordering-adapter",
+          "schema": "idta",
+          "skipped": 0,
+          "defects": {
+            "TruthEvents": 500,
+            "ObservedEvents": 500,
+            "Matched": 27,
+            "ComparablePairs": 351,
+            "InvertedPairs": 0,
+            "InversionRate": 0,
+            "Lost": 473,
+            "Stale": 473,
+            "Unexpected": 0,
+            "Misaddressed": 0,
+            "AddressChecked": 27,
+            "AddressUnverifiable": 0
+          },
+          "latency": {
+            "samples": 27,
+            "p50_ms": 12.350678,
+            "p95_ms": 110.43883,
+            "p99_ms": 156.680529,
+            "min_ms": 0.363891,
+            "max_ms": 156.680529,
+            "negative": 0,
+            "unmatched": 473,
+            "duplicates": 473,
+            "foreign": 0
+          },
+          "spans": {
+            "collected": true,
+            "commits": 500,
+            "unmatched_commits": 0,
+            "duplicate_commits": 0,
+            "orphan_spans": 0,
+            "unkeyable_commits": 0,
+            "phases": {
+              "handoff": {
+                "samples": 500,
+                "share": 0.006984942768659923,
+                "total_ms": 17.977871,
+                "p50_ms": 0.001041,
+                "p95_ms": 0.002323,
+                "p99_ms": 0.320416
+              },
+              "publish": {
+                "samples": 500,
+                "share": 0.14299240510456637,
+                "total_ms": 106.35084,
+                "p50_ms": 0.164274,
+                "p95_ms": 0.495024,
+                "p99_ms": 0.90224
+              },
+              "receive": {
+                "samples": 500,
+                "share": 0.009905131834363756,
+                "total_ms": 7.219923,
+                "p50_ms": 0.010806,
+                "p95_ms": 0.030855,
+                "p99_ms": 0.058026
+              },
+              "reconstruct": {
+                "samples": 500,
+                "share": 0.7287712558346746,
+                "total_ms": 514.494547,
+                "p50_ms": 0.923051,
+                "p95_ms": 1.811101,
+                "p99_ms": 2.326717
+              },
+              "store": {
+                "samples": 500,
+                "share": 0.11134626445773475,
+                "total_ms": 89.753428,
+                "p50_ms": 0.13455,
+                "p95_ms": 0.279285,
+                "p99_ms": 0.645467
+              }
+            },
+            "pipeline": {
+              "p50_ms": 1.244408,
+              "p95_ms": 2.473513,
+              "p99_ms": 3.382425
+            }
+          }
+        }
+      ]
+    },
+    {
+      "concurrency": 20,
+      "ops": 500,
+      "truth_events": 500,
+      "foreign_commits": 0,
+      "duration_sec": 0.250936089,
+      "reader_lag": {
+        "samples": 500,
+        "p50_ms": 28.995796,
+        "p95_ms": 42.910304
+      },
+      "arms": [
+        {
+          "arm": "basyx",
+          "topic": "submodel-events",
+          "schema": "basyx",
+          "skipped": 0,
+          "defects": {
+            "TruthEvents": 500,
+            "ObservedEvents": 500,
+            "Matched": 197,
+            "ComparablePairs": 19306,
+            "InvertedPairs": 0,
+            "InversionRate": 0,
+            "Lost": 303,
+            "Stale": 303,
+            "Unexpected": 0,
+            "Misaddressed": 0,
+            "AddressChecked": 197,
+            "AddressUnverifiable": 0
+          },
+          "latency": {
+            "samples": 197,
+            "p50_ms": -25.002676,
+            "p95_ms": -4.681686,
+            "p99_ms": 2.362069,
+            "min_ms": -44.556006,
+            "max_ms": 2.731749,
+            "negative": 193,
+            "unmatched": 303,
+            "duplicates": 303,
+            "foreign": 0
+          }
+        },
+        {
+          "arm": "adapter",
+          "topic": "ordering-adapter",
+          "schema": "idta",
+          "skipped": 0,
+          "defects": {
+            "TruthEvents": 500,
+            "ObservedEvents": 500,
+            "Matched": 25,
+            "ComparablePairs": 300,
+            "InvertedPairs": 0,
+            "InversionRate": 0,
+            "Lost": 475,
+            "Stale": 475,
+            "Unexpected": 0,
+            "Misaddressed": 0,
+            "AddressChecked": 25,
+            "AddressUnverifiable": 0
+          },
+          "latency": {
+            "samples": 25,
+            "p50_ms": 43.994521,
+            "p95_ms": 219.481769,
+            "p99_ms": 220.33103,
+            "min_ms": -4.560936,
+            "max_ms": 220.33103,
+            "negative": 2,
+            "unmatched": 475,
+            "duplicates": 475,
+            "foreign": 0
+          },
+          "spans": {
+            "collected": true,
+            "commits": 500,
+            "unmatched_commits": 0,
+            "duplicate_commits": 0,
+            "orphan_spans": 0,
+            "unkeyable_commits": 0,
+            "phases": {
+              "handoff": {
+                "samples": 500,
+                "share": 0.004750611781560477,
+                "total_ms": 4.813168,
+                "p50_ms": 0.000671,
+                "p95_ms": 0.002313,
+                "p99_ms": 0.325953
+              },
+              "publish": {
+                "samples": 500,
+                "share": 0.13469250698950244,
+                "total_ms": 94.490592,
+                "p50_ms": 0.138706,
+                "p95_ms": 0.422959,
+                "p99_ms": 1.055888
+              },
+              "receive": {
+                "samples": 500,
+                "share": 0.009299161874293511,
+                "total_ms": 6.270166,
+                "p50_ms": 0.008954,
+                "p95_ms": 0.029844,
+                "p99_ms": 0.051647
+              },
+              "reconstruct": {
+                "samples": 500,
+                "share": 0.7433017423680326,
+                "total_ms": 480.819181,
+                "p50_ms": 0.86195,
+                "p95_ms": 1.66894,
+                "p99_ms": 2.071948
+              },
+              "store": {
+                "samples": 500,
+                "share": 0.10795597698661097,
+                "total_ms": 70.413165,
+                "p50_ms": 0.114179,
+                "p95_ms": 0.26271,
+                "p99_ms": 0.492242
+              }
+            },
+            "pipeline": {
+              "p50_ms": 1.147825,
+              "p95_ms": 2.346196,
+              "p99_ms": 3.25018
+            }
+          }
+        }
+      ]
+    },
+    {
+      "concurrency": 50,
+      "ops": 500,
+      "truth_events": 500,
+      "foreign_commits": 0,
+      "duration_sec": 0.192897563,
+      "reader_lag": {
+        "samples": 500,
+        "p50_ms": 72.492299,
+        "p95_ms": 110.71041
+      },
+      "arms": [
+        {
+          "arm": "basyx",
+          "topic": "submodel-events",
+          "schema": "basyx",
+          "skipped": 0,
+          "defects": {
+            "TruthEvents": 500,
+            "ObservedEvents": 500,
+            "Matched": 219,
+            "ComparablePairs": 23871,
+            "InvertedPairs": 6,
+            "InversionRate": 0.00025135101168782207,
+            "Lost": 281,
+            "Stale": 281,
+            "Unexpected": 0,
+            "Misaddressed": 0,
+            "AddressChecked": 219,
+            "AddressUnverifiable": 0
+          },
+          "latency": {
+            "samples": 219,
+            "p50_ms": -65.986478,
+            "p95_ms": -5.84935,
+            "p99_ms": 0.265504,
+            "min_ms": -110.349129,
+            "max_ms": 4.490652,
+            "negative": 216,
+            "unmatched": 281,
+            "duplicates": 281,
+            "foreign": 0
+          }
+        },
+        {
+          "arm": "adapter",
+          "topic": "ordering-adapter",
+          "schema": "idta",
+          "skipped": 0,
+          "defects": {
+            "TruthEvents": 500,
+            "ObservedEvents": 500,
+            "Matched": 35,
+            "ComparablePairs": 595,
+            "InvertedPairs": 0,
+            "InversionRate": 0,
+            "Lost": 465,
+            "Stale": 465,
+            "Unexpected": 0,
+            "Misaddressed": 0,
+            "AddressChecked": 35,
+            "AddressUnverifiable": 0
+          },
+          "latency": {
+            "samples": 35,
+            "p50_ms": 52.601171,
+            "p95_ms": 163.184778,
+            "p99_ms": 171.818595,
+            "min_ms": -24.794137,
+            "max_ms": 171.818595,
+            "negative": 10,
+            "unmatched": 465,
+            "duplicates": 465,
+            "foreign": 0
+          },
+          "spans": {
+            "collected": true,
+            "commits": 500,
+            "unmatched_commits": 0,
+            "duplicate_commits": 0,
+            "orphan_spans": 0,
+            "unkeyable_commits": 0,
+            "phases": {
+              "handoff": {
+                "samples": 500,
+                "share": 0.011731224912602154,
+                "total_ms": 22.75672,
+                "p50_ms": 0.00114,
+                "p95_ms": 0.138706,
+                "p99_ms": 0.498691
+              },
+              "publish": {
+                "samples": 500,
+                "share": 0.14721562297344196,
+                "total_ms": 109.238195,
+                "p50_ms": 0.173317,
+                "p95_ms": 0.505611,
+                "p99_ms": 1.055008
+              },
+              "receive": {
+                "samples": 500,
+                "share": 0.010252376312441313,
+                "total_ms": 7.888253,
+                "p50_ms": 0.010555,
+                "p95_ms": 0.032498,
+                "p99_ms": 0.146587
+              },
+              "reconstruct": {
+                "samples": 500,
+                "share": 0.7104265619218099,
+                "total_ms": 497.833591,
+                "p50_ms": 0.895381,
+                "p95_ms": 1.794406,
+                "p99_ms": 2.229112
+              },
+              "store": {
+                "samples": 500,
+                "share": 0.12037421387970476,
+                "total_ms": 97.326406,
+                "p50_ms": 0.146377,
+                "p95_ms": 0.311994,
+                "p99_ms": 0.677457
+              }
+            },
+            "pipeline": {
+              "p50_ms": 1.241485,
+              "p95_ms": 2.449017,
+              "p99_ms": 3.743641
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
