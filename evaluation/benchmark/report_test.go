@@ -1,6 +1,7 @@
 package benchmark
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -117,6 +118,30 @@ func TestRenderReport_ProtocolStatesTheInterleavingAndTheRunCounts(t *testing.T)
 		if !strings.Contains(out, want) {
 			t.Errorf("protocol note missing %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestRenderReport_ProtocolCountsTheInterleavedModesFromModes(t *testing.T) {
+	out := renderFixture(t, []Result{latencyRun(1000, 1100), throughputRun(100, 200)})
+	want := fmt.Sprintf("The %d publish-latency modes are measured interleaved", len(Modes))
+	if !strings.Contains(out, want) {
+		t.Errorf("protocol note does not count the modes as %q:\n%s", want, out)
+	}
+	if strings.Contains(out, "The two publish-latency modes") && len(Modes) != 2 {
+		t.Errorf("protocol note still says two modes while Modes holds %d:\n%s", len(Modes), out)
+	}
+}
+
+func TestRenderReport_RatioNoteClaimsNoScatterMagnitude(t *testing.T) {
+	// The report is rendered on any host, so its fixed text must not state how
+	// far the absolute ns/op figures scatter: on a quiet host they stay within a
+	// few percent.
+	out := renderFixture(t, []Result{latencyRun(1000, 1100), throughputRun(100, 200)})
+	if strings.Contains(out, "tens of percent") {
+		t.Errorf("ratio note asserts a scatter magnitude:\n%s", out)
+	}
+	if !strings.Contains(out, "can scatter between runs") {
+		t.Errorf("ratio note lost the reason for per-run ratios:\n%s", out)
 	}
 }
 

@@ -10,7 +10,7 @@ Wire size, encode/decode cost, and producer-to-broker publish latency of the ada
 - **Every timing cell is the median over its k repeats**, with the min–max range in brackets. A cell resting on a single value prints that value bare: a zero-width range would suggest a dispersion that was never measured. A cell with nothing behind it prints `—` rather than a zero, which would read as a measurement.
   The k column counts the runs that contributed to the row. A statistic whose value was unusable in some run (a degenerate zero or NaN) is reduced from fewer values than k, and its bracket shows the range of those that survived.
 - **Ratios are per-run first**, then reduced across runs. See the ratio tables.
-- **The two publish-latency modes are measured interleaved**, one publish per mode per iteration, with the order alternating on odd iterations. Measuring the modes one arm after the other puts any drift over the run systematically on the second arm, which at this effect size would be indistinguishable from the effect itself. The interleaving is what makes a single-digit-percent difference here worth reading at all.
+- **The 4 publish-latency modes are measured interleaved**, one publish per mode per iteration, with the order reversed on odd iterations. Measuring the modes one arm after the other puts any drift over the run systematically on the later arms, which at this effect size would be indistinguishable from the effect itself. The interleaving is what makes a single-digit-percent difference here worth reading at all.
 - **Publish latency per run and cell:** 50 warm-up publishes discarded, 500 measured.
 
 ## Wire size
@@ -65,7 +65,7 @@ In-process micro-benchmark, no broker involved. Absolute figures scatter between
 
 ## Encode/decode cost ratio
 
-`json+blob` ns/op over `json` ns/op, computed **within each run and then reduced**, never as the ratio of two medians. Machine load is common to both modes inside a run, so it cancels in the per-run ratio; the absolute ns/op figures below scatter by tens of percent between runs while these ratios do not. A value above 1.0 means `json+blob` costs more.
+`json+blob` ns/op over `json` ns/op, computed **within each run and then reduced**, never as the ratio of two medians. Machine load is common to both modes inside a run, so it cancels in the per-run ratio, whereas the absolute ns/op figures below carry that load and can scatter between runs. A value above 1.0 means `json+blob` costs more.
 
 | Fixture | Statistic | k | json+blob / json |
 |---|---|---:|---:|

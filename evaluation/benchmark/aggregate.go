@@ -16,8 +16,8 @@
 // medians. Machine load in a run is common to both modes, so it cancels inside
 // the per-run ratio; dividing two independently noisy medians throws that
 // cancellation away. It is what makes the encode/decode comparison quotable:
-// the absolute ns/op figures scatter by tens of percent between runs while the
-// per-run decode ratio holds near-constant across every fixture and run.
+// the absolute ns/op figures carry the load and can scatter between runs, while
+// the per-run decode ratio holds near-constant across every fixture and run.
 
 package benchmark
 
